@@ -872,7 +872,7 @@ impl ConnWin {
     /// 언어 전환 — 라벨 재생성.
     pub(crate) fn relabel(&mut self) {
         if let Some(w) = &self.window {
-            w.set_title(&format!("Nexa SQL - {}", t(Msg::WinLogin)));
+            crate::winfocus::set_title(w, &format!("Nexa SQL - {}", t(Msg::WinLogin)));
         }
         self.panel.relabel();
         let text = self.filter.text();

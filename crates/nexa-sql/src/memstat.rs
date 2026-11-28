@@ -23,10 +23,12 @@ pub(crate) enum Cat {
     Icons,
     /// ★ 객체 찾기 결과(행·색인·보기·미리보기 줄·아이콘 · 10-16 사용자 "결과는 어느 부문에?" = 종전 미집계 "기타"에 섞였다).
     FindObj,
+    /// 테이블 구조 편집기 탭(모델 둘 · 되돌리기 기록 · 계획 · 편집 상자 — T-525 · 11-29).
+    TableEdit,
 }
 
 impl Cat {
-    pub(crate) const ALL: [Cat; 13] = [
+    pub(crate) const ALL: [Cat; 14] = [
         Cat::ResultData,
         Cat::ResultText,
         Cat::EditorText,
@@ -40,6 +42,7 @@ impl Cat {
         Cat::Surfaces,
         Cat::Icons,
         Cat::FindObj,
+        Cat::TableEdit,
     ];
     pub(crate) const N: usize = Self::ALL.len();
 
@@ -52,9 +55,12 @@ impl Cat {
         match self {
             Cat::ResultData | Cat::ResultText => Group::Results,
             Cat::EditorText | Cat::EditorHistory | Cat::EditorCache => Group::Editor,
-            Cat::Meta | Cat::MetaCols | Cat::MetaDetail | Cat::Intel | Cat::FindObj => {
-                Group::Metadata
-            }
+            Cat::Meta
+            | Cat::MetaCols
+            | Cat::MetaDetail
+            | Cat::Intel
+            | Cat::FindObj
+            | Cat::TableEdit => Group::Metadata,
             Cat::Logs | Cat::Surfaces | Cat::Icons => Group::Ui,
         }
     }
@@ -74,6 +80,7 @@ impl Cat {
             Cat::Surfaces => Msg::MemCatSurfaces,
             Cat::Icons => Msg::MemCatIcons,
             Cat::FindObj => Msg::MemCatFindObj,
+            Cat::TableEdit => Msg::MemCatTableEdit,
         }
     }
 
@@ -93,6 +100,7 @@ impl Cat {
             Cat::Surfaces => (0xD9, 0x53, 0x53),
             Cat::Icons => (0xE8, 0x9A, 0x9A),
             Cat::FindObj => (0xC8, 0x7A, 0x2E),
+            Cat::TableEdit => (0xB8, 0x8A, 0x4A),
         }
     }
 

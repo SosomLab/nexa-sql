@@ -1792,6 +1792,10 @@ pub struct KeyExtra {
     /// 제약 상태 글자 묶음(SQL Server만 · 생성 DDL이 상태를 그대로 다시 만들 때 쓴다 T-527): `D` 비활성 · `T` 신뢰 안 됨 ·
     /// `R` NOT FOR REPLICATION. 다른 방언 = 빈 글.
     pub state: String,
+    /// ★ 잠금 사유 글자 묶음(편집기 안내용 · 생성 DDL은 쓰지 않는다): `F` 지연 검사 · `D` 비활성 · `V` 미검증 · `M` MATCH FULL ·
+    /// `T` 신뢰 안 됨 · `R` NOT FOR REPLICATION · `E` 강제 안 함. Oracle·PostgreSQL = 질의의 9번째 열 · SQL Server = `state` ·
+    /// MySQL = 잠긴 체크면 `E`.
+    pub why: String,
 }
 
 /// 외래 키 규칙 · 체크 식을 한 질의로(방언별 사전) — 행 = (이름, 종류 R/C, 삭제 규칙, 식, 갱신 규칙, 잠금 Y/N, 다른 스키마 대상,
@@ -1801,12 +1805,12 @@ pub(crate) fn key_extras(s: &mut dyn Session, schema: &str, table: &str) -> Opti
     let dialect = s.dialect();
     let sql = match dialect {
         Dialect::Oracle => format!(
-            "SELECT constraint_name, constraint_type, delete_rule, search_condition, '', CASE WHEN deferrable = 'DEFERRABLE' OR status = 'DISABLED' OR validated = 'NOT VALIDATED' THEN 'Y' ELSE 'N' END, '', '' FROM all_constraints WHERE owner = {} AND table_name = {} AND constraint_type IN ('R', 'C') AND generated = 'USER NAME'",
+            "SELECT constraint_name, constraint_type, delete_rule, search_condition, '', CASE WHEN deferrable = 'DEFERRABLE' OR status = 'DISABLED' OR validated = 'NOT VALIDATED' THEN 'Y' ELSE 'N' END, '', '', CASE WHEN deferrable = 'DEFERRABLE' THEN 'F' END || CASE WHEN status = 'DISABLED' THEN 'D' END || CASE WHEN validated = 'NOT VALIDATED' THEN 'V' END FROM all_constraints WHERE owner = {} AND table_name = {} AND constraint_type IN ('R', 'C') AND generated = 'USER NAME'",
             lit(schema),
             lit(table)
         ),
         Dialect::Postgres => format!(
-            "SELECT con.conname, CASE con.contype WHEN 'f' THEN 'R' ELSE 'C' END, CASE con.confdeltype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' WHEN 'r' THEN 'RESTRICT' ELSE '' END, CASE WHEN con.contype = 'c' THEN pg_get_expr(con.conbin, con.conrelid) ELSE '' END, CASE con.confupdtype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' WHEN 'r' THEN 'RESTRICT' ELSE '' END, CASE WHEN con.condeferrable OR NOT con.convalidated OR con.confmatchtype = 'f' THEN 'Y' ELSE 'N' END, CASE WHEN con.contype = 'f' AND rn.nspname <> n.nspname THEN rn.nspname || '.' || rt.relname ELSE '' END, '' FROM pg_constraint con JOIN pg_class t ON t.oid = con.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace LEFT JOIN pg_class rt ON rt.oid = con.confrelid LEFT JOIN pg_namespace rn ON rn.oid = rt.relnamespace WHERE n.nspname = {} AND t.relname = {} AND con.contype IN ('f', 'c')",
+            "SELECT con.conname, CASE con.contype WHEN 'f' THEN 'R' ELSE 'C' END, CASE con.confdeltype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' WHEN 'r' THEN 'RESTRICT' ELSE '' END, CASE WHEN con.contype = 'c' THEN pg_get_expr(con.conbin, con.conrelid) ELSE '' END, CASE con.confupdtype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' WHEN 'r' THEN 'RESTRICT' ELSE '' END, CASE WHEN con.condeferrable OR NOT con.convalidated OR con.confmatchtype = 'f' THEN 'Y' ELSE 'N' END, CASE WHEN con.contype = 'f' AND rn.nspname <> n.nspname THEN rn.nspname || '.' || rt.relname ELSE '' END, '', CASE WHEN con.condeferrable THEN 'F' ELSE '' END || CASE WHEN NOT con.convalidated THEN 'V' ELSE '' END || CASE WHEN con.confmatchtype = 'f' THEN 'M' ELSE '' END FROM pg_constraint con JOIN pg_class t ON t.oid = con.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace LEFT JOIN pg_class rt ON rt.oid = con.confrelid LEFT JOIN pg_namespace rn ON rn.oid = rt.relnamespace WHERE n.nspname = {} AND t.relname = {} AND con.contype IN ('f', 'c')",
             lit(schema),
             lit(table)
         ),
@@ -1835,15 +1839,29 @@ pub(crate) fn key_extras(s: &mut dyn Session, schema: &str, table: &str) -> Opti
     Some(
         rs.rows
             .iter()
-            .map(|r| KeyExtra {
-                name: col(r, 0),
-                kind: if col(r, 1).trim() == "R" { 'R' } else { 'C' },
-                on_delete: rule(col(r, 2)),
-                check: col(r, 3).trim().to_string(),
-                on_update: rule(col(r, 4)),
-                locked: col(r, 5).trim() == "Y",
-                ref_table: col(r, 6).trim().to_string(),
-                state: col(r, 7).trim().to_string(),
+            .map(|r| {
+                let kind = if col(r, 1).trim() == "R" { 'R' } else { 'C' };
+                let locked = col(r, 5).trim() == "Y";
+                let state = col(r, 7).trim().to_string();
+                // 사유: 9번째 열(Oracle · PostgreSQL) → 없으면 상태 글자(SQL Server) → MySQL의 잠긴 체크 = 강제 안 함.
+                let mut why = col(r, 8).trim().to_string();
+                if why.is_empty() {
+                    why = state.clone();
+                }
+                if why.is_empty() && locked && kind == 'C' && dialect == Dialect::Mysql {
+                    why = "E".to_string();
+                }
+                KeyExtra {
+                    name: col(r, 0),
+                    kind,
+                    on_delete: rule(col(r, 2)),
+                    check: col(r, 3).trim().to_string(),
+                    on_update: rule(col(r, 4)),
+                    locked,
+                    ref_table: col(r, 6).trim().to_string(),
+                    state,
+                    why,
+                }
             })
             .collect(),
     )

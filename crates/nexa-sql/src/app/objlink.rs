@@ -1854,6 +1854,14 @@ impl App {
                 target.is_some(),
             ));
         }
+        // ★ 테이블이면 "구조 편집…"(T-525 · 탐색기 메뉴와 같은 진입 · 편집기가 꺼져 있으면 없음).
+        if self.settings.flag("tbledit.enabled")
+            && target
+                .as_ref()
+                .is_some_and(|t| t.kind == nsql_catalog::ObjectKind::Table && t.member.is_none())
+        {
+            v.push(("card.tbledit", t(Msg::MnEditStructure).to_string(), true));
+        }
         v
     }
 
@@ -1923,6 +1931,13 @@ impl App {
                     );
                     self.objlink_hover_end();
                     self.run_in_fresh_tab(sql);
+                }
+            }
+            Some("card.tbledit") => {
+                if let Some(t) = self.objlink_reveal_target(k) {
+                    self.objlink_hover_end();
+                    let server = self.sess.spec.clone();
+                    self.tbledit_open(&t.schema, &t.name, server);
                 }
             }
             Some("card.compare") => {

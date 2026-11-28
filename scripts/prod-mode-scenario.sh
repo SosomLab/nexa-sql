@@ -58,6 +58,7 @@ cli() { NSQL_HOME="$H" "$NSQL" run -c "$CONN" --no-prompt -f csv "$(m "$1")" 2>&
 AC_PREFIX=""; case "$DIALECT" in mssql|postgres) AC_PREFIX="SET AUTOCOMMIT ON;";; esac
 q() { { [ -n "$AC_PREFIX" ] && printf '%s\n' "$AC_PREFIX"; printf '%s\n' "$1"; } > "$OUT/q.sql"; cli "$OUT/q.sql"; }
 val() { q "SELECT V FROM NSQLT_HOLD_T WHERE ID = $1${FROM_DUAL_END}" | tail -1 | tr -d '\r"'; }
+PURGE=""
 if [ "$DIALECT" = "sqlite" ]; then
   FROM_DUAL_END=";"; DUAL=""; SCHEMA_Q="main"
   OBJ_KIND="VIEW"; OBJ="NSQLT_HOLD_V"; FOLDER="Views"
@@ -96,6 +97,7 @@ elif [ "$DIALECT" = "postgres" ]; then
   DROP_OBJ="DROP FUNCTION IF EXISTS nsqlt_hold_fn()"
 else
   FROM_DUAL_END=""; DUAL=" FROM dual"; SCHEMA_Q=""
+  [ "$DIALECT" = "oracle" ] && PURGE=" PURGE"   # Oracle만 — 휴지통에 남기지 않는다(T-524 ④)
   OBJ_KIND="PROCEDURE"; OBJ="NSQLT_HOLD_PRC"; FOLDER="Procedures"
   obj_exists() { q "SELECT COUNT(*) AS n FROM user_objects WHERE object_name = 'NSQLT_HOLD_PRC'" | tail -1 | tr -d '\r"'; }
   mk_objects() {
@@ -155,8 +157,8 @@ NSQL_HOME="$H" "$NSQL" conn env "$CONN" prd >/dev/null 2>&1
 ENV=$(NSQL_HOME="$H" "$NSQL" conn env "$CONN" 2>&1)
 say "  \$ nsql conn env $CONN                ← $ENV"
 echo "$ENV" | grep -qi "Production\|PRD" && ok "0 프로필 사본 = 운영(PRD) · 실제 프로필($PROF)은 그대로" || { bad "0 유형 변경 실패" "$ENV"; finish; }
-q "DROP TABLE NSQLT_HOLD_T${FROM_DUAL_END}" >/dev/null 2>&1
-q "$DROP_OBJ" >/dev/null 2>&1; [ "$DIALECT" = "sqlite" ] || q "DROP TABLE NSQLT_HOLD_T2" >/dev/null 2>&1
+q "DROP TABLE NSQLT_HOLD_T${PURGE}${FROM_DUAL_END}" >/dev/null 2>&1
+q "$DROP_OBJ" >/dev/null 2>&1; [ "$DIALECT" = "sqlite" ] || q "DROP TABLE NSQLT_HOLD_T2${PURGE}" >/dev/null 2>&1
 mk_objects
 [ "$(val 1)" = "o1" ] && ok "0 임시 객체 생성(NSQLT_HOLD_T 3행 · $OBJ)" || { bad "0 임시 객체 생성 실패" "$(q "SELECT COUNT(*) AS n FROM NSQLT_HOLD_T${FROM_DUAL_END}")"; finish; }
 case "$DIALECT" in
@@ -188,7 +190,7 @@ has s1a.st "run again\|again\|Production" && ok "1 첫 실행 = 무장만(상태
 wait_file s1b.out 12; show "두 번째 실행 Output" s1b.out
 has s1b.out "done" && ok "1 두 번째 실행 = 서버 실행(done)" || bad "1 두 번째 실행 결과 없음" "$(cat "$OUT/s1b.out" 2>/dev/null)"
 gui_end
-q "DROP TABLE NSQLT_HOLD_T2${FROM_DUAL_END}" >/dev/null 2>&1
+q "DROP TABLE NSQLT_HOLD_T2${PURGE}${FROM_DUAL_END}" >/dev/null 2>&1
 pause; fi
 
 # ═══ 2. 객체 백업 ════════════════════════════════════════════════════════════════════════════════
@@ -298,8 +300,8 @@ pause; fi
 
 # ═══ 9. 정리 ════════════════════════════════════════════════════════════════════════════════════
 hr; say "▶ 9. 정리 — 임시 객체 삭제 · 격리 홈 유형 되돌림"
-q "DROP TABLE NSQLT_HOLD_T${FROM_DUAL_END}" >/dev/null 2>&1
-q "$DROP_OBJ" >/dev/null 2>&1; [ "$DIALECT" = "sqlite" ] || q "DROP TABLE NSQLT_HOLD_T2" >/dev/null 2>&1
+q "DROP TABLE NSQLT_HOLD_T${PURGE}${FROM_DUAL_END}" >/dev/null 2>&1
+q "$DROP_OBJ" >/dev/null 2>&1; [ "$DIALECT" = "sqlite" ] || q "DROP TABLE NSQLT_HOLD_T2${PURGE}" >/dev/null 2>&1
 # 정리 확인(11-21): 임시 객체가 서버에 남지 않았는지(SQLite는 격리 홈 파일이라 생략).
 if [ "$DIALECT" != "sqlite" ]; then
   left_t=$(q "SELECT COUNT(*) AS n FROM NSQLT_HOLD_T${FROM_DUAL_END}" 2>&1 | grep -c "^[0-9]")

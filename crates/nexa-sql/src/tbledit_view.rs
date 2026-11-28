@@ -336,6 +336,8 @@ pub(crate) struct TableEditView {
     index_tpl: String,
     /// 표현하지 못하는 속성이 있어 **잠긴** 제약들(서버에서의 이름) — 속성을 다 읽은 방언에서도 이름·삭제만.
     locked_keys: Vec<String>,
+    /// 잠긴 제약의 사유 글자(이름 → `F`·`D`·`V`·`M`·`T`·`R`·`E`·`U` 묶음 · 안내 줄에 풀어 쓴다).
+    key_reasons: Vec<(String, String)>,
     /// 이 탭에서 적용한 스크립트(시각 · 결과 글 · 파일 경로) — 새 것이 위.
     history: Vec<[String; 3]>,
     /// ★ 되돌리기(Ctrl+Z · 다시 실행): 편집 모델의 지난 상태들 — 변경 하나(칸 확정 · 행 추가/삭제 · 체크 · 순서 · Revert)가 한 단계.
@@ -417,6 +419,7 @@ impl TableEditView {
             add_after: false,
             index_tpl: nsql_ddl::INDEX_NAME_TEMPLATE.to_string(),
             locked_keys: Vec::new(),
+            key_reasons: Vec::new(),
             history: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -721,6 +724,69 @@ impl TableEditView {
     pub(crate) fn set_key_lock(&mut self, complete: bool, locked: Vec<String>) {
         self.keys_complete = complete;
         self.locked_keys = locked;
+    }
+
+    /// 잠긴 제약의 사유(이름, 글자 묶음)를 넣는다 — 안내 줄이 "무엇을 지키지 못하는지"를 속성별로 말한다.
+    pub(crate) fn set_key_reasons(&mut self, reasons: Vec<(String, String)>) {
+        self.key_reasons = reasons;
+    }
+
+    /// 그 제약 줄의 잠금 사유 글자(없으면 빈 글).
+    fn key_reason(&self, row: usize) -> &str {
+        self.edit
+            .keys
+            .get(row)
+            .and_then(|k| k.origin.as_deref())
+            .and_then(|o| self.key_reasons.iter().find(|(n, _)| n == o))
+            .map_or("", |(_, w)| w.as_str())
+    }
+
+    /// 읽기 전용 탭인가(운영 금지 · 지원하지 않는 방언) — 상태줄의 `Read-only` 칸이 본다.
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.read_only.is_some()
+    }
+
+    /// 어림 바이트(메모리 원장 `Cat::TableEdit`): 모델 둘 + 되돌리기 기록 + 계획 문장 + 기록 섹션.
+    pub(crate) fn approx_bytes(&self) -> u64 {
+        fn table(t: &Table) -> usize {
+            t.schema.len()
+                + t.name.len()
+                + t.comment.len()
+                + t.columns
+                    .iter()
+                    .map(|c| {
+                        c.name.len() + c.data_type.len() + c.default.len() + c.comment.len() + 96
+                    })
+                    .sum::<usize>()
+                + t.keys
+                    .iter()
+                    .map(|k| {
+                        k.name.len()
+                            + k.check.len()
+                            + k.ref_table.len()
+                            + k.cols
+                                .iter()
+                                .chain(&k.ref_cols)
+                                .map(|c| c.len() + 24)
+                                .sum::<usize>()
+                            + 160
+                    })
+                    .sum::<usize>()
+                + t.indexes
+                    .iter()
+                    .map(|i| i.name.len() + i.cols.iter().map(|c| c.len() + 24).sum::<usize>() + 72)
+                    .sum::<usize>()
+        }
+        let hist: usize = self.undo.iter().chain(&self.redo).map(table).sum();
+        let plan: usize = self.plan.stmts.iter().map(|s| s.sql.len() + 32).sum();
+        let log: usize = self.history.iter().flatten().map(|s| s.len() + 24).sum();
+        (table(&self.orig)
+            + table(&self.edit)
+            + table(&self.last)
+            + hist
+            + plan
+            + log
+            + self.ddl.text().len()) as u64
     }
 
     /// 적용 하나를 기록 섹션 맨 위에(시각 · 결과 글 · 보관한 스크립트 파일).
@@ -2265,7 +2331,30 @@ impl TableEditView {
         }
         // 잠긴 제약 줄을 고르고 있으면 까닭을 알린다(편집이 먹지 않는 이유 — 11-28 협업 소견).
         if self.section == Section::Keys && self.key_fixed(self.sel_row) {
-            notes.insert(0, (t(Msg::TbeKeyLocked).to_string(), false));
+            // 사유를 알면 속성별로("지연 검사 · 비활성") · 모르면 일반 안내.
+            let why: Vec<&str> = self
+                .key_reason(self.sel_row)
+                .chars()
+                .filter_map(|c| {
+                    Some(t(match c {
+                        'F' => Msg::TbeLockDeferrable,
+                        'D' => Msg::TbeLockDisabled,
+                        'V' => Msg::TbeLockNotValidated,
+                        'M' => Msg::TbeLockMatchFull,
+                        'T' => Msg::TbeLockNotTrusted,
+                        'R' => Msg::TbeLockNotForRepl,
+                        'E' => Msg::TbeLockNotEnforced,
+                        'U' => Msg::TbeLockUnread,
+                        _ => return None,
+                    }))
+                })
+                .collect();
+            let text = if why.is_empty() {
+                t(Msg::TbeKeyLocked).to_string()
+            } else {
+                tf(Msg::TbeKeyLockedWhy, &[&why.join(" · ")])
+            };
+            notes.insert(0, (text, false));
         }
         notes.truncate(4);
         let notes_h = notes.len() as i32 * (lh + self.s(2.0));
@@ -2522,7 +2611,13 @@ impl TableEditView {
                 cells.join("|")
             ));
             if self.section == Section::Keys && self.key_fixed(r) {
-                s.push_str(&format!("locked|{r}\n"));
+                // `locked|<행>` · 사유 글자를 알면 `locked|<행>|<글자>`.
+                let why = self.key_reason(r);
+                if why.is_empty() {
+                    s.push_str(&format!("locked|{r}\n"));
+                } else {
+                    s.push_str(&format!("locked|{r}|{why}\n"));
+                }
             }
         }
         if !self.undo.is_empty() || !self.redo.is_empty() {

@@ -182,7 +182,7 @@ impl LogWin {
     /// 언어 전환 뒤 재라벨(사용자 10-13 "플레이스홀더·버튼·토글 다국어").
     pub(crate) fn relabel(&mut self) {
         if let Some(w) = &self.window {
-            w.set_title(&self.title());
+            crate::winfocus::set_title(w, &self.title());
         }
         self.wrap_switch.set_label(t(Msg::LblLogSwWrap));
         self.newest_switch.set_label(t(Msg::LblLogSwSort));
@@ -350,7 +350,7 @@ impl LogWin {
 
     fn apply_title(&self) {
         if let Some(w) = &self.window {
-            w.set_title(&self.title());
+            crate::winfocus::set_title(w, &self.title());
         }
     }
 

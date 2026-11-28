@@ -368,7 +368,7 @@ impl ImportWin {
         self.last_report.clear();
         self.sync_buttons();
         if let Some(w) = &self.window {
-            w.set_title(&self.title());
+            crate::winfocus::set_title(w, &self.title());
             crate::winfocus::focus(w);
             self.redraw();
             return;

@@ -95,7 +95,7 @@ impl TxLogWin {
     /// 언어 전환 뒤 창 제목 재라벨(열려 있을 때만 · 10-13).
     pub(crate) fn relabel(&mut self) {
         if let Some(w) = &self.window {
-            w.set_title(&self.title());
+            crate::winfocus::set_title(w, &self.title());
         }
     }
 
@@ -187,7 +187,7 @@ impl TxLogWin {
     ) {
         self.title_ctx = title_ctx.to_string();
         if let Some(w) = &self.window {
-            w.set_title(&self.title());
+            crate::winfocus::set_title(w, &self.title());
             crate::winfocus::focus(w);
             self.redraw();
             return;

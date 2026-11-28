@@ -102,6 +102,7 @@ impl Presenter {
     /// 창에 붙인다. 실패 = `Err(사유)`.
     pub(crate) fn new(win: Rc<Window>) -> Result<Presenter, String> {
         let win_id = win.id();
+        crate::winfocus::adopt_title(win_id);
         let show_pending = win.is_visible() == Some(false) && !crate::winfocus::headless();
         if use_layer(cfg!(target_os = "macos"), MAC_LAYER.load(Ordering::Relaxed)) {
             if let Some(p) = layer_for(&win) {

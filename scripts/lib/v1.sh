@@ -4,6 +4,9 @@
 #   규칙: 키·마우스 주입 0 · 포커스 탈취 0(NSQL_NO_ACTIVATE) · 실제 설정 폴더는 읽기만(프로필 사본) · 산출 = $V1_OUT(verify.sh가 준 폴더) ·
 #   캡처는 기본으로 남기지 않는다(V1_KEEP_CAPTURE=1이거나 실패일 때만) · 실서버가 필요한 시나리오는 프로필 이름을 env로 받는다(익명화).
 # 필요한 env: V1_ROOT(저장소) · V1_OUT(산출 폴더) · V1_EXE(nexa-sql) · V1_NSQL(nsql) — verify.sh가 채운다(단독 실행 때 기본값).
+# 화면이 없으면(DISPLAY · WAYLAND_DISPLAY 둘 다 빔 = ssh · cron · CI) 시나리오를 가상 화면(Xvfb) 아래에서 다시 실행한다 — 화면이 있으면 그대로 ·
+#   끝나면 자기가 띄운 Xvfb만 내린다(lib/xvfb.sh · T-524 ③ · 11-29). 그래서 시나리오는 이 조각을 **첫 명령**으로 읽는다(앞의 명령은 두 번 돈다).
+NSQL_XVFB_IF_NO_DISPLAY=1; . "$(dirname "${BASH_SOURCE[0]}")/xvfb.sh"; unset NSQL_XVFB_IF_NO_DISPLAY
 V1_ROOT="${V1_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 V1_OUT="${V1_OUT:-$V1_ROOT/target/v1-run}"
 case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _EXE_SUF=.exe;; *) _EXE_SUF=;; esac

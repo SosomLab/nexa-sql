@@ -198,7 +198,8 @@ impl ApplicationHandler<Wake> for App {
         // ★ T-352: 기동 때 OS(Finder)가 넘긴 파일 — 인자 파일 뒤에 같은 규칙으로.
         self.pump_os_open_files();
         if let Ok(cmds) = std::env::var("NSQL_STARTUP_CMD") {
-            for id in cmds.split(',').map(str::trim).filter(|c| !c.is_empty()) {
+            for id in crate::app::startup_cmd::split_cmds(&cmds) {
+                let id = id.as_str();
                 // `@connected:<명령>` = 첫 접속이 된 뒤에 실행(시작 인자로 접속하는 프로필 + 실행 시험 · 메모리 측정).
                 // `@after:<ms>:<명령>` = 기동 뒤 그 시간이 지나면 실행(닫기 전후 메모리 비교 같은 시차 시험).
                 if let Some(rest) = id.strip_prefix("@after:") {

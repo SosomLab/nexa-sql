@@ -294,7 +294,7 @@ impl PrefsWin {
     /// 언어 전환 뒤 재라벨(사용자 10-13 "플레이스홀더·버튼·토글 다국어").
     pub(crate) fn relabel(&mut self) {
         if let Some(w) = &self.window {
-            w.set_title(&format!("Nexa SQL - {}", t(Msg::WinPreferences)));
+            crate::winfocus::set_title(w, &format!("Nexa SQL - {}", t(Msg::WinPreferences)));
         }
         self.search.set_placeholder(t(Msg::PhSearchSettings));
         self.advanced.set_label(t(Msg::LblAdvanced));

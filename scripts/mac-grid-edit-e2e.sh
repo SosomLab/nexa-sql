@@ -206,7 +206,8 @@ INSERT INTO NSQLT_GE2 VALUES ('z', '2026-07-02 09:00:00', 'x');
 SQL
       printf "INSERT INTO NSQLT_GE2 SELECT * FROM NSQLT_GE2 WHERE A = 'z';\n" > "$D/${tag}_dup.sql"; kind=AllColumns;;
   esac
-  printf 'DROP TABLE NSQLT_GE;\nDROP TABLE NSQLT_GE2;\n' > "$D/${tag}_drop.sql"
+  local purge=""; [ "$dl" = oracle ] && purge=" PURGE"   # Oracle만 — 휴지통에 남기지 않는다(T-524 ④)
+  printf 'DROP TABLE NSQLT_GE%s;\nDROP TABLE NSQLT_GE2%s;\n' "$purge" "$purge" > "$D/${tag}_drop.sql"
   printf 'SELECT ID, NAME, DT, MEMO FROM NSQLT_GE ORDER BY ID;\n' > "$D/${tag}_sel.sql"
   printf 'SELECT A, DT, MEMO FROM NSQLT_GE2 ORDER BY A;\n' > "$D/${tag}_sel2.sql"
   printf 'SELECT NAME, MEMO FROM NSQLT_GE ORDER BY NAME;\n' > "$D/${tag}_selnk.sql"
@@ -267,7 +268,7 @@ PYCLOB
       printf 'SELECT ID, CHAR_LENGTH(DOC) AS DLEN FROM NSQLT_GE3;\n' > "$D/${tag}_lob_chk.sql";;
   esac
   printf 'SELECT ID, DOC FROM NSQLT_GE3;\n' > "$D/${tag}_lob_sel.sql"
-  printf 'DROP TABLE NSQLT_GE3;\n' > "$D/${tag}_lob_drop.sql"
+  printf 'DROP TABLE NSQLT_GE3%s;\n' "$purge" > "$D/${tag}_lob_drop.sql"
   if [ -n "$db" ] && [ "$dl" = mssql ]; then
     for f in lob_setup lob_chk lob_sel lob_drop; do
       printf 'USE %s;\n' "$db" | cat - "$D/${tag}_$f.sql" > "$D/${tag}_$f.tmp" && mv "$D/${tag}_$f.tmp" "$D/${tag}_$f.sql"

@@ -674,6 +674,11 @@ impl App {
                 let id = id.to_string();
                 self.compare_with_tab(&id);
             }
+            // 구조 편집기 오류 보고 파일(토스트 [보고 파일 열기]) = 편집기 탭으로 연다.
+            id if id.starts_with("tbreport:") => {
+                let f = std::path::PathBuf::from(&id["tbreport:".len()..]);
+                self.open_file(&f);
+            }
             id if id.starts_with("hist:") => {
                 let id = id.to_string();
                 self.history_open(&id);

@@ -212,7 +212,7 @@ impl SqlPrevWin {
         self.set_result(text);
         self.tb.set_focused(true);
         if let Some(w) = &self.window {
-            w.set_title(&format!("Nexa SQL - {}", self.title));
+            crate::winfocus::set_title(w, &format!("Nexa SQL - {}", self.title));
             crate::winfocus::focus(w);
             self.redraw();
             return;
@@ -410,7 +410,7 @@ impl SqlPrevWin {
         owner: Option<&Window>,
     ) {
         if let Some(w) = &self.window {
-            w.set_title(&format!("Nexa SQL - {}", self.title));
+            crate::winfocus::set_title(w, &format!("Nexa SQL - {}", self.title));
             crate::winfocus::focus(w);
             self.redraw();
             return;

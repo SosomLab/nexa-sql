@@ -91,7 +91,7 @@ impl ProfVarsWin {
     ) {
         self.profile = profile.to_string();
         if let Some(w) = &self.window {
-            w.set_title(&self.title());
+            crate::winfocus::set_title(w, &self.title());
             crate::winfocus::focus(w);
             self.redraw();
             return;
@@ -136,7 +136,7 @@ impl ProfVarsWin {
             self.selected = None;
             self.edit.set_text("");
             if let Some(w) = &self.window {
-                w.set_title(&self.title());
+                crate::winfocus::set_title(w, &self.title());
             }
             self.redraw();
         }

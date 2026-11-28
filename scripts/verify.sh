@@ -17,12 +17,17 @@
 # ⚠ 작성 중(11-21 · 남은 것 = v2 전체 첫 통과 · 옛 절차 대비 전후 소요 · `cargo build -v` Dirty/Fresh 점검 · DuckDB 제외 효과 측정 · T-510).
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
+# 화면이 없으면(DISPLAY · WAYLAND_DISPLAY 둘 다 빔 = ssh · cron · CI) 가상 화면(Xvfb) 아래에서 다시 실행하고 끝에 내린다 — 화면이 있으면 그대로 ·
+#   자기가 띄운 Xvfb만 종료(lib/xvfb.sh · T-524 ③ · 11-29). 인자를 읽기 전에 둔다(다시 실행할 때 "$@"를 그대로 넘긴다).
+NSQL_XVFB_IF_NO_DISPLAY=1; . "$ROOT/scripts/lib/xvfb.sh"; unset NSQL_XVFB_IF_NO_DISPLAY
 LEVEL=quick; V1LIST=""; RESTART=0; NOIT=0; FAILFAST=0; OUT=""
 while [ $# -gt 0 ]; do case "$1" in
   --level) LEVEL=$2; shift 2;; --v1) V1LIST=$2; shift 2;; --restart) RESTART=1; shift;;
   --no-it) NOIT=1; shift;; --fail-fast) FAILFAST=1; shift;; --out) OUT=$2; shift 2;;
   -h|--help) sed -n '2,20p' "$0"; exit 0;; *) echo "알 수 없는 인자: $1"; exit 2;; esac; done
 case "$LEVEL" in quick|v2|prepush|full) ;; *) echo "--level quick|v2|prepush|full"; exit 2;; esac
+# 가상 화면 안에서는 실기(실제 설정) 인스턴스를 닫지도 띄우지도 않는다 — 창이 사용자 화면에 뜨지 않고 Xvfb와 함께 사라진다(T-524 ③).
+if [ "$RESTART" = 1 ] && [ -n "${NSQL_XVFB_ACTIVE:-}" ]; then echo "[verify] --restart 무시: 가상 화면(Xvfb) 안 — 실기 인스턴스는 실제 화면에서 다시 띄운다" >&2; RESTART=0; fi
 STAMP=$(date +%Y%m%d-%H%M%S); OUT="${OUT:-$ROOT/target/verify/$STAMP}"; mkdir -p "$OUT"
 SUM="$OUT/summary.txt"
 case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) WIN=1; EXE_SUF=.exe;; *) WIN=0; EXE_SUF=;; esac

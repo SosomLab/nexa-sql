@@ -4,6 +4,29 @@
 
 use crate::*;
 
+/// 기동 명령 줄을 명령들로 가른다: 쉼표로 가르되 `\\,` = 글자 쉼표(T-524 ⑤ · 쉼표가 든 값 = 두 컬럼 인덱스
+/// `tbledit.set:0:2=a\\, b`를 헤드리스 시나리오로 넣을 수 있게) · 그 밖의 역슬래시는 그대로(Windows 경로). 앞뒤 공백을 벗기고 빈 것은 버린다. 순수.
+pub(crate) fn split_cmds(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut it = line.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\\' if it.peek() == Some(&',') => {
+                it.next();
+                cur.push(',');
+            }
+            ',' => out.push(std::mem::take(&mut cur)),
+            _ => cur.push(c),
+        }
+    }
+    out.push(cur);
+    out.into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
 impl App {
     /// 자체 캡처용 기동 명령 하나 — `open:<경로>` = 파일을 탭으로 · 나머지 = 명령 id.
     pub(crate) fn startup_cmd(&mut self, id: &str) {
@@ -1579,11 +1602,11 @@ cells={n}
             match spec.rsplit_once('@') {
                 Some((path, title)) if !title.trim().is_empty() => {
                     let needle = title.trim().to_ascii_lowercase();
-                    let hit = self
-                        .capture_windows()
-                        .into_iter()
-                        .skip(1)
-                        .find(|w| w.title().to_ascii_lowercase().contains(&needle));
+                    let hit = self.capture_windows().into_iter().skip(1).find(|w| {
+                        crate::winfocus::title_of(w)
+                            .to_ascii_lowercase()
+                            .contains(&needle)
+                    });
                     match hit {
                         Some(w) => {
                             crate::present::request_capture(w.id(), std::path::PathBuf::from(path));
@@ -1612,7 +1635,12 @@ cells={n}
                 } else {
                     "hidden"
                 };
-                out.push_str(&format!("{}\t{}x{}\t{vis}\n", w.title(), s.width, s.height));
+                out.push_str(&format!(
+                    "{}\t{}x{}\t{vis}\n",
+                    crate::winfocus::title_of(w),
+                    s.width,
+                    s.height
+                ));
             }
             let _ = std::fs::write(path, out);
             return;
@@ -2039,5 +2067,20 @@ tab={}
             Some(path) => self.open_file(Path::new(path)),
             None => self.menu_action(id),
         }
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::split_cmds;
+
+    #[test]
+    fn commas_split_and_backslash_comma_is_literal() {
+        assert_eq!(split_cmds("a, b ,,c"), ["a", "b", "c"]);
+        assert_eq!(
+            split_cmds(r"tbledit.set:0:2=id\, name,tbledit.dump:C:\tmp\d.txt"),
+            ["tbledit.set:0:2=id, name", r"tbledit.dump:C:\tmp\d.txt"]
+        );
+        assert!(split_cmds(" , ").is_empty());
     }
 }

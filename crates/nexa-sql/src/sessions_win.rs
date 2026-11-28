@@ -78,7 +78,7 @@ impl SessionsWin {
     /// 언어 전환 뒤 창 제목 재라벨(열려 있을 때만 · 10-13).
     pub(crate) fn relabel(&mut self) {
         if let Some(w) = &self.window {
-            w.set_title(&format!("Nexa SQL - {}", t(Msg::WinSessions)));
+            crate::winfocus::set_title(w, &format!("Nexa SQL - {}", t(Msg::WinSessions)));
         }
     }
 

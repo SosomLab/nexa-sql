@@ -286,7 +286,51 @@ pub(crate) fn attrs_headless(
     attrs: winit::window::WindowAttributes,
 ) -> winit::window::WindowAttributes {
     let _ = headless();
+    if titles_on() {
+        PENDING_TITLE.with(|p| *p.borrow_mut() = Some(attrs.title.clone()));
+    }
     attrs.with_visible(false)
+}
+
+// ★ 창 제목 장부(T-524 ① · 11-29): winit `Window::title()`은 X11·Wayland에서 늘 빈 글이라 `capture:<png>@<제목>` ·
+//   `windows.dump`가 Linux에서 창을 못 찾았다 → 앱이 정한 제목을 창 id로 적어 둔다. **기동 명령이 있을 때만**(자체 시험 ·
+//   평소 비용 0). 만들 때 = `attrs_headless`가 제목을 맡아 두고 `Presenter::new`가 그 창 id로 옮긴다 · 바꿀 때 = [`set_title`].
+thread_local! {
+    static PENDING_TITLE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static TITLES: std::cell::RefCell<std::collections::HashMap<winit::window::WindowId, String>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn titles_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("NSQL_STARTUP_CMD").is_some())
+}
+
+/// 방금 만든 창에 맡아 둔 제목을 붙인다(`Presenter::new`).
+pub(crate) fn adopt_title(id: winit::window::WindowId) {
+    if !titles_on() {
+        return;
+    }
+    if let Some(t) = PENDING_TITLE.with(|p| p.borrow_mut().take()) {
+        TITLES.with(|m| m.borrow_mut().insert(id, t));
+    }
+}
+
+/// 창 제목을 바꾼다(장부도 함께) — 보조 창의 `set_title`은 이 길로.
+pub(crate) fn set_title(w: &Window, title: &str) {
+    w.set_title(title);
+    if titles_on() {
+        TITLES.with(|m| m.borrow_mut().insert(w.id(), title.to_string()));
+    }
+}
+
+/// 창 제목: OS가 주면 그것 · 빈 글이면(X11·Wayland) 장부의 것.
+pub(crate) fn title_of(w: &Window) -> String {
+    let t = w.title();
+    if !t.is_empty() {
+        return t;
+    }
+    TITLES.with(|m| m.borrow().get(&w.id()).cloned().unwrap_or_default())
 }
 
 /// 창을 앞으로 — 자체 시험(`NSQL_NO_ACTIVATE=1`)에서는 **하지 않는다**(시험 인스턴스가 사용자의 전경 창·키 입력을 빼앗지 않게 ·

@@ -178,6 +178,7 @@ impl App {
         }) * self.surface.as_ref().map_or(1, |s| s.surface_count());
         let surfaces = main_surface + self.mem_win.surface_bytes();
         let logs = self.log_win.approx_bytes() + self.txlog.len() as u64 * 256;
+        let tbledit: u64 = self.tbledits.values().map(|t| t.view.approx_bytes()).sum();
         let s = memstat::sample(
             &[
                 &self.editors,
@@ -192,6 +193,7 @@ impl App {
                 }
                 acc.add(Cat::Surfaces, surfaces);
                 acc.add(Cat::Logs, logs);
+                acc.add(Cat::TableEdit, tbledit);
             },
             reuse,
         );

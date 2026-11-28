@@ -1505,7 +1505,7 @@ impl FindObjWin {
         );
         // 이미 열린 창의 제목도 즉시(다른 모달리스 창과 같은 길 · 사용자 10-16 "열린 창 제목도 바뀌나").
         if let Some(w) = &self.window {
-            w.set_title(&format!("Nexa SQL - {}", t(Msg::WinFindObjects)));
+            crate::winfocus::set_title(w, &format!("Nexa SQL - {}", t(Msg::WinFindObjects)));
         }
         self.redraw();
     }

@@ -185,6 +185,104 @@ pub(crate) fn locked_keys(d: &TableEditData) -> Vec<String> {
     out
 }
 
+/// 패닉 페이로드의 글(`&str` · `String` · 그 밖 = 빈 글).
+pub(crate) fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
+}
+
+/// 구조 편집기 오류 보고 글(영어 고정 · 서버로 보내지 않는다 · 사용자가 열어 보고 전달하는 파일). 순수.
+pub(crate) fn crash_report(when: &str, key: &str, what: &str, state: &str) -> String {
+    format!(
+        "Nexa SQL table editor - internal error report\nTime: {when}\nVersion: {}\nTab: {key}\nError: {}\n\nThe tab was closed; other tabs and sessions were not affected and nothing was sent to the server by this error.\nThe location of the error is in the application log (stderr).\n\n--- editor state at the time ---\n{state}",
+        env!("CARGO_PKG_VERSION"),
+        if what.is_empty() { "(no message)" } else { what },
+    )
+}
+
+/// 보고 파일을 쓴다(`<폴더>/objedit-<시각>.txt` · tmp → rename) — 쓴 경로.
+pub(crate) fn write_crash_report_in(
+    dir: &std::path::Path,
+    stamp: &str,
+    body: &str,
+) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let f = dir.join(format!("objedit-{stamp}.txt"));
+    let tmp = f.with_extension("txt.tmp");
+    std::fs::write(&tmp, body).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &f).map_err(|e| e.to_string())?;
+    Ok(f)
+}
+
+/// 잠긴 제약의 사유(이름, 글자 묶음) — 덧붙은 속성이 말해 주는 것 + 속성을 읽지 못한 제약 = `U`. 순수.
+pub(crate) fn lock_reasons(d: &TableEditData) -> Vec<(String, String)> {
+    let Some(x) = d.key_extra.as_ref() else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = x
+        .iter()
+        .filter(|e| e.locked && !e.why.is_empty())
+        .map(|e| (e.name.clone(), e.why.clone()))
+        .collect();
+    for k in d.detail.keys.iter().filter(|k| matches!(k.kind, 'R' | 'C')) {
+        if !x.iter().any(|e| e.name == k.name) {
+            out.push((k.name.clone(), "U".to_string()));
+        }
+    }
+    out
+}
+
+/// ★ SQL Server 사전 경고(119 §10-4 실측 "인덱스가 걸린 컬럼의 NULL → NOT NULL을 서버가 막는다"): 타입·NULL 허용을 바꾸는
+/// 컬럼이 **이미 읽은 모델의** 인덱스·제약에 들어 있으면 머리 주석에 한 줄씩 — 서버가 `ALTER COLUMN`을 거절할 수 있다고 알린다
+/// (문장은 그대로 낸다 · 막지 않는다). 포함 컬럼(INCLUDE) · 필터 · 들어오는 외래 키 · 통계는 모델에 없어 보지 못한다. 순수.
+pub(crate) fn mssql_bound_notes(
+    d: nsql_ddl::Dialect,
+    orig: &nsql_ddl::Table,
+    edit: &nsql_ddl::Table,
+) -> String {
+    if d != nsql_ddl::Dialect::Mssql {
+        return String::new();
+    }
+    let mut out = String::new();
+    for c in &edit.columns {
+        let Some(was) = c
+            .origin
+            .as_deref()
+            .and_then(|o| orig.columns.iter().find(|x| x.name == o))
+        else {
+            continue;
+        };
+        if was.nullable == c.nullable
+            && nsql_ddl::norm_type(&was.data_type) == nsql_ddl::norm_type(&c.data_type)
+        {
+            continue;
+        }
+        let has = |cols: &[String]| cols.iter().any(|x| x.eq_ignore_ascii_case(&was.name));
+        let mut users: Vec<&str> = orig
+            .indexes
+            .iter()
+            .filter(|i| has(&i.cols))
+            .map(|i| i.name.as_str())
+            .collect();
+        users.extend(
+            orig.keys
+                .iter()
+                .filter(|k| has(&k.cols))
+                .map(|k| k.name.as_str()),
+        );
+        if !users.is_empty() {
+            out.push_str(&format!(
+                "-- NOTE: column {} is used by {} - SQL Server can refuse ALTER COLUMN while an index or constraint depends on the column. If it does, drop that object first and add it back afterwards.\n",
+                was.name,
+                users.join(", ")
+            ));
+        }
+    }
+    out
+}
+
 /// 미리보기 머리 주석(영어 고정 = 스크립트의 일부 · 파일로 저장·보관된다): 위험 등급 · 0이 아닌 검사 결과 · 막힌 변경. 순수.
 pub(crate) fn preview_header(
     table: &str,
@@ -192,6 +290,7 @@ pub(crate) fn preview_header(
     checks: &[(CheckKind, String)],
     counts: &[Option<u64>],
     prod: bool,
+    notes: &str,
 ) -> String {
     let mut s = format!(
         "-- Nexa SQL table editor: {table} - {} statement(s)\n",
@@ -245,6 +344,7 @@ pub(crate) fn preview_header(
     }) {
         s.push_str("-- NOTE: a changed constraint is dropped and then added again. If the ADD fails on existing data, the script stops with the constraint dropped - fix the data or the definition and apply again (the object backup has the original).\n");
     }
+    s.push_str(notes);
     for b in &plan.blocked {
         s.push_str(&match b.reason {
             Reason::NeedsRebuild => format!("-- NOT APPLIED: {} needs table re-creation\n", b.what),
@@ -537,11 +637,13 @@ impl App {
             TbPending::Load | TbPending::Reload { ok: true } => {
                 tab.view
                     .set_key_lock(data.key_extra.is_some(), locked_keys(&data));
+                tab.view.set_key_reasons(lock_reasons(&data));
                 tab.view.load(model);
             }
             TbPending::Reload { ok: false } => {
                 tab.view
                     .set_key_lock(data.key_extra.is_some(), locked_keys(&data));
+                tab.view.set_key_reasons(lock_reasons(&data));
                 // 멈춘 뒤 남은 편집: 기본 = 남김(설정 `tbledit.on_failure = discard`면 서버에서 다시 읽은 것으로 덮는다).
                 if discard_on_failure {
                     tab.view.load(model);
@@ -572,7 +674,18 @@ impl App {
                     let prod = Self::tbledit_prod(tab.server.as_ref(), false);
                     let text = format!(
                         "{}{}",
-                        preview_header(table, tab.view.plan(), &tab.checks, &data.counts, prod),
+                        preview_header(
+                            table,
+                            tab.view.plan(),
+                            &tab.checks,
+                            &data.counts,
+                            prod,
+                            &mssql_bound_notes(
+                                tab.view.dialect(),
+                                tab.view.orig(),
+                                tab.view.edited()
+                            ),
+                        ),
                         tab.view.script()
                     );
                     self.tbledit_apply_shown = Some(text.clone());
@@ -696,7 +809,14 @@ impl App {
             let prod = Self::tbledit_prod(tab.server.as_ref(), false);
             let text = format!(
                 "{}{}",
-                preview_header(&name, tab.view.plan(), &[], &[], prod),
+                preview_header(
+                    &name,
+                    tab.view.plan(),
+                    &[],
+                    &[],
+                    prod,
+                    &mssql_bound_notes(tab.view.dialect(), tab.view.orig(), tab.view.edited()),
+                ),
                 tab.view.script()
             );
             self.tbledit_apply_key = Some(key.to_string());
@@ -724,7 +844,14 @@ impl App {
         let name = tab.view.edited().name.clone();
         let text = format!(
             "{}{}",
-            preview_header(&name, tab.view.plan(), &[], &[], prod),
+            preview_header(
+                &name,
+                tab.view.plan(),
+                &[],
+                &[],
+                prod,
+                &mssql_bound_notes(tab.view.dialect(), tab.view.orig(), tab.view.edited()),
+            ),
             tab.view.script()
         );
         self.tbledit_apply_key = Some(key.to_string());
@@ -960,9 +1087,12 @@ impl App {
                 tab.view.on_event(ev)
             })
         }));
-        let Ok(redraw) = r else {
-            self.tbledit_crashed(&key);
-            return;
+        let redraw = match r {
+            Ok(v) => v,
+            Err(p) => {
+                self.tbledit_crashed(&key, &panic_text(p.as_ref()));
+                return;
+            }
         };
         self.tbledit_actions();
         if redraw {
@@ -971,18 +1101,43 @@ impl App {
     }
 
     /// 편집기 탭 하나가 패닉으로 죽었다 — 상태 폐기 · 탭 닫기 · 안내(다른 탭·세션·결과는 그대로).
-    pub(crate) fn tbledit_crashed(&mut self, key: &str) {
+    pub(crate) fn tbledit_crashed(&mut self, key: &str, what: &str) {
         eprintln!("[tbledit] panic in table editor tab {key} - tab state dropped");
+        // ★ 보고 파일(119 §5-4 ①-a · T-525): 설정 폴더 `crash/objedit-<시각>.txt`에 오류 글 + 그때의 편집 상태 덤프를 남긴다.
+        //   덤프도 죽을 수 있어 경계 안에서 뜬다 · 쓰기 실패는 안내만(탭 닫기는 그대로 간다).
+        let state = self.tbledits.get(key).map(|tab| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tab.view.dump()))
+                .unwrap_or_else(|_| "(state dump failed)\n".to_string())
+        });
+        let report = nsql_settings::config_dir().and_then(|dir| {
+            let now = nsql_log::now_local();
+            write_crash_report_in(
+                &dir.join("crash"),
+                &crate::backups::stamp17(&now),
+                &crash_report(&now.stamp(), key, what, state.as_deref().unwrap_or("")),
+            )
+            .map_err(|e| eprintln!("[tbledit] crash report not saved: {e}"))
+            .ok()
+        });
         self.tbledits.remove(key);
         if self.tbledit_run.as_ref().is_some_and(|r| r.key == key) {
             self.tbledit_run = None;
         }
         self.editors.close_view_tabs(key);
-        self.toasts.push(
-            crate::toast::ToastKind::Error,
-            t(Msg::TbeApplyTitle).to_string(),
-            t(Msg::TbeCrashed).to_string(),
-        );
+        match report {
+            Some(f) => self.toasts.push_button(
+                crate::toast::ToastKind::Error,
+                t(Msg::TbeApplyTitle).to_string(),
+                t(Msg::TbeCrashed).to_string(),
+                t(Msg::TbeCrashReport).to_string(),
+                &format!("tbreport:{}", f.display()),
+            ),
+            None => self.toasts.push(
+                crate::toast::ToastKind::Error,
+                t(Msg::TbeApplyTitle).to_string(),
+                t(Msg::TbeCrashed).to_string(),
+            ),
+        }
         self.sync_grid_tab();
         self.redraw();
     }
@@ -1050,8 +1205,8 @@ impl App {
     /// 닫힌 탭의 상태를 버린다(탭 전환·닫기 뒤 · 닫기 = 즉시 전부 해제 D-323).
     pub(crate) fn tbledit_sync(&mut self) {
         // 그리기 중 패닉(경계가 잡아 표식만 남겼다) → 여기서 탭을 걷는다.
-        if let Some(key) = self.tbledit_panicked.take() {
-            self.tbledit_crashed(&key);
+        if let Some((key, what)) = self.tbledit_panicked.take() {
+            self.tbledit_crashed(&key, &what);
         }
         if self.tbledits.is_empty() {
             return;
@@ -1260,6 +1415,62 @@ mod tests {
     }
 
     #[test]
+    fn mssql_note_names_objects_that_use_a_changed_column() {
+        use nsql_ddl::{Column, Dialect as D, Index, Table};
+        let col = |n: &str, ty: &str, nullable: bool| Column {
+            name: n.into(),
+            data_type: ty.into(),
+            nullable,
+            ..Column::default()
+        };
+        let orig = Table {
+            name: "T".into(),
+            columns: vec![col("A", "int", true), col("B", "int", true)],
+            indexes: vec![Index {
+                name: "T_A_IX".into(),
+                cols: vec!["A".into()],
+                ..Index::default()
+            }],
+            ..Table::default()
+        };
+        let mut edit = orig.editable();
+        edit.columns[0].nullable = false;
+        edit.columns[1].nullable = false;
+        let n = mssql_bound_notes(D::Mssql, &orig, &edit);
+        // 인덱스에 든 A만 알린다(B는 묶인 것이 없다) · 다른 방언은 알리지 않는다.
+        assert!(n.contains("column A is used by T_A_IX"), "{n}");
+        assert!(!n.contains("column B"));
+        assert_eq!(n.lines().count(), 1);
+        assert!(mssql_bound_notes(D::Oracle, &orig, &edit).is_empty());
+        assert!(mssql_bound_notes(D::Mssql, &orig, &orig.editable()).is_empty());
+    }
+
+    #[test]
+    fn crash_report_keeps_message_and_state_and_is_written_atomically() {
+        let body = crash_report(
+            "2026-11-29 01:02:03",
+            "tbl:APP.T",
+            "index out of bounds",
+            "table=APP.T\n",
+        );
+        assert!(body.contains("Error: index out of bounds"));
+        assert!(body.contains("Tab: tbl:APP.T"));
+        assert!(body.ends_with("table=APP.T\n"));
+        assert!(crash_report("t", "k", "", "").contains("Error: (no message)"));
+        let dir = std::env::temp_dir().join(format!("nsql-crash-test-{}", std::process::id()));
+        let f = write_crash_report_in(&dir, "20261129010203000", &body).expect("crash report test");
+        assert_eq!(
+            f.file_name().expect("crash report test"),
+            "objedit-20261129010203000.txt"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&f).expect("crash report test"),
+            body
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn model_orders_columns_and_hides_key_indexes() {
         let m = to_model("APP", "T", &data());
         assert_eq!(
@@ -1294,7 +1505,7 @@ mod tests {
             (CheckKind::ValueRows, "X".to_string()),
             (CheckKind::NullRows, "Z".to_string()),
         ];
-        let h = preview_header("T", &plan, &checks, &[Some(7), Some(0)], true);
+        let h = preview_header("T", &plan, &checks, &[Some(7), Some(0)], true, "");
         assert!(h.contains("1 statement(s)"));
         assert!(h.contains("PRODUCTION"));
         assert!(h.contains("DANGER"));

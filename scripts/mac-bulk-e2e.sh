@@ -120,7 +120,8 @@ bulk_suite() {
     mssql)    ddl='CREATE TABLE NSQLT_BULK (ID int PRIMARY KEY, NAME nvarchar(30), AMT decimal(12,2), DT datetime2(0))';;
   esac
   local use=""; if [ "$dl" = mssql ] && [ -n "$db" ]; then use="USE $db;"$'\n'; fi
-  printf '%sDROP TABLE NSQLT_BULK;\n' "$use" > "$D/${P}_drop.sql"; printf '%s%s;\n' "$use" "$ddl" > "$D/${P}_ddl.sql"
+  local purge=""; [ "$dl" = oracle ] && purge=" PURGE"   # Oracle만 — 휴지통에 남기지 않는다(T-524 ④)
+  printf '%sDROP TABLE NSQLT_BULK%s;\n' "$use" "$purge" > "$D/${P}_drop.sql"; printf '%s%s;\n' "$use" "$ddl" > "$D/${P}_ddl.sql"
   printf '%sSELECT COUNT(*) AS N, MAX(ID) AS MX FROM NSQLT_BULK;\n' "$use" > "$D/${P}_chk.sql"
   cat > "$D/_gen_5k.py" <<'PY5'
 import sys

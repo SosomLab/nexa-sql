@@ -74,7 +74,7 @@ impl MemWin {
     /// 언어 전환 뒤 창 제목 재라벨(열려 있을 때만 · 10-13).
     pub(crate) fn relabel(&mut self) {
         if let Some(w) = &self.window {
-            w.set_title(&format!("Nexa SQL - {}", t(Msg::WinMemory)));
+            crate::winfocus::set_title(w, &format!("Nexa SQL - {}", t(Msg::WinMemory)));
         }
         self.detail_switch.set_label(t(Msg::LblMemDetail));
     }

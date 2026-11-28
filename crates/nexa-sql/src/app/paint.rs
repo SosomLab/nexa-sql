@@ -366,7 +366,12 @@ impl App {
                 (tf(Msg::StLargeSeg, &[&large_level.to_string()]), false),
             ));
         }
-        if self.editors.active_read_only() {
+        // 구조 편집기 탭은 편집 화면이다(본문 상자만 읽기 전용) — 탭 자체가 읽기 전용(운영 금지 · 미지원 방언)일 때만 칸을 낸다.
+        let tbl_ro = self
+            .tbledit_key()
+            .and_then(|k| self.tbledits.get(&k))
+            .map(|tab| tab.view.is_read_only());
+        if tbl_ro.unwrap_or_else(|| self.editors.active_read_only()) {
             segs.push(("readonly", (t(Msg::StReadOnlySeg).to_string(), false)));
         }
         // 북마크 `이 문서/전체`(docs/69 §6-2 · `bookmark.statusbar`).
@@ -801,8 +806,9 @@ impl App {
                             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                                 tab.view.paint(&mut dc, &th);
                             }));
-                            if r.is_err() {
-                                self.tbledit_panicked = Some(key);
+                            if let Err(p) = r {
+                                self.tbledit_panicked =
+                                    Some((key, crate::app::tbledit::panic_text(p.as_ref())));
                             }
                         }
                     }

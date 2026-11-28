@@ -365,7 +365,7 @@ struct App {
     /// 라이선스 안내(D-328)를 이번 실행에서 이미 확인했다.
     tbledit_notice_done: bool,
     /// 그리기 중 패닉이 난 편집기 탭(오류 경계 D-329) — 다음 동기화에서 걷는다.
-    tbledit_panicked: Option<String>,
+    tbledit_panicked: Option<(String, String)>,
     /// ★ Import 창(89 §3-3 · T-236 B-3): 대상 (표 표기 · 파일 · 탐색기 칸의 서버) · 열 차례 · 취소 깃발 · 요청 번호.
     import_win: import_win::ImportWin,
     import_ctx: Option<app::import::ImportCtx>,
