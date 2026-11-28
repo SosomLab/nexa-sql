@@ -175,6 +175,18 @@ fn cols(d: Dialect, names: &[String]) -> String {
         .join(", ")
 }
 
+/// 인덱스 컬럼 목록 — 항목의 정렬 꼬리(`이름 DESC`)를 이름만 인용한 뒤 다시 붙인다.
+fn index_cols(d: Dialect, items: &[String]) -> String {
+    items
+        .iter()
+        .map(|c| {
+            let (name, desc) = crate::split_order(c);
+            crate::with_order(&ident(d, name), desc)
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// 외래 키 대상(`스키마.이름` 또는 `이름`).
 fn ref_name(d: Dialect, s: &str) -> String {
     match s.split_once('.') {
@@ -324,7 +336,7 @@ fn index_create(d: Dialect, t: &Table, tq: &str, i: &Index) -> String {
     format!(
         "CREATE {}INDEX {name} ON {on} ({})",
         if i.unique { "UNIQUE " } else { "" },
-        cols(d, &i.cols)
+        index_cols(d, &i.cols)
     )
 }
 

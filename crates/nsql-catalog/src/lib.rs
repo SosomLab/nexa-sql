@@ -1771,6 +1771,158 @@ pub struct TableEditData {
     /// 외래 키의 삭제 규칙 · 체크 제약의 식(`table_detail`이 읽지 않는 것) — `None` = 읽지 못했다(그 방언은 지원하지 않거나 질의
     /// 실패) → 편집기는 서버에서 읽은 외래 키·체크 제약을 이름·삭제만 허용한다(모르는 속성을 잃지 않게).
     pub key_extra: Option<Vec<KeyExtra>>,
+    /// ★ 인덱스의 덧붙은 속성(컬럼별 정렬 · 편집기가 표현하지 못하는 것의 사유) — `None` = 읽지 못했다(SQLite 등 · 질의 실패) →
+    /// 편집기는 서버에서 읽은 인덱스를 이름·삭제만 허용한다(SQLite는 종전대로).
+    pub index_extra: Option<Vec<IndexExtra>>,
+}
+
+/// 인덱스 하나의 덧붙은 속성(구조 편집기용 · T-525 · 11-29).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndexExtra {
+    pub name: String,
+    /// 키 컬럼(포함 컬럼 제외) — 항목 = `이름` 또는 `이름 DESC`(nsql-ddl 모델과 같은 꼴). `locked`가 비어 있을 때만 믿는다.
+    pub cols: Vec<String>,
+    /// 편집기가 표현하지 못하는 속성의 사유 글자: `X` 식(함수 기반) · `I` 포함 컬럼 · `W` 필터(부분 인덱스) · `K` 종류(비트맵 ·
+    /// 클러스터 · 해시 등) · `P` 앞머리 길이(MySQL) · `N` NULL 순서가 기본과 다름 · `O` 연산자 클래스 · `C` 콜레이션 ·
+    /// `A` 그 밖의 상태·저장 속성(비활성 · 숨김 · 압축 · 파티션 · 제약이 만든 것 등). 빈 글 = 이름 · 유니크 · 컬럼(정렬)만으로 다시 만들 수 있다.
+    pub locked: String,
+    /// 유니크인가(질의가 알려 준 때만 — 인덱스 목록 질의가 못 본 인덱스(식만으로 된 것)를 보일 때 쓴다).
+    pub unique: Option<bool>,
+}
+
+/// 인덱스 속성 행들 → 인덱스별 묶음. 행 = (이름, 순번, 컬럼 이름, `DESC`|그 밖, 종류, 깃발 글자, [Oracle 식], [유니크 Y/N]). 순수.
+pub(crate) fn fold_index_extras(dialect: Dialect, rows: &[Vec<String>]) -> Vec<IndexExtra> {
+    let kind_ok = |k: &str| {
+        let k = k.trim().to_ascii_uppercase();
+        match dialect {
+            Dialect::Oracle => k == "NORMAL" || k == "FUNCTION-BASED NORMAL",
+            Dialect::Postgres | Dialect::Mysql => k == "BTREE",
+            Dialect::Mssql => k == "NONCLUSTERED",
+            _ => true,
+        }
+    };
+    let mut sorted: Vec<&Vec<String>> = rows.iter().collect();
+    let at = |r: &Vec<String>, i: usize| r.get(i).map_or("", |s| s.trim()).to_string();
+    sorted.sort_by(|a, b| {
+        at(a, 0).cmp(&at(b, 0)).then(
+            at(a, 1)
+                .parse::<u32>()
+                .unwrap_or(0)
+                .cmp(&at(b, 1).parse::<u32>().unwrap_or(0)),
+        )
+    });
+    let mut out: Vec<IndexExtra> = Vec::new();
+    for r in sorted {
+        let name = at(r, 0);
+        if out.last().is_none_or(|e| e.name != name) {
+            out.push(IndexExtra {
+                name: name.clone(),
+                ..IndexExtra::default()
+            });
+        }
+        let Some(e) = out.last_mut() else { continue };
+        match at(r, 7).as_str() {
+            "Y" => e.unique = Some(true),
+            "N" => e.unique = Some(false),
+            _ => {}
+        }
+        let mut flag = |c: char| {
+            if !e.locked.contains(c) {
+                e.locked.push(c);
+            }
+        };
+        if !kind_ok(&at(r, 4)) {
+            flag('K');
+        }
+        let flags = at(r, 5);
+        for c in flags.chars().filter(|c| "XIWPNOCA".contains(*c)) {
+            flag(c);
+        }
+        if flags.contains('I') {
+            continue; // 포함 컬럼은 키 컬럼 목록에 넣지 않는다.
+        }
+        let desc = at(r, 3).eq_ignore_ascii_case("DESC");
+        let mut col_name = at(r, 2);
+        if dialect == Dialect::Oracle {
+            // Oracle: 내림차순·함수 기반 컬럼은 `SYS_NC…$` 숨은 컬럼으로 보이고 진짜 글은 식에 있다 — 식이 `"이름"` 하나면
+            // 그 컬럼의 내림차순, 그 밖의 식이면 함수 기반(표현 못 함).
+            let expr = at(r, 6);
+            if !expr.is_empty() {
+                let simple = expr
+                    .strip_prefix('"')
+                    .and_then(|x| x.strip_suffix('"'))
+                    .filter(|x| !x.is_empty() && !x.contains('"'));
+                match simple {
+                    Some(n) => col_name = n.to_string(),
+                    None => {
+                        // 함수 기반: 숨은 컬럼 이름 대신 식을 보인다(잠긴 줄이라 문장으로 나가지 않는다).
+                        flag('X');
+                        col_name = expr;
+                    }
+                }
+            }
+        }
+        if col_name.is_empty() {
+            flag('X');
+            col_name = "(expression)".to_string();
+        }
+        e.cols.push(if desc {
+            format!("{col_name} DESC")
+        } else {
+            col_name
+        });
+    }
+    out
+}
+
+/// 인덱스의 컬럼별 정렬과 표현 못 하는 속성을 한 질의로(방언별 사전) — SQLite·그 밖 = `None` · 질의 실패 = `None`.
+pub(crate) fn index_extras(
+    s: &mut dyn Session,
+    schema: &str,
+    table: &str,
+) -> Option<Vec<IndexExtra>> {
+    let dialect = s.dialect();
+    let sql = match dialect {
+        // 정렬은 코드에서 한다(식 열이 LONG이라 질의에 ORDER BY를 두지 않는다).
+        Dialect::Oracle => format!(
+            "SELECT ic.index_name, ic.column_position, ic.column_name, ic.descend, i.index_type, CASE WHEN i.visibility = 'INVISIBLE' OR i.compression <> 'DISABLED' OR i.partitioned = 'YES' THEN 'A' END, ie.column_expression, CASE WHEN i.uniqueness = 'UNIQUE' THEN 'Y' ELSE 'N' END FROM all_ind_columns ic JOIN all_indexes i ON i.owner = ic.index_owner AND i.index_name = ic.index_name LEFT JOIN all_ind_expressions ie ON ie.index_owner = ic.index_owner AND ie.index_name = ic.index_name AND ie.column_position = ic.column_position WHERE i.table_owner = {} AND i.table_name = {}",
+            lit(schema),
+            lit(table)
+        ),
+        Dialect::Postgres => format!(
+            "SELECT ic.relname, k.ord, COALESCE(a.attname, ''), CASE WHEN (ix.indoption[(k.ord - 1)::int] & 1) = 1 THEN 'DESC' ELSE 'ASC' END, am.amname, CASE WHEN k.attnum = 0 THEN 'X' ELSE '' END || CASE WHEN k.ord > ix.indnkeyatts THEN 'I' ELSE '' END || CASE WHEN ix.indpred IS NOT NULL THEN 'W' ELSE '' END || CASE WHEN ((ix.indoption[(k.ord - 1)::int] & 1) = 1) <> ((ix.indoption[(k.ord - 1)::int] & 2) = 2) THEN 'N' ELSE '' END || CASE WHEN k.ord <= ix.indnkeyatts AND NOT EXISTS (SELECT 1 FROM pg_opclass oc WHERE oc.oid = ix.indclass[(k.ord - 1)::int] AND oc.opcdefault) THEN 'O' ELSE '' END || CASE WHEN k.ord <= ix.indnkeyatts AND a.attcollation IS NOT NULL AND ix.indcollation[(k.ord - 1)::int] <> 0 AND ix.indcollation[(k.ord - 1)::int] <> a.attcollation THEN 'C' ELSE '' END, '', CASE WHEN ix.indisunique THEN 'Y' ELSE 'N' END FROM pg_index ix JOIN pg_class t ON t.oid = ix.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace JOIN pg_class ic ON ic.oid = ix.indexrelid JOIN pg_am am ON am.oid = ic.relam CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY k(attnum, ord) LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum AND k.attnum > 0 WHERE n.nspname = {} AND t.relname = {}",
+            lit(schema),
+            lit(table)
+        ),
+        Dialect::Mssql => {
+            let obj = lit(&format!("{}.{}", quote_ident(dialect, schema), quote_ident(dialect, table)));
+            format!(
+                "SELECT i.name, CASE WHEN ic.is_included_column = 1 THEN 1000 + ic.index_column_id ELSE ic.key_ordinal END, c.name, CASE WHEN ic.is_descending_key = 1 THEN 'DESC' ELSE 'ASC' END, i.type_desc, CASE WHEN ic.is_included_column = 1 THEN 'I' ELSE '' END + CASE WHEN i.has_filter = 1 THEN 'W' ELSE '' END + CASE WHEN c.is_computed = 1 THEN 'X' ELSE '' END + CASE WHEN i.is_disabled = 1 OR i.ignore_dup_key = 1 OR i.fill_factor NOT IN (0, 100) THEN 'A' ELSE '' END, '', CASE WHEN i.is_unique = 1 THEN 'Y' ELSE 'N' END FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id WHERE i.object_id = OBJECT_ID({obj}) AND i.name IS NOT NULL"
+            )
+        }
+        Dialect::Mysql => format!(
+            "SELECT index_name, seq_in_index, COALESCE(column_name, ''), CASE WHEN collation = 'D' THEN 'DESC' ELSE 'ASC' END, index_type, CONCAT(CASE WHEN sub_part IS NOT NULL THEN 'P' ELSE '' END, CASE WHEN column_name IS NULL THEN 'X' ELSE '' END), '', CASE WHEN non_unique = 0 THEN 'Y' ELSE 'N' END FROM information_schema.statistics WHERE table_schema = {} AND table_name = {}",
+            lit(schema),
+            lit(table)
+        ),
+        // SQLite: 표 값 pragma(3.16+)로 컬럼별 정렬 · 식(`cid = -2`) · 부분 인덱스 · 콜레이션 · 제약이 만든 자동 인덱스(origin ≠ c).
+        Dialect::Sqlite => {
+            let sc = if schema.trim().is_empty() { "main" } else { schema };
+            format!(
+                "SELECT il.name, xi.seqno, COALESCE(xi.name, ''), CASE WHEN xi.\"desc\" = 1 THEN 'DESC' ELSE 'ASC' END, 'BTREE', CASE WHEN xi.cid = -2 THEN 'X' ELSE '' END || CASE WHEN il.partial = 1 THEN 'W' ELSE '' END || CASE WHEN UPPER(COALESCE(xi.coll, 'BINARY')) <> 'BINARY' THEN 'C' ELSE '' END || CASE WHEN il.origin <> 'c' THEN 'A' ELSE '' END, '', CASE WHEN il.\"unique\" = 1 THEN 'Y' ELSE 'N' END FROM pragma_index_list({tb}, {sc}) il, pragma_index_xinfo(il.name, {sc}) xi WHERE xi.key = 1",
+                tb = lit(table),
+                sc = lit(sc)
+            )
+        }
+        _ => return None,
+    };
+    let rs = query(s, &sql).ok()?;
+    let rows: Vec<Vec<String>> = rs
+        .rows
+        .iter()
+        .map(|r| (0..8).map(|i| col(r, i)).collect())
+        .collect();
+    Some(fold_index_extras(dialect, &rows))
 }
 
 /// 제약 하나의 덧붙은 속성(`kind` = `R` 외래 키 · `C` 체크).
@@ -1918,11 +2070,13 @@ pub fn table_edit_load(
         })
         .collect();
     let key_extra = key_extras(s, schema, table);
+    let index_extra = index_extras(s, schema, table);
     Ok(TableEditData {
         cols,
         detail,
         counts,
         key_extra,
+        index_extra,
     })
 }
 
@@ -4408,6 +4562,79 @@ mod tests {
             "SETOF"
         ));
         assert!(!table_function(Dialect::Sqlite, ObjectKind::Function, "TF"));
+    }
+
+    #[test]
+    fn index_extras_fold_order_and_lock_reasons() {
+        let row = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<Vec<String>>();
+        // Oracle: 내림차순 컬럼 = 숨은 이름 + 식 `"B"` → 진짜 이름 · 그 밖의 식 = 함수 기반(X) · 비트맵 = 종류(K).
+        let o = fold_index_extras(
+            Dialect::Oracle,
+            &[
+                row(&[
+                    "IX1",
+                    "2",
+                    "SYS_NC00004$",
+                    "DESC",
+                    "FUNCTION-BASED NORMAL",
+                    "",
+                    "\"B\"",
+                ]),
+                row(&["IX1", "1", "A", "ASC", "FUNCTION-BASED NORMAL", "", ""]),
+                row(&[
+                    "IX2",
+                    "1",
+                    "SYS_NC00005$",
+                    "ASC",
+                    "FUNCTION-BASED NORMAL",
+                    "",
+                    "UPPER(\"A\")",
+                ]),
+                row(&["IX3", "1", "A", "ASC", "BITMAP", "", ""]),
+            ],
+        );
+        assert_eq!(o[0].cols, vec!["A".to_string(), "B DESC".to_string()]);
+        assert_eq!(o[0].locked, "");
+        assert_eq!(o[1].locked, "X");
+        assert_eq!(o[2].locked, "K");
+        // PostgreSQL: 포함 컬럼은 키 목록에서 빠지고 잠근다(I) · 부분 인덱스(W) · gin(K).
+        let p = fold_index_extras(
+            Dialect::Postgres,
+            &[
+                row(&["i1", "1", "a", "DESC", "btree", ""]),
+                row(&["i1", "2", "b", "ASC", "btree", "I"]),
+                row(&["i2", "1", "a", "ASC", "btree", "W"]),
+                row(&["i3", "1", "", "ASC", "gin", "X"]),
+                row(&["i4", "1", "a", "ASC", "btree", ""]),
+            ],
+        );
+        assert_eq!(
+            (p[0].cols.clone(), p[0].locked.as_str()),
+            (vec!["a DESC".to_string()], "I")
+        );
+        assert_eq!(p[1].locked, "W");
+        assert_eq!(p[2].locked, "KX");
+        assert_eq!(
+            (p[3].cols.clone(), p[3].locked.as_str()),
+            (vec!["a".to_string()], "")
+        );
+        // SQL Server: 클러스터 = 종류 · MySQL: 앞머리 길이.
+        assert_eq!(
+            fold_index_extras(
+                Dialect::Mssql,
+                &[row(&["c", "1", "a", "ASC", "CLUSTERED", ""])]
+            )[0]
+            .locked,
+            "K"
+        );
+        assert_eq!(
+            fold_index_extras(
+                Dialect::Mysql,
+                &[row(&["m", "1", "a", "ASC", "BTREE", "P"])]
+            )[0]
+            .locked,
+            "P"
+        );
     }
 
     /// SQL Server 서명 조회문: 보통 이름 = 지금 DB · `#임시` = tempdb · 세 마디 = 그 DB의 카탈로그 · 대괄호 · 인용.

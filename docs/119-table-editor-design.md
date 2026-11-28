@@ -219,7 +219,7 @@
 4. 미리보기 편집본을 그대로 실행할지(권장 = 그대로 · 파서 검증 1회) vs 편집하면 "편집기로 보내기"만 허용할지.
 5. 라이선스 안내 모달 빈도 = 앱 실행마다 첫 열기 1회(권장) vs 탭을 열 때마다(D-328 비고).
 
-## 10. 구현 현황(11-27 1차 · 2차 · 11-28 3차 · 4차 · 5차 · 6차 · 7차 · 11-29 8차 · T-525)
+## 10. 구현 현황(11-27 1차 · 2차 · 11-28 3차 · 4차 · 5차 · 6차 · 7차 · 11-29 8차 · 9차 · T-525)
 
 > 무인 진행(§7 권장안 + D-563 ~ D-566 · D-568 ~ D-570)으로 넣은 1차 배선(§10-1 ~ §10-4) · 2차(§10-5) · 3차(§10-6) · 4차(§10-7). 결정은 전부 **사용자 확인 대기** — 바꿀 항목은 그 단계에서 반영한다. 검증 = §10-4 ~ §10-7 · [journal 11-27 §10 · §11](journal/2026-11-27.md) · [journal 11-28 §1 · §2](journal/2026-11-28.md).
 
@@ -263,7 +263,7 @@
 8. 고친 스크립트가 **그리드에서 편집 중인 항목 자체**를 서버에서 바꾼 경우(예: 편집 중인 컬럼을 스크립트가 다른 이름으로 바꿈) — 다시 읽은 뒤 남은 편집이 옛 이름을 가리킨다 · 코드로 읽기에는 다음 적용 문장이 실패할 뿐이나 **실행으로 확인하지 않았다**(판정 추가 + 필요하면 남은 편집 정리 · 3차 검증 소견). → **11-28 저녁 = 성공한 경우는 해당 없음**(화면의 편집을 버리고 서버 상태로 다시 읽는다 · §10-8 ⑦) · 남은 것 = 고친 스크립트가 **멈춘** 경우(앞 문장이 편집 중인 항목을 바꾼 뒤 멈춤 · `tbledit.on_failure=keep`).
 9. 잠긴 제약의 **속성별 이유** — 잠긴 줄을 고르면 안내 한 줄이 나온다(11-28 · §10-7 덧붙임 · 종전 = 흐린 글뿐)지만 문구는 하나로 고정이라 어느 속성 때문인지(지연 검사 / 비활성 / 미검증 / `MATCH FULL` / `NOT FOR REPLICATION` / 읽지 못함)는 가리지 않는다 · 명령 길의 `tbledit.set`은 여전히 조용히 무시된다. 잠긴 속성을 유지한 채 다시 만드는 편집(예: `DEFERRABLE` FK의 삭제 규칙만 바꾸기)은 하지 않는다(= 지우고 편집기에서 직접 다시 만든다). → **11-29 = 속성별 이유가 들어감**(8차 · §10-11 ⓔ · 사유 글자 8 · 안내 줄에 이유를 적는다) · 남은 것 = 명령 길의 조용한 무시 · 잠긴 속성을 유지한 채 다시 만드는 편집(하지 않음 그대로).
 10. Generate DDL · 객체 백업 DDL의 FK 규칙 — 생성기(`nsql-catalog` `gen.rs`)가 FK에 `ON DELETE` · `ON UPDATE`를 싣지 않는다(SQL Server 객체 백업에서 확인 · §10-7 소견) → **T-526** ✅ 11-28(편집기 밖 · 보수적 생성 원칙 · journal 11-28 §3 · 제약 상태는 T-527).
-11. 인덱스의 나머지 속성 — 컬럼별 정렬(ASC / DESC) · Collation · 인덱스 코멘트 · 방언별 옵션(메서드 · clustered · `INCLUDE` · `WHERE`) = **카탈로그 읽기 보강 뒤**(지금은 서버에서 그 속성을 읽지 않는다 → 쓰게만 하면 다시 읽을 때 화면과 어긋난다 · 서버에서 읽은 인덱스의 컬럼 · 유니크를 고치면 `DROP INDEX` + `CREATE INDEX`라 그런 속성(예: `DESC`)을 잃는 것은 1차부터의 한계 · 설계 표 F-6의 "컬럼(순서·정렬)" 가운데 정렬 = 미구현 · 7차 §10-10 · D-573).
+11. 인덱스의 나머지 속성 — 컬럼별 정렬(ASC / DESC) · Collation · 인덱스 코멘트 · 방언별 옵션(메서드 · clustered · `INCLUDE` · `WHERE`) = **카탈로그 읽기 보강 뒤**(지금은 서버에서 그 속성을 읽지 않는다 → 쓰게만 하면 다시 읽을 때 화면과 어긋난다 · 서버에서 읽은 인덱스의 컬럼 · 유니크를 고치면 `DROP INDEX` + `CREATE INDEX`라 그런 속성(예: `DESC`)을 잃는 것은 1차부터의 한계 · 설계 표 F-6의 "컬럼(순서·정렬)" 가운데 정렬 = 미구현 · 7차 §10-10 · D-573). → **11-29 = 정렬(ASC / DESC) 읽기 · 쓰기가 들어감**(9차 · §10-12 · 서버에서 읽은 인덱스를 다시 만들어도 `DESC`가 남는다) · 방언별 옵션(식 · `INCLUDE` · `WHERE` · 메서드 · clustered · 앞머리 길이 · NULL 순서 · 연산자 클래스 · 콜레이션 · 비활성 · 숨김 · 압축 · 파티션)은 **읽어서 잠근다**(그런 인덱스 = 이름 변경 · 삭제만) · 남은 것 = Collation · 인덱스 코멘트 · 그 옵션들을 **쓰는** 것 · 읽지 않는 속성(테이블스페이스 · PostgreSQL `NULLS NOT DISTINCT` · SQL Server 데이터 압축 · §10-12).
 
 검증에서 남은 둘(§10-4) = 구조 편집 탭 상태줄 `Read-only` 칸 · SQL Server 인덱스 종속 NOT NULL 사전 경고. → ✅ 둘 다 11-29(8차 · §10-11 ⓐ · ⓕ).
 
@@ -637,3 +637,37 @@
 **협업의 기대 오류 1**(제품은 맞음) — ⓐ 대조에서 "운영 표식 프로필이면 탭이 읽기 전용"이라고 기대했으나 `tbledit.prod` 기본은 `allow`(운영 가드와 함께 편집)다 → `deny`를 준 뒤 판정.
 
 **확인하지 않은 것(8차)** = ⓑ 링크 카드 버튼 전부(카드는 마우스를 올려야 뜬다 · 덤프 없음 · 입력 주입 금지 → 사용자 실기) · 토스트 [Open report]를 **누르는** 조작(같은 명령 `tbreport:`로만) · 메모리 창에 그려진 "Table editor tabs" 줄(덤프의 `TableEdit=`로만) · 지연 FK 줄 안내 문구("deferrable")의 그려진 모습(덤프 글자 `F`로만) · `M` · `R` · `E` · `U` 사유(실서버 판정 = `F` · `D` · `V` · `T`) · ⓕ에서 서버가 실제로 거절하는지(미리보기까지만) · PK / UQ / FK에 든 컬럼의 `NOTE`(단위 시험으로만) · 보고 파일 쓰기 실패 길 · 시험 명령이 아닌 진짜 패닉 · 배포판(Release)에서의 보고 파일 · `crash/` 폴더에 쌓이는 파일의 정리(코드에 없음 = 읽기) · 한국어 문구 · MySQL / MariaDB(프로필 없음) · Windows · macOS · 사용자 실기.
+
+### 10-12. 9차(11-29 새벽 · 인덱스 정렬 읽기 · 쓰기 + 표현 못 하는 인덱스 잠금 · 미커밋 = fd01b967 + 소스 7 파일 +546 / −10)
+
+§10-3 11의 첫 조각. 1차부터의 한계 = "서버에서 읽은 인덱스의 컬럼 · 유니크를 고치면 `DROP INDEX` + `CREATE INDEX`라 `DESC` 같은 속성을 잃는다"를, **읽을 수 있는 것은 지키고(정렬) 지킬 수 없는 것은 잠그는** 쪽으로 푼다 — 제약의 잠금(§10-7 · §10-11 ⓔ)과 같은 모양.
+
+**들어간 것**
+
+| 층 | 꼴 |
+|---|---|
+| 모델(`nsql-ddl`) | `Index.cols`의 한 항목 = `이름` 또는 `이름 DESC`(구조체 꼴은 그대로) · `split_order(col) -> (이름, 내림차순?)` · `with_order(이름, desc)` · 렌더 `index_cols` = 이름만 인용하고 꼬리를 붙인다 |
+| 읽기(`nsql-catalog` `index_extras`) | 행 = (이름, 순번, 컬럼 이름, `DESC` / 그 밖, 종류, 깃발 글자, Oracle 식, 유니크 `Y` / `N`) — Oracle = `all_ind_columns` + `all_indexes` + `all_ind_expressions`(식 칸이 LONG이라 `ORDER BY` 없이 읽고 코드에서 정렬) · PostgreSQL = `pg_index`의 `indoption` · `indnkeyatts` · `indpred` · `indclass` · `indcollation` + `pg_am` · SQL Server = `sys.indexes` + `sys.index_columns` + `sys.columns` · MySQL = `information_schema.statistics` · SQLite = 표 값 pragma `pragma_index_list` × `pragma_index_xinfo`(3.16+) → `TableEditData.index_extra` → `fold_index_extras` |
+| 잠금 사유(글자 10) | `X` 식(함수 기반) 컬럼 · `I` 포함 컬럼(`INCLUDE`) · `W` 필터(부분 인덱스) · `K` 종류(보통 = Oracle `NORMAL` · `FUNCTION-BASED NORMAL` / PostgreSQL · MySQL `BTREE` / SQL Server `NONCLUSTERED` 밖) · `P` 앞머리 길이(MySQL) · `N` NULL 순서가 기본과 다름(PostgreSQL · 기본 = 오름차순 `NULLS LAST` · 내림차순 `NULLS FIRST`) · `O` 기본이 아닌 연산자 클래스(PostgreSQL) · `C` 컬럼과 다른 콜레이션(PostgreSQL · SQLite = `BINARY` 아님) · `A` 그 밖의 상태 · 저장 속성(SQL Server 비활성 · `IGNORE_DUP_KEY` · fill factor ∉ (0, 100) / Oracle `INVISIBLE` · 압축 · 파티션 / SQLite 제약이 만든 자동 인덱스) · `U` 읽지 못함(속성 질의가 실패하면 서버에서 읽은 인덱스 **전부**) |
+| 컬럼 칸 글 | 보통 컬럼 = 이름(+ ` DESC`) · Oracle 내림차순 컬럼은 숨은 컬럼(`SYS_NC…$`)으로 나오므로 식이 `"이름"` 하나면 진짜 이름 + `DESC`로 되돌린다 · Oracle 함수 기반 = 식 글(`UPPER("C")`) · PostgreSQL · SQLite의 식 = `(expression)` |
+| 목록에 없던 인덱스 | 인덱스 목록 질의가 못 보는 인덱스(PostgreSQL 식만으로 된 것 — 목록 질의가 `pg_attribute`와 안쪽 조인)는 호스트 `to_model`이 속성 읽기에서 **잠긴 줄로 더한다**(유니크 = 속성 질의의 8번째 열 · 목록 맨 끝에 붙음) |
+| 편집기(`tbledit_view`) | 컬럼 칸에 `A, B DESC` 입력 / 표시(`split_index_cols` — 꼬리 `asc` / `desc`는 대소문자 무관 · `ASC`는 버린다 · 이름은 종전대로 접는다) · 잠긴 인덱스 = 이름만 고침 · 삭제 가능 · 컬럼 칸 흐리게 · 줄을 고르면 안내 한 줄 · 자동 이름(틀 · §10-10)은 꼬리를 뺀 컬럼 이름으로 · 덤프 `ilocked\|<행>\|<글자>` |
+| 문구(`nsql-i18n`) | `TbeIndexLockedWhy` "This index can only be renamed or removed here - the editor cannot keep: {0}" + 사유 10(`TbeIxExpr` · `TbeIxInclude` · `TbeIxFilter` · `TbeIxKind` · `TbeIxPrefix` · `TbeIxNulls` · `TbeIxOpclass` · `TbeIxCollation` · `TbeIxOther` · `TbeIxUnread`) · 한국어 열 있음 |
+| 단위 시험 | `index_extras_fold_order_and_lock_reasons`(`nsql-catalog`) · `index_columns_keep_order_and_locked_indexes_allow_only_rename`(`nexa-sql` `tbledit_view`) |
+
+**검증(11-29 새벽 · Linux · journal 11-29 §5)** — 1회차(02:07 ~) = PostgreSQL 29 / 1(식만으로 된 인덱스가 목록에 없음) + 발견 넷 → 개발 반영(위 표의 `N` · `O` · `C` · `A` · SQLite 읽기 · 목록에 없던 인덱스 · 식 글) → **2회차(02:28 ~ 02:35 · 실패 0)** = `cargo test` 4 크레이트 796 / 0 / 10 · 통합 48 / 0 / 1 · Debug 빌드 ✓ · V1 `tbledit` 32 / 0 · 인덱스 판정 SQLite 26 / 0 · Oracle 30 / 0 · PostgreSQL 41 / 0 · SQL Server 32 / 0 · 실제 설정 Debug 재시작 ✓.
+
+| 무엇 | 넣은 것 | 본 것(2회차) |
+|---|---|---|
+| 정렬 읽기 | 서버에 `(a, b DESC)`(PostgreSQL `(a DESC)` · SQLite `(qty DESC)`) 인덱스 → 인덱스 섹션 덤프 | Oracle `row\|3\|\|<T>_I1\|N\|A, B DESC`(`SYS_NC…` 아님) · PostgreSQL `a DESC` · SQL Server `a, b DESC` · SQLite `qty DESC` · 넷 다 `ilocked` 없음 |
+| 잠금 | Oracle = 식 · 비트맵 · `INVISIBLE` · `COMPRESS 1` / PostgreSQL = `INCLUDE` · 부분 · 식만 · 섞인 식 · hash · gin · `DESC NULLS LAST` · `NULLS FIRST` · `text_pattern_ops` · `COLLATE "C"` / SQL Server = `INCLUDE` · 필터 · 클러스터(비PK) · `FILLFACTOR = 80` · `IGNORE_DUP_KEY` · 비활성 / SQLite = 식 · 부분 · `COLLATE NOCASE` · `UNIQUE` 제약의 자동 인덱스 | Oracle `X`(컬럼 칸 `UPPER("C")`) · `K` · `A` · `A` / PostgreSQL `I` · `W` · `X`(`(expression)`) · `X`(`a, (expression)`) · `K` · `K` · `N` · `N` · `O` · `C` / SQL Server `I` · `W` · `K` · `A` · `A` · `A` / SQLite `X` · `W` · `C` · `A` · 잠긴 수 = 4 · 10 · 6 · 4(더도 덜도 없음) · `ilocked\|…\|U` 0건 |
+| 과잠금 없음 | 평범한 인덱스들 | Oracle `(a, b DESC)`(서버 `compression:visibility:partitioned` = `DISABLED:VISIBLE:NO`) · PostgreSQL `(a DESC)` · `(a DESC NULLS FIRST, b ASC NULLS LAST)` → `a DESC, b` · text `(c)` · `(d, a)` · SQL Server `(a, b DESC)` · `(c, d)`(서버 `fill_factor:is_disabled:ignore_dup_key` = `0:0:0`) · SQLite `item_ix1 (name)`(V1 픽스처 꼴) · `(id, qty)` |
+| 잠긴 줄은 안 고쳐짐 | 잠긴 인덱스에서 `tbledit.toggle:<행>:1`(유니크) | PostgreSQL(`N` · `O` 두 줄) · SQLite(`X`) = `dirty=false can_apply=false` · 문장 0 |
+| 새 인덱스 + 정렬 | `tbledit.add` → `tbledit.set:<행>:2=a desc\, b` → `tbledit.apply_now` | Oracle `CREATE INDEX <S>.<T>_A_B_INDEX ON <S>.<T> (A DESC, B)` → `user_ind_columns.descend` = `DESC+ASC` / PostgreSQL `(b DESC, a)` = `pg_get_indexdef` 일치 / SQL Server `(d DESC, a)` = `is_descending_key` 첫 키만 / SQLite `CREATE INDEX main.item_id_name_index ON item (id DESC, name)` = `pragma_index_xinfo` `id:1+name:0` · 넷 다 다시 읽은 화면이 같은 글 · `dirty=false` · 잠금 없음 |
+| 다시 만들 때 정렬 유지 | 서버의 `… DESC` 인덱스에서 유니크만 뒤집기 → 적용(SQLite는 문장만) | `DROP INDEX` + `CREATE UNIQUE INDEX … (A, B DESC)` → Oracle `UNIQUE` · `ASC+DESC` / PostgreSQL 유니크 + `(a DESC)` / SQL Server 유니크 + 둘째 키 DESC / SQLite `CREATE UNIQUE INDEX main.item_d ON item (qty DESC)` |
+| F-13 재확인 | 내림차순 인덱스가 있는 테이블에서 컬럼 하나(nullable) 고치고 `tbledit.apply` | 세 방언 모두 미리보기 `apply=on` · 상태 글에 "changed on the server" 없음(적용하지 않음) |
+| 안내 줄(캡처 · 판정 뒤 삭제) | 잠긴 줄을 고른 화면 | "… cannot keep: an expression (function-based) column"(PostgreSQL 식만 · Oracle 함수 기반) · "… its index type"(Oracle 비트맵) · "… included columns"(SQL Server) · "… other state or storage attributes (disabled, invisible, compressed, partitioned, or created by a constraint)"(Oracle `INVISIBLE` · SQL Server 비활성) |
+
+**한계 · 남은 관찰(판단 대기)** = ① 읽지 않는 속성(코드 읽기) = 테이블스페이스 · PostgreSQL `NULLS NOT DISTINCT`(15+) · SQL Server 데이터 압축 → 다시 만들면 기본값 ② SQLite에서 제약이 만든 자동 인덱스(`sqlite_autoindex_*` — `UNIQUE` 제약 · `INTEGER`가 아닌 `PRIMARY KEY`)가 인덱스 섹션에 `A`로 잠긴 줄로 보인다 — 잠금은 이름 변경 · 삭제를 허용하나 SQLite는 그 `DROP INDEX`를 거절한다(추론 · 실행하지 않음) · 같은 테이블의 제약 섹션에는 `PRIMARY KEY`만 보임(표 수준 `UNIQUE (v, n)`은 없음) · 9차 이전에도 보였는지는 확인하지 않음 ③ PostgreSQL 식만 인덱스의 줄은 이름순이 아니라 목록 맨 끝.
+
+**확인하지 않은 것(9차)** = 한국어 안내 문구의 그려진 모습 · `P`(앞머리 길이) · MySQL / MariaDB 전부(프로필 없음) · `U`(속성 질의 실패 길 — 실서버 0건 · 단위 시험으로만) · 잠긴 인덱스의 이름 변경 · 삭제를 **적용**하는 것(SQLite 자동 인덱스 포함) · 잠긴 칸에 `tbledit.set`으로 글을 넣었을 때(유니크 `tbledit.toggle` 거절만 봄) · Oracle 파티션(LOCAL) 인덱스 · 역방향 키 · SQL Server fill factor 100 · PostgreSQL `NULLS NOT DISTINCT` · 3컬럼 이상 · 따옴표가 필요한 이름 + `DESC` · 좁은 창에서 긴 안내 줄(`A` 사유)이 잘리는지 · 마우스 · 키 조작 전부 · Windows · macOS · 사용자 실기.

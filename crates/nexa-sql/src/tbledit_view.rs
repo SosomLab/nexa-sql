@@ -181,6 +181,23 @@ pub(crate) enum TbAction {
 }
 
 /// `A, B` → 이름 목록(빈 조각 제외 · 방언 접힘).
+/// 인덱스 컬럼 목록 글 → 모델 항목들: 항목 끝의 `ASC`/`DESC`(대소문자 무시)는 정렬 꼬리 — 이름만 접고 `DESC`는 모델 꼴
+/// (`이름 DESC`)로 다시 붙인다 · `ASC`는 기본이라 버린다. 순수.
+fn split_index_cols(d: Dialect, s: &str) -> Vec<String> {
+    s.split(',')
+        .filter_map(|p| {
+            let p = p.trim();
+            let (name, desc) = match p.rsplit_once(char::is_whitespace) {
+                Some((n, o)) if o.eq_ignore_ascii_case("desc") => (n, true),
+                Some((n, o)) if o.eq_ignore_ascii_case("asc") => (n, false),
+                _ => (p, false),
+            };
+            let name = nsql_ddl::fold_new_name(d, name);
+            (!name.is_empty()).then(|| nsql_ddl::with_order(&name, desc))
+        })
+        .collect()
+}
+
 fn split_list(d: Dialect, s: &str) -> Vec<String> {
     s.split(',')
         .map(|p| nsql_ddl::fold_new_name(d, p))
@@ -338,6 +355,10 @@ pub(crate) struct TableEditView {
     locked_keys: Vec<String>,
     /// 잠긴 제약의 사유 글자(이름 → `F`·`D`·`V`·`M`·`T`·`R`·`E`·`U` 묶음 · 안내 줄에 풀어 쓴다).
     key_reasons: Vec<(String, String)>,
+    /// 인덱스의 덧붙은 속성을 읽었는가 · 잠긴 인덱스(이름 → 사유 글자 `X`·`I`·`W`·`K`·`P`·`U`) — 제약 잠금과 같은 규칙:
+    /// 표현하지 못하는 속성이 있는 인덱스는 지우고 다시 만들면 그 속성을 잃으므로 이름·삭제만 허용한다.
+    indexes_complete: bool,
+    locked_indexes: Vec<(String, String)>,
     /// 이 탭에서 적용한 스크립트(시각 · 결과 글 · 파일 경로) — 새 것이 위.
     history: Vec<[String; 3]>,
     /// ★ 되돌리기(Ctrl+Z · 다시 실행): 편집 모델의 지난 상태들 — 변경 하나(칸 확정 · 행 추가/삭제 · 체크 · 순서 · Revert)가 한 단계.
@@ -420,6 +441,8 @@ impl TableEditView {
             index_tpl: nsql_ddl::INDEX_NAME_TEMPLATE.to_string(),
             locked_keys: Vec::new(),
             key_reasons: Vec::new(),
+            indexes_complete: true,
+            locked_indexes: Vec::new(),
             history: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -621,7 +644,16 @@ impl TableEditView {
     fn index_auto(&self, skip: Option<usize>, cols: &[String], unique: bool) -> String {
         let base = nsql_ddl::fold_new_name(
             self.fold_dialect(),
-            &nsql_ddl::index_name(&self.index_tpl, &self.edit.name, cols, unique),
+            &nsql_ddl::index_name(
+                &self.index_tpl,
+                &self.edit.name,
+                // 이름에는 컬럼 이름만(정렬 꼬리 `DESC`는 뺀다).
+                &cols
+                    .iter()
+                    .map(|c| nsql_ddl::split_order(c).0.to_string())
+                    .collect::<Vec<_>>(),
+                unique,
+            ),
         );
         let taken = |n: &str| {
             self.edit
@@ -729,6 +761,22 @@ impl TableEditView {
     /// 잠긴 제약의 사유(이름, 글자 묶음)를 넣는다 — 안내 줄이 "무엇을 지키지 못하는지"를 속성별로 말한다.
     pub(crate) fn set_key_reasons(&mut self, reasons: Vec<(String, String)>) {
         self.key_reasons = reasons;
+    }
+
+    /// `complete` = 인덱스의 덧붙은 속성을 읽었다(또는 그 방언에는 읽을 것이 없다) · `locked` = 고치면 안 되는 인덱스와 사유.
+    pub(crate) fn set_index_lock(&mut self, complete: bool, locked: Vec<(String, String)>) {
+        self.indexes_complete = complete;
+        self.locked_indexes = locked;
+    }
+
+    /// 그 인덱스 줄의 잠금 사유(서버에서 읽은 인덱스만 · 잠기지 않았으면 None · 속성을 못 읽었으면 `U`).
+    fn index_lock(&self, row: usize) -> Option<&str> {
+        let o = self.edit.indexes.get(row)?.origin.as_deref()?;
+        match self.locked_indexes.iter().find(|(n, _)| n == o) {
+            Some((_, why)) => Some(why.as_str()),
+            None if !self.indexes_complete => Some("U"),
+            None => None,
+        }
     }
 
     /// 그 제약 줄의 잠금 사유 글자(없으면 빈 글).
@@ -916,7 +964,14 @@ impl TableEditView {
             let tok = tok.trim().trim_matches('"').to_lowercase();
             let used: Vec<String> = head
                 .split(',')
-                .map(|p| p.trim().trim_matches('"').to_lowercase())
+                .map(|p| {
+                    let l = p.trim().to_lowercase();
+                    let l = l
+                        .strip_suffix(" desc")
+                        .or_else(|| l.strip_suffix(" asc"))
+                        .unwrap_or(&l);
+                    l.trim().trim_matches('"').to_string()
+                })
                 .collect();
             self.sugg = self
                 .edit
@@ -1067,7 +1122,9 @@ impl TableEditView {
             return false;
         }
         match self.section {
-            Section::Columns | Section::Indexes => true,
+            Section::Columns => true,
+            // 잠긴 인덱스(표현 못 하는 속성) = 이름만.
+            Section::Indexes => col == 0 || self.index_lock(row).is_none(),
             Section::History => false,
             Section::Keys => {
                 let Some(k) = self.edit.keys.get(row) else {
@@ -1161,7 +1218,7 @@ impl TableEditView {
                     i.name = nsql_ddl::fold_new_name(d, text);
                 }
                 2 => {
-                    let cols = split_list(d, text);
+                    let cols = split_index_cols(d, text);
                     if !self.index_change(row, Some(cols), None) {
                         return false;
                     }
@@ -1187,6 +1244,9 @@ impl TableEditView {
                 let Some(now) = self.edit.indexes.get(row).map(|i| i.unique) else {
                     return false;
                 };
+                if self.index_lock(row).is_some() {
+                    return false;
+                }
                 self.index_change(row, None, Some(!now));
             }
             (Section::Keys, 1) => {
@@ -2356,6 +2416,33 @@ impl TableEditView {
             };
             notes.insert(0, (text, false));
         }
+        // 잠긴 인덱스 줄도 같은 방식으로 까닭을 알린다.
+        if self.section == Section::Indexes {
+            if let Some(why) = self.index_lock(self.sel_row) {
+                let words: Vec<&str> = why
+                    .chars()
+                    .filter_map(|c| {
+                        Some(t(match c {
+                            'X' => Msg::TbeIxExpr,
+                            'I' => Msg::TbeIxInclude,
+                            'W' => Msg::TbeIxFilter,
+                            'K' => Msg::TbeIxKind,
+                            'P' => Msg::TbeIxPrefix,
+                            'N' => Msg::TbeIxNulls,
+                            'O' => Msg::TbeIxOpclass,
+                            'C' => Msg::TbeIxCollation,
+                            'A' => Msg::TbeIxOther,
+                            'U' => Msg::TbeIxUnread,
+                            _ => return None,
+                        }))
+                    })
+                    .collect();
+                notes.insert(
+                    0,
+                    (tf(Msg::TbeIndexLockedWhy, &[&words.join(" · ")]), false),
+                );
+            }
+        }
         notes.truncate(4);
         let notes_h = notes.len() as i32 * (lh + self.s(2.0));
         let ddl_h = ((b.bottom() - y) / 3).max(lh * 4);
@@ -2610,6 +2697,11 @@ impl TableEditView {
                 self.row_mark(r),
                 cells.join("|")
             ));
+            if self.section == Section::Indexes {
+                if let Some(why) = self.index_lock(r) {
+                    s.push_str(&format!("ilocked|{r}|{why}\n"));
+                }
+            }
             if self.section == Section::Keys && self.key_fixed(r) {
                 // `locked|<행>` · 사유 글자를 알면 `locked|<행>|<글자>`.
                 let why = self.key_reason(r);
@@ -2869,6 +2961,46 @@ mod tests {
         v.commit_edit();
         assert_eq!(v.cell_text(row, 2), "NAME, ID");
         assert_eq!(v.cell_text(row, 0), "ITEM_NAME_ID_INDEX");
+    }
+
+    #[test]
+    fn index_columns_keep_order_and_locked_indexes_allow_only_rename() {
+        assert_eq!(
+            split_index_cols(Dialect::Oracle, "id desc, name ASC,  code  "),
+            vec![
+                "ID DESC".to_string(),
+                "NAME".to_string(),
+                "CODE".to_string()
+            ]
+        );
+        let mut v = sample();
+        v.set_section(Section::Indexes);
+        // 정렬 꼬리는 칸 글 ↔ 모델을 오간다 · 새 인덱스의 자동 이름에는 컬럼 이름만 든다.
+        assert!(v.add_row());
+        let row = v.rows() - 1;
+        assert!(v.set_cell(row, 2, "id desc, name"));
+        assert_eq!(v.cell_text(row, 2), "ID DESC, NAME");
+        assert_eq!(v.cell_text(row, 0), "ITEM_ID_NAME_INDEX");
+        assert!(
+            v.plan()
+                .stmts
+                .iter()
+                .any(|s| s.sql.ends_with("(ID DESC, NAME)")),
+            "{:?}",
+            v.plan().stmts
+        );
+        // 잠긴 인덱스(서버에서 읽은 ITEM_IX1 = 함수 기반): 컬럼·유니크는 못 고치고 이름만 · 삭제는 된다.
+        v.set_index_lock(true, vec![("ITEM_IX1".to_string(), "X".to_string())]);
+        assert!(v.dump().contains("ilocked|0|X\n"));
+        assert!(!v.cell_editable(0, 2));
+        assert!(v.cell_editable(0, 0));
+        assert!(!v.toggle(0, 1));
+        assert!(v.cell_editable(row, 2));
+        // 속성을 읽지 못했으면 서버에서 읽은 인덱스는 전부 잠근다(새 인덱스는 그대로).
+        v.set_index_lock(false, Vec::new());
+        assert!(v.dump().contains("ilocked|0|U\n"));
+        assert!(v.cell_editable(row, 2));
+        assert!(v.remove_row(0));
     }
 
     #[test]

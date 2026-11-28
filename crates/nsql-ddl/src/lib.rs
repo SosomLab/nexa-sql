@@ -472,12 +472,36 @@ fn renamed(cols: &[String], orig: &Table, edit: &Table) -> Vec<String> {
     let _ = orig;
     cols.iter()
         .map(|c| {
-            edit.columns
+            // 인덱스 컬럼 항목은 `이름 DESC`일 수 있다 — 이름만 옮기고 꼬리는 그대로.
+            let (name, desc) = split_order(c);
+            let now = edit
+                .columns
                 .iter()
-                .find(|e| e.origin.as_deref() == Some(c.as_str()))
-                .map_or_else(|| c.clone(), |e| e.name.clone())
+                .find(|e| e.origin.as_deref() == Some(name))
+                .map_or(name, |e| e.name.as_str());
+            with_order(now, desc)
         })
         .collect()
+}
+
+/// ★ 인덱스 컬럼 항목의 정렬 꼬리(T-525 · 11-29): 모델의 `Index.cols` 한 항목은 `이름`(오름차순) 또는 `이름 DESC`(내림차순 ·
+/// 정확히 이 꼴 = 한 칸 + 대문자)다 → (이름, 내림차순인가). 순수.
+#[must_use]
+pub fn split_order(col: &str) -> (&str, bool) {
+    match col.strip_suffix(" DESC") {
+        Some(name) if !name.is_empty() => (name, true),
+        _ => (col, false),
+    }
+}
+
+/// (이름, 내림차순) → 모델 항목. 순수.
+#[must_use]
+pub fn with_order(name: &str, desc: bool) -> String {
+    if desc {
+        format!("{name} DESC")
+    } else {
+        name.to_string()
+    }
 }
 
 /// 변경 목록 → 실행 순서가 정해진 문장 계획. `orig` = 적용 전 테이블(스키마·이름 · 원본 코멘트 유무 판정).

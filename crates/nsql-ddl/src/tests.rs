@@ -1,6 +1,61 @@
 use super::*;
 
 #[test]
+fn index_column_order_survives_render_and_column_rename() {
+    assert_eq!(split_order("A DESC"), ("A", true));
+    assert_eq!(split_order("A"), ("A", false));
+    assert_eq!(split_order(" DESC"), (" DESC", false));
+    assert_eq!(with_order("A", true), "A DESC");
+    let col = |n: &str| Column {
+        name: n.into(),
+        data_type: "int".into(),
+        nullable: true,
+        ..Column::default()
+    };
+    let orig = Table {
+        schema: "s".into(),
+        name: "t".into(),
+        columns: vec![col("a"), col("b")],
+        ..Table::default()
+    };
+    // 새 인덱스: 이름만 인용하고 DESC는 밖에.
+    let mut edit = orig.editable();
+    edit.indexes.push(Index {
+        name: "t_ix".into(),
+        cols: vec!["a DESC".into(), "b".into()],
+        ..Index::default()
+    });
+    let p = plan(Dialect::Postgres, &orig, &diff(&orig, &edit));
+    assert_eq!(p.stmts.len(), 1);
+    assert!(
+        p.stmts[0].sql.ends_with("(a DESC, b)"),
+        "{}",
+        p.stmts[0].sql
+    );
+    // 서버에 있는 내림차순 인덱스: 그 컬럼의 이름만 바꾸면 인덱스는 다시 만들지 않는다(꼬리를 떼고 이름을 옮긴다).
+    let mut server = orig;
+    server.indexes.push(Index {
+        name: "t_ix".into(),
+        cols: vec!["a DESC".into()],
+        ..Index::default()
+    });
+    let mut e2 = server.editable();
+    e2.columns[0].name = "a2".into();
+    e2.indexes[0].cols = vec!["a2 DESC".into()];
+    let ch = diff(&server, &e2);
+    assert!(
+        !ch.iter()
+            .any(|c| matches!(c, Change::DropIndex(_) | Change::AddIndex(_))),
+        "{ch:?}"
+    );
+    // 정렬만 바꾸면 다시 만든다.
+    let mut e3 = server.editable();
+    e3.indexes[0].cols = vec!["a".into()];
+    let ch = diff(&server, &e3);
+    assert!(ch.iter().any(|c| matches!(c, Change::DropIndex(_))));
+}
+
+#[test]
 fn index_name_template_expands_like_the_documented_example() {
     let t = INDEX_NAME_TEMPLATE;
     let cols = vec!["FirstName".to_string(), "LastName".to_string()];

@@ -143,7 +143,9 @@ pub(crate) fn to_model(schema: &str, table: &str, d: &TableEditData) -> nsql_ddl
         .indexes
         .iter()
         .filter(|i| {
+            // SQLite가 제약(PRIMARY KEY · UNIQUE)에 붙여 만든 자동 인덱스는 인덱스가 아니라 제약의 그림자다 — 지울 수도 없다.
             i.name != "PRIMARY"
+                && !i.name.starts_with("sqlite_autoindex_")
                 && !keys.iter().any(|k| {
                     matches!(k.kind, KeyKind::Primary | KeyKind::Unique) && k.name == i.name
                 })
@@ -151,10 +153,35 @@ pub(crate) fn to_model(schema: &str, table: &str, d: &TableEditData) -> nsql_ddl
         .map(|i| nsql_ddl::Index {
             name: i.name.clone(),
             unique: i.unique,
-            cols: i.cols.clone(),
+            // 덧붙은 속성을 읽었고 표현할 수 있는 인덱스면 그쪽 컬럼 목록(정렬 꼬리 `DESC` · Oracle의 숨은 컬럼 이름을 진짜
+            // 이름으로)을 쓴다 — 잠긴 인덱스·못 읽은 인덱스는 목록 질의의 것 그대로(고칠 수 없으니 보이기만 한다).
+            cols: d
+                .index_extra
+                .as_ref()
+                .and_then(|x| x.iter().find(|e| e.name == i.name))
+                .filter(|e| !e.cols.is_empty())
+                .map_or_else(|| i.cols.clone(), |e| e.cols.clone()),
             origin: None,
         })
         .collect();
+    // ★ 인덱스 목록 질의가 못 본 인덱스(PostgreSQL의 식만으로 된 인덱스 등 · 11-29 실서버)도 보인다 — 속성 질의에는 있다.
+    //   이런 인덱스는 늘 잠긴 것(식)이라 이름·삭제만 된다 · 제약이 받치는 인덱스는 위와 같은 규칙으로 뺀다.
+    let mut indexes: Vec<nsql_ddl::Index> = indexes;
+    for e in d.index_extra.iter().flatten() {
+        let key_backed = e.name == "PRIMARY"
+            || e.name.starts_with("sqlite_autoindex_")
+            || keys
+                .iter()
+                .any(|k| matches!(k.kind, KeyKind::Primary | KeyKind::Unique) && k.name == e.name);
+        if !key_backed && !e.locked.is_empty() && !indexes.iter().any(|i| i.name == e.name) {
+            indexes.push(nsql_ddl::Index {
+                name: e.name.clone(),
+                unique: e.unique.unwrap_or(false),
+                cols: e.cols.clone(),
+                origin: None,
+            });
+        }
+    }
     nsql_ddl::Table {
         schema: schema.to_string(),
         name: table.to_string(),
@@ -216,6 +243,25 @@ pub(crate) fn write_crash_report_in(
     Ok(f)
 }
 
+/// 고치면 안 되는 인덱스와 사유 — 표현 못 하는 속성이 있는 것 + 속성 질의가 못 본 것(`U`). 속성을 통째로 못 읽었으면 빈 목록
+/// (뷰가 `complete = false`로 전부 잠근다). 순수.
+pub(crate) fn locked_indexes(d: &TableEditData) -> Vec<(String, String)> {
+    let Some(x) = d.index_extra.as_ref() else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = x
+        .iter()
+        .filter(|e| !e.locked.is_empty())
+        .map(|e| (e.name.clone(), e.locked.clone()))
+        .collect();
+    for i in &d.detail.indexes {
+        if !x.iter().any(|e| e.name == i.name) {
+            out.push((i.name.clone(), "U".to_string()));
+        }
+    }
+    out
+}
+
 /// 잠긴 제약의 사유(이름, 글자 묶음) — 덧붙은 속성이 말해 주는 것 + 속성을 읽지 못한 제약 = `U`. 순수.
 pub(crate) fn lock_reasons(d: &TableEditData) -> Vec<(String, String)> {
     let Some(x) = d.key_extra.as_ref() else {
@@ -259,7 +305,10 @@ pub(crate) fn mssql_bound_notes(
         {
             continue;
         }
-        let has = |cols: &[String]| cols.iter().any(|x| x.eq_ignore_ascii_case(&was.name));
+        let has = |cols: &[String]| {
+            cols.iter()
+                .any(|x| nsql_ddl::split_order(x).0.eq_ignore_ascii_case(&was.name))
+        };
         let mut users: Vec<&str> = orig
             .indexes
             .iter()
@@ -638,12 +687,18 @@ impl App {
                 tab.view
                     .set_key_lock(data.key_extra.is_some(), locked_keys(&data));
                 tab.view.set_key_reasons(lock_reasons(&data));
+                let ix_complete =
+                    data.index_extra.is_some() || tab.view.dialect() == nsql_ddl::Dialect::Sqlite;
+                tab.view.set_index_lock(ix_complete, locked_indexes(&data));
                 tab.view.load(model);
             }
             TbPending::Reload { ok: false } => {
                 tab.view
                     .set_key_lock(data.key_extra.is_some(), locked_keys(&data));
                 tab.view.set_key_reasons(lock_reasons(&data));
+                let ix_complete =
+                    data.index_extra.is_some() || tab.view.dialect() == nsql_ddl::Dialect::Sqlite;
+                tab.view.set_index_lock(ix_complete, locked_indexes(&data));
                 // 멈춘 뒤 남은 편집: 기본 = 남김(설정 `tbledit.on_failure = discard`면 서버에서 다시 읽은 것으로 덮는다).
                 if discard_on_failure {
                     tab.view.load(model);
@@ -1411,6 +1466,7 @@ mod tests {
             },
             counts: vec![],
             key_extra: None,
+            index_extra: None,
         }
     }
 
