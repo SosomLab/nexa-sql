@@ -429,6 +429,17 @@
 
 명명 확인 = 기능 접두 `tbledit.`(6-43 · 6-44와 같음) · 대상 `index` + 속성 `name` · 시간 값 없음(6-5 해당 없음) · **기본값 = 새 동작**(종전 자동 이름 `<테이블>_IX<n>`을 대체 = D-573 사용자 지시 · 틀에는 순번 자리 표시가 없어 종전 꼴 그대로는 만들 수 없다 — 겹칠 때만 숫자 꼬리가 붙는다) · 전체 키 수 = 899(`nsql config list all` · tbledit 7).
 
+### 6-46. 11-29 문구 변경(기존 키 1 · 새 키 0 · T-138 있음 신호 · [57 §2-1](57-explorer-refresh-after-ddl.md) T4 · [journal 11-29 §7](journal/2026-11-29.md))
+
+| 키 | 무엇 | 종전 | 지금 |
+|---|---|---|---|
+| `meta.refresh_on_missing` | 라벨(en) | Refresh on object-not-found errors | Refresh when the tree disagrees with a statement |
+| 같음 | 라벨(ko) | 객체 없음 오류 때 갱신 | 문장 결과와 트리가 어긋날 때 갱신 |
+| 같음 | 설명(en) | When a statement fails with table/view not found but the explorer still lists that name, the tree is stale - reload that folder (at most once a minute per folder) | 앞 문장 그대로(… reload that folder.) + The same happens when a statement succeeds but its table is missing from the folders you have expanded (at most once a minute per folder, once per name) |
+| 같음 | 설명(ko) | 문장이 테이블/뷰 없음으로 실패했는데 탐색기에는 그 이름이 있으면 트리가 낡은 것입니다 - 그 폴더를 다시 읽습니다(폴더당 1분에 한 번) | 앞 문장 그대로 + 문장은 성공했는데 그 테이블이 펼쳐 둔 폴더에 없으면 트리가 낡은 것입니다 - 그 폴더를 다시 읽습니다(폴더당 1분에 한 번 · 같은 이름은 한 번만) |
+
+키 이름 · 종류(Bool) · 기본값(on) · 분류는 그대로 — 뜻만 넓어졌다(오류 쪽 못 찾음 신호 + 성공 쪽 있음 신호를 한 키로 켜고 끈다) · 이름의 `missing`은 "트리와 문장이 어긋남"의 두 방향을 함께 가리키게 됐다 · 이름 변경 · 마이그레이션 없음(`RESCALED` 해당 없음 · 시간 값 아님).
+
 ### 6-3. 설정 창 규칙(구현)
 - 카드 순서 = **그룹 → 카테고리 → 접두 묶음(그 접두가 처음 등재된 자리 순) → 등재 순**(`display_order`) — 검색 결과도 같은 순.
 - 키 이름 오른쪽 **복사 버튼**(글꼴 높이 · 클릭 = 키 복사 → ✓ → `ui.copy_feedback_ms` 뒤 원복 · Shift/Ctrl(⌘)+클릭 = 보이는 설정 전부 `# 카테고리 › 라벨` + `키=값` 형식으로).

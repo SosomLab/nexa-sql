@@ -15,6 +15,7 @@ Works with Oracle · PostgreSQL · SQL Server · MySQL/MariaDB · SQLite. For ot
 | Way | How |
 |---|---|
 | An existing table | Explorer: right-click a table ▸ **Edit Structure…** |
+| From the details panel | Explorer: select a table (or one of its columns · indexes · constraints) ▸ click the small table icon at the right of the Object details bar |
 | A new table | Explorer: right-click the **Tables** folder ▸ **New Table…** |
 | Command Palette | "Edit Structure" (`obj.edit_structure` · no default key — bind one in the keymap if you use it often) |
 | From SQL text | Hold Ctrl and rest the pointer on a table name in the editor ▸ **Edit Structure…** on the card (see [Object links](Object-Links)) |
@@ -125,7 +126,7 @@ The report is saved in the settings folder as `crash/objedit-<time>.txt`. It has
   - MySQL/MariaDB: a column with attributes that a change would rewrite as a whole (auto-increment · `unsigned` · `ON UPDATE` · `ENUM`/`SET` values · generated) is locked except for its name.
   - Selecting such a column shows a one-line note under the grid — for example "the editor cannot keep: identity / auto-increment". To change a locked setting, do it yourself in an editor.
   - A PostgreSQL `serial` column is an ordinary column with a `nextval(…)` default and is not locked.
-  - SQLite: these attributes are not read. When they could not be read on another database, no column is locked.
+  - SQLite: these attributes are not read, and a generated column of a SQLite table (seen with a `VIRTUAL` one) is not listed in the Columns section at all — a known limit. When the attributes could not be read on another database, no column is locked.
 - **Foreign keys and checks read from the server** — on Oracle · PostgreSQL · SQL Server · MySQL you can edit their columns and definition; the change is applied as `DROP` then `ADD` (see *Applying*). A constraint with an attribute the editor cannot write back is **locked** — its Columns and definition cells are dimmed, and it can only be renamed or removed: deferrable · disabled or not validated (`DISABLE` · `NOVALIDATE` · `NOT VALID` · `NOCHECK` · `NOT ENFORCED`) · PostgreSQL `MATCH FULL` · SQL Server `NOT FOR REPLICATION`. When you select a locked constraint, a one-line note under the grid says that it can only be renamed or removed, and names the attribute the editor cannot keep — for example "the editor cannot keep: disabled · not validated". To change a locked constraint, remove it and create it again yourself in an editor. On other databases, or when the attributes could not be read, every foreign key and check read from the server is rename / remove only. New foreign keys and checks are free.
 - An index that only backs a primary key or a unique constraint is listed under Keys, not under Indexes.
 - **Indexes are name · unique · columns with their sort order (ASC / DESC).** Collation, index comments and database-specific options (index method · clustered · `INCLUDE` · `WHERE`) cannot be set here. Changing the columns or the Unique check of an existing index is applied as `DROP INDEX` then `CREATE INDEX`; a descending column stays descending.

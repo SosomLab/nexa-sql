@@ -27,6 +27,8 @@ pub(crate) enum DetailAction {
     Collapsed(bool),
     /// 머리 줄 더블클릭 = 소스/DDL을 편집기 새 탭으로(제목, 글).
     OpenInEditor(String, String),
+    /// ★ 머리 줄의 [구조 편집] 버튼(대상이 테이블일 때만 보인다 · T-525 · 11-29) — 호스트가 탐색기의 같은 동작을 부른다.
+    EditStructure,
 }
 
 pub(crate) struct DetailPanel {
@@ -38,6 +40,10 @@ pub(crate) struct DetailPanel {
     tb: TextBox,
     copy: CopyBtn,
     toggle: Rect,
+    /// [구조 편집] 버튼 자리(▾ 왼쪽) · 켜짐(설정 `tbledit.enabled` — 호스트가 넣는다) · hover.
+    edit: Rect,
+    edit_on: bool,
+    hover_edit: bool,
     target: Option<DetailTarget>,
     sections: Vec<DetailSection>,
     loading: bool,
@@ -67,6 +73,9 @@ impl DetailPanel {
             tb,
             copy: CopyBtn::new(),
             toggle: Rect::default(),
+            edit: Rect::default(),
+            edit_on: false,
+            hover_edit: false,
             target: None,
             sections: Vec::new(),
             loading: false,
@@ -247,6 +256,20 @@ impl DetailPanel {
         let cx = b.right() - px(6.0) - bh;
         self.copy.set_rect(Rect::new(cx, b.y + px(3.0), bh, bh));
         self.toggle = Rect::new(cx - px(4.0) - bh, b.y + px(3.0), bh, bh);
+        self.edit = Rect::new(self.toggle.x - px(4.0) - bh, b.y + px(3.0), bh, bh);
+    }
+
+    /// [구조 편집] 버튼을 쓸 수 있는가(설정) — 실제로 보이는 것은 대상이 테이블일 때뿐.
+    pub(crate) fn set_edit_enabled(&mut self, on: bool) {
+        self.edit_on = on;
+    }
+
+    /// 지금 [구조 편집] 버튼이 보이는가: 켜져 있고 · 대상이 테이블 그 자체(컬럼·하위 항목 선택도 그 테이블로 본다).
+    pub(crate) fn edit_shown(&self) -> bool {
+        self.edit_on
+            && self
+                .owner_object()
+                .is_some_and(|o| o.kind == nsql_catalog::ObjectKind::Table)
     }
 
     pub(crate) fn set_focused(&mut self, on: bool) {
@@ -651,6 +674,11 @@ impl DetailPanel {
                     self.hover_toggle = ht;
                     changed = true;
                 }
+                let he = self.edit_shown() && self.edit.contains(p);
+                if he != self.hover_edit {
+                    self.hover_edit = he;
+                    changed = true;
+                }
                 if !self.collapsed && self.tb.bounds().contains(p) {
                     self.tb.on_event(ev, &mut inv);
                 }
@@ -665,6 +693,10 @@ impl DetailPanel {
                     self.copy.press(now);
                     self.actions
                         .push(DetailAction::Copy(self.copy_text(*shift)));
+                    return true;
+                }
+                if self.edit_shown() && self.edit.contains(p) {
+                    self.actions.push(DetailAction::EditStructure);
                     return true;
                 }
                 if self.toggle.contains(p) {
@@ -730,7 +762,11 @@ impl DetailPanel {
         dc.fill_rect(Rect::new(b.x, b.y, b.w, 1), th.border);
         let ty = dc.text_center_y(head.y, head.h);
         let mut x = b.x + px(8.0);
-        let right = self.toggle.x - px(6.0);
+        let right = if self.edit_shown() {
+            self.edit.x
+        } else {
+            self.toggle.x
+        } - px(6.0);
         if self.target.is_none() {
             dc.text(
                 x,
@@ -766,6 +802,20 @@ impl DetailPanel {
             } else {
                 dc.text(x, ty, clip, &desc, th.text);
             }
+        }
+        // [구조 편집] = 작은 표 도형(테두리 + 머리 띠 + 가로줄 · 세로줄 하나 · 글리프 대신 도형 = 3-OS 동일).
+        if self.edit_shown() {
+            if self.hover_edit {
+                dc.fill_round_rect(self.edit, px(3.0), th.panel_bg_alt);
+            }
+            let (iw, ih) = (px(12.0).max(8), px(10.0).max(7));
+            let ix = self.edit.x + (self.edit.w - iw) / 2;
+            let iy = self.edit.y + (self.edit.h - ih) / 2;
+            let frame = Rect::new(ix, iy, iw, ih);
+            dc.stroke_round_rect(frame, 0, th.text, 1.0);
+            dc.fill_rect(Rect::new(ix, iy, iw, (ih / 3).max(2)), th.text);
+            dc.fill_rect(Rect::new(ix, iy + ih * 2 / 3, iw, 1), th.text);
+            dc.fill_rect(Rect::new(ix + iw / 3, iy, 1, ih), th.text);
         }
         // ▾(펼침 상태 = 축소) / ▴(축소 상태 = 확장) — 글꼴 글리프 대신 도형(3-OS 동일).
         if self.hover_toggle {

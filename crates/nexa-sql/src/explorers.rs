@@ -2174,6 +2174,19 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
         }
     }
 
+    /// "있음" 신호(T-138) — 그 접속의 서버 칸에.
+    pub(crate) fn note_present(
+        &mut self,
+        spec: Option<&ConnectSpec>,
+        tables: &[(Option<String>, String)],
+        default_schema: Option<&str>,
+    ) -> usize {
+        match spec.and_then(|s| self.find(s)) {
+            Some(i) => self.panes[i].ex.note_present(tables, default_schema),
+            None => 0,
+        }
+    }
+
     /// 유휴 워터마크(docs/57 T2) — 온라인인 모든 서버 칸에(각 칸이 스스로 거른다).
     pub(crate) fn watermark_poll(&mut self, all: bool) -> bool {
         let mut any = false;

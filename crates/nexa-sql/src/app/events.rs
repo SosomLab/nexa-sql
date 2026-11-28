@@ -1147,6 +1147,7 @@ impl App {
                     );
                     self.tx_on_done(index, &stmt, rows_affected);
                     self.meta_on_done(&stmt);
+                    self.meta_on_ok(&stmt);
                 }
                 // PRINT · VARIABLE 목록 · 서버 메시지는 로그 창으로만(`log_entries`) — 결과 영역은 조회 결과만(사용자 09-17).
                 RunEvent::Print { .. } | RunEvent::VarList { .. } => {}

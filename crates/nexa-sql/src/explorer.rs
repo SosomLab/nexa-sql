@@ -1233,6 +1233,9 @@ pub(crate) struct Explorer {
     highlight_ms: u64,
     /// "못 찾음" 신호로 마지막에 갱신한 시각(폴더별 60초에 1회 · docs/57 T4).
     missing_at: HashMap<usize, Instant>,
+    /// ★ "조회는 됐는데 트리에 없다"로 이미 한 번 갱신을 걸어 본 이름(`스키마|이름` 소문자 · T-138): 다시 읽어도 없는 이름(시노님 ·
+    /// `DUAL` · 사전 뷰)이 실행할 때마다 폴더를 다시 읽게 하지 않는다. 상한을 넘으면 비운다.
+    present_tried: HashSet<String>,
     /// 스키마별 변경 지문(docs/57 T2) · 질의 진행 중 표시.
     watermarks: HashMap<String, String>,
     wm_inflight: bool,
@@ -2838,6 +2841,7 @@ impl Explorer {
             fresh: Vec::new(),
             highlight_ms: 2000,
             missing_at: HashMap::new(),
+            present_tried: HashSet::new(),
             watermarks: HashMap::new(),
             wm_inflight: false,
         };
@@ -6543,6 +6547,11 @@ impl Explorer {
                 }
             }
         }
+        self.soft_refresh_limited(folders)
+    }
+
+    /// 폴더들을 조용히 다시 읽는다 — 폴더당 60초에 1회(못 찾음 · 있음 신호 공용). 다시 읽기를 건 수.
+    fn soft_refresh_limited(&mut self, folders: Vec<usize>) -> usize {
         let now = Instant::now();
         let mut n = 0;
         for f in folders {
@@ -6556,6 +6565,60 @@ impl Explorer {
             }
         }
         n
+    }
+
+    /// ★ **"있음" 신호**(docs/57 T4의 성공 쪽 · T-138): 문장이 **성공했는데** 그 테이블 이름이 트리의 읽어 둔 폴더들에 없다 =
+    /// 트리가 낡았다(다른 세션·도구가 만든 객체) → 그 스키마의 **읽어 둔** 테이블·뷰·구체화 뷰 폴더를 다시 읽는다.
+    /// 판정은 3값: 읽어 둔 폴더에 있음 = 그대로 · 읽어 둔 폴더가 하나도 없음(안 펼침) = 모름 = 그대로(지연 로딩 — 안 본 폴더를
+    /// 읽지 않는다) · 스키마를 트리에서 못 찾음(다른 DB · 3부 이름) = 그대로. 한 이름은 한 번만 시도한다(다시 읽어도 없는 시노님 ·
+    /// `DUAL` · 사전 뷰가 실행할 때마다 폴더를 깨우지 않게) · 폴더당 60초 제한은 못 찾음 신호와 공용. 다시 읽기를 건 수.
+    pub(crate) fn note_present(
+        &mut self,
+        tables: &[(Option<String>, String)],
+        default_schema: Option<&str>,
+    ) -> usize {
+        let rel = [
+            ObjectKind::Table,
+            ObjectKind::View,
+            ObjectKind::MaterializedView,
+        ];
+        let mut total = 0;
+        for (schema, name) in tables {
+            let Some(sn) = self.schema_node(schema.as_deref().or(default_schema)) else {
+                continue;
+            };
+            let loaded: Vec<usize> = rel
+                .iter()
+                .filter_map(|k| self.folder_node(sn, *k))
+                .filter(|&f| self.nodes[f].state == LoadState::Loaded)
+                .collect();
+            if loaded.is_empty() {
+                continue;
+            }
+            let has = loaded.iter().any(|&f| {
+                self.nodes[f].children.iter().any(
+                    |&c| matches!(&self.nodes[c].kind, NodeKind::Object(o) if o.name.eq_ignore_ascii_case(name)),
+                )
+            });
+            if has {
+                continue;
+            }
+            let key = format!("{sn}|{}", name.to_lowercase());
+            if self.present_tried.contains(&key) {
+                continue;
+            }
+            // 실제로 다시 읽기를 건 때에만 "시도함"으로 적는다 — 폴더가 60초 제한에 걸려 못 읽은 이름은 제한이 풀린 뒤
+            // 다시 조회하면 갱신돼야 한다(11-29 협업 관찰 · 종전 = 제한 판정 앞에서 적어 영영 갱신되지 않을 수 있었다).
+            let n = self.soft_refresh_limited(loaded);
+            if n > 0 {
+                if self.present_tried.len() > 512 {
+                    self.present_tried.clear();
+                }
+                self.present_tried.insert(key);
+                total += n;
+            }
+        }
+        total
     }
 
     /// **유휴 워터마크**(docs/57 T2): 읽어 둔 폴더가 있는 스키마마다 지문 1행을 묻는다(`all` = 지문 없이 읽어 둔 것 전부 다시).
@@ -11252,6 +11315,38 @@ mod refresh_tests {
             ex.label(0),
             ("h:1521".to_string(), t(Msg::ExpOffline).to_string())
         );
+    }
+
+    /// 있음 신호(T-138): 성공한 문장의 테이블이 읽어 둔 폴더에 없을 때만 · 한 이름은 한 번만 · 안 읽은 폴더·모르는 스키마는 그대로.
+    #[test]
+    fn present_signal_refreshes_loaded_folders_once_per_name() {
+        let (mut ex, _, tables) = sample();
+        let t = |s: Option<&str>, n: &str| vec![(s.map(str::to_string), n.to_string())];
+        // 트리에 있는 이름 = 낡지 않았다.
+        assert_eq!(ex.note_present(&t(Some("HR"), "b"), None), 0);
+        // 없는 이름 = 읽어 둔 폴더를 다시 읽는다.
+        assert!(ex.note_present(&t(Some("hr"), "NEW_T"), None) >= 1);
+        assert!(ex.soft.contains(&tables));
+        // 60초 제한 안의 다른 새 이름 = 지금은 못 읽는다 — "시도함"으로 적지 않는다.
+        assert_eq!(ex.note_present(&t(Some("HR"), "second_t"), None), 0);
+        ex.soft.clear();
+        ex.missing_at.clear();
+        // 같은 이름은 다시 시도하지 않는다(제한을 풀어도) · 제한에 걸렸던 이름은 풀리면 갱신된다.
+        assert_eq!(ex.note_present(&t(Some("HR"), "new_t"), None), 0);
+        assert!(ex.note_present(&t(Some("HR"), "second_t"), None) >= 1);
+        ex.soft.clear();
+        ex.missing_at.clear();
+        // 모르는 스키마 = 아무것도 안 한다.
+        assert_eq!(ex.note_present(&t(Some("NOPE"), "x"), None), 0);
+        // 읽어 둔 폴더가 없으면(안 펼친 스키마) 모름 = 그대로.
+        ex.nodes[tables].state = LoadState::Idle;
+        let views = ex.nodes.iter().position(
+            |n| matches!(&n.kind, NodeKind::Folder { kind, .. } if *kind == ObjectKind::View),
+        );
+        if let Some(v) = views {
+            ex.nodes[v].state = LoadState::Idle;
+        }
+        assert_eq!(ex.note_present(&t(Some("HR"), "other_t"), None), 0);
     }
 
     /// 못 찾음 신호: 이름이 트리에 있을 때만 그 폴더 · 폴더당 60초에 1회 · 이름을 모르면 현재 스키마의 읽어 둔 테이블·뷰 폴더.

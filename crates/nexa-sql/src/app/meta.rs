@@ -31,6 +31,21 @@ impl App {
     }
 
     /// 성공한 문장이 DDL이면 대상을 모은다(docs/57 T1) — 반영은 실행이 끝난 뒤(또는 커밋 때) 한 번에.
+    /// ★ 성공한 문장의 테이블이 탐색기 트리에 없으면 그 폴더를 다시 읽는다(T-138 · docs/57 T4의 성공 쪽 · 설정은 오류 쪽과 같은
+    /// `meta.refresh_on_missing`). 큰 문장(64 KB 초과 = 대량 INSERT 스크립트 등)은 분석하지 않는다.
+    pub(crate) fn meta_on_ok(&mut self, stmt: &str) {
+        if stmt.len() > 64 * 1024 || !self.settings.flag("meta.refresh_on_missing") {
+            return;
+        }
+        let tables = nsql_script::intel::statement_tables(stmt);
+        if tables.is_empty() {
+            return;
+        }
+        let schema = self.meta_default_schema();
+        self.explorer
+            .note_present(self.sess.spec.as_ref(), &tables, schema.as_deref());
+    }
+
     pub(crate) fn meta_on_done(&mut self, stmt: &str) {
         let Some(t) = nsql_core::ddl_target(stmt, self.sess.dialect) else {
             return;
@@ -186,6 +201,8 @@ impl App {
             Some(explorer::DetailTarget::Schema(s)) => Some(s.clone()),
             _ => None,
         };
+        self.objdetail
+            .set_edit_enabled(self.settings.flag("tbledit.enabled"));
         self.objdetail.set_target(t.clone());
         if let (Some(explorer::DetailTarget::Object(o)), Some((secs, _))) = (&t, cached) {
             self.objdetail.set_sections(o, None, Ok(secs));
@@ -311,6 +328,20 @@ impl App {
                     self.redraw();
                 }
                 objdetail::DetailAction::OpenInEditor(..) => {}
+                // 머리 줄 [구조 편집] = 탐색기 메뉴의 같은 동작(선택 = 상세 대상 · 서버 칸도 그 길이 정한다).
+                objdetail::DetailAction::EditStructure => {
+                    // 상세 패널이 아는 테이블로 바로 연다 — 컬럼·하위 항목을 고른 상태에서도 그 테이블(탐색기 메뉴의 동작은
+                    // 테이블 노드를 골랐을 때만 반응한다 · 11-29 판정).
+                    let owner = self
+                        .objdetail
+                        .owner_object()
+                        .filter(|o| o.kind == nsql_catalog::ObjectKind::Table)
+                        .map(|o| (o.schema.clone(), o.name.clone()));
+                    if let Some((schema, name)) = owner {
+                        let server = self.explorer.shown_key();
+                        self.tbledit_open(&schema, &name, server);
+                    }
+                }
                 objdetail::DetailAction::Collapsed(on) => {
                     let _ = self
                         .settings

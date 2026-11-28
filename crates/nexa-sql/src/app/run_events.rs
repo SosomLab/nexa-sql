@@ -96,6 +96,11 @@ impl App {
         more: bool,
         label: Option<String>,
     ) {
+        // ★ 조회 성공 = "있음" 신호(T-138): 결과셋이 있는 문장은 `Done`이 오지 않으므로(러너는 결과셋이 없거나 영향 행 수가
+        //   있을 때만 Done을 낸다) 여기서 부른다 — 같은 이름은 한 번만 시도하므로 결과셋이 여럿이어도 겹치지 않는다.
+        if let Some(stmt) = self.sess.last_run_items.get(index).cloned() {
+            self.meta_on_ok(&stmt);
+        }
         self.txlog
             .select_session(self.sess.id)
             .result(index, rs.rows.len() as u64, elapsed);

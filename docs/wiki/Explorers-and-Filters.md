@@ -63,6 +63,7 @@ This is the one-line bar (kind chip + description) under the Object Explorer. **
 
 - While collapsed it uses only the description (comment) — skimming through the list quickly does not ask the server for details.
 - Details are filled in the moment you expand it. Objects you have already seen are shown **immediately** from memory; only ranges you refreshed (F5 · right-click Refresh) or stale entries are read again.
+- When the selected object is a table — or one of its columns, indexes or constraints — a small **table icon** appears at the right of the bar, just left of the arrow. Click it to open that table in the [table editor](Table-Editor). The icon is hidden for views and other objects, and when the table editor is turned off (`tbledit.enabled`).
 
 ## Find in Files scope and results
 
@@ -237,3 +238,19 @@ A connection row that has a **private session** created with `CONNECT <profile>`
 - **Drag and drop**: press and slightly move a row in the Object Explorer (table · view · column · index · procedure · package · folder · even a server row) and a **name chip** follows the cursor. Over the editor, a caret line shows the drop position, and dropping inserts the name there (following the identifier quoting rule `editor.quote_idents`). You can also drop onto the result grid's condition bar, a panel's filter box and the find box. Dropping anywhere else does nothing. **Esc** = cancel.
 - **Hold Shift for the full name**: holding Shift while dragging changes the chip and the inserted text to the full name (`schema.object` · SQL Server `DB.schema.object` · column = `…object.column`). In the right-click menu, **Copy name** also becomes **Copy full name** while Shift is held.
 - **Copy name on every row**: server (connection) rows · kind folders (Tables …) · subfolders (Columns · Indexes …) · even the Databases group have right-click ▸ Copy name. The full name of a folder is owner + label, like `schema.Tables`.
+
+## When the Object Explorer catches up with the database (11-29)
+
+The tree is read once and then kept; it is re-read only in these cases, and only for folders you have already expanded.
+
+| When | What is re-read | Setting |
+|---|---|---|
+| A DDL statement you ran succeeds (`CREATE` · `DROP` · `ALTER` … — with manual commit on a database whose DDL is transactional: when you commit) | The folder of that kind in that schema | `meta.refresh_on_ddl` |
+| A statement fails with "table or view does not exist" although the tree still lists that name | That folder | `meta.refresh_on_missing` |
+| A statement **succeeds** but its table is not in the folders you have expanded — for example a table that another session or tool created | The expanded Tables · Views · Materialized Views folders of that schema | `meta.refresh_on_missing` |
+| The app has been idle for a while and the schema changed on the server | Expanded folders of the changed schema | `meta.refresh_secs` (0 = off) |
+| F5 · right-click **Refresh** · Shift+F5 | The selected range (Shift+F5 = discard what was remembered) | — |
+
+- The third case means a new table appears in the tree right after you query it — no F5 needed.
+- To keep the load low, a folder is re-read this way at most once a minute, and a name is tried only once (a name that is still missing after the re-read, such as a synonym or `DUAL`, does not wake the folder on every run).
+- Folders you have not expanded are not read.

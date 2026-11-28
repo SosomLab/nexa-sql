@@ -34,7 +34,7 @@
 | T1 | **내가 실행한 DDL** | 문장 성공 직후 — 단, **트랜잭션 DDL 방언 + 수동 커밋**이면 그 트랜잭션이 **커밋될 때**(롤백이면 버림) · 스크립트/여러 문장은 **실행이 끝난 뒤 버킷별 1회** | 문장에서 뽑은 (스키마, 종류) **폴더 하나** — `CREATE/DROP/RENAME` = 그 종류 폴더 목록 · `ALTER TABLE`/`COMMENT` = 그 테이블이 펼쳐져 있으면 컬럼만 · `CREATE SCHEMA/USER`·`DROP SCHEMA` = 스키마 목록 | 폴더당 1질의(이미 있는 `children` 질의) · 폴더가 **한 번도 안 펼쳐졌으면 0**(다음에 펼칠 때 어차피 새로 읽음) |
 | T2 | **유휴 워터마크 주기** | `meta.refresh_secs`(기본 300초 · 0 = 끔) · 앱이 유휴(입력 없음 5초+)이고 그 서버 메타 세션이 온라인일 때만 | **펼쳐 본 스키마**마다 1행 질의로 "마지막 DDL 시각·객체 수"를 비교 → 바뀐 스키마의 **펼쳐진 폴더만** 다시 읽음(Oracle `MAX(LAST_DDL_TIME),COUNT(*)` · SQL Server `MAX(modify_date),COUNT(*)` · PostgreSQL `COUNT(*)+MAX(oid)`/`pg_stat` · SQLite `PRAGMA schema_version`) | 스키마당 1행 |
 | T3 | **수동** | F5 / 우클릭 "새로 고침" / 탐색기 머리 ⟳ | 선택 노드 하위(종전) · **루트에서 = 그 서버 전체(펼쳐진 것만)** · Shift+F5 = 캐시를 버리고 전부 | 펼쳐진 폴더 수 |
-| T4 | **못 찾음 신호** | 실행 오류가 "객체 없음"(ORA-00942 · 42P01 · 208 …)이고 그 이름이 트리에 **있을 때**(= 트리가 낡았다) 또는 조회가 성공했는데 트리에 **없을 때** | 그 (스키마, 종류) 폴더 | 1질의 · 같은 폴더는 60초에 1회 |
+| T4 | **못 찾음 신호** | 실행 오류가 "객체 없음"(ORA-00942 · 42P01 · 208 …)이고 그 이름이 트리에 **있을 때**(= 트리가 낡았다) 또는 문장이 성공했는데 그 테이블이 트리의 읽어 둔 폴더에 **없을 때**(= **있음 신호** · 11-29 구현 · 다른 세션 · 도구가 만든 객체) | 그 (스키마, 종류) 폴더 · 있음 신호 = 그 스키마의 **읽어 둔** 테이블 · 뷰 · 구체화 뷰 폴더 | 1질의 · 같은 폴더는 60초에 1회(두 신호 공용) · 있음 신호는 같은 이름에 1회 |
 
 ### 2-2. 반영 방식 — 다시 만들지 않고 **디프**
 
@@ -66,7 +66,7 @@
 | `meta.refresh_secs` | 300 | T2 — 유휴 워터마크 주기(0 = 끔 · 옛 `explorer.refresh_secs` 값을 옮김) |
 | `meta.refresh_idle_ms` | 5000 · HIDDEN(ms · 0~600000 · 옛 `meta.refresh_idle_secs` 5 → RESCALED ×1000 (11-01 정합)) | T2 — 유휴 판정 |
 | `meta.refresh_scope` | changed | T2 — 바뀐 스키마만 / 펼쳐진 전부 |
-| `meta.refresh_on_missing` | on | T4 — 못 찾음 신호로 그 폴더 갱신 |
+| `meta.refresh_on_missing` | on | T4 — 못 찾음 신호 + 있음 신호(11-29 · 성공한 문장의 테이블이 읽어 둔 폴더에 없을 때)로 그 폴더 갱신 · 끔 = 둘 다 끔(문장 분석도 하지 않음) |
 | `meta.refresh_highlight_ms` | 2000 · HIDDEN | 새 객체 강조 시간(0 = 없음) |
 
 옛 키 `explorer.auto_refresh`/`explorer.refresh_secs`는 `meta.refresh_secs`로 통합(원안 마이그레이션: auto_refresh=on이면 refresh_secs 값을 옮기고 off면 0 → 실제 `migrate_explorer_refresh` = on이고 300이 아닐 때만 옮김 · off = 옮기지 않음(새 기본 300) (11-01 정합)).
@@ -95,10 +95,11 @@
 | T1 | `main.rs` `meta_on_done` → `Sess.ddl_now`(실행 완료에서 `meta_flush`) / `Sess.ddl_wait`(`tx_close` 커밋 계열에서 · 롤백 = 버림) · `sessions.rs` `ddl_waits_for_commit` | `explorers.rs apply_ddl` = 그 서버 칸만 |
 | T3 | 탐색기 포커스 F5 / Shift+F5 · 우클릭 "새로 고침" → `refresh_selected(hard)` | 읽어 둔 것만 · 디프 · ★ 테이블·뷰 노드 = 그 객체의 컬럼 + 메타(상세·코멘트) 즉시 재조회(10-21 · 79 §3) |
 | T4 | `RunEvent::Error` + `ErrorClass::NoTable` → `explorer::missing_name` → `note_missing` | 이름이 트리에 있을 때만 · 폴더당 60초 |
+| T4 있음 신호(11-29 · T-138) | `RunEvent::ResultSet`(`app/run_events.rs` `on_ev_result_set` 머리 — 결과셋이 있는 문장은 `Done`이 오지 않는다) · `RunEvent::Done`(`app/events.rs`) → `App::meta_on_ok`(`app/meta.rs`) → `nsql_script::intel::statement_tables` → `ExplorerSet::note_present` → `Explorer::note_present` → `soft_refresh_limited` | 읽어 둔 테이블 · 뷰 · 구체화 뷰 폴더에 이름이 없을 때만 · 안 펼친 폴더 · 모르는 스키마 = 그대로 · 폴더당 60초(못 찾음과 공용) · 이름당 1회(`present_tried` · 상한 512 · 실제로 다시 읽기를 건 때에만 적음) · 64 KB 초과 문장 = 분석 안 함 · 기본 스키마 = `meta_default_schema`(SQL Server는 없음) |
 | T2 | `Req::Watermark` · `watermark_sql`(방언별) · `watermark_poll` · 호스트 `meta_refresh_tick` | 유휴로 닫힌 메타 세션은 깨우지 않음 |
 | 스크롤 | `ExplorerSet::drain` `top_anchor` | 위에 행이 생겨도 화면이 밀리지 않음 |
 
-남긴 것: "조회는 성공했는데 트리에 없는 이름"(FROM 절 분석)은 T2가 맡는다 · 메타 저장소(T-57 ②)가 들어오면 같은 트리거가 저장소를 갱신한다.
+남긴 것: ~~"조회는 성공했는데 트리에 없는 이름"(FROM 절 분석)은 T2가 맡는다~~ → ✅ 11-29 있음 신호로 구현(위 표 · 판정 = Oracle · PostgreSQL 실서버 · [journal 11-29 §7](journal/2026-11-29.md) · 남은 것 = SQL Server 포함 실기 · T-138) · 메타 저장소(T-57 ②)가 들어오면 같은 트리거가 저장소를 갱신한다.
 
 ## 6. 방금 만든 객체의 용량(11-19 · 사용자 "CTAS 뒤 용량 칸이 비어 있다" · 703bf2ba · [journal 11-19 §6](journal/2026-11-19.md))
 

@@ -2116,6 +2116,29 @@ pub fn alias_table_deep(ws: &[Word<'_>]) -> Vec<Alias> {
     out
 }
 
+/// ★ 문장이 가리키는 **실테이블** 이름들((스키마?, 이름) · T-138 "조회는 됐는데 트리에 없다" 신호의 원천): FROM/JOIN/UPDATE/
+/// INTO/DELETE 뒤의 이름을 서브쿼리 안까지 모으고 CTE·파생 테이블 별칭은 뺀다 · 대소문자 무시 중복 제거. 순수.
+#[must_use]
+pub fn statement_tables(sql: &str) -> Vec<(Option<String>, String)> {
+    let classes = classify(sql);
+    let ws = words(sql, &classes);
+    let mut out: Vec<(Option<String>, String)> = Vec::new();
+    for a in alias_table_deep(&ws) {
+        if a.local || a.table.is_empty() {
+            continue;
+        }
+        let same = |o: &(Option<String>, String)| {
+            o.1.eq_ignore_ascii_case(&a.table)
+                && o.0.as_deref().map(str::to_ascii_lowercase)
+                    == a.schema.as_deref().map(str::to_ascii_lowercase)
+        };
+        if !out.iter().any(same) {
+            out.push((a.schema, a.table));
+        }
+    }
+    out
+}
+
 /// alias 표 — `FROM/JOIN/UPDATE/INTO/DELETE FROM` 뒤 `[schema.]table [AS] alias`(콤마·JOIN 반복) + CTE 이름.
 /// 서브쿼리 안은 보지 않는다(그 안까지 = [`alias_table_deep`]).
 #[must_use]
@@ -3773,6 +3796,31 @@ mod tests {
             .map(|a| a.table.as_str())
             .collect();
         assert_eq!(t1, vec!["emp"]);
+    }
+
+    #[test]
+    fn statement_tables_lists_real_tables_only() {
+        let t = statement_tables(
+            "WITH c AS (SELECT * FROM hr.emp e) SELECT * FROM c JOIN dept d ON d.id = c.id WHERE EXISTS (SELECT 1 FROM Dept x)",
+        );
+        assert!(
+            t.contains(&(Some("hr".to_string()), "emp".to_string())),
+            "{t:?}"
+        );
+        assert!(t
+            .iter()
+            .any(|(s, n)| s.is_none() && n.eq_ignore_ascii_case("dept")));
+        assert!(
+            !t.iter().any(|(_, n)| n == "c"),
+            "CTE 이름은 실테이블이 아니다: {t:?}"
+        );
+        assert_eq!(
+            t.iter()
+                .filter(|(_, n)| n.eq_ignore_ascii_case("dept"))
+                .count(),
+            1
+        );
+        assert!(statement_tables("SELECT 1").is_empty());
     }
 
     #[test]
