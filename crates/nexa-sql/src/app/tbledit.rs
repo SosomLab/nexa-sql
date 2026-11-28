@@ -690,6 +690,7 @@ impl App {
                 let ix_complete =
                     data.index_extra.is_some() || tab.view.dialect() == nsql_ddl::Dialect::Sqlite;
                 tab.view.set_index_lock(ix_complete, locked_indexes(&data));
+                tab.view.set_col_lock(data.col_extra.unwrap_or_default());
                 tab.view.load(model);
             }
             TbPending::Reload { ok: false } => {
@@ -699,6 +700,7 @@ impl App {
                 let ix_complete =
                     data.index_extra.is_some() || tab.view.dialect() == nsql_ddl::Dialect::Sqlite;
                 tab.view.set_index_lock(ix_complete, locked_indexes(&data));
+                tab.view.set_col_lock(data.col_extra.unwrap_or_default());
                 // 멈춘 뒤 남은 편집: 기본 = 남김(설정 `tbledit.on_failure = discard`면 서버에서 다시 읽은 것으로 덮는다).
                 if discard_on_failure {
                     tab.view.load(model);
@@ -1467,6 +1469,7 @@ mod tests {
             counts: vec![],
             key_extra: None,
             index_extra: None,
+            col_extra: None,
         }
     }
 

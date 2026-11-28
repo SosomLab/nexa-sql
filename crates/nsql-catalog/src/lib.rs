@@ -1774,6 +1774,53 @@ pub struct TableEditData {
     /// ★ 인덱스의 덧붙은 속성(컬럼별 정렬 · 편집기가 표현하지 못하는 것의 사유) — `None` = 읽지 못했다(SQLite 등 · 질의 실패) →
     /// 편집기는 서버에서 읽은 인덱스를 이름·삭제만 허용한다(SQLite는 종전대로).
     pub index_extra: Option<Vec<IndexExtra>>,
+    /// ★ 컬럼의 덧붙은 속성(이름, 글자 묶음 — `I` 자동 증가(identity) · `G` 생성(계산) 컬럼 · `M` MySQL에서 정의를 통째로 다시
+    /// 써야 지켜지는 속성이 있다) — 편집기가 그 컬럼의 일부 칸을 잠그는 데 쓴다. `None` = 읽지 못했다(종전대로 잠그지 않는다).
+    pub col_extra: Option<Vec<(String, String)>>,
+}
+
+/// 컬럼의 자동 증가 · 생성 컬럼 여부를 한 질의로(방언별 사전 · T-525 · 11-29) — 속성이 있는 컬럼만 돌려준다.
+/// 옛 서버(그 사전 열이 없는 판) · SQLite · 질의 실패 = `None`.
+pub(crate) fn col_extras(
+    s: &mut dyn Session,
+    schema: &str,
+    table: &str,
+) -> Option<Vec<(String, String)>> {
+    let dialect = s.dialect();
+    let sql = match dialect {
+        Dialect::Oracle => format!(
+            "SELECT column_name, CASE WHEN identity_column = 'YES' THEN 'I' END || CASE WHEN virtual_column = 'YES' THEN 'G' END FROM all_tab_cols WHERE owner = {} AND table_name = {} AND hidden_column = 'NO'",
+            lit(schema),
+            lit(table)
+        ),
+        Dialect::Postgres => format!(
+            "SELECT a.attname, CASE WHEN a.attidentity <> '' THEN 'I' ELSE '' END || CASE WHEN a.attgenerated <> '' THEN 'G' ELSE '' END FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = {} AND t.relname = {} AND a.attnum > 0 AND NOT a.attisdropped",
+            lit(schema),
+            lit(table)
+        ),
+        Dialect::Mssql => {
+            let obj = lit(&format!("{}.{}", quote_ident(dialect, schema), quote_ident(dialect, table)));
+            format!(
+                "SELECT c.name, CASE WHEN c.is_identity = 1 THEN 'I' ELSE '' END + CASE WHEN c.is_computed = 1 THEN 'G' ELSE '' END FROM sys.columns c WHERE c.object_id = OBJECT_ID({obj})"
+            )
+        }
+        // MySQL: 타입·NULL·기본값·코멘트 가운데 하나만 바꿔도 `MODIFY COLUMN <정의 전체>`가 나간다 — 편집기가 읽지 않는 속성
+        // (AUTO_INCREMENT · 생성 식 · ON UPDATE · UNSIGNED/ZEROFILL · ENUM/SET 값 목록)이 있으면 그 문장이 속성을 지운다 → `M`.
+        Dialect::Mysql => format!(
+            "SELECT column_name, CONCAT(CASE WHEN extra LIKE '%auto_increment%' THEN 'I' ELSE '' END, CASE WHEN extra LIKE '%GENERATED%' THEN 'G' ELSE '' END, CASE WHEN extra <> '' OR column_type LIKE '%unsigned%' OR column_type LIKE '%zerofill%' OR column_type LIKE 'enum%' OR column_type LIKE 'set%' THEN 'M' ELSE '' END) FROM information_schema.columns WHERE table_schema = {} AND table_name = {}",
+            lit(schema),
+            lit(table)
+        ),
+        _ => return None,
+    };
+    let rs = query(s, &sql).ok()?;
+    Some(
+        rs.rows
+            .iter()
+            .map(|r| (col(r, 0), col(r, 1).trim().to_string()))
+            .filter(|(_, f)| !f.is_empty())
+            .collect(),
+    )
 }
 
 /// 인덱스 하나의 덧붙은 속성(구조 편집기용 · T-525 · 11-29).
@@ -2071,12 +2118,14 @@ pub fn table_edit_load(
         .collect();
     let key_extra = key_extras(s, schema, table);
     let index_extra = index_extras(s, schema, table);
+    let col_extra = col_extras(s, schema, table);
     Ok(TableEditData {
         cols,
         detail,
         counts,
         key_extra,
         index_extra,
+        col_extra,
     })
 }
 

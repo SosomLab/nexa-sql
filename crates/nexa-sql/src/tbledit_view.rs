@@ -359,6 +359,8 @@ pub(crate) struct TableEditView {
     /// 표현하지 못하는 속성이 있는 인덱스는 지우고 다시 만들면 그 속성을 잃으므로 이름·삭제만 허용한다.
     indexes_complete: bool,
     locked_indexes: Vec<(String, String)>,
+    /// 일부 칸이 잠긴 컬럼(이름 → `I` 자동 증가 · `G` 생성 컬럼 · `M` MySQL 정의 다시 쓰기) — 고치면 그 속성을 잃는 칸만 막는다.
+    locked_cols: Vec<(String, String)>,
     /// 이 탭에서 적용한 스크립트(시각 · 결과 글 · 파일 경로) — 새 것이 위.
     history: Vec<[String; 3]>,
     /// ★ 되돌리기(Ctrl+Z · 다시 실행): 편집 모델의 지난 상태들 — 변경 하나(칸 확정 · 행 추가/삭제 · 체크 · 순서 · Revert)가 한 단계.
@@ -443,6 +445,7 @@ impl TableEditView {
             key_reasons: Vec::new(),
             indexes_complete: true,
             locked_indexes: Vec::new(),
+            locked_cols: Vec::new(),
             history: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -767,6 +770,34 @@ impl TableEditView {
     pub(crate) fn set_index_lock(&mut self, complete: bool, locked: Vec<(String, String)>) {
         self.indexes_complete = complete;
         self.locked_indexes = locked;
+    }
+
+    /// 일부 칸을 잠글 컬럼과 사유(서버에서 읽은 자동 증가 · 생성 컬럼 · MySQL 속성).
+    pub(crate) fn set_col_lock(&mut self, locked: Vec<(String, String)>) {
+        self.locked_cols = locked;
+    }
+
+    /// 그 컬럼 줄의 잠금 사유 글자(서버에서 읽은 컬럼만 · 없으면 빈 글).
+    fn col_lock(&self, row: usize) -> &str {
+        self.edit
+            .columns
+            .get(row)
+            .and_then(|c| c.origin.as_deref())
+            .and_then(|o| self.locked_cols.iter().find(|(n, _)| n == o))
+            .map_or("", |(_, w)| w.as_str())
+    }
+
+    /// 그 컬럼 칸이 속성 때문에 잠겼는가: `M`(MySQL) = 타입·NULL·기본값·코멘트(어느 것이든 정의 전체를 다시 쓴다) · `G`(생성
+    /// 컬럼) = 타입·NULL·기본값 · `I`(자동 증가) = NULL·기본값(자동 증가 컬럼은 NOT NULL이고 기본값을 가질 수 없다). 이름 칸은 늘 열림.
+    fn col_cell_locked(&self, row: usize, col: usize) -> bool {
+        let why = self.col_lock(row);
+        if why.is_empty() || col == 0 {
+            return false;
+        }
+        if why.contains('M') {
+            return true;
+        }
+        (why.contains('G') && col <= 3) || (why.contains('I') && (col == 2 || col == 3))
     }
 
     /// 그 인덱스 줄의 잠금 사유(서버에서 읽은 인덱스만 · 잠기지 않았으면 None · 속성을 못 읽었으면 `U`).
@@ -1122,7 +1153,7 @@ impl TableEditView {
             return false;
         }
         match self.section {
-            Section::Columns => true,
+            Section::Columns => !self.col_cell_locked(row, col),
             // 잠긴 인덱스(표현 못 하는 속성) = 이름만.
             Section::Indexes => col == 0 || self.index_lock(row).is_none(),
             Section::History => false,
@@ -1236,10 +1267,15 @@ impl TableEditView {
             return false;
         }
         match (self.section, col) {
-            (Section::Columns, 2) => match self.edit.columns.get_mut(row) {
-                Some(c) => c.nullable = !c.nullable,
-                None => return false,
-            },
+            (Section::Columns, 2) => {
+                if self.col_cell_locked(row, 2) {
+                    return false;
+                }
+                match self.edit.columns.get_mut(row) {
+                    Some(c) => c.nullable = !c.nullable,
+                    None => return false,
+                }
+            }
             (Section::Indexes, 1) => {
                 let Some(now) = self.edit.indexes.get(row).map(|i| i.unique) else {
                     return false;
@@ -2416,6 +2452,24 @@ impl TableEditView {
             };
             notes.insert(0, (text, false));
         }
+        // 일부 칸이 잠긴 컬럼 줄(자동 증가 · 생성 컬럼 · MySQL 속성)도 까닭을 알린다.
+        if self.section == Section::Columns {
+            let why = self.col_lock(self.sel_row);
+            if !why.is_empty() {
+                let words: Vec<&str> = why
+                    .chars()
+                    .filter_map(|c| {
+                        Some(t(match c {
+                            'I' => Msg::TbeColIdentity,
+                            'G' => Msg::TbeColGenerated,
+                            'M' => Msg::TbeColMysqlAttr,
+                            _ => return None,
+                        }))
+                    })
+                    .collect();
+                notes.insert(0, (tf(Msg::TbeColLockedWhy, &[&words.join(" · ")]), false));
+            }
+        }
         // 잠긴 인덱스 줄도 같은 방식으로 까닭을 알린다.
         if self.section == Section::Indexes {
             if let Some(why) = self.index_lock(self.sel_row) {
@@ -2697,6 +2751,9 @@ impl TableEditView {
                 self.row_mark(r),
                 cells.join("|")
             ));
+            if self.section == Section::Columns && !self.col_lock(r).is_empty() {
+                s.push_str(&format!("clocked|{r}|{}\n", self.col_lock(r)));
+            }
             if self.section == Section::Indexes {
                 if let Some(why) = self.index_lock(r) {
                     s.push_str(&format!("ilocked|{r}|{why}\n"));
@@ -3000,6 +3057,33 @@ mod tests {
         v.set_index_lock(false, Vec::new());
         assert!(v.dump().contains("ilocked|0|U\n"));
         assert!(v.cell_editable(row, 2));
+        assert!(v.remove_row(0));
+    }
+
+    #[test]
+    fn identity_and_generated_columns_lock_only_the_cells_that_would_lose_them() {
+        let mut v = sample();
+        v.set_col_lock(vec![
+            ("ID".to_string(), "I".to_string()),
+            ("NAME".to_string(), "G".to_string()),
+        ]);
+        assert!(v.dump().contains("clocked|0|I\n"));
+        // 자동 증가: 이름·타입·코멘트는 되고 NULL·기본값은 막는다.
+        assert!(v.cell_editable(0, 0) && v.cell_editable(0, 1) && v.cell_editable(0, 4));
+        assert!(!v.cell_editable(0, 3));
+        assert!(!v.toggle(0, 2));
+        // 생성 컬럼: 타입·NULL·기본값 막고 이름·코멘트만.
+        assert!(!v.cell_editable(1, 1) && !v.cell_editable(1, 3));
+        assert!(v.cell_editable(1, 0) && v.cell_editable(1, 4));
+        // MySQL 속성: 이름만.
+        v.set_col_lock(vec![("ID".to_string(), "IM".to_string())]);
+        assert!(v.cell_editable(0, 0));
+        assert!((1..=4).all(|c| !v.cell_editable(0, c)));
+        // 새로 더한 컬럼과 사유 없는 컬럼은 그대로 · 잠긴 컬럼도 지울 수 있다.
+        assert!(v.cell_editable(1, 1));
+        assert!(v.add_row());
+        let n = v.rows() - 1;
+        assert!((0..=4).all(|c| c == 2 || v.cell_editable(n, c)));
         assert!(v.remove_row(0));
     }
 

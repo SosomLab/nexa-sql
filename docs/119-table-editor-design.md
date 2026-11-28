@@ -219,7 +219,7 @@
 4. 미리보기 편집본을 그대로 실행할지(권장 = 그대로 · 파서 검증 1회) vs 편집하면 "편집기로 보내기"만 허용할지.
 5. 라이선스 안내 모달 빈도 = 앱 실행마다 첫 열기 1회(권장) vs 탭을 열 때마다(D-328 비고).
 
-## 10. 구현 현황(11-27 1차 · 2차 · 11-28 3차 · 4차 · 5차 · 6차 · 7차 · 11-29 8차 · 9차 · T-525)
+## 10. 구현 현황(11-27 1차 · 2차 · 11-28 3차 · 4차 · 5차 · 6차 · 7차 · 11-29 8차 · 9차 · 10차 · T-525)
 
 > 무인 진행(§7 권장안 + D-563 ~ D-566 · D-568 ~ D-570)으로 넣은 1차 배선(§10-1 ~ §10-4) · 2차(§10-5) · 3차(§10-6) · 4차(§10-7). 결정은 전부 **사용자 확인 대기** — 바꿀 항목은 그 단계에서 반영한다. 검증 = §10-4 ~ §10-7 · [journal 11-27 §10 · §11](journal/2026-11-27.md) · [journal 11-28 §1 · §2](journal/2026-11-28.md).
 
@@ -256,7 +256,7 @@
 1. ~~D-329의 나머지 = Release `panic = "unwind"` 전역 전환~~ → ✅ 11-28 전환(D-567 사용자 "지금 전환" · §10-8) · Release(lite) 재빌드 실측 · **배포판에서의 경계 확인** = ✓ 11-28 밤(Linux lite 한 대 · §10-8 검증 표 마지막 줄 · journal 11-28 §9) · 남은 것 = Windows · macOS · full 변형의 크기(D-335).
 2. ~~메모리 원장 `Cat::TableEdit`~~ → ✅ 11-29(8차 · §10-11 ⓒ) · `tbledit.idle_secs` · `tbledit.max_tabs`(유휴 회수) = **하지 않음**(개발 판단 11-29 — 미적용 편집이 있는 탭을 유휴로 닫는 것은 위험하다 · 탭 수는 기존 탭 상한 `tab_room`이 본다).
 3. ~~Ctrl 링크 카드의 진입 버튼~~ → ✅ 11-29(8차 · §10-11 ⓑ · `card.tbledit`) · 남은 것 = 상세 패널(패널에 버튼 틀이 없다 → 다음 묶음).
-4. identity 읽기(카탈로그 확장) — CHECK 식 · FK 삭제 / 갱신 규칙은 4차에 들어갔다(§10-7).
+4. ~~identity 읽기(카탈로그 확장)~~ → ✅ 11-29(10차 · §10-13 = 자동 증가 · 생성 컬럼 읽기 + 칸 잠금) — CHECK 식 · FK 삭제 / 갱신 규칙은 4차에 들어갔다(§10-7) · 남은 것 = PostgreSQL · SQL Server · MySQL의 **Generate DDL · 객체 백업 DDL**에 identity가 실리지 않는 것(`nsql-catalog` `gen.rs` 쪽 · 편집기 밖 별건 = T-528 ⑤).
 5. ~~오류 경계의 보고 파일(`crash/…txt` · [보고 파일 열기] · §5-4 ①-a)~~ → ✅ 11-29(8차 · §10-11 ⓓ · `crash/objedit-<시각>.txt` · 토스트 [Open report]).
 6. 2단계(E-5) = 뷰 · 시퀀스 · 파티션 · 저장 옵션 · SQLite 재생성.
 7. 적용 기록 파일(`_applied.sql`)의 구분 표시 — 미리보기에서 **고친 스크립트로 실행한 것**인지 머리 주석에 나오지 않아 생성 문장 실행분과 구분되지 않는다 · 고친 글의 주석 줄은 보관 파일에 남지 않는다(주석뿐인 조각을 빼기 때문 · 3차 검증 소견 · §10-6). → **11-28 저녁 = 머리 주석 한 줄이 들어감**(`-- Source: script edited in the preview window (not the generated statements).` · §10-8 ⑦) · 남은 것 = 고친 글의 주석 보존.
@@ -638,7 +638,7 @@
 
 **확인하지 않은 것(8차)** = ⓑ 링크 카드 버튼 전부(카드는 마우스를 올려야 뜬다 · 덤프 없음 · 입력 주입 금지 → 사용자 실기) · 토스트 [Open report]를 **누르는** 조작(같은 명령 `tbreport:`로만) · 메모리 창에 그려진 "Table editor tabs" 줄(덤프의 `TableEdit=`로만) · 지연 FK 줄 안내 문구("deferrable")의 그려진 모습(덤프 글자 `F`로만) · `M` · `R` · `E` · `U` 사유(실서버 판정 = `F` · `D` · `V` · `T`) · ⓕ에서 서버가 실제로 거절하는지(미리보기까지만) · PK / UQ / FK에 든 컬럼의 `NOTE`(단위 시험으로만) · 보고 파일 쓰기 실패 길 · 시험 명령이 아닌 진짜 패닉 · 배포판(Release)에서의 보고 파일 · `crash/` 폴더에 쌓이는 파일의 정리(코드에 없음 = 읽기) · 한국어 문구 · MySQL / MariaDB(프로필 없음) · Windows · macOS · 사용자 실기.
 
-### 10-12. 9차(11-29 새벽 · 인덱스 정렬 읽기 · 쓰기 + 표현 못 하는 인덱스 잠금 · 미커밋 = fd01b967 + 소스 7 파일 +546 / −10)
+### 10-12. 9차(11-29 새벽 · 인덱스 정렬 읽기 · 쓰기 + 표현 못 하는 인덱스 잠금 · 커밋 20e7706b · 판정 당시 = fd01b967 + 소스 7 파일 +546 / −10)
 
 §10-3 11의 첫 조각. 1차부터의 한계 = "서버에서 읽은 인덱스의 컬럼 · 유니크를 고치면 `DROP INDEX` + `CREATE INDEX`라 `DESC` 같은 속성을 잃는다"를, **읽을 수 있는 것은 지키고(정렬) 지킬 수 없는 것은 잠그는** 쪽으로 푼다 — 제약의 잠금(§10-7 · §10-11 ⓔ)과 같은 모양.
 
@@ -668,6 +668,57 @@
 | F-13 재확인 | 내림차순 인덱스가 있는 테이블에서 컬럼 하나(nullable) 고치고 `tbledit.apply` | 세 방언 모두 미리보기 `apply=on` · 상태 글에 "changed on the server" 없음(적용하지 않음) |
 | 안내 줄(캡처 · 판정 뒤 삭제) | 잠긴 줄을 고른 화면 | "… cannot keep: an expression (function-based) column"(PostgreSQL 식만 · Oracle 함수 기반) · "… its index type"(Oracle 비트맵) · "… included columns"(SQL Server) · "… other state or storage attributes (disabled, invisible, compressed, partitioned, or created by a constraint)"(Oracle `INVISIBLE` · SQL Server 비활성) |
 
-**한계 · 남은 관찰(판단 대기)** = ① 읽지 않는 속성(코드 읽기) = 테이블스페이스 · PostgreSQL `NULLS NOT DISTINCT`(15+) · SQL Server 데이터 압축 → 다시 만들면 기본값 ② SQLite에서 제약이 만든 자동 인덱스(`sqlite_autoindex_*` — `UNIQUE` 제약 · `INTEGER`가 아닌 `PRIMARY KEY`)가 인덱스 섹션에 `A`로 잠긴 줄로 보인다 — 잠금은 이름 변경 · 삭제를 허용하나 SQLite는 그 `DROP INDEX`를 거절한다(추론 · 실행하지 않음) · 같은 테이블의 제약 섹션에는 `PRIMARY KEY`만 보임(표 수준 `UNIQUE (v, n)`은 없음) · 9차 이전에도 보였는지는 확인하지 않음 ③ PostgreSQL 식만 인덱스의 줄은 이름순이 아니라 목록 맨 끝.
+**한계 · 남은 관찰(판단 대기)** = ① 읽지 않는 속성(코드 읽기) = 테이블스페이스 · PostgreSQL `NULLS NOT DISTINCT`(15+) · SQL Server 데이터 압축 → 다시 만들면 기본값 ② SQLite에서 제약이 만든 자동 인덱스(`sqlite_autoindex_*` — `UNIQUE` 제약 · `INTEGER`가 아닌 `PRIMARY KEY`)가 인덱스 섹션에 `A`로 잠긴 줄로 보인다 — 잠금은 이름 변경 · 삭제를 허용하나 SQLite는 그 `DROP INDEX`를 거절한다(추론 · 실행하지 않음) · 같은 테이블의 제약 섹션에는 `PRIMARY KEY`만 보임(표 수준 `UNIQUE (v, n)`은 없음) · 9차 이전에도 보였는지는 확인하지 않음 ③ PostgreSQL 식만 인덱스의 줄은 이름순이 아니라 목록 맨 끝. → **개발 판단(11-29 · 커밋 20e7706b)** = ② 숨김(`sqlite_autoindex_*` 줄을 인덱스 섹션에 올리지 않는다 · `to_model` 두 군데 · 판정 뒤에 넣음 → 실기 판정 = §10-13) · ③ 그대로 둠 · ① 문서 한계로 유지.
 
 **확인하지 않은 것(9차)** = 한국어 안내 문구의 그려진 모습 · `P`(앞머리 길이) · MySQL / MariaDB 전부(프로필 없음) · `U`(속성 질의 실패 길 — 실서버 0건 · 단위 시험으로만) · 잠긴 인덱스의 이름 변경 · 삭제를 **적용**하는 것(SQLite 자동 인덱스 포함) · 잠긴 칸에 `tbledit.set`으로 글을 넣었을 때(유니크 `tbledit.toggle` 거절만 봄) · Oracle 파티션(LOCAL) 인덱스 · 역방향 키 · SQL Server fill factor 100 · PostgreSQL `NULLS NOT DISTINCT` · 3컬럼 이상 · 따옴표가 필요한 이름 + `DESC` · 좁은 창에서 긴 안내 줄(`A` 사유)이 잘리는지 · 마우스 · 키 조작 전부 · Windows · macOS · 사용자 실기.
+
+### 10-13. 10차(11-29 새벽 · 자동 증가 · 생성 컬럼 읽기와 칸 잠금 · 미커밋 = 20e7706b + 소스 4 파일 +153 / −5)
+
+§10-3 4(identity 읽기)를 닫는 묶음. 편집기에 자동 증가 · 생성 컬럼을 정하는 칸은 없다 — 읽어서, 고치면 그 속성을 잃을 칸만 잠근다(제약 §10-7 · 인덱스 §10-12와 같은 방식).
+
+| 들어간 것 | 자리 |
+|---|---|
+| 컬럼 속성 읽기 = 컬럼 이름 + 글자(`I` 자동 증가 · `G` 생성 컬럼 · `M` MySQL 속성) · 글자가 빈 컬럼은 싣지 않는다 | `nsql-catalog` `lib.rs` `col_extras` → `TableEditData.col_extra` |
+| 방언별 질의 = Oracle `all_tab_cols`(`identity_column` · `virtual_column` · 숨은 컬럼 제외) · PostgreSQL `pg_attribute`(`attidentity` · `attgenerated`) · SQL Server `sys.columns`(`is_identity` · `is_computed`) · MySQL `information_schema.columns`(`extra`의 `auto_increment` → `I` · `GENERATED` → `G` · `extra`가 비지 않았거나 `column_type`이 `unsigned` · `zerofill` · `enum` · `set`이면 `M`) · SQLite = 읽지 않음 | 같은 함수 |
+| 질의 실패 = 없음으로 침 → **잠그지 않는다**(인덱스 속성의 `U`처럼 전부 잠그지 않음) | 같은 함수 |
+| 칸 잠금 = `I` → Not null · 기본값 / `G` → 타입 · Not null · 기본값 / `M` → 이름 빼고 전부 · 이름 칸 · 줄 삭제는 열림 · 서버에서 읽은 컬럼(원래 이름)으로 맞춘다 | `tbledit_view.rs` `set_col_lock` · `col_lock` · `col_cell_locked` → `cell_editable` · `set_cell` · `toggle` |
+| 안내 줄(잠긴 컬럼을 고르면 그리드 아래 한 줄) | `nsql-i18n` `TbeColLockedWhy` · `TbeColIdentity` · `TbeColGenerated` · `TbeColMysqlAttr` |
+| 호스트 배선 = 읽은 뒤 `set_col_lock` | `app/tbledit.rs` |
+| 덤프 `clocked\|<행>\|<글자>`(컬럼 줄 바로 뒤) | `tbledit_view.rs` |
+| 단위 시험 `identity_and_generated_columns_lock_only_the_cells_that_would_lose_them` | `tbledit_view.rs` |
+
+**검증(11-29 02:54 ~ 02:59 · Linux · 한 흐름 9단계 · 실패 0 · journal 11-29 §6)**
+
+| 단계 | 결과 |
+|---|---|
+| `cargo test` 3 크레이트(`nexa-sql` · `nsql-catalog` · `nsql-i18n`) | 783 / 0 / 10(736 · 38 · 9) |
+| 빌드 전 통합(`target/it` · thin) | 48 / 0 / 1 |
+| Debug 빌드(`nexa-sql` · `nsql-cli`) | ✓ |
+| V1 `tbledit` | 32 / 0 |
+| SQLite 판정(격리 홈 · 로컬 파일) | 29 / 0 |
+| Oracle 판정(실서버 임시 테이블) | 21 / 0 |
+| PostgreSQL 판정(실서버 임시 테이블) | 23 / 0 |
+| SQL Server 판정(실서버 임시 테이블) | 21 / 0 |
+| 실제 설정 Debug 재시작 | ✓ 02:59(옛 인스턴스 끝남 · 새 인스턴스 살아 있음 · `NSQL_HOME` 없음) |
+
+**판정(실서버 = 방언마다 임시 테이블 하나 · 끝에 DROP)**
+
+| 판정 | Oracle | PostgreSQL | SQL Server |
+|---|---|---|---|
+| 임시 테이블의 컬럼 | `id NUMBER GENERATED ALWAYS AS IDENTITY` · `a NUMBER(10)` · `g NUMBER GENERATED ALWAYS AS (a * 2) VIRTUAL` · `c VARCHAR2(20) DEFAULT 'x'` · `n NUMBER(10) NOT NULL` | `id integer GENERATED BY DEFAULT AS IDENTITY` · `a integer` · `g integer GENERATED ALWAYS AS (a * 2) STORED` · `s serial` · `c text DEFAULT 'x'` · `n integer NOT NULL` | `id int IDENTITY(1,1) NOT NULL` · `a int` · `g AS (a * 2)` · `c varchar(20) DEFAULT 'x'` · `n int NOT NULL` |
+| 읽기(`clocked`) | `id` = `I` · `g` = `G` · 모두 2건 | `id` = `I` · `g` = `G` · 모두 2건 | `id` = `I` · `g` = `G` · 모두 2건 |
+| ★ 과잠금 없음 | `a` · `c` · `n` = 없음 | `a` · `c` · `n` = 없음 · `s`(serial) = 없음 + 기본값 칸 `nextval('<t>_s_seq'::regclass)` | `a` · `c` · `n` = 없음 |
+| 잠긴 칸은 안 고쳐진다 | Not null 뒤집기(`tbledit.toggle` · `id` · `g`) → `dirty=false can_apply=false` · 글 넣기(`tbledit.set` · `g` 타입 · `id` 기본값 · `g` 기본값) → `dirty=false` · 문장 0 | 같음 | 같음 |
+| 대조 = 평범한 컬럼 `a`의 Not null 뒤집기(적용하지 않음) | `dirty=true` · `ALTER TABLE <S>.<T> MODIFY (A NOT NULL)` | `dirty=true` · `ALTER TABLE <S>.<T> ALTER COLUMN a SET NOT NULL` | `dirty=true` · `ALTER TABLE <S>.<T> ALTER COLUMN a int NOT NULL` |
+| 자동 증가 컬럼의 타입 변경 = 문장 1 | `NUMBER` → `NUMBER(12)` · `ALTER TABLE <S>.<T> MODIFY (ID NUMBER(12))` | `integer` → `bigint` · `ALTER TABLE <S>.<T> ALTER COLUMN id TYPE bigint` | `int` → `bigint` · `ALTER TABLE <S>.<T> ALTER COLUMN id bigint NOT NULL` |
+| 적용 뒤(상태줄 "Applied 1 of 1 statement(s)" · "changed on the server" 없음) | 화면 `NUMBER(12)` · 여전히 `I` · 서버 `user_tab_cols.identity_column` = `YES` · 정밀도 12 | 화면 `bigint` · 여전히 `I` · 서버 `pg_attribute.attidentity` = `d` · 타입 `bigint` | 화면 `bigint` · 여전히 `I` · 서버 `sys.columns.is_identity` = 1 · 타입 `bigint` |
+| 속성 질의 | 실패 없음 | 실패 없음 | 실패 없음 |
+| 뒷정리 | `DROP TABLE … PURGE` · 남은 수 0 · 휴지통 0 | `DROP TABLE` · 남은 수 0 | `DROP TABLE` · 남은 수 0 |
+
+안내 줄(캡처 6장 가운데 2장을 눈으로 봄 = PostgreSQL 자동 증가 줄 · Oracle 생성 컬럼 줄 · 창 폭 1375 · 판정 뒤 삭제) = "Some settings of this column cannot be changed here - the editor cannot keep: identity / auto-increment. Rename, comment and delete still work where the database allows." · "… cannot keep: a generated (computed) column. …" — 한 줄에 잘리지 않고 다 보임 · 생성 컬럼 줄의 타입 글은 흐리게 나옴.
+
+SQLite(9차 보완 = 20e7706b에 든 자동 인덱스 숨김) — `item`(`code TEXT UNIQUE` + 인덱스 6) 인덱스 섹션 = 6줄 · `kv`(`k TEXT PRIMARY KEY` · `UNIQUE (v, n)` + 인덱스 1) 인덱스 섹션 = `kv_n` 1줄 — **`sqlite_autoindex_*` 줄 없음**(서버 `pragma_index_list`에는 item 1 · kv 2가 그대로 있다 = 숨긴 것) · 새 인덱스 `(id DESC, name)`을 적용하고 다시 읽어도 없음(7줄) · 9차 읽기 그대로(`qty DESC` · 잠금 3 = 식 `X` · 부분 `W` · 콜레이션 `C` · 평범한 인덱스는 잠기지 않음) · 컬럼 섹션 `clocked` 0(item · kv).
+
+**한계 · 관찰(판단 대기)** = ① SQLite에서 생성 컬럼이 컬럼 섹션에 나오지 않는다(`g INTEGER GENERATED ALWAYS AS (id * 2) VIRTUAL` → `id` · `t` 두 줄뿐 · 10차 이전에도 그랬는지 확인하지 않음 · 그 테이블에 컬럼 추가 · 이름 바꾸기를 적용했을 때는 확인하지 않음) ② 생성 컬럼의 식 · 자동 증가의 시퀀스가 보이는 자리가 방언마다 다르다(Oracle = 기본값 칸에 `"A"*2` · 시스템 시퀀스 `nextval` 글 · PostgreSQL · SQL Server = 빈칸) ③ SQL Server의 타입 변경 문장은 `NOT NULL`을 함께 적는다(identity는 남음) ④ 편집기 밖 = PostgreSQL · SQL Server · MySQL의 Generate DDL · 객체 백업 DDL에 identity가 실리지 않는다(T-528 ⑤ · `gen.rs`에 identity · 자동 증가를 다루는 줄이 없음 = grep · 구조 편집 적용 전 객체 백업도 같은 길).
+
+**확인하지 않은 것(10차)** = MySQL / MariaDB 전부(`M` 포함 · 프로필 없음 — 단위 시험으로만) · 속성 질의 실패 길(없음으로 침 = 잠그지 않음 — 실서버 0건 · 코드 읽기) · 옛 서버 판(질의의 열이 없는 판 = Oracle `identity_column` · PostgreSQL `attidentity` · `attgenerated` — 이번 세 서버에서는 실패하지 않았고 다른 판은 돌리지 않음) · 잠긴 컬럼의 이름 변경 · 코멘트 · 삭제를 **적용**하는 것 · 타입 변경 뒤 자동 증가가 실제로 다음 값을 내는지(INSERT) · Oracle `GENERATED BY DEFAULT [ON NULL]` · PostgreSQL `GENERATED ALWAYS AS IDENTITY` · SQL Server 계산 열 `PERSISTED` · 다른 타입으로의 변경(방언마다 한 가지만 봄) · 잠긴 칸에서 편집기가 열리지 않는 모습(`tbledit.edit` 뒤 `dirty=false`로만 봄 — 캡처로는 선택 테두리와 가리지 못함) · 칸별 흐림 표시(생성 컬럼의 타입 글만 봄) · 한국어 안내 문구의 그려진 모습 · 좁은 창에서 안내 줄이 잘리는지 · SQLite `STORED` 생성 컬럼 · 마우스 · 키 조작 전부 · Windows · macOS · 사용자 실기.
