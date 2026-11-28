@@ -135,6 +135,8 @@ pub(crate) struct SqlPrevWin {
     title: String,
     /// 본문 위 한 줄 안내(오류 · 생성 중 …).
     note: (String, bool),
+    /// ★ 적용 미리보기가 서버 확인을 기다리는 중(사용자 11-28): 창은 먼저 뜨고 [적용]은 확인이 끝나야 켜진다.
+    apply_wait: bool,
 }
 
 impl SqlPrevWin {
@@ -164,6 +166,7 @@ impl SqlPrevWin {
             server: None,
             title: String::new(),
             note: (String::new(), false),
+            apply_wait: false,
         }
     }
 
@@ -271,7 +274,8 @@ impl SqlPrevWin {
         tb: TextBox,
     ) {
         self.open_plain(el, theme, owner, title, text, tb);
-        // 적용 미리보기는 고칠 수 있다(D-317 · DataGrip식): [적용]은 창에 남은 글을 실행한다.
+        // 적용 미리보기는 고칠 수 있다(D-317): [적용]은 창에 남은 글을 실행한다 — 서버 확인을 기다리는 동안은 읽기 전용
+        // (확인이 끝나면 머리 주석이 채워진 글로 바뀌므로 그 전에 고친 것은 잃는다).
         self.tb.set_read_only(false);
         self.set_buttons(
             &[Msg::SpBtnApply, Msg::SpBtnCopy, Msg::SpBtnClose],
@@ -284,11 +288,60 @@ impl SqlPrevWin {
         self.redraw();
     }
 
+    /// ★ 방금 띄운 적용 미리보기를 **서버 확인 대기**로 둔다(사용자 11-28): [적용] 끔 · 읽기 전용 · 안내 줄.
+    pub(crate) fn apply_hold(&mut self) {
+        self.apply_wait = true;
+        self.tb.set_read_only(true);
+        if let Some(b) = self.btns.first_mut() {
+            b.set_enabled(false);
+        }
+        self.note = (t(Msg::TbeApplyChecking).to_string(), false);
+        self.redraw();
+    }
+
+    /// 적용 미리보기의 [적용] 상태(자체 시험 덤프용): 적용 미리보기가 아니면 None · 서버 확인 대기·막힘 = `off` · 켜짐 = `on`.
+    pub(crate) fn apply_state(&self) -> Option<&'static str> {
+        (self.acts.first() == Some(&SqlPrevAction::Execute)).then_some(if self.apply_wait {
+            "off"
+        } else {
+            "on"
+        })
+    }
+
+    /// 적용 미리보기가 서버 확인을 기다리는가.
+    pub(crate) fn apply_waiting(&self) -> bool {
+        self.window.is_some() && self.apply_wait
+    }
+
+    /// 서버 확인이 끝났다 — 검사 결과가 든 글로 바꾸고 [적용]을 켠다.
+    pub(crate) fn apply_ready(&mut self, text: String) {
+        if !self.apply_waiting() {
+            return;
+        }
+        self.apply_wait = false;
+        self.set_result(Ok(text));
+        self.tb.set_read_only(false);
+        if let Some(b) = self.btns.first_mut() {
+            b.set_enabled(true);
+        }
+        self.redraw();
+    }
+
+    /// 서버 확인이 적용을 막았다(연 뒤 서버에서 바뀜 · 읽기 실패) — 까닭을 안내 줄에 빨갛게 · [적용]은 끝내 켜지 않는다.
+    pub(crate) fn apply_blocked(&mut self, why: String) {
+        if !self.apply_waiting() {
+            return;
+        }
+        self.note = (why, true);
+        self.redraw();
+    }
+
     /// 버튼 묶음 교체(라벨 + 동작 나란히).
     fn set_buttons(&mut self, msgs: &[Msg], acts: &[SqlPrevAction]) {
         self.btns = msgs.iter().map(|m| Button::new(t(*m))).collect();
         self.labels = msgs.iter().map(|m| t(*m).to_string()).collect();
         self.acts = acts.to_vec();
+        self.apply_wait = false;
     }
 
     /// ★ 값 보기 창(87 §5 · LOB): 글은 편집 가능(편집 가능 셀) · 이진은 16진수/이미지(PNG·BMP·GIF 미리보기) · 파일로 저장/넣기.
@@ -446,6 +499,7 @@ impl SqlPrevWin {
         self.surface = None;
         self.window = None;
         self.value = None;
+        self.apply_wait = false;
         self.tb.set_focused(false);
         for b in &mut self.btns {
             b.clear_transient();

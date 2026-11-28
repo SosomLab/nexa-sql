@@ -219,7 +219,7 @@
 4. 미리보기 편집본을 그대로 실행할지(권장 = 그대로 · 파서 검증 1회) vs 편집하면 "편집기로 보내기"만 허용할지.
 5. 라이선스 안내 모달 빈도 = 앱 실행마다 첫 열기 1회(권장) vs 탭을 열 때마다(D-328 비고).
 
-## 10. 구현 현황(11-27 1차 · 2차 · 11-28 3차 · 4차 · 5차 · T-525)
+## 10. 구현 현황(11-27 1차 · 2차 · 11-28 3차 · 4차 · 5차 · 6차 · T-525)
 
 > 무인 진행(§7 권장안 + D-563 ~ D-566 · D-568 ~ D-570)으로 넣은 1차 배선(§10-1 ~ §10-4) · 2차(§10-5) · 3차(§10-6) · 4차(§10-7). 결정은 전부 **사용자 확인 대기** — 바꿀 항목은 그 단계에서 반영한다. 검증 = §10-4 ~ §10-7 · [journal 11-27 §10 · §11](journal/2026-11-27.md) · [journal 11-28 §1 · §2](journal/2026-11-28.md).
 
@@ -500,3 +500,38 @@
 | ① 뒤 Release(lite) 재빌드 · 크기 · 기동 3회 중앙값 · **배포판 경계 확인**(`NSQL_TEST_HOOKS` 있음 = 탭만 닫힘 / 없음 = 무시) | **아직 안 함** — 사용자가 Debug로 실기 중이라 콜드 빌드를 미룸(CPU 양보 · 개발 지시) · 끝나면 [journal 11-28 §7](journal/2026-11-28.md)에 덧붙인다 |
 
 **확인하지 않은 것(5차)** = ①의 배포판 동작 전부(위 마지막 줄 — 지금까지의 근거는 11-27의 unwind 판 크기 · 기동 실측과 Debug에서의 경계 동작뿐) · Windows · macOS · full 변형의 크기 · 설정 창 화면에서 여섯 키를 바꾸는 조작(판정은 격리 홈의 설정 파일로만) · 실행 중에 설정을 바꿨을 때 열린 탭에 바로 반영되는지(코드 = `tbledit_apply_prefs` · 실행으로는 기동 전 설정만) · 한국어 화면의 라벨 · `fold_names=off`의 PostgreSQL · SQL Server · MySQL(Oracle만) · `on_failure=discard`의 실서버(SQLite만) · `risk_check=off`인 운영 접속에서 검사가 그대로 도는지(운영 표식 프로필로는 시험하지 않음 — 코드 읽기 = `prod || flag`) · ⑤ ~ ⑦ 뒤의 `cargo test --workspace` 전체와 V1 전체(바뀐 시나리오만 다시) · ⑦의 실서버(SQLite만) · ⑦의 보관 파일 머리 `Source` 줄을 실제 파일로 본 확인(단위 시험뿐 — V1의 고친 스크립트 적용분은 격리 홈과 함께 지워진다) · ⑦을 미리보기 창에서 직접 고쳐 누른 조작(판정 = `tbledit.apply_script` · 창 조작 = 사용자 실기) · ⑥의 Shift+Tab · 줄을 넘는 Tab을 실제 키로 누른 확인(사용자 재확인 = "탭 문제 해결 확인"뿐 · 그 둘은 단위 시험) · ①의 3-OS Release 빌드(push CI는 Debug 프로필만).
+
+### 10-9. 6차(11-28 밤 · 적용 중 탭 잠금 + [적용…] 미리보기 창 먼저 · D-572 · 작업 트리 = 653f57c2 + 6차)
+
+사용자 실기 지적 둘("서버 반영되기 전까지 클릭 등이 되지 않도록 조치하는 방법 고민해줘" · "편집기 수정 후 우상단 적용을 누르면 딜레이가 살짝 있는데 해결 가능해?" · 11-28 20:16 → 개발 검토안 → 21:31 "개발 진행")을 옮긴 묶음이다. 기능을 늘린 것이 아니라 **서버 일이 도는 구간의 입력 처리**와 **[적용…]의 순서**를 바꿨다 — 적용 직전 서버 재확인(D-325) · 위험 검사(D-326) · 문장 하나씩 · 오류에서 멈춤은 그대로다. 결정 = [10](10-decision-record.md) D-572 · 기록 = [journal 11-28 §8](journal/2026-11-28.md).
+
+| # | 들어간 것 | 어떻게 |
+|---|---|---|
+| ① | 탭 잠금(뷰) | `tbledit_view.rs` — `busy: Option<String>`(진행 문구 = 잠금) · `busy_refresh`(잠긴 동안에도 [새로 고침]을 받는가) · `set_busy(text, refresh_ok)`(잠기는 순간 열려 있던 편집 상자는 버린다) · 잠금 판정(`locked`)에 `busy`가 들어가 그것을 보는 편집 함수(`add_row` · `set_cell` · `toggle` · `remove_row` · `move_row` · `set_table_name` · `set_table_comment`)가 돌려보내고 `revert` · `undo` · `redo` · 편집 상자 열기(`begin_edit`)도 따로 막는다 · `can_apply` = false · `press`는 섹션 탭과 (허용된) [새로 고침]만 · `on_event`는 `busy_allows` 밖의 사건을 **삼킨다**(허용 = 포인터 이동 · 휠 · 섹션 탭 · 허용된 [새로 고침] · DDL 상자 안의 클릭 · 우클릭 · DDL 상자에 포커스가 있을 때의 키 · 전체 선택) |
+| ② | 잠금의 표시 | 버튼 줄의 변경 수 자리에 진행 문구(강조색) · 그리드를 반투명으로 덮어 흐리게(읽을 수는 있다) · 편집 버튼 꺼짐 · 덤프 머리 줄 끝에 ` busy=on` |
+| ③ | 잠금 = **파생 상태**(호스트) | `app/tbledit.rs` `App::tbledit_busy_sync(key)` — 깃발을 켜고 끄지 않고 매번 다시 계산한다(풀리지 않는 잠금이 없다): **문장 실행** = 적용 열(`tbledit_run`)이 그 탭 것이고 그 세션이 실제로 도는 동안(또는 객체 백업 중) → `Msg::TbeBusyApplying`("Applying n of m…") · [새로 고침] 안 받음 / **적용 직전 재확인**(`TbPending::PreApply`) → `Msg::StTbeChecking` · [새로 고침] 받음 / **열기 · 다시 읽기**(`Load` · `Reload`) → `Msg::TbeBusyReading`("Reading from the server…") · [새로 고침] 받음(재접속으로 답이 유실됐을 때의 출구) / 그 밖 = 잠금 없음(백업 취소 · 문지기 거절로 남은 낡은 적용 열은 잠그지 않는다) · 부르는 자리 = 사건을 넘기기 전 · 그리기 직전(`app/paint.rs`) · 상태가 바뀐 자리 · 기동 명령(`tbledit_cmd`) 머리 |
+| ④ | [적용…] = 미리보기 창 먼저 | `app/tbledit.rs` — 누르면 `preview_header`(검사 결과 없이) + 스크립트로 창을 바로 연다(`sqlprev_apply`의 셋째 값 = 준비됨 여부 · `app/event_loop.rs`가 준비 전이면 `sqlprev_win.apply_hold()`) · `sqlprev_win.rs` `apply_hold`(읽기 전용 · 첫 버튼 꺼짐 · 안내 줄 `Msg::TbeApplyChecking`) → 재확인 + 위험 검사 답 = `apply_ready(text)`(검사 결과가 든 머리 주석의 글로 바꿈 · 읽기 전용 해제 · [Apply] 켜짐) / 서버에서 바뀜 · 읽기 실패 = `apply_blocked(why)`(안내 줄에 빨갛게 · **[Apply]는 끝내 꺼진 채**) · 확인 전에 창을 닫았으면 답을 버린다 · `event_loop.rs`는 `apply_waiting()` 동안 [Apply] 사건을 받지 않는다(버튼이 꺼져 있어도 한 겹 더) |
+| ⑤ | 문구 3 | `nsql-i18n` `Msg::TbeBusyApplying` · `TbeBusyReading` · `TbeApplyChecking`("Checking the table on the server - [Apply] turns on when the check finishes") — 영어 · 한국어 |
+| ⑥ | 판정용 덤프 | `tbledit.dump:` 머리 줄 끝 ` busy=on` · `sqlprev.dump:` = 적용 미리보기일 때만 안내 줄 다음 줄에 `apply=on\|off`(형식 = 안내 줄 · `apply=…` · `---` · 본문 · 다른 미리보기는 종전 그대로) |
+
+시험 = `busy_blocks_edits_and_buttons_until_released`(`tbledit_view.rs` · 잠긴 동안 편집 함수 · 글자 · 키 · 되돌리기 · [Apply]가 듣지 않고 덤프가 변하지 않음 · 읽기 대기 잠금에서는 [새로 고침]과 섹션 전환만 · 풀리면 다시 편집).
+
+**검증(11-28 밤 21:42 ~ · Linux · 협업 · 한 흐름 · 실패해도 끝까지)**
+
+| 단계 | 결과 |
+|---|---|
+| `cargo test -p nexa-sql -p nsql-i18n -p nsql-ddl` | 첫 실행 = 727 / **1** / 10 — 새 단위 시험이 `sample()`의 `load` → `recalc`가 남긴 `TbAction::Changed`를 비우지 않고 "동작 없음"을 단언(시험 쪽 결함 · 잠금 동작과 무관) → 시험 1줄(`v.take_actions();`) 고친 뒤 `cargo test -p nexa-sql` = **728 / 0 / 10** |
+| clippy(`nexa-sql` · `nsql-i18n` `--all-targets -D warnings`) | ✓ 경고 0(시험 수정 · 덤프 줄 추가 뒤는 개발 확인) |
+| 빌드 전 통합(`target/it` · thin) | 48 / 0 / 1 |
+| V1 `tbledit`(기존 32 판정 회귀) | **32 / 0** — ` busy=on` 때문에 깨진 판정 없음(두 번 · 덤프 형식 변경 뒤에도) |
+| 실서버 Oracle 헤드리스 판정(격리 홈 · 임시 `NSQLT_BZ_<pid>` · 키 · 마우스 주입 0 · 끝 = `DROP … PURGE` → 남은 수 0 · 휴지통 0) | **36 / 0** — 아래 표 |
+| 실제 설정 Debug 재시작 | ✓ PID 302503 → **317694**(21:53:45 · exe 21:49:57 · 실제 설정) |
+
+| 판정 | 한 일 | 본 것 |
+|---|---|---|
+| C1 [적용…] = 창 먼저 | 값이 든 컬럼 하나를 지우는 변경 → `tbledit.apply` | 같은 ms의 `sqlprev.dump` = `closed`(창은 다음 루프에서 뜬다) → **+80 ms** = 안내 줄 "Checking the table on the server - …" · `apply=off` · 본문에 `DROP COLUMN` · 검사 줄 없음 · 탭 `busy=on` → **+3.5초** = 안내 줄 빈 줄 · `apply=on` · 머리 주석에 `1 row(s) have a value` 검사 줄 · 탭 잠금 풀림 · 서버 미적용(컬럼 2 그대로) |
+| C2 문장 실행 중 잠금 | 컬럼 추가 → `tbledit.apply_now` → 30 ms 뒤 `tbledit.set`(잠긴 동안의 편집 시도) | 같은 ms · +60 ms 덤프 = `busy=on` → +4.3초 = 잠금 풀림 · `dirty=false can_apply=false` · 새 컬럼이 서버에서 읽은 줄(`row\|2\|\|C2X\|NUMBER\|`) · **잠긴 동안의 편집은 들어가지 않음** · 서버 컬럼 3 · 상태줄 "Applied 1 of 1 statement(s)" |
+| C3 새로 고침 중 잠금 | `tbledit.refresh` | 직전 = 잠금 없음 → 같은 ms · +60 ms = `busy=on` → +3.2초 = 잠금 풀림 · `loaded=true dirty=false` |
+| C4 연 뒤 서버에서 바뀜 | 탭을 열고 편집한 뒤 **다른 접속**이 그 테이블에 컬럼 추가 → `tbledit.apply` | +80 ms = 안내 줄 "Checking…" · `apply=off` → +4초 = 안내 줄 "… was changed on the server after you opened it - nothing was applied. Refresh and edit again." · **`apply=off` 그대로** · 본문은 보임 · 탭 잠금 풀림 · `dirty=true`(편집 유지) · 서버에 새 컬럼 없음 |
+
+**확인하지 않은 것(6차)** = 화면에 그려진 모습 전부(진행 문구의 색 · 그리드 흐림 · 안내 줄의 빨간색 · 꺼진 버튼 — 판정은 덤프 글) · 마우스 · 키 사건이 실제로 삼켜지는지(입력 주입 금지 → 단위 시험 + 기동 명령 `tbledit.set`으로만) · 읽기 실패(`StTbeReadFailed`) 길 · 확인 전에 창을 닫아 답을 버리는 길 · 객체 백업 구간의 잠금 · 문장이 여럿일 때 진행 문구의 n / m · 읽기 대기 중 [새로 고침]으로 다시 청하는 출구 · Oracle 외 방언 · 한국어 문구 · Windows · macOS · **사용자 실기 재확인**.

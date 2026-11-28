@@ -28,7 +28,7 @@ The table editor is a licensed feature. Without a license it still works (free f
 
 - **Top** — table name and table comment.
 - **Section buttons** — **Columns** · **Keys** · **Indexes** · **History**, then **Add** · **Remove** · **Up** · **Down**.
-- **Right side** — "N statement(s) to apply" (or "No changes") and **Refresh** · **Revert** · **Apply…**.
+- **Right side** — "N statement(s) to apply" (or "No changes") and **Refresh** · **Revert** · **Apply…**. While the server is working, the count is replaced by a progress text (see *While the server is working*).
 - **Grid** — one row per column / constraint / index. The marker in front of a row is `+` for a new row and `*` for a changed one.
 - **Warning line** — changes that cannot be applied (see *Limits*).
 - **DDL preview** — the statements that Apply would run, updated on every edit. Read-only; right-click to copy.
@@ -54,13 +54,21 @@ The table editor is a licensed feature. Without a license it still works (free f
 
 ## Applying
 
-1. Press **Apply…**. Nexa SQL reads the table from the server once more and runs the risk checks (row counts for changes such as adding NOT NULL). With `tbledit.risk_check` off the counts are skipped — except on production connections, where they always run.
-2. If the table was changed on the server after you opened it, **nothing is applied** — press Refresh and edit again.
-3. The preview window shows the script with a header: the number of statements, a `PRODUCTION` line for production connections, `DANGER` / `WARNING` lines, a `NOTE` line when a changed constraint is dropped and added again, and any check result that is not zero. You can edit the script in this window (see *Editing the script in the preview* below).
+1. Press **Apply…**. The preview window opens **right away** with the script. In the background Nexa SQL reads the table from the server once more and runs the risk checks (row counts for changes such as adding NOT NULL). Until that finishes the window is read-only, its **Apply** button is off, and the note line says "Checking the table on the server - [Apply] turns on when the check finishes". With `tbledit.risk_check` off the counts are skipped — except on production connections, where they always run.
+2. If the table was changed on the server after you opened it, or it could not be read, the note line says so, **Apply stays off and nothing is applied** — close the window, press Refresh and edit again.
+3. When the check finishes, **Apply** turns on and the header of the script is complete: the number of statements, a `PRODUCTION` line for production connections, `DANGER` / `WARNING` lines, a `NOTE` line when a changed constraint is dropped and added again, and any check result that is not zero. You can now edit the script in this window (see *Editing the script in the preview* below).
 4. Press **Apply** in that window. The statements run **one at a time** on that server's session. The table is backed up first (see [Explorers and filters](Explorers-and-Filters) — object backup).
 5. If a statement fails, the run **stops there**: "Stopped after n of m statement(s)". The statements before it stay applied (DDL is not rolled back automatically), and the edits that were not applied stay in the tab so you can fix them and apply again. Set `tbledit.on_failure` to **Discard** to reload the structure from the server and drop those edits instead.
    - A changed constraint is applied as `DROP` then `ADD`. If the `ADD` fails on existing data, the run stops with the constraint **removed**: fix the data or the definition and apply again — only the `ADD` is left to run. The object backup has the original definition.
 6. After a successful run the structure is read again and the tab is clean.
+
+### While the server is working
+
+While the statements are running, and while the tab is waiting for the server (opening a table, **Refresh**, the check after **Apply…**, the re-read after a run), **that tab is locked**: cells and buttons do not respond, the grid is dimmed, and the place of the change count shows what is going on — "Applying 2 of 5…", "Reading from the server…" or "Checking the table on the server…". Edits made in that gap would be lost or mixed up when the answer arrives, so they are not accepted.
+
+- You can still switch sections, scroll, and select or copy text in the DDL preview.
+- While the tab is only waiting for a read, **Refresh** stays available so you can ask again.
+- Only that tab is locked — the rest of the window keeps working.
 
 On a production connection the usual production guards apply (confirmation and backup). Set `tbledit.prod` to **Deny (read-only)** to open tables on production connections for viewing only.
 

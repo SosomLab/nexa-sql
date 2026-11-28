@@ -480,6 +480,7 @@ impl App {
             &name,
             checks.into_iter().map(|c| c.sql).collect(),
         );
+        self.tbledit_busy_sync(key);
     }
 
     /// 메타 세션의 답(탐색기 동작 `TableEditData`).
@@ -511,7 +512,15 @@ impl App {
         let data = match r {
             Ok(d) => d,
             Err(e) => {
-                self.sess.status = tf(Msg::StTbeReadFailed, &[table, &e]);
+                let msg = tf(Msg::StTbeReadFailed, &[table, &e]);
+                if why == TbPending::PreApply && self.tbledit_apply_key.as_deref() == Some(&key) {
+                    // 확인을 못 했다 = 적용하지 않는다(미리보기 창에 까닭 · [적용]은 꺼진 채).
+                    self.tbledit_apply_key = None;
+                    self.sqlprev_apply = None;
+                    self.sqlprev_win.apply_blocked(msg.clone());
+                }
+                self.sess.status = msg;
+                self.tbledit_busy_sync(&key);
                 self.redraw();
                 return;
             }
@@ -536,13 +545,23 @@ impl App {
             }
             TbPending::PreApply => {
                 // F-13: 열어 본 뒤 다른 세션이 구조를 바꿨으면 적용하지 않는다(사용자가 본 차이가 더는 맞지 않는다).
-                if model != *tab.view.orig() {
-                    self.sess.status = tf(Msg::StTbeChangedOnServer, &[table]);
-                    self.toasts.push(
-                        crate::toast::ToastKind::Error,
-                        t(Msg::TbeApplyTitle).to_string(),
-                        tf(Msg::StTbeChangedOnServer, &[table]),
-                    );
+                if self.tbledit_apply_key.as_deref() != Some(&key) {
+                    // 확인이 끝나기 전에 사용자가 미리보기 창을 닫았다 = 적용하지 않는다(답은 버린다).
+                } else if model != *tab.view.orig() {
+                    let msg = tf(Msg::StTbeChangedOnServer, &[table]);
+                    self.sess.status = msg.clone();
+                    self.tbledit_apply_key = None;
+                    self.sqlprev_apply = None;
+                    if self.sqlprev_win.apply_waiting() {
+                        // 창이 떠 있다 — 까닭은 창의 안내 줄에(모달이라 본 창의 알림은 가려진다) · [적용]은 켜지 않는다.
+                        self.sqlprev_win.apply_blocked(msg);
+                    } else {
+                        self.toasts.push(
+                            crate::toast::ToastKind::Error,
+                            t(Msg::TbeApplyTitle).to_string(),
+                            msg,
+                        );
+                    }
                 } else {
                     let prod = Self::tbledit_prod(tab.server.as_ref(), false);
                     let text = format!(
@@ -550,15 +569,52 @@ impl App {
                         preview_header(table, tab.view.plan(), &tab.checks, &data.counts, prod),
                         tab.view.script()
                     );
-                    self.tbledit_apply_key = Some(key.clone());
                     self.tbledit_apply_shown = Some(text.clone());
                     self.sess.status = tf(Msg::TbeApplyTitleFor, &[table]);
-                    self.sqlprev_apply = Some((tf(Msg::TbeApplyTitleFor, &[table]), text));
+                    if self.sqlprev_win.apply_waiting() {
+                        // 먼저 띄워 둔 창: 검사 결과가 든 글로 바꾸고 [적용]을 켠다.
+                        self.sqlprev_win.apply_ready(text);
+                    } else {
+                        // 창이 아직 안 떴다(답이 먼저 왔다) — 준비된 채로 띄운다.
+                        self.sqlprev_apply =
+                            Some((tf(Msg::TbeApplyTitleFor, &[table]), text, true));
+                    }
                 }
             }
         }
         self.tbledit_title_sync(&key);
+        self.tbledit_busy_sync(&key);
         self.redraw();
+    }
+
+    /// ★ 그 탭의 잠금을 지금 상태에서 **파생**해 뷰에 넣는다(사용자 11-28 "서버 반영 전까지 클릭이 되지 않게"). 따로 켜고 끄는
+    /// 깃발이 아니라 매번 다시 계산하므로 풀리지 않는 잠금이 없다: 문장 실행 = 적용 열이 있고 그 세션이 실제로 도는 동안(백업
+    /// 취소·문지기 거절로 남은 낡은 열은 잠그지 않는다) · 읽기 = 서버 답을 기다리는 동안(이때는 [새로 고침]이 출구다 — 재접속으로
+    /// 답이 유실되면 다시 청한다). 사건을 넘기기 전 · 그리기 전 · 상태가 바뀐 자리에서 부른다.
+    pub(crate) fn tbledit_busy_sync(&mut self, key: &str) {
+        let running = self.tbledit_run.as_ref().and_then(|run| {
+            let sid = run.sid;
+            (run.key == key
+                && (self.all_sess().any(|s| s.id == sid && s.busy) || self.objbk.is_some()))
+            .then_some((run.next, run.stmts.len()))
+        });
+        let Some(tab) = self.tbledits.get_mut(key) else {
+            return;
+        };
+        let (text, refresh_ok) = match (running, tab.pending) {
+            (Some((n, m)), _) => (
+                Some(tf(Msg::TbeBusyApplying, &[&n.to_string(), &m.to_string()])),
+                false,
+            ),
+            (None, TbPending::None) => (None, false),
+            (None, TbPending::PreApply) => (Some(t(Msg::StTbeChecking).to_string()), true),
+            (None, TbPending::Load | TbPending::Reload { .. }) => {
+                (Some(t(Msg::TbeBusyReading).to_string()), true)
+            }
+        };
+        if tab.view.set_busy(text, refresh_ok) {
+            self.redraw();
+        }
     }
 
     /// 탭 제목·미저장 표식을 편집 상태에 맞춘다.
@@ -639,7 +695,7 @@ impl App {
             );
             self.tbledit_apply_key = Some(key.to_string());
             self.tbledit_apply_shown = Some(text.clone());
-            self.sqlprev_apply = Some((tf(Msg::TbeApplyTitleFor, &[&name]), text));
+            self.sqlprev_apply = Some((tf(Msg::TbeApplyTitleFor, &[&name]), text, true));
             return;
         }
         let d = tab.view.dialect();
@@ -657,6 +713,17 @@ impl App {
         } else {
             Vec::new()
         };
+        // ★ 미리보기 창을 **먼저** 띄운다(사용자 11-28 "적용을 누르면 딜레이"): 서버 재확인 + 위험 검사 왕복(실서버 약 0.7~0.9초)을
+        //   기다리지 않고 스크립트를 보여 주고, [적용]은 확인이 끝나야 켠다(안전 장치는 그대로 · 답 = `tbledit_data`의 PreApply).
+        let name = tab.view.edited().name.clone();
+        let text = format!(
+            "{}{}",
+            preview_header(&name, tab.view.plan(), &[], &[], prod),
+            tab.view.script()
+        );
+        self.tbledit_apply_key = Some(key.to_string());
+        self.tbledit_apply_shown = None;
+        self.sqlprev_apply = Some((tf(Msg::TbeApplyTitleFor, &[&name]), text, false));
         self.sess.status = t(Msg::StTbeChecking).into();
         self.tbledit_request(key, TbPending::PreApply, checks);
         self.redraw();
@@ -754,9 +821,13 @@ impl App {
                 true
             })
             .unwrap_or(false);
+        let key = self.tbledit_run.as_ref().map(|r| r.key.clone());
         if !sent {
             // 문지기가 막았다(그 세션이 다른 일을 하는 중) — 아무것도 보내지 않았다.
             self.tbledit_run = None;
+        }
+        if let Some(key) = key {
+            self.tbledit_busy_sync(&key);
         }
         self.redraw();
     }
@@ -864,6 +935,7 @@ impl App {
                 self.tbledit_request(&run.key, TbPending::Reload { ok }, Vec::new());
             }
         }
+        self.tbledit_busy_sync(&run.key);
         self.redraw();
     }
 
@@ -874,6 +946,7 @@ impl App {
         };
         // ★ 오류 경계(D-329): 편집기 안의 패닉이 메인 편집기까지 끌고 가지 않게 — 잡히면 그 탭의 상태를 통째로 버린다.
         //   (Release가 `panic = "abort"`인 동안은 Debug에서만 효과가 있다 · 전역 전환은 크기 실측 뒤 결정.)
+        self.tbledit_busy_sync(&key);
         let shift = self.shift;
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.tbledits.get_mut(&key).is_some_and(|tab| {
@@ -1005,6 +1078,7 @@ impl App {
         let Some(key) = self.tbledit_key() else {
             return true;
         };
+        self.tbledit_busy_sync(&key);
         if let Some(path) = rest.strip_prefix("dump:") {
             let text = self
                 .tbledits

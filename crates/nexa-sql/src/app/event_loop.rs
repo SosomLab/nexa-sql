@@ -1935,10 +1935,13 @@ impl App {
                 // ★ 테이블 구조 편집기의 적용 미리보기 [적용](119 · 11-27) — 창을 닫고 그 스크립트를 실행한다.
                 sqlprev_win::SqlPrevAction::Execute => {
                     // 창의 글을 닫기 전에 거둔다 — 사용자가 고쳤으면 그 글이 실행된다(D-317).
-                    let shown = self.sqlprev_win.text();
-                    self.sqlprev_win.close();
-                    self.sync_modal();
-                    self.tbledit_apply_text(Some(shown));
+                    // 서버 확인을 기다리는 동안에는 받지 않는다(버튼이 꺼져 있다 · 겹겹이).
+                    if !self.sqlprev_win.apply_waiting() {
+                        let shown = self.sqlprev_win.text();
+                        self.sqlprev_win.close();
+                        self.sync_modal();
+                        self.tbledit_apply_text(Some(shown));
+                    }
                 }
                 sqlprev_win::SqlPrevAction::None => {
                     if self.conn_modal && !self.modal_open() {
@@ -2538,7 +2541,7 @@ impl App {
             self.sync_modal();
         }
         // ★ 테이블 구조 편집기의 적용 미리보기(119 · 11-27) — 같은 창 부품 · 버튼만 [적용][복사][닫기].
-        if let Some((title, text)) = self.sqlprev_apply.take() {
+        if let Some((title, text, ready)) = self.sqlprev_apply.take() {
             let owner = self.window.clone();
             let syntax = self.editors.syntax_for_title("preview.sql");
             let tb = self.editors.preview_box("", &syntax);
@@ -2551,6 +2554,9 @@ impl App {
                 text,
                 tb,
             );
+            if !ready {
+                self.sqlprev_win.apply_hold();
+            }
             if !was_open {
                 if let (Some(o), Some(c)) = (owner.as_deref(), self.sqlprev_win.window()) {
                     winfocus::attach_child(o, c);

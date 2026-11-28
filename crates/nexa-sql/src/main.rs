@@ -349,7 +349,7 @@ struct App {
     /// ★ 읽기 전용 글 창 요청(그리드 편집 SQL 미리보기 · 셀 값 보기 · docs/87): (제목, 본문).
     sqlprev_plain: Option<(String, String)>,
     /// ★ 테이블 구조 편집기(119 · 11-27): 적용 미리보기 요청(제목 · 스크립트) — 창은 이벤트 루프에서 연다.
-    sqlprev_apply: Option<(String, String)>,
+    sqlprev_apply: Option<(String, String, bool)>,
     /// 열린 구조 편집기 탭(뷰 열쇠 `tbl:…` → 상태) — 탭을 닫으면 즉시 버린다(지연 생성 · 닫으면 0).
     tbledits: std::collections::HashMap<String, app::tbledit::TbTab>,
     /// 미리보기 창이 떠 있는 탭의 열쇠([적용]이 누구 것인지).

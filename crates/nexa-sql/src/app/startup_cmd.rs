@@ -1325,8 +1325,13 @@ cells={n}
         }
         if let Some(path) = id.strip_prefix("sqlprev.dump:") {
             let text = if self.sqlprev_win.is_open() {
+                // 적용 미리보기면 안내 줄 다음에 `apply=on|off` 한 줄([적용] 버튼 상태 · 11-28).
+                let apply = self
+                    .sqlprev_win
+                    .apply_state()
+                    .map_or_else(String::new, |s| format!("\napply={s}"));
                 format!(
-                    "{}\n---\n{}",
+                    "{}{apply}\n---\n{}",
                     self.sqlprev_win.note_text(),
                     self.sqlprev_win.text()
                 )

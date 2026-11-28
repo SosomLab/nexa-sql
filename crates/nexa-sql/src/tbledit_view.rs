@@ -290,6 +290,11 @@ pub(crate) struct TableEditView {
     loaded: bool,
     /// 읽기 전용 사유(운영 금지 설정 · 지원하지 않는 방언) — 있으면 편집·적용 불가.
     read_only: Option<String>,
+    /// ★ 서버 일이 도는 동안의 잠금(사용자 11-28 "서버 반영 전까지 클릭이 되지 않게"): 진행 문구 · 있으면 편집·버튼을 받지 않는다
+    /// (보기 = 섹션 전환 · 스크롤 · DDL 상자 선택·복사만). 호스트가 상태에서 **파생**해 넣는다(스스로 풀 일이 없다).
+    busy: Option<String>,
+    /// 잠긴 동안에도 [새로 고침]을 받는가(문장 실행 중이 아니라 읽기만 기다릴 때 = 답이 유실됐을 때의 출구).
+    busy_refresh: bool,
     section: Section,
     sel_row: usize,
     sel_col: usize,
@@ -378,6 +383,8 @@ impl TableEditView {
             is_new,
             loaded: is_new,
             read_only: None,
+            busy: None,
+            busy_refresh: false,
             section: Section::Columns,
             sel_row: 0,
             sel_col: 0,
@@ -518,7 +525,47 @@ impl TableEditView {
 
     /// 편집할 수 없는 상태(읽기 전용 · 아직 안 읽힘 · 라이선스 안내가 떠 있음).
     fn locked(&self) -> bool {
-        self.read_only.is_some() || !self.loaded || self.notice.is_some()
+        self.read_only.is_some() || !self.loaded || self.notice.is_some() || self.busy.is_some()
+    }
+
+    /// 서버 일이 도는 동안의 잠금을 걸거나 푼다(`refresh_ok` = 잠긴 동안에도 [새로 고침]은 받는다). 바뀌었으면 true.
+    pub(crate) fn set_busy(&mut self, text: Option<String>, refresh_ok: bool) -> bool {
+        if self.busy == text && self.busy_refresh == refresh_ok {
+            return false;
+        }
+        if text.is_some() && self.busy.is_none() {
+            // 잠기는 순간 열려 있던 편집 상자는 버린다(적용·새로 고침 버튼은 누를 때 이미 확정했다).
+            self.cancel_edit();
+            self.pressed = None;
+        }
+        self.busy = text;
+        self.busy_refresh = refresh_ok;
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_busy(&self) -> bool {
+        self.busy.is_some()
+    }
+
+    /// 잠긴 동안 받는 사건: 포인터 이동 · 휠 · 섹션 탭과 (허용된) [새로 고침] 누름 · DDL 상자 안의 선택·복사.
+    fn busy_allows(&self, ev: &InputEvent) -> bool {
+        match *ev {
+            InputEvent::MouseMove { .. }
+            | InputEvent::MouseUp { .. }
+            | InputEvent::Wheel { .. }
+            | InputEvent::HWheel { .. } => true,
+            InputEvent::MouseDown { x, y, .. } | InputEvent::DoubleClick { x, y, .. } => {
+                let p = Point { x, y };
+                self.ddl_rect.contains(p)
+                    || self.buttons.iter().any(|(b, r, on)| {
+                        *on && r.contains(p) && matches!(b, Btn::Sec(_) | Btn::Refresh)
+                    })
+            }
+            InputEvent::RightDown { x, y } => self.ddl_rect.contains(Point { x, y }),
+            InputEvent::Key { .. } | InputEvent::SelectAll => self.ddl_focused(),
+            _ => false,
+        }
     }
 
     /// 라이선스 안내를 띄우거나(이미 떠 있으면 시각 유지) 걷는다.
@@ -631,6 +678,7 @@ impl TableEditView {
     /// 적용할 수 있는가: 문장이 있고 · 읽기 전용이 아니고 · 이름·타입이 빈 컬럼이 없다(새 테이블은 이름과 컬럼 하나 이상).
     pub(crate) fn can_apply(&self) -> bool {
         self.read_only.is_none()
+            && self.busy.is_none()
             && self.notice.is_none()
             && self.loaded
             && !self.plan.stmts.is_empty()
@@ -960,7 +1008,7 @@ impl TableEditView {
             return false;
         }
         self.commit_edit();
-        // 기본 = 맨 끝(DataGrip과 같다 · 가운데 자리 지정은 MySQL만 문장이 된다) · 설정 `tbledit.add_row = after`면 선택 행 바로 아래.
+        // 기본 = 맨 끝(가운데 자리 지정은 MySQL만 문장이 된다) · 설정 `tbledit.add_row = after`면 선택 행 바로 아래.
         let at = if self.add_after && self.rows() > 0 {
             (self.sel_row + 1).min(self.rows())
         } else {
@@ -1075,6 +1123,9 @@ impl TableEditView {
 
     /// 모든 변경을 버린다(원본으로).
     pub(crate) fn revert(&mut self) {
+        if self.busy.is_some() {
+            return;
+        }
         self.editing = None;
         self.edit = self.orig.editable();
         self.sel_row = 0;
@@ -1091,6 +1142,9 @@ impl TableEditView {
 
     /// 한 단계 되돌리기 — 되돌렸으면 true.
     pub(crate) fn undo(&mut self) -> bool {
+        if self.busy.is_some() {
+            return false;
+        }
         self.cancel_edit();
         let Some(prev) = self.undo.pop() else {
             return false;
@@ -1103,6 +1157,9 @@ impl TableEditView {
 
     /// 되돌린 것을 다시 — 했으면 true.
     pub(crate) fn redo(&mut self) -> bool {
+        if self.busy.is_some() {
+            return false;
+        }
         self.cancel_edit();
         let Some(next) = self.redo.pop() else {
             return false;
@@ -1238,13 +1295,13 @@ impl TableEditView {
     fn begin_edit(&mut self, tg: Target, replace: Option<char>) {
         let text = match tg {
             Target::TableName => {
-                if self.read_only.is_some() {
+                if self.read_only.is_some() || self.busy.is_some() {
                     return;
                 }
                 self.edit.name.clone()
             }
             Target::TableComment => {
-                if self.read_only.is_some() {
+                if self.read_only.is_some() || self.busy.is_some() {
                     return;
                 }
                 self.edit.comment.clone()
@@ -1345,6 +1402,11 @@ impl TableEditView {
     }
 
     fn press(&mut self, b: Btn) {
+        if self.busy.is_some()
+            && !(matches!(b, Btn::Sec(_)) || (b == Btn::Refresh && self.busy_refresh))
+        {
+            return;
+        }
         match b {
             Btn::Sec(s) => self.set_section(s),
             Btn::Add => {
@@ -1440,6 +1502,10 @@ impl TableEditView {
         if self.ddl.popup_open() {
             self.ddl.on_event(ev, &mut inv);
             self.after_ddl();
+            return true;
+        }
+        // ★ 서버 일이 도는 동안 = 보기만(편집·버튼 사건은 삼킨다 — 답이 오는 순간 사라지거나 섞일 편집을 받지 않는다).
+        if self.busy.is_some() && !self.busy_allows(ev) {
             return true;
         }
         // ── 셀 편집 중: Enter/Tab = 확정 · Esc = 취소 · 상자 밖 클릭 = 확정 뒤 그 클릭을 이어서 처리.
@@ -1861,7 +1927,8 @@ impl TableEditView {
         // ── 섹션 탭 · 행 버튼 · 오른쪽 동작 버튼.
         let btn_h = lh + self.s(10.0);
         let mut bx = x0;
-        let ro = self.read_only.is_some();
+        let busy = self.busy.is_some();
+        let ro = self.read_only.is_some() || busy;
         let mut left: Vec<(Btn, String, bool, bool)> = [
             Section::Columns,
             Section::Keys,
@@ -1940,7 +2007,7 @@ impl TableEditView {
             (
                 Btn::Refresh,
                 t(Msg::TbeBtnRefresh).to_string(),
-                !self.is_new,
+                !self.is_new && (!busy || self.busy_refresh),
                 false,
             ),
         ];
@@ -1965,9 +2032,22 @@ impl TableEditView {
         } else {
             tf(Msg::TbeChanges, &[&self.plan.stmts.len().to_string()])
         };
+        // 잠긴 동안에는 변경 수 대신 진행 문구("적용 중 2/5…")를 또렷한 색으로.
+        let (status, status_color) = match &self.busy {
+            Some(text) => (text.clone(), th.accent),
+            None => (status, th.text_dim),
+        };
         let sw = dc.text_width(&status);
         if rx - sw - self.s(8.0) > bx {
-            text_mid(dc, rx - sw - self.s(8.0), y, btn_h, b, &status, th.text_dim);
+            text_mid(
+                dc,
+                rx - sw - self.s(8.0),
+                y,
+                btn_h,
+                b,
+                &status,
+                status_color,
+            );
         }
         y += btn_h + self.s(8.0);
         // ── 아래 영역 높이: 경고 줄 + DDL 미리보기(전체의 1/3 · 최소 4줄).
@@ -2180,6 +2260,10 @@ impl TableEditView {
             dc.text(tx, ty, r, label, if on { th.text } else { th.text_dim });
         }
         self.buttons.push((btn, r, on));
+        // 잠긴 동안 그리드를 흐리게(읽을 수는 있다).
+        if self.busy.is_some() {
+            dc.fill_rect_alpha(self.grid_rect, th.field_bg, 0.5);
+        }
     }
 
     pub(crate) fn paint_popup(&self, dc: &mut dyn DrawCtx, th: &Theme) {
@@ -2214,6 +2298,8 @@ impl TableEditView {
             self.rows(),
             if self.notice.is_some() {
                 " notice=on"
+            } else if self.busy.is_some() {
+                " busy=on"
             } else {
                 ""
             }
@@ -2362,6 +2448,50 @@ mod tests {
             v.plan().stmts[0].sql,
             "ALTER TABLE APP.ITEM ADD CONSTRAINT ITEM_FK FOREIGN KEY (ID) REFERENCES APP.UNIT (ID) ON DELETE CASCADE"
         );
+    }
+
+    #[test]
+    fn busy_blocks_edits_and_buttons_until_released() {
+        let mut v = sample();
+        // 읽어 들일 때 나온 동작(Changed)은 먼저 거둔다 — 아래는 잠긴 동안 새 동작이 없음을 본다.
+        v.take_actions();
+        assert!(v.set_busy(Some("Applying 1 of 2…".into()), false));
+        assert!(!v.set_busy(Some("Applying 1 of 2…".into()), false));
+        assert!(v.is_busy());
+        assert!(!v.add_row());
+        assert!(!v.set_cell(0, 0, "X"));
+        assert!(!v.toggle(0, 2));
+        assert!(!v.remove_row(0));
+        assert!(!v.set_table_name("X"));
+        assert!(!v.undo());
+        assert!(!v.can_apply());
+        // 글자·키·Undo 사건은 삼킨다(편집이 열리지 않는다) · 동작도 나오지 않는다.
+        let before = v.dump();
+        assert!(v.on_event(&InputEvent::Char { c: 'a', now_ms: 0 }));
+        assert!(v.on_event(&InputEvent::Key {
+            key: Key::Delete,
+            shift: false,
+            primary: false,
+        }));
+        assert!(v.on_event(&InputEvent::Undo));
+        v.press(Btn::Apply);
+        v.press(Btn::Refresh);
+        assert!(v.take_actions().is_empty());
+        assert_eq!(v.dump(), before);
+        assert!(before
+            .lines()
+            .next()
+            .is_some_and(|l| l.ends_with("busy=on")));
+        // 읽기만 기다리는 잠금 = [새로 고침]은 받는다(답이 유실됐을 때의 출구) · 섹션 전환은 늘.
+        v.set_busy(Some("Reading…".into()), true);
+        v.press(Btn::Refresh);
+        assert_eq!(v.take_actions(), vec![TbAction::Refresh]);
+        v.press(Btn::Sec(Section::Keys));
+        assert!(v.dump().contains("section=keys"));
+        // 풀리면 다시 편집된다.
+        assert!(v.set_busy(None, false));
+        v.press(Btn::Sec(Section::Columns));
+        assert!(v.set_cell(0, 0, "X"));
     }
 
     #[test]

@@ -777,6 +777,10 @@ impl App {
                 }
                 // ★ 테이블 구조 편집기(119 · 11-27) = UI 글꼴 · 편집기 자리 전체.
                 None if self.tbledit_active() => {
+                    // 잠금은 그리기 전에 지금 상태로 맞춘다(파생 · `tbledit_busy_sync`).
+                    if let Some(key) = self.tbledit_key() {
+                        self.tbledit_busy_sync(&key);
+                    }
                     let vprefs = FontPrefs {
                         base: SlotFont {
                             size: ui_px,
