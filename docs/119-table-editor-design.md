@@ -219,7 +219,7 @@
 4. 미리보기 편집본을 그대로 실행할지(권장 = 그대로 · 파서 검증 1회) vs 편집하면 "편집기로 보내기"만 허용할지.
 5. 라이선스 안내 모달 빈도 = 앱 실행마다 첫 열기 1회(권장) vs 탭을 열 때마다(D-328 비고).
 
-## 10. 구현 현황(11-27 1차 · 2차 · 11-28 3차 · 4차 · 5차 · 6차 · T-525)
+## 10. 구현 현황(11-27 1차 · 2차 · 11-28 3차 · 4차 · 5차 · 6차 · 7차 · T-525)
 
 > 무인 진행(§7 권장안 + D-563 ~ D-566 · D-568 ~ D-570)으로 넣은 1차 배선(§10-1 ~ §10-4) · 2차(§10-5) · 3차(§10-6) · 4차(§10-7). 결정은 전부 **사용자 확인 대기** — 바꿀 항목은 그 단계에서 반영한다. 검증 = §10-4 ~ §10-7 · [journal 11-27 §10 · §11](journal/2026-11-27.md) · [journal 11-28 §1 · §2](journal/2026-11-28.md).
 
@@ -263,6 +263,7 @@
 8. 고친 스크립트가 **그리드에서 편집 중인 항목 자체**를 서버에서 바꾼 경우(예: 편집 중인 컬럼을 스크립트가 다른 이름으로 바꿈) — 다시 읽은 뒤 남은 편집이 옛 이름을 가리킨다 · 코드로 읽기에는 다음 적용 문장이 실패할 뿐이나 **실행으로 확인하지 않았다**(판정 추가 + 필요하면 남은 편집 정리 · 3차 검증 소견). → **11-28 저녁 = 성공한 경우는 해당 없음**(화면의 편집을 버리고 서버 상태로 다시 읽는다 · §10-8 ⑦) · 남은 것 = 고친 스크립트가 **멈춘** 경우(앞 문장이 편집 중인 항목을 바꾼 뒤 멈춤 · `tbledit.on_failure=keep`).
 9. 잠긴 제약의 **속성별 이유** — 잠긴 줄을 고르면 안내 한 줄이 나온다(11-28 · §10-7 덧붙임 · 종전 = 흐린 글뿐)지만 문구는 하나로 고정이라 어느 속성 때문인지(지연 검사 / 비활성 / 미검증 / `MATCH FULL` / `NOT FOR REPLICATION` / 읽지 못함)는 가리지 않는다 · 명령 길의 `tbledit.set`은 여전히 조용히 무시된다. 잠긴 속성을 유지한 채 다시 만드는 편집(예: `DEFERRABLE` FK의 삭제 규칙만 바꾸기)은 하지 않는다(= 지우고 편집기에서 직접 다시 만든다).
 10. Generate DDL · 객체 백업 DDL의 FK 규칙 — 생성기(`nsql-catalog` `gen.rs`)가 FK에 `ON DELETE` · `ON UPDATE`를 싣지 않는다(SQL Server 객체 백업에서 확인 · §10-7 소견) → **T-526** ✅ 11-28(편집기 밖 · 보수적 생성 원칙 · journal 11-28 §3 · 제약 상태는 T-527).
+11. 인덱스의 나머지 속성 — 컬럼별 정렬(ASC / DESC) · Collation · 인덱스 코멘트 · 방언별 옵션(메서드 · clustered · `INCLUDE` · `WHERE`) = **카탈로그 읽기 보강 뒤**(지금은 서버에서 그 속성을 읽지 않는다 → 쓰게만 하면 다시 읽을 때 화면과 어긋난다 · 서버에서 읽은 인덱스의 컬럼 · 유니크를 고치면 `DROP INDEX` + `CREATE INDEX`라 그런 속성(예: `DESC`)을 잃는 것은 1차부터의 한계 · 설계 표 F-6의 "컬럼(순서·정렬)" 가운데 정렬 = 미구현 · 7차 §10-10 · D-573).
 
 검증에서 남은 둘(§10-4) = 구조 편집 탭 상태줄 `Read-only` 칸 · SQL Server 인덱스 종속 NOT NULL 사전 경고.
 
@@ -535,3 +536,59 @@
 | C4 연 뒤 서버에서 바뀜 | 탭을 열고 편집한 뒤 **다른 접속**이 그 테이블에 컬럼 추가 → `tbledit.apply` | +80 ms = 안내 줄 "Checking…" · `apply=off` → +4초 = 안내 줄 "… was changed on the server after you opened it - nothing was applied. Refresh and edit again." · **`apply=off` 그대로** · 본문은 보임 · 탭 잠금 풀림 · `dirty=true`(편집 유지) · 서버에 새 컬럼 없음 |
 
 **확인하지 않은 것(6차)** = 화면에 그려진 모습 전부(진행 문구의 색 · 그리드 흐림 · 안내 줄의 빨간색 · 꺼진 버튼 — 판정은 덤프 글) · 마우스 · 키 사건이 실제로 삼켜지는지(입력 주입 금지 → 단위 시험 + 기동 명령 `tbledit.set`으로만) · 읽기 실패(`StTbeReadFailed`) 길 · 확인 전에 창을 닫아 답을 버리는 길 · 객체 백업 구간의 잠금 · 문장이 여럿일 때 진행 문구의 n / m · 읽기 대기 중 [새로 고침]으로 다시 청하는 출구 · Oracle 외 방언 · 한국어 문구 · Windows · macOS · **사용자 실기 재확인**.
+
+**6차 뒤 실기 지적(11-28 23시대 · 미커밋 = ba415e51 + 소스 3 파일)** = 칸만 고른 채 한글을 치면 반영되지 않던 것 — IME 조합이 시작되면 고른 칸의 편집을 빈 글로 연다(`ime_begin` · 영문 글자의 바꿔 쓰기와 같은 뜻 · 체크 칸 · 잠긴 동안 · DDL 상자 포커스면 열지 않음) · `cargo test -p nexa-sql` 729 / 0 / 10 · V1 `tbledit` 32 / 0 · 실제 한글 입력은 사용자 실기로만(입력 주입 금지 · [journal 11-28 §9](journal/2026-11-28.md) 끝 문단).
+
+### 10-10. 7차(11-28 밤 늦게 · 인덱스 추가 보강 · D-573 · 미커밋 = ba415e51 + 소스 9 파일)
+
+사용자 지시 11-28 밤 "datagrip에서 Index를 추가하는 방법을 찾아서 인덱스 추가도 반영". 개발이 DataGrip 자료를 찾아 **확인된 만큼만** 참고했다 — 아래 구분은 개발 조사를 그대로 옮긴 것이고, 이 구현이 "DataGrip과 같다"는 뜻이 아니다.
+
+| 구분 | 내용 | 출처 |
+|---|---|---|
+| 도움말로 확인(DataGrip 2026.2) | 인덱스 폼 = Name(+ Auto Generate) · Comment · Unique · Columns 판(Column Name / Order / Collation · Add · Remove · Up · Down) · 이름 틀 **예시** `{table}_{columns}_{unique?u:}index`(Settings ▸ Code Style ▸ SQL ▸ Code Generation) · 진입 = 테이블 / 컬럼 노드 ▸ New ▸ Index | jetbrains.com/help/datagrip 의 `indexes.html` · `modify-table-dialog.html` · `code-style-sql-code-generation.html` |
+| 발췌로만 확인 | 컬럼 컨텍스트 메뉴에서 만들면 그 컬럼이 미리 채워진다 · 인덱스 컬럼 이름 자동 완성 | 2022.2.2 블로그 글의 검색 발췌(원문은 403으로 읽지 못함) |
+| 확인 못 함 | 위 이름 틀이 DataGrip의 **출하 기본값**인지(도움말에는 예시로만 나온다) | — |
+
+**들어간 것**
+
+| # | 무엇 | 어디 |
+|---|---|---|
+| ① | **새 인덱스 자동 이름 = 틀** — 기본 `{table}_{columns}_{unique?u:}index`(종전 `<테이블>_IX<n>` 대체) · `{table}` · `{columns}`(컬럼 이름을 `_`로 이음) · `{unique?A:B}` · 그 밖의 글자와 모르는 `{…}`는 그대로 · 컬럼이 없으면 겹친 `_`를 하나로 · 방언 접힘(`fold_new_name` · D-564) 뒤 대소문자 무시로 겹치면 숫자 꼬리(`2`부터) | `nsql-ddl` `render.rs` `INDEX_NAME_TEMPLATE` · `index_name()`(순수) · 뷰 `index_auto()` |
+| ② | **자동 이름은 컬럼 · 유니크를 따라간다** — 새 인덱스(서버 원본 없음)이고 지금 이름이 자동 이름과 같을 때만 다시 짓는다 → 직접 고친 이름 · 서버에서 읽은 인덱스는 그대로 | 뷰 `index_change()` |
+| ③ | **설정 키 `tbledit.index_name`**(Text · Explorer · 빈 값 = 기본 틀 · [94 §6-45](94-settings-key-naming-and-location.md)) — 설정을 바꾸면 열린 탭에도 바로(그 뒤에 만드는 줄부터) | `nsql-settings` REGISTRY · `Msg::LblTbeditIndexName` · `DescTbeditIndexName` · `set_prefs(fold, add_after, index_tpl)` · `app/settings.rs`의 `tbledit.*` 분기(`tbledit_apply_prefs`) |
+| ④ | **컬럼 목록 칸의 완성 목록** — 인덱스 · 제약의 컬럼들 칸(2열)을 편집하는 동안 테이블 컬럼 이름을 낸다 · 마지막 쉼표 뒤 낱말의 앞머리 일치(대소문자 무시) · 이미 적은 컬럼과 다 친 이름은 뺌 · 고르면 마지막 낱말만 바꾸고 **편집을 잇는다**(타입 목록은 고르면 확정) · ↑ / ↓ · Enter · 클릭 · Esc는 타입 목록과 같은 길 | 뷰 `editing_cols()` · `refresh_sugg()` · `accept_sugg()` |
+| ⑤ | **[New index] 버튼**(한국어 "인덱스 추가") — 컬럼 섹션에서만 [위로] · [아래로] 뒤에 나온다 · 고른 컬럼이 채워진 새 인덱스 줄을 만들고 인덱스 섹션으로 옮겨 그 줄을 고른다 · 읽기 전용 · 잠긴 동안(D-572) · 고른 컬럼에 이름이 없으면 꺼짐 · 기동 명령 `tbledit.new_index` | 뷰 `Btn::NewIndex` · `new_index_from_column()` · `Msg::TbeBtnNewIndex` · `App::tbledit_cmd` |
+
+**넣지 않은 것** = 컬럼별 정렬(ASC / DESC) · Collation · 인덱스 Comment · 방언별 옵션(메서드 · clustered · `INCLUDE` · `WHERE`) — 서버에서 그 속성을 읽지 않기 때문이다(§10-3 11). DataGrip 폼의 Order · Collation · Comment 칸에 해당하는 것이 없다는 뜻이다.
+
+**검증(11-28 23:39 ~ 23:48 · Linux · 작업 트리 = ba415e51 + 소스 9 파일 · 개발 자체 확인 = clippy 무경고)**
+
+| 단계 | 결과 |
+|---|---|
+| `cargo test -p nexa-sql -p nsql-ddl -p nsql-settings -p nsql-i18n -p nsql-cli` | **817 / 0 / 10**(20초) · 새 시험 = `index_name_template_expands_like_the_documented_example`(nsql-ddl · 두 컬럼 = `persons_FirstName_LastName_index` · 유니크 = `…_uindex` · 컬럼 없음 = `persons_index` · 모르는 `{n}` · 닫히지 않은 `{`는 그대로) · `new_index_gets_a_template_name_that_follows_its_columns` · `column_list_cell_completes_table_columns_per_token` |
+| Debug 빌드 | ✓(29초 · 발견 1 수정 뒤 다시 9초) |
+| V1 `tbledit`(회귀) | **32 / 0 / 0** — 깨진 판정 없음(시나리오가 종전 이름 `_IX`를 기대하지 않는다) |
+| V1 `prefs-cats` · `prefs-hidden`(설정 창) | 14 / 0 |
+| 설정 문서 대조(`nsql config list all`) | 전체 899 · `tbledit.*` 7 · 문서에 없던 것 = `tbledit.index_name` 하나(94 표 · 위키 넷) → 이번 문서로 채움 |
+| 헤드리스 판정 C(SQLite 격리 홈 + Oracle 실서버 임시 테이블 · 스크래치 시나리오) | 1회차 42 / 2 = **협업의 기대 문자열 오류**(문장에 스키마 한정 `main.`이 붙는 것을 빠뜨림 · 제품은 맞음) → 고쳐 44 / 0 → 발견 1 수정 뒤 판정 2줄을 더해 **46 / 0 / 0** |
+| 실제 설정 Debug 재시작 | 두 번 ✓(23:42 · 발견 1 수정 뒤 23:47 · 옛 인스턴스 종료 확인 · 격리 홈 아님) |
+
+**판정 C의 내용**(키 · 마우스 주입 0 · 기동 명령 + 덤프 글)
+
+| 무엇 | 넣은 것(기동 명령) | 본 것(덤프) |
+|---|---|---|
+| [New index] | SQLite `item(id, name, qty)` · 컬럼 0행 선택 → `tbledit.new_index` | `section=indexes rows=1` · `row\|0\|+\|item_id_index\|N\|id` · 문장 `CREATE INDEX main.item_id_index ON …` |
+| 이름이 컬럼 · 유니크를 따라감 | 컬럼 칸 = `name` → 유니크 뒤집기 | `item_name_index` → `item_name_uindex\|Y\|name` · 문장 `CREATE UNIQUE INDEX main.item_name_uindex ON …` |
+| 인덱스 섹션의 [추가] | `tbledit.add` | 컬럼 없는 새 줄 이름 = `item_index` |
+| 컬럼 완성 목록 | `tbledit.edit:1:2`(빈 컬럼 칸) | `sugg\|3\|id\|name\|qty` |
+| 직접 고친 이름 | 이름 = `my_ix` → 컬럼 바꿈 | `my_ix` 그대로 |
+| 겹치는 이름 | 같은 컬럼으로 둘 | `item_qty_index` · `item_qty_index2` |
+| 적용 | `tbledit.apply_now` | 상태줄 `Applied 3 of 3 statement(s)` · `sqlite_master`에 인덱스 3(유니크 1) |
+| 서버에서 읽은 인덱스 | 다시 열어 셋 다 유니크 뒤집기 | 이름 셋 그대로(표식 `*` · 문장 = `DROP INDEX` + `CREATE [UNIQUE] INDEX`) |
+| 틀 바꾸기(설정 파일) | `tbledit.index_name=ix_{table}_{columns}{unique?_u:}` | `ix_item_id` → 유니크 `ix_item_id_u` · `nsql config list all`에 키 있음 |
+| 틀 바꾸기(열린 탭) | `config.set:tbledit.index_name=ix_{table}_{columns}` → `tbledit.new_index` | 수정 전 = `item_id_index`(반영 안 됨 = 발견 1) → 수정 뒤 = `row\|3\|+\|ix_item_id\|N\|id` · 문장 `CREATE INDEX main.ix_item_id ON …` |
+| Oracle 실서버(운영 표식 없음 · 임시 테이블 `NSQLT_IX_<pid>(id, name)`) | 같은 흐름(새 인덱스 → 컬럼 바꿈 → 유니크 → 적용) | `<T>_ID_INDEX` → `<T>_NAME_INDEX` → `<T>_NAME_UINDEX\|Y` = 방언 접힘(대문자) · `sugg\|2\|ID\|NAME` · 적용 뒤 `user_indexes` = `<T>_NAME_UINDEX` UNIQUE · `user_ind_columns` = NAME · 끝에 `DROP TABLE … PURGE` → 남은 테이블 0 · 인덱스 0 · 휴지통 0 |
+
+**발견** — ① **`tbledit.index_name`이 열린 탭에 반영되지 않음**(설정 분기에 새 키가 빠져 있었다 · 다음에 여는 탭부터만 적용) → 개발이 분기에 키를 더함 → 위 표 "틀 바꾸기(열린 탭)"로 확인. ② 기동 명령 `NSQL_STARTUP_CMD`는 `,`로만 갈라서 쉼표가 든 값(`tbledit.set:<행>:2=a, b`)을 넣을 수 없다 = 두 컬럼 인덱스를 헤드리스로 만들지 못했다 → **T-524 ⑤**(이번에는 고치지 않음).
+
+**확인하지 않은 것(7차)** = 화면에 그려진 모습 전부([New index] 버튼의 자리 · 켜짐 / 꺼짐 · 완성 목록이 뜨는 자리 — 판정은 덤프 글) · 완성 목록을 **키 · 마우스로 고르는 조작**(입력 주입 금지 → 단위 시험으로만) · 쉼표 뒤 낱말로 좁혀지는 것과 두 컬럼 이상 인덱스의 이름(단위 시험으로만 — 기동 명령이 쉼표를 값으로 받지 못한다 = 발견 2) · **두 컬럼 이상 인덱스의 실서버 생성** · 제약(키) 섹션 컬럼 칸의 완성 목록 실행 판정(같은 코드 길 · 단위 시험은 인덱스 칸) · 설정 창 화면에서 틀을 고치는 조작(판정은 설정 파일 + `config.set`) · 틀을 바꾼 뒤 **이미 만들어 둔 자동 이름 줄**이 어떻게 되는지(코드로 읽기에는 옛 틀 이름이 새 틀의 자동 이름과 달라 직접 고친 이름처럼 그대로 남는다 · 실행으로 보지 않음) · 발견 1 수정 뒤의 단위 시험 재실행(분기 한 줄 · 빌드 + 판정 C만 다시) · 빌드 전 통합 테스트(이 흐름에 없음) · PostgreSQL · SQL Server · MySQL / MariaDB · 한국어 문구 · Windows · macOS · **사용자 실기**.

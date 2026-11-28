@@ -1,5 +1,27 @@
 use super::*;
 
+#[test]
+fn index_name_template_expands_like_the_documented_example() {
+    let t = INDEX_NAME_TEMPLATE;
+    let cols = vec!["FirstName".to_string(), "LastName".to_string()];
+    assert_eq!(
+        index_name(t, "persons", &cols, false),
+        "persons_FirstName_LastName_index"
+    );
+    assert_eq!(
+        index_name(t, "persons", &cols, true),
+        "persons_FirstName_LastName_uindex"
+    );
+    // 컬럼이 아직 없으면 겹친 밑줄을 줄인다 · 모르는 중괄호와 닫히지 않은 중괄호는 그대로.
+    assert_eq!(index_name(t, "persons", &[], false), "persons_index");
+    assert_eq!(index_name("IX_{table}_{n}", "T", &[], false), "IX_T_{n}");
+    assert_eq!(
+        index_name("{table}_{unique?UQ:IX}", "T", &cols, true),
+        "T_UQ"
+    );
+    assert_eq!(index_name("{table", "T", &[], false), "{table");
+}
+
 fn col(name: &str, ty: &str, nullable: bool) -> Column {
     Column {
         name: name.into(),

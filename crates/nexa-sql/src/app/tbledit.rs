@@ -418,6 +418,7 @@ impl App {
             view.set_prefs(
                 self.settings.flag("tbledit.fold_names"),
                 self.settings.get("tbledit.add_row") == Some("after"),
+                self.settings.get("tbledit.index_name").unwrap_or(""),
             );
             self.tbledits.insert(
                 key.clone(),
@@ -441,8 +442,13 @@ impl App {
             self.settings.flag("tbledit.fold_names"),
             self.settings.get("tbledit.add_row") == Some("after"),
         );
+        let tpl = self
+            .settings
+            .get("tbledit.index_name")
+            .unwrap_or("")
+            .to_string();
         for tab in self.tbledits.values_mut() {
-            tab.view.set_prefs(fold, after);
+            tab.view.set_prefs(fold, after, &tpl);
         }
     }
 
@@ -1014,6 +1020,17 @@ impl App {
         false
     }
 
+    /// IME 조합이 시작될 때 고른 칸의 편집을 연다(한글 바꿔 쓰기 · 뷰의 `ime_begin`) — 이어지는 조합·확정은 그 편집 상자로 간다.
+    pub(crate) fn tbledit_ime_begin(&mut self) {
+        let Some(key) = self.tbledit_key() else {
+            return;
+        };
+        self.tbledit_busy_sync(&key);
+        if let Some(tab) = self.tbledits.get_mut(&key) {
+            tab.view.ime_begin();
+        }
+    }
+
     /// 클립보드·IME 대상 상자(셀 편집 상자 또는 DDL 미리보기).
     pub(crate) fn tbledit_textbox(&mut self) -> Option<&mut TextBox> {
         let key = self.tbledit_key()?;
@@ -1146,6 +1163,9 @@ impl App {
                 }
             } else if rest == "add" {
                 v.add_row();
+            } else if rest == "new_index" {
+                // 컬럼 섹션에서 고른 컬럼으로 새 인덱스([인덱스 추가] 버튼과 같은 길).
+                v.new_index_from_column();
             } else if rest == "revert" {
                 v.revert();
             } else if rest == "undo" {

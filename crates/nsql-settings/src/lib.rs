@@ -2739,6 +2739,14 @@ pub const REGISTRY: &[Entry] = &[
         default: "end",
     },
     Entry {
+        key: "tbledit.index_name",
+        cat: Msg::CatExplorer,
+        label: Msg::LblTbeditIndexName,
+        desc: Msg::DescTbeditIndexName,
+        kind: SettingKind::Text,
+        default: "{table}_{columns}_{unique?u:}index",
+    },
+    Entry {
         key: "tbledit.on_failure",
         cat: Msg::CatExplorer,
         label: Msg::LblTbeditOnFailure,

@@ -109,6 +109,45 @@ pub fn fold_new_name(d: Dialect, typed: &str) -> String {
     }
 }
 
+/// 새 인덱스의 기본 이름 틀(DataGrip 도움말 "Code Generation"의 예시 틀과 같은 문법·같은 값 · 설정 `tbledit.index_name`).
+pub const INDEX_NAME_TEMPLATE: &str = "{table}_{columns}_{unique?u:}index";
+
+/// 인덱스 이름 틀을 푼다: `{table}` = 테이블 이름 · `{columns}` = 컬럼 이름을 `_`로 이은 것 · `{unique?A:B}` = 유니크면 `A`,
+/// 아니면 `B` · 그 밖의 글자는 그대로(모르는 `{…}`도 그대로). 컬럼이 아직 없으면 겹친 `_`를 하나로 줄인다. 순수.
+#[must_use]
+pub fn index_name(template: &str, table: &str, cols: &[String], unique: bool) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('}') else {
+            out.push_str(&rest[open..]);
+            rest = "";
+            break;
+        };
+        let token = &rest[open + 1..open + close];
+        match token {
+            "table" => out.push_str(table),
+            "columns" => out.push_str(&cols.join("_")),
+            t if t.starts_with("unique?") => {
+                let (yes, no) = t["unique?".len()..]
+                    .split_once(':')
+                    .unwrap_or((&t[7..], ""));
+                out.push_str(if unique { yes } else { no });
+            }
+            _ => out.push_str(&rest[open..=open + close]),
+        }
+        rest = &rest[open + close + 1..];
+    }
+    out.push_str(rest);
+    if cols.is_empty() {
+        while out.contains("__") {
+            out = out.replace("__", "_");
+        }
+    }
+    out
+}
+
 /// `스키마.이름`(스키마가 비면 이름만).
 #[must_use]
 pub fn qualified(d: Dialect, schema: &str, name: &str) -> String {

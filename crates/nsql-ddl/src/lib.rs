@@ -9,7 +9,10 @@ mod render;
 #[cfg(test)]
 mod tests;
 
-pub use render::{create_table, fold_new_name, ident, qualified, script, type_names};
+pub use render::{
+    create_table, fold_new_name, ident, index_name, qualified, script, type_names,
+    INDEX_NAME_TEMPLATE,
+};
 
 /// 이 크레이트가 문장을 만들 수 있는 방언(그 밖 = 호스트가 편집기를 읽기 전용으로 연다).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

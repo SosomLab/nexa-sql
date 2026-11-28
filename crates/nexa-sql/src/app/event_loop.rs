@@ -1155,6 +1155,13 @@ impl ApplicationHandler<Wake> for App {
                     self.redraw();
                     return;
                 }
+                // ★ 구조 편집기: 칸만 고른 채 한글을 치면 그 칸의 편집을 먼저 연다(영문 글자와 같은 바꿔 쓰기 · 사용자 11-28).
+                if self.focus == Focus::Editor
+                    && self.tbledit_active()
+                    && matches!(&ime, Ime::Preedit(t, _) | Ime::Commit(t) if !t.is_empty())
+                {
+                    self.tbledit_ime_begin();
+                }
                 if let Some(tb) = self.focused_textbox() {
                     match ime {
                         Ime::Preedit(t, _) => tb.set_preedit(t, &mut inv),

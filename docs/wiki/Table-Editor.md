@@ -27,7 +27,7 @@ The table editor is a licensed feature. Without a license it still works (free f
 ## The screen
 
 - **Top** — table name and table comment.
-- **Section buttons** — **Columns** · **Keys** · **Indexes** · **History**, then **Add** · **Remove** · **Up** · **Down**.
+- **Section buttons** — **Columns** · **Keys** · **Indexes** · **History**, then **Add** · **Remove** · **Up** · **Down**. The Columns section also has **New index** (see *Adding an index*).
 - **Right side** — "N statement(s) to apply" (or "No changes") and **Refresh** · **Revert** · **Apply…**. While the server is working, the count is replaced by a progress text (see *While the server is working*).
 - **Grid** — one row per column / constraint / index. The marker in front of a row is `+` for a new row and `*` for a changed one.
 - **Warning line** — changes that cannot be applied (see *Limits*).
@@ -49,8 +49,15 @@ The table editor is a licensed feature. Without a license it still works (free f
 - **Undo / redo** — **Ctrl+Z** takes back one change at a time: a confirmed cell, an added or removed row, a flipped check, a moved row, or a **Revert**. **Ctrl+Y** (or **Ctrl+Shift+Z**) puts it back (macOS: **Cmd+Z** / **Cmd+Shift+Z**). These are the usual `edit.undo` / `edit.redo` keys; up to 200 steps are kept. While a cell is open for editing, the same keys undo the typing inside the cell. Reading the structure from the server again (Refresh, or after an Apply) clears the steps.
 - **Closing a tab with unapplied changes** — the first close keeps the tab and the status bar says "Unapplied table changes - close the tab again to discard them". Close it again within a few seconds (`editor.close_confirm_ms`, 3 seconds by default) to discard the edits. Nothing was sent to the server.
 - New names follow the database's own folding — unquoted names become upper case on Oracle and lower case on PostgreSQL. Wrap a name in `"…"` to keep it exactly as typed. Turn `tbledit.fold_names` off to keep every new name as typed (it is quoted in the script when the database needs that).
-- Type several columns as a comma-separated list in the Columns cell of a key or an index.
+- Type several columns as a comma-separated list in the Columns cell of a key or an index. While you type, a list of the table's columns opens under the cell: it narrows to the columns that start with what you typed after the last comma, and leaves out the columns that are already in the cell. **↑ / ↓** then **Enter**, or a click, puts the name in and keeps the cell open — type a comma and pick the next one.
 - **Foreign key definition** — the References cell is `table(column, …)` followed by the optional rules, for example `parent(id) ON DELETE SET NULL ON UPDATE CASCADE`. Leave a rule out for the database default (`NO ACTION`). A table in another schema is written `schema.table`. Oracle has no `ON UPDATE`. For a check, the cell is the expression.
+
+### Adding an index
+
+- **From a column** — in the **Columns** section, select a column and press **New index**. The editor switches to the **Indexes** section with a new index row that already has that column. The button is off when the selected column has no name yet, and when the tab is read-only.
+- **From the Indexes section** — press **Add**, then fill in the Columns cell.
+- **Name** — a new index is named from a template, `{table}_{columns}_{unique?u:}index` by default: an index on column `name` of table `item` is `item_name_index`, and it becomes `item_name_uindex` when you check **Unique**. The name follows the columns and the Unique check until you type a name of your own. If another index in the list already has that name, a number is added (`item_qty_index2`). The name is folded like any other new name (upper case on Oracle). Indexes that were read from the server keep their names. Change the template with `tbledit.index_name` (see *Setting*).
+- **Apply** creates it with `CREATE INDEX` or `CREATE UNIQUE INDEX`.
 
 ## Applying
 
@@ -105,6 +112,7 @@ Closing the tab clears the list. The files stay.
   - SQLite: changing a column's type, NOT NULL, default or constraints is blocked (adding and renaming columns works). SQLite has no comments.
 - **Foreign keys and checks read from the server** — on Oracle · PostgreSQL · SQL Server · MySQL you can edit their columns and definition; the change is applied as `DROP` then `ADD` (see *Applying*). A constraint with an attribute the editor cannot write back is **locked** — its Columns and definition cells are dimmed, and it can only be renamed or removed: deferrable · disabled or not validated (`DISABLE` · `NOVALIDATE` · `NOT VALID` · `NOCHECK` · `NOT ENFORCED`) · PostgreSQL `MATCH FULL` · SQL Server `NOT FOR REPLICATION`. When you select a locked constraint, a one-line note under the grid says that it can only be renamed or removed. To change a locked constraint, remove it and create it again yourself in an editor. On other databases, or when the attributes could not be read, every foreign key and check read from the server is rename / remove only. New foreign keys and checks are free.
 - An index that only backs a primary key or a unique constraint is listed under Keys, not under Indexes.
+- **Indexes are name · unique · columns only.** The sort order of each column (ASC / DESC), collation, index comments and database-specific options (index method · clustered · `INCLUDE` · `WHERE`) are not read from the server and cannot be set here. Changing the columns or the Unique check of an existing index is applied as `DROP INDEX` then `CREATE INDEX`, so such an attribute (a descending column, for example) is lost — change those indexes yourself in an editor.
 - Not in this version: views · sequences · partitions · storage options.
 
 ## Setting
@@ -119,5 +127,6 @@ All of these are in **Settings → Explorer**. The defaults are the behaviour de
 | `tbledit.on_failure` | Keep | After an apply that stopped: **Keep** = the edits that were not applied stay in the tab · **Discard** = the structure is read from the server again and those edits are dropped |
 | `tbledit.risk_check` | On | Counts NULL rows, values in dropped columns and duplicate keys before the preview. **Off** = no counts. Always on for production connections |
 | `tbledit.prod` | Allow | **Allow** = edit production connections with the production guards (confirmation, backup) · **Deny (read-only)** = structure editing is turned off on production connections |
+| `tbledit.index_name` | `{table}_{columns}_{unique?u:}index` | Name template for new indexes: `{table}` = table name · `{columns}` = column names joined with `_` · `{unique?A:B}` = A for a unique index, otherwise B. Any other text is kept as it is. Empty = the default template. A change applies to the indexes you add after it, also in tabs that are already open |
 
 Not settings (always on): the table is read from the server again right before applying, statements run one at a time and stop at the first error, tables are never dropped and re-created, and the risk checks always run on production connections.

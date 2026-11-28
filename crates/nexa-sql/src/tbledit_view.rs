@@ -154,6 +154,8 @@ enum Btn {
     Remove,
     Up,
     Down,
+    /// 고른 컬럼으로 새 인덱스(컬럼 섹션 · DataGrip의 컬럼 ▸ New ▸ Index처럼 컬럼이 미리 채워진다).
+    NewIndex,
     Refresh,
     Revert,
     Apply,
@@ -330,6 +332,8 @@ pub(crate) struct TableEditView {
     fold: bool,
     /// 행 추가 자리 = 선택 행 바로 아래(설정 `tbledit.add_row = after` · 기본 = 맨 끝).
     add_after: bool,
+    /// 새 인덱스의 이름 틀(설정 `tbledit.index_name`).
+    index_tpl: String,
     /// 표현하지 못하는 속성이 있어 **잠긴** 제약들(서버에서의 이름) — 속성을 다 읽은 방언에서도 이름·삭제만.
     locked_keys: Vec<String>,
     /// 이 탭에서 적용한 스크립트(시각 · 결과 글 · 파일 경로) — 새 것이 위.
@@ -342,7 +346,7 @@ pub(crate) struct TableEditView {
     last: Table,
     /// 판정용(시험 훅 env가 있을 때만 켜진다): 다음 그리기에서 일부러 패닉 — 오류 경계(D-329)가 탭만 걷는지 본다.
     test_panic: bool,
-    sugg: Vec<&'static str>,
+    sugg: Vec<String>,
     sugg_sel: Option<usize>,
     /// 목록 줄의 자리(그릴 때 잡는다 · 클릭 판정).
     sugg_rects: Vec<Rect>,
@@ -411,6 +415,7 @@ impl TableEditView {
             shift: false,
             fold: true,
             add_after: false,
+            index_tpl: nsql_ddl::INDEX_NAME_TEMPLATE.to_string(),
             locked_keys: Vec::new(),
             history: Vec::new(),
             undo: Vec::new(),
@@ -599,9 +604,108 @@ impl TableEditView {
     }
 
     /// 사용자 설정 반영(이름 접기 · 행 추가 자리).
-    pub(crate) fn set_prefs(&mut self, fold: bool, add_after: bool) {
+    pub(crate) fn set_prefs(&mut self, fold: bool, add_after: bool, index_tpl: &str) {
         self.fold = fold;
         self.add_after = add_after;
+        self.index_tpl = if index_tpl.trim().is_empty() {
+            nsql_ddl::INDEX_NAME_TEMPLATE.to_string()
+        } else {
+            index_tpl.trim().to_string()
+        };
+    }
+
+    /// 새 인덱스의 자동 이름(틀 → 방언 접기 → 다른 인덱스와 겹치면 숫자 꼬리). `skip` = 자기 줄(겹침 검사에서 뺀다).
+    fn index_auto(&self, skip: Option<usize>, cols: &[String], unique: bool) -> String {
+        let base = nsql_ddl::fold_new_name(
+            self.fold_dialect(),
+            &nsql_ddl::index_name(&self.index_tpl, &self.edit.name, cols, unique),
+        );
+        let taken = |n: &str| {
+            self.edit
+                .indexes
+                .iter()
+                .enumerate()
+                .any(|(i, x)| Some(i) != skip && x.name.eq_ignore_ascii_case(n))
+        };
+        if !taken(&base) {
+            return base;
+        }
+        (2..)
+            .map(|k| format!("{base}{k}"))
+            .find(|n| !taken(n))
+            .unwrap_or(base)
+    }
+
+    /// 인덱스 줄의 컬럼·유니크를 바꾼다 — **새 인덱스의 이름이 아직 자동 이름이면** 바뀐 내용으로 이름도 다시 짓는다
+    /// (사용자가 이름을 직접 고친 뒤 · 서버에서 읽은 인덱스는 건드리지 않는다).
+    fn index_change(
+        &mut self,
+        row: usize,
+        cols: Option<Vec<String>>,
+        unique: Option<bool>,
+    ) -> bool {
+        let Some(cur) = self.edit.indexes.get(row).cloned() else {
+            return false;
+        };
+        let auto =
+            cur.origin.is_none() && cur.name == self.index_auto(Some(row), &cur.cols, cur.unique);
+        let (cols, unique) = (cols.unwrap_or(cur.cols), unique.unwrap_or(cur.unique));
+        let name = if auto {
+            self.index_auto(Some(row), &cols, unique)
+        } else {
+            cur.name
+        };
+        if let Some(i) = self.edit.indexes.get_mut(row) {
+            i.name = name;
+            i.cols = cols;
+            i.unique = unique;
+        }
+        true
+    }
+
+    /// ★ 고른 컬럼으로 새 인덱스를 만든다(컬럼 섹션의 [인덱스 추가] · 사용자 11-28 "DataGrip의 인덱스 추가 방법 반영"):
+    /// 인덱스 섹션으로 옮겨 가고 새 줄에 그 컬럼과 자동 이름이 채워져 있다. 만들었으면 true.
+    pub(crate) fn new_index_from_column(&mut self) -> bool {
+        if self.locked() || self.section != Section::Columns {
+            return false;
+        }
+        self.commit_edit();
+        let Some(col) = self
+            .edit
+            .columns
+            .get(self.sel_row)
+            .map(|c| c.name.clone())
+            .filter(|n| !n.is_empty())
+        else {
+            return false;
+        };
+        let cols = vec![col];
+        let name = self.index_auto(None, &cols, false);
+        self.edit.indexes.push(Index {
+            name,
+            cols,
+            ..Index::default()
+        });
+        self.set_section(Section::Indexes);
+        self.sel_row = self.edit.indexes.len() - 1;
+        self.sel_col = 0;
+        self.recalc();
+        self.ensure_visible();
+        true
+    }
+
+    /// 컬럼 목록 칸(인덱스 · 제약의 컬럼들)을 편집 중인가 — 테이블의 컬럼 이름을 완성 목록으로 댄다.
+    fn editing_cols(&self) -> bool {
+        matches!(self.section, Section::Indexes | Section::Keys)
+            && matches!(self.editing, Some(Target::Cell { col: 2, .. }))
+    }
+
+    /// 컬럼 목록 칸의 글을 (마지막 쉼표까지 · 그 뒤 낱말)로 가른다.
+    fn cols_token(text: &str) -> (&str, &str) {
+        match text.rfind(',') {
+            Some(i) => (&text[..=i], &text[i + 1..]),
+            None => ("", text),
+        }
     }
 
     /// 이름 접기에 쓸 방언 — 접기를 껐으면 접지 않는 방언 규칙(앞뒤 공백·큰따옴표만 벗긴다)으로.
@@ -739,19 +843,66 @@ impl TableEditView {
     fn refresh_sugg(&mut self, show_all: bool) {
         self.sugg.clear();
         self.sugg_sel = None;
+        if self.editing_cols() {
+            // 컬럼 이름 완성: 마지막 쉼표 뒤 낱말의 앞머리 일치(대소문자 무시) · 이미 적은 컬럼과 다 친 이름은 뺀다.
+            let text = self.cell.text();
+            let (head, tok) = Self::cols_token(&text);
+            let tok = tok.trim().trim_matches('"').to_lowercase();
+            let used: Vec<String> = head
+                .split(',')
+                .map(|p| p.trim().trim_matches('"').to_lowercase())
+                .collect();
+            self.sugg = self
+                .edit
+                .columns
+                .iter()
+                .map(|c| c.name.clone())
+                .filter(|n| {
+                    let l = n.to_lowercase();
+                    !n.is_empty() && l.starts_with(&tok) && l != tok && !used.contains(&l)
+                })
+                .collect();
+            return;
+        }
         if !self.editing_type() {
             return;
         }
         let typed = self.cell.text().trim().to_lowercase();
-        self.sugg = type_suggestions(self.dialect, &typed, show_all);
+        self.sugg = type_suggestions(self.dialect, &typed, show_all)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
     }
 
     /// 완성 목록의 `i`번째를 타입 칸에 넣고 확정한다.
     fn accept_sugg(&mut self, i: usize) {
-        if let Some(choice) = self.sugg.get(i).copied() {
-            self.cell.set_text(choice);
-            self.commit_edit();
+        let Some(choice) = self.sugg.get(i).cloned() else {
+            return;
+        };
+        if self.editing_cols() {
+            // 컬럼 목록: 마지막 낱말만 고른 이름으로 바꾸고 편집을 잇는다(쉼표를 치면 남은 컬럼이 다시 뜬다).
+            let text = self.cell.text();
+            let (head, _) = Self::cols_token(&text);
+            let joined = if head.is_empty() {
+                choice
+            } else {
+                format!("{} {choice}", head.trim_end())
+            };
+            self.cell.set_text(&joined);
+            let mut inv = Invalidations::default();
+            self.cell.on_event(
+                &InputEvent::Key {
+                    key: Key::End,
+                    shift: false,
+                    primary: false,
+                },
+                &mut inv,
+            );
+            self.refresh_sugg(false);
+            return;
         }
+        self.cell.set_text(&choice);
+        self.commit_edit();
     }
 
     fn s(&self, v: f32) -> i32 {
@@ -936,16 +1087,21 @@ impl TableEditView {
                 }
             }
             Section::History => return false,
-            Section::Indexes => {
-                let Some(i) = self.edit.indexes.get_mut(row) else {
-                    return false;
-                };
-                match col {
-                    0 => i.name = nsql_ddl::fold_new_name(d, text),
-                    2 => i.cols = split_list(d, text),
-                    _ => return false,
+            Section::Indexes => match col {
+                0 => {
+                    let Some(i) = self.edit.indexes.get_mut(row) else {
+                        return false;
+                    };
+                    i.name = nsql_ddl::fold_new_name(d, text);
                 }
-            }
+                2 => {
+                    let cols = split_list(d, text);
+                    if !self.index_change(row, Some(cols), None) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            },
         }
         self.recalc();
         true
@@ -961,10 +1117,12 @@ impl TableEditView {
                 Some(c) => c.nullable = !c.nullable,
                 None => return false,
             },
-            (Section::Indexes, 1) => match self.edit.indexes.get_mut(row) {
-                Some(i) => i.unique = !i.unique,
-                None => return false,
-            },
+            (Section::Indexes, 1) => {
+                let Some(now) = self.edit.indexes.get(row).map(|i| i.unique) else {
+                    return false;
+                };
+                self.index_change(row, None, Some(!now));
+            }
             (Section::Keys, 1) => {
                 let table = self.edit.name.clone();
                 let Some(k) = self.edit.keys.get_mut(row) else {
@@ -1046,11 +1204,12 @@ impl TableEditView {
             }
             Section::History => return false,
             Section::Indexes => {
-                let name = format!("{table}_IX{}", self.edit.indexes.len() + 1);
+                // 이름 = 틀에서(설정 `tbledit.index_name`) — 컬럼을 적으면 따라 바뀐다(직접 고치기 전까지).
+                let name = self.index_auto(None, &[], false);
                 self.edit.indexes.insert(
                     at,
                     Index {
-                        name: nsql_ddl::fold_new_name(self.fold_dialect(), &name),
+                        name,
                         ..Index::default()
                     },
                 );
@@ -1339,6 +1498,31 @@ impl TableEditView {
         self.refresh_sugg(replace.is_none());
     }
 
+    /// ★ IME 조합이 시작됐다(한글 등 · 사용자 11-28 "영문은 바로 고쳐지는데 한글은 반영되지 않는다"): 편집 중이 아니면 고른 칸의
+    /// 편집을 **빈 글로** 연다 — 영문 글자를 쳤을 때(그 글자로 바꿔 쓰기)와 같은 뜻. 조합·확정 글자는 호스트가 이어서 편집
+    /// 상자에 넣는다. 종전에는 편집 상자가 없어 조합이 읽기 전용 DDL 상자로 새어 사라졌다. 편집이 열려 있으면 true.
+    pub(crate) fn ime_begin(&mut self) -> bool {
+        if self.editing.is_some() {
+            return true;
+        }
+        if self.ddl_focused() || self.locked() {
+            return false;
+        }
+        self.begin_edit(
+            Target::Cell {
+                row: self.sel_row,
+                col: self.sel_col,
+            },
+            None,
+        );
+        if self.editing.is_none() {
+            return false;
+        }
+        self.cell.set_text("");
+        self.refresh_sugg(false);
+        true
+    }
+
     /// 그 칸의 편집을 연다(판정용 기동 명령 `tbledit.edit:` — 마우스·키 없이 편집 상태와 완성 목록을 본다).
     pub(crate) fn edit_cell(&mut self, row: usize, col: usize) {
         if row < self.rows() {
@@ -1429,6 +1613,9 @@ impl TableEditView {
             }
             Btn::Down => {
                 self.move_row(self.sel_row, 1);
+            }
+            Btn::NewIndex => {
+                self.new_index_from_column();
             }
             Btn::Refresh => {
                 self.commit_edit();
@@ -1974,6 +2161,20 @@ impl TableEditView {
             !ro && cols_sec && self.sel_row + 1 < self.rows(),
             false,
         ));
+        // 컬럼 섹션: 고른 컬럼으로 새 인덱스(이름 있는 컬럼일 때).
+        if cols_sec {
+            let named = self
+                .edit
+                .columns
+                .get(self.sel_row)
+                .is_some_and(|c| !c.name.is_empty());
+            left.push((
+                Btn::NewIndex,
+                t(Msg::TbeBtnNewIndex).to_string(),
+                !ro && named,
+                false,
+            ));
+        }
         for (i, (btn, label, on, active)) in left.into_iter().enumerate() {
             if i == 3 {
                 bx += self.s(14.0);
@@ -2495,6 +2696,87 @@ mod tests {
     }
 
     #[test]
+    fn ime_composition_starts_a_replacing_edit_on_the_selected_cell() {
+        let mut v = sample();
+        v.sel_row = 0;
+        v.sel_col = 0;
+        assert!(v.editing.is_none());
+        // 조합 시작 = 빈 글로 편집이 열린다(영문 글자를 친 것과 같은 바꿔 쓰기).
+        assert!(v.ime_begin());
+        assert!(v.editing.is_some());
+        assert_eq!(v.textbox_mut().text(), "");
+        let mut inv = Invalidations::default();
+        for c in "한글".chars() {
+            v.textbox_mut()
+                .on_event(&InputEvent::Char { c, now_ms: 0 }, &mut inv);
+        }
+        v.commit_edit();
+        assert_eq!(v.cell_text(0, 0), "한글");
+        // 체크 칸 · 잠긴 동안에는 열리지 않는다.
+        v.sel_col = 2;
+        assert!(!v.ime_begin());
+        v.sel_col = 0;
+        v.set_busy(Some("x".into()), false);
+        assert!(!v.ime_begin());
+    }
+
+    #[test]
+    fn new_index_gets_a_template_name_that_follows_its_columns() {
+        let mut v = sample();
+        // 컬럼 섹션의 [인덱스 추가]: 고른 컬럼이 채워진 새 줄 + 틀 이름(Oracle = 대문자로 접힘) · 인덱스 섹션으로 옮겨 간다.
+        v.sel_row = 0;
+        assert!(v.new_index_from_column());
+        assert!(v.dump().contains("section=indexes"));
+        let row = v.rows() - 1;
+        assert_eq!(v.cell_text(row, 0), "ITEM_ID_INDEX");
+        assert_eq!(v.cell_text(row, 2), "ID");
+        // 컬럼·유니크를 바꾸면 자동 이름이 따라 바뀐다.
+        assert!(v.set_cell(row, 2, "id, name"));
+        assert_eq!(v.cell_text(row, 0), "ITEM_ID_NAME_INDEX");
+        assert!(v.toggle(row, 1));
+        assert_eq!(v.cell_text(row, 0), "ITEM_ID_NAME_UINDEX");
+        // 이름을 직접 고친 뒤에는 그대로 둔다 · 서버에서 읽은 인덱스(ITEM_IX1)도 건드리지 않는다.
+        assert!(v.set_cell(row, 0, "MY_IX"));
+        assert!(v.set_cell(row, 2, "id"));
+        assert_eq!(v.cell_text(row, 0), "MY_IX");
+        assert!(v.set_cell(0, 2, "id"));
+        assert_eq!(v.cell_text(0, 0), "ITEM_IX1");
+        // [추가]로 만든 빈 줄 = 컬럼 없는 틀 이름 · 같은 이름이 있으면 숫자 꼬리.
+        assert!(v.add_row());
+        let a = v.rows() - 1;
+        assert_eq!(v.cell_text(a, 0), "ITEM_INDEX");
+        assert!(v.add_row());
+        assert_eq!(v.cell_text(v.rows() - 1, 0), "ITEM_INDEX2");
+    }
+
+    #[test]
+    fn column_list_cell_completes_table_columns_per_token() {
+        let mut v = sample();
+        v.set_section(Section::Indexes);
+        assert!(v.add_row());
+        let row = v.rows() - 1;
+        // 빈 칸을 열면 테이블 컬럼이 전부 뜬다 → 고르면 넣고 편집을 잇는다.
+        v.edit_cell(row, 2);
+        assert_eq!(v.sugg, vec!["ID".to_string(), "NAME".to_string()]);
+        v.accept_sugg(1);
+        assert!(v.editing.is_some());
+        assert_eq!(v.textbox_mut().text(), "NAME");
+        // 쉼표 뒤 낱말만 거른다 · 이미 적은 컬럼은 빠진다.
+        let mut inv = Invalidations::default();
+        for c in ", i".chars() {
+            v.textbox_mut()
+                .on_event(&InputEvent::Char { c, now_ms: 0 }, &mut inv);
+        }
+        v.refresh_sugg(false);
+        assert_eq!(v.sugg, vec!["ID".to_string()]);
+        v.accept_sugg(0);
+        assert_eq!(v.textbox_mut().text(), "NAME, ID");
+        v.commit_edit();
+        assert_eq!(v.cell_text(row, 2), "NAME, ID");
+        assert_eq!(v.cell_text(row, 0), "ITEM_NAME_ID_INDEX");
+    }
+
+    #[test]
     fn read_only_blocks_every_edit() {
         let mut v = sample();
         v.set_read_only(Some("prod".into()));
@@ -2627,7 +2909,7 @@ mod tests {
     #[test]
     fn prefs_turn_off_folding_and_place_new_rows_after_selection() {
         let mut v = sample();
-        v.set_prefs(false, true);
+        v.set_prefs(false, true, "");
         // 접기 끔 = 적은 그대로(Oracle이라도 소문자 유지 → 문장에서는 인용된다).
         assert!(v.set_cell(1, 0, "title"));
         assert_eq!(v.edited().columns[1].name, "title");
