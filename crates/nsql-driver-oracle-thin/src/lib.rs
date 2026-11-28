@@ -674,6 +674,48 @@ impl Session for ThinSession {
     }
 }
 
+/// ★ **깨진 NUMBER 바인드 막기**(T-531 · 11-29 실서버 · 데이터 보호 불변식 61 §1-7): 이 어댑터가 쓰는 `oracledb`
+/// 26.0.0-beta.4의 NUMBER 인코더는 **끝의 100진 0 자리를 떼지 않는다** — 100 → `c2 02 01`(정규형은 `c2 02`). Oracle은 NUMBER를
+/// 바이트로 비교하므로 그렇게 묶인 값은 `WHERE id = :p`가 그 행을 못 찾고(사전 검사 = 0행), 그 값으로 `UPDATE`/`INSERT`하면
+/// **화면에는 300인데 `val = 300`이 거짓인 값**이 저장된다. 걸리는 수 = 소수부가 없고(또는 전부 0) 정수부가 `00`으로 끝나는 수
+/// (100 · 1000 · 1100 · 12300 … · 110 · 1001은 무관 · 0은 인코더가 따로 다룬다).
+///
+/// 인코더는 crate 안쪽(필드 비공개 · 지수 표기 미지원)이라 정규형 값을 만들 길이 없다 → 그런 수는 **자릿수 글**로 묶는다:
+/// 서버가 글을 NUMBER로 바꿔(암묵 `TO_NUMBER`) 정규형으로 비교·저장한다. 정수 글에는 소수점·자리 구분 기호가 없어
+/// `NLS_NUMERIC_CHARACTERS`와 무관하다(그래서 소수부가 있는 수는 글로 묶지 않는다 — 그쪽은 인코더가 맞게 쓴다).
+///
+/// 알려진 부작용(11-29 실서버): 그런 수의 바인드는 서버에서 글 타입이다 — `SELECT :v FROM dual UNION ALL SELECT 5 …`는
+/// ORA-01790 · 글 칸과의 비교(`'0100' = :v`)는 글 비교가 된다. 뿌리 수정 = crate 26.0.0-beta.6(인코더가 고쳐짐 · 소스 확인)로
+/// 올리기 — 그 판은 `OracleTimestamp`의 시간대 API가 바뀌어 날짜 변환부를 함께 고치고 검증해야 한다(T-531 후속). 올린 뒤에는
+/// 이 우회를 걷는다.
+/// 돌려주는 값 = 묶을 글(부호 + 앞 0을 뗀 정수) · 해당 없으면 `None`. 순수.
+fn integer_text_bind(num: &str) -> Option<String> {
+    let t = num.trim();
+    let (neg, body) = match t.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, t.strip_prefix('+').unwrap_or(t)),
+    };
+    let (int, frac) = body.split_once('.').unwrap_or((body, ""));
+    if int.is_empty() && frac.is_empty() {
+        return None;
+    }
+    if !int.bytes().all(|b| b.is_ascii_digit()) || !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None; // 지수 표기 등 = 종전 길(인코더가 거절하면 글).
+    }
+    if frac.bytes().any(|b| b != b'0') {
+        return None; // 소수부가 있으면 마지막 100진 자리가 0이 아니다.
+    }
+    let int = int.trim_start_matches('0');
+    if !int.ends_with("00") {
+        return None;
+    }
+    Some(if neg {
+        format!("-{int}")
+    } else {
+        int.to_string()
+    })
+}
+
 /// 바인드 값 보관(`ToDbValue`는 외부에서 구현할 수 없어(`ToBuf` 비공개) 드라이버가 아는 타입으로 담는다).
 enum Bound {
     Null,
@@ -714,12 +756,19 @@ impl Bound {
             (VarType::Clob, v) => Bound::Str(v.display()),
             (_, v) if p.direction == Direction::In => match v {
                 Value::Null => Bound::Null,
-                Value::Int(i) => Bound::Int(*i),
+                // ★ T-531(11-29 · 데이터 보호): 끝이 `00`인 정수는 글로 묶는다 — 아래 `integer_text_bind` 주석.
+                Value::Int(i) => match integer_text_bind(&i.to_string()) {
+                    Some(text) => Bound::Str(text),
+                    None => Bound::Int(*i),
+                },
                 Value::Float(f) => Bound::Float(*f),
                 Value::Bool(b) => Bound::Int(i64::from(*b)),
                 Value::Bytes(b) => Bound::Bytes(b.clone()),
-                Value::Decimal(d) => oracledb::OracleNumber::from_str(d)
-                    .map_or_else(|_| Bound::Str(d.clone()), Bound::Number),
+                Value::Decimal(d) => match integer_text_bind(d) {
+                    Some(text) => Bound::Str(text),
+                    None => oracledb::OracleNumber::from_str(d)
+                        .map_or_else(|_| Bound::Str(d.clone()), Bound::Number),
+                },
                 Value::Str(s) => Bound::Str(s.clone()),
                 Value::Cursor(_) => Bound::Out(oracledb::DB_TYPE_CURSOR),
             },
@@ -1276,6 +1325,46 @@ fn with_limit_hint(mut e: DbError) -> DbError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn integers_ending_in_00_bind_as_text() {
+        // 끝의 100진 자리가 0인 정수 = 글로(인코더가 비정규 NUMBER를 만든다 · T-531).
+        for (n, want) in [
+            ("100", "100"),
+            ("300", "300"),
+            ("1000", "1000"),
+            ("1100", "1100"),
+            ("12300", "12300"),
+            ("-200", "-200"),
+            ("+500", "500"),
+            ("00100", "100"),
+            ("1200.00", "1200"),
+            ("100.", "100"),
+        ] {
+            assert_eq!(integer_text_bind(n).as_deref(), Some(want), "{n}");
+        }
+        // 그 밖 = 종전 길(인코더가 맞게 쓴다): 0 · 끝 자리가 0이 아닌 정수 · 소수부가 있는 수 · 수가 아닌 글.
+        for n in [
+            "0", "0.00", "7", "99", "101", "110", "1001", "10", "100.5", "1200.50", "0.01", "1E2",
+            "", ".", "abc",
+        ] {
+            assert_eq!(integer_text_bind(n), None, "{n}");
+        }
+        // 바인드 값으로: 정수 100 = 글 · 정수 101 = 정수 그대로.
+        let p = |v: Value| BindParam {
+            name: "P1".into(),
+            ty: VarType::Auto,
+            value: v,
+            direction: Direction::In,
+        };
+        assert!(matches!(Bound::of(&p(Value::Int(100))), Bound::Str(s) if s == "100"));
+        assert!(matches!(Bound::of(&p(Value::Int(101))), Bound::Int(101)));
+        assert!(matches!(Bound::of(&p(Value::Decimal("300".into()))), Bound::Str(s) if s == "300"));
+        assert!(matches!(
+            Bound::of(&p(Value::Decimal("300.5".into()))),
+            Bound::Number(_)
+        ));
+    }
 
     #[test]
     fn coerce_mirrors_oci_rules() {
