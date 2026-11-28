@@ -22,7 +22,7 @@ In the SQL editor, **while you hold Ctrl (⌘ on macOS)**, the names of tables, 
 
 > **Hovering without Ctrl**: leave the pointer on an object name for about 0.7 seconds and only the description tooltip appears (no underline · a click moves the caret as usual). It disappears when you move away or press a key. To turn it off = `objlink.hover_ms` 0 (2026-10-05).
 >
-> **Buttons on the hover card**: three buttons are attached under the tooltip — **Reveal in Object Explorer** (expand and select the object in the tree) · **Show first 200 rows** (query a table or view in a new result tab) · **Copy description** (Shift+click = `name - description` · 10-08). Moving the pointer onto the card keeps it open, and pressing a button closes it. For text only, without buttons: `objlink.card_buttons` off (2026-10-06).
+> **Buttons on the hover card**: three buttons are attached under the tooltip — **Reveal in Object Explorer** (expand and select the object in the tree) · **Show first 200 rows** (query a table or view in a new result tab) · **Copy description** (Shift+click = `name - description` · 10-08). For a table there is one more, **Edit Structure…**, which opens the [table editor](Table-Editor) (not shown when `tbledit.enabled` is off). Moving the pointer onto the card keeps it open, and pressing a button closes it. For text only, without buttons: `objlink.card_buttons` off (2026-10-06).
 
 ## What becomes a link
 

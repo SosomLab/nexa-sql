@@ -219,7 +219,7 @@
 4. 미리보기 편집본을 그대로 실행할지(권장 = 그대로 · 파서 검증 1회) vs 편집하면 "편집기로 보내기"만 허용할지.
 5. 라이선스 안내 모달 빈도 = 앱 실행마다 첫 열기 1회(권장) vs 탭을 열 때마다(D-328 비고).
 
-## 10. 구현 현황(11-27 1차 · 2차 · 11-28 3차 · 4차 · 5차 · 6차 · 7차 · T-525)
+## 10. 구현 현황(11-27 1차 · 2차 · 11-28 3차 · 4차 · 5차 · 6차 · 7차 · 11-29 8차 · T-525)
 
 > 무인 진행(§7 권장안 + D-563 ~ D-566 · D-568 ~ D-570)으로 넣은 1차 배선(§10-1 ~ §10-4) · 2차(§10-5) · 3차(§10-6) · 4차(§10-7). 결정은 전부 **사용자 확인 대기** — 바꿀 항목은 그 단계에서 반영한다. 검증 = §10-4 ~ §10-7 · [journal 11-27 §10 · §11](journal/2026-11-27.md) · [journal 11-28 §1 · §2](journal/2026-11-28.md).
 
@@ -254,18 +254,18 @@
 2차(§10-5)에 들어간 것 = 라이선스 안내(F-17 · D-328 — 모달 창이 아니라 탭 안 안내 판 · D-566) · 타입 완성 목록 · 미적용 변경이 있는 탭의 닫기 확인 · 언와인드 경계(D-329의 절반). 3차(§10-6)에 들어간 것 = 셀 단위 되돌리기(Ctrl+Z · 다시 실행) · 미리보기 편집본 실행(§9 질문 4 · D-568) · 기록 섹션 F-15 · `_applied.sql` 보관(F-9 ④). 4차(§10-7)에 들어간 것 = FK 삭제 · 갱신 규칙 · CHECK 식 읽기 + 서버에서 읽은 FK / CHECK 편집(제약 단위 잠금 · D-563 갱신) · 재생성 주의 문구(D-570). 남은 것:
 
 1. ~~D-329의 나머지 = Release `panic = "unwind"` 전역 전환~~ → ✅ 11-28 전환(D-567 사용자 "지금 전환" · §10-8) · Release(lite) 재빌드 실측 · **배포판에서의 경계 확인** = ✓ 11-28 밤(Linux lite 한 대 · §10-8 검증 표 마지막 줄 · journal 11-28 §9) · 남은 것 = Windows · macOS · full 변형의 크기(D-335).
-2. 메모리 원장 `Cat::TableEdit` · `tbledit.idle_secs` · `tbledit.max_tabs`(유휴 회수).
-3. 상세 패널 · Ctrl 링크 카드의 진입 버튼.
+2. ~~메모리 원장 `Cat::TableEdit`~~ → ✅ 11-29(8차 · §10-11 ⓒ) · `tbledit.idle_secs` · `tbledit.max_tabs`(유휴 회수) = **하지 않음**(개발 판단 11-29 — 미적용 편집이 있는 탭을 유휴로 닫는 것은 위험하다 · 탭 수는 기존 탭 상한 `tab_room`이 본다).
+3. ~~Ctrl 링크 카드의 진입 버튼~~ → ✅ 11-29(8차 · §10-11 ⓑ · `card.tbledit`) · 남은 것 = 상세 패널(패널에 버튼 틀이 없다 → 다음 묶음).
 4. identity 읽기(카탈로그 확장) — CHECK 식 · FK 삭제 / 갱신 규칙은 4차에 들어갔다(§10-7).
-5. 오류 경계의 보고 파일(`crash/…txt` · [보고 파일 열기] · §5-4 ①-a) — 지금 = stderr 한 줄 + 토스트.
+5. ~~오류 경계의 보고 파일(`crash/…txt` · [보고 파일 열기] · §5-4 ①-a)~~ → ✅ 11-29(8차 · §10-11 ⓓ · `crash/objedit-<시각>.txt` · 토스트 [Open report]).
 6. 2단계(E-5) = 뷰 · 시퀀스 · 파티션 · 저장 옵션 · SQLite 재생성.
 7. 적용 기록 파일(`_applied.sql`)의 구분 표시 — 미리보기에서 **고친 스크립트로 실행한 것**인지 머리 주석에 나오지 않아 생성 문장 실행분과 구분되지 않는다 · 고친 글의 주석 줄은 보관 파일에 남지 않는다(주석뿐인 조각을 빼기 때문 · 3차 검증 소견 · §10-6). → **11-28 저녁 = 머리 주석 한 줄이 들어감**(`-- Source: script edited in the preview window (not the generated statements).` · §10-8 ⑦) · 남은 것 = 고친 글의 주석 보존.
 8. 고친 스크립트가 **그리드에서 편집 중인 항목 자체**를 서버에서 바꾼 경우(예: 편집 중인 컬럼을 스크립트가 다른 이름으로 바꿈) — 다시 읽은 뒤 남은 편집이 옛 이름을 가리킨다 · 코드로 읽기에는 다음 적용 문장이 실패할 뿐이나 **실행으로 확인하지 않았다**(판정 추가 + 필요하면 남은 편집 정리 · 3차 검증 소견). → **11-28 저녁 = 성공한 경우는 해당 없음**(화면의 편집을 버리고 서버 상태로 다시 읽는다 · §10-8 ⑦) · 남은 것 = 고친 스크립트가 **멈춘** 경우(앞 문장이 편집 중인 항목을 바꾼 뒤 멈춤 · `tbledit.on_failure=keep`).
-9. 잠긴 제약의 **속성별 이유** — 잠긴 줄을 고르면 안내 한 줄이 나온다(11-28 · §10-7 덧붙임 · 종전 = 흐린 글뿐)지만 문구는 하나로 고정이라 어느 속성 때문인지(지연 검사 / 비활성 / 미검증 / `MATCH FULL` / `NOT FOR REPLICATION` / 읽지 못함)는 가리지 않는다 · 명령 길의 `tbledit.set`은 여전히 조용히 무시된다. 잠긴 속성을 유지한 채 다시 만드는 편집(예: `DEFERRABLE` FK의 삭제 규칙만 바꾸기)은 하지 않는다(= 지우고 편집기에서 직접 다시 만든다).
+9. 잠긴 제약의 **속성별 이유** — 잠긴 줄을 고르면 안내 한 줄이 나온다(11-28 · §10-7 덧붙임 · 종전 = 흐린 글뿐)지만 문구는 하나로 고정이라 어느 속성 때문인지(지연 검사 / 비활성 / 미검증 / `MATCH FULL` / `NOT FOR REPLICATION` / 읽지 못함)는 가리지 않는다 · 명령 길의 `tbledit.set`은 여전히 조용히 무시된다. 잠긴 속성을 유지한 채 다시 만드는 편집(예: `DEFERRABLE` FK의 삭제 규칙만 바꾸기)은 하지 않는다(= 지우고 편집기에서 직접 다시 만든다). → **11-29 = 속성별 이유가 들어감**(8차 · §10-11 ⓔ · 사유 글자 8 · 안내 줄에 이유를 적는다) · 남은 것 = 명령 길의 조용한 무시 · 잠긴 속성을 유지한 채 다시 만드는 편집(하지 않음 그대로).
 10. Generate DDL · 객체 백업 DDL의 FK 규칙 — 생성기(`nsql-catalog` `gen.rs`)가 FK에 `ON DELETE` · `ON UPDATE`를 싣지 않는다(SQL Server 객체 백업에서 확인 · §10-7 소견) → **T-526** ✅ 11-28(편집기 밖 · 보수적 생성 원칙 · journal 11-28 §3 · 제약 상태는 T-527).
 11. 인덱스의 나머지 속성 — 컬럼별 정렬(ASC / DESC) · Collation · 인덱스 코멘트 · 방언별 옵션(메서드 · clustered · `INCLUDE` · `WHERE`) = **카탈로그 읽기 보강 뒤**(지금은 서버에서 그 속성을 읽지 않는다 → 쓰게만 하면 다시 읽을 때 화면과 어긋난다 · 서버에서 읽은 인덱스의 컬럼 · 유니크를 고치면 `DROP INDEX` + `CREATE INDEX`라 그런 속성(예: `DESC`)을 잃는 것은 1차부터의 한계 · 설계 표 F-6의 "컬럼(순서·정렬)" 가운데 정렬 = 미구현 · 7차 §10-10 · D-573).
 
-검증에서 남은 둘(§10-4) = 구조 편집 탭 상태줄 `Read-only` 칸 · SQL Server 인덱스 종속 NOT NULL 사전 경고.
+검증에서 남은 둘(§10-4) = 구조 편집 탭 상태줄 `Read-only` 칸 · SQL Server 인덱스 종속 NOT NULL 사전 경고. → ✅ 둘 다 11-29(8차 · §10-11 ⓐ · ⓕ).
 
 §9 열린 질문에 대한 답(무인 추천안) = ① 탭 ② 새 테이블 포함 ③ MySQL 외 순서 이동 = 숨기지 않고 막음(경고 줄) ④ 편집본 그대로 실행(3차 · D-568 — 1차 · 2차의 "편집본 실행 없음"에서 §9의 권장안으로 바뀜) ⑤ 라이선스 안내 = 탭 안 안내 판(2차 · D-566).
 
@@ -306,9 +306,9 @@
 
 **남은 것**
 
-1. 구조 편집 탭에서도 상태줄에 `Read-only` 칸.
-2. SQL Server는 인덱스가 걸린 컬럼의 NULL → NOT NULL을 서버가 막는다(지금은 Warn으로만 나감 · 사전 경고 없음).
-3. 미리보기 창의 제목 지정 캡처는 Linux에서 실패(T-524 · 창 열림은 창 수로 판정).
+1. ~~구조 편집 탭에서도 상태줄에 `Read-only` 칸.~~ → ✅ 11-29(8차 ⓐ · §10-11 — 실제로 남아 있던 것은 "편집 가능한 구조 편집 탭에도 칸이 늘 뜨는 것"이었다 → 탭이 읽기 전용일 때만 나온다).
+2. ~~SQL Server는 인덱스가 걸린 컬럼의 NULL → NOT NULL을 서버가 막는다(지금은 Warn으로만 나감 · 사전 경고 없음).~~ → ✅ 11-29(8차 ⓕ · §10-11 = 미리보기 머리 `NOTE` 한 줄 · 문장은 그대로 낸다).
+3. ~~미리보기 창의 제목 지정 캡처는 Linux에서 실패(T-524 · 창 열림은 창 수로 판정).~~ → ✅ 11-29(T-524 ① 창 제목 장부 · V1 `color-list` · `toolbar-float`의 제목 판정 통과 — 미리보기 창 자체의 제목 지정 캡처는 다시 해 보지 않았다).
 
 **확인하지 않은 것** = (재검증 뒤 수정 2건의 실서버 판 = §10-5에서 확인) · MySQL/MariaDB 실서버(프로필 없음) · 운영 프로필 경로(2단 확인 · `tbledit.prod=deny`) · 미리보기 창의 [Apply] 버튼(창 열림까지만 · 적용은 `tbledit.apply_now`로 같은 길을 탐) · Windows · macOS 실기 · 71 영향 측정(§6 표).
 
@@ -321,7 +321,7 @@
 | ③ | **라이선스 안내**(F-17 · D-328) | `nsql-license` `Feature::ObjectEditor`(`object-editor`) · 라이선스 없음 + 이번 실행에서 아직 확인하지 않았으면 편집기 탭 위에 안내 판(제목 · 본문 2줄 · [OK (남은 초)] · [License…]) · [OK]는 3초(코드 상수 `tbledit_view::NOTICE_SECS` — 설정 · 환경 변수 · 기동 명령으로 못 바꿈) 뒤에만 켜짐 · 떠 있는 동안 편집 · 적용 · 키 잠김 · 확인하면 그 실행 동안 다시 뜨지 않음 · `license.gates` 설정과 무관(검사 결과를 직접 봄) · 남은 초 표시 = 떠 있는 동안만 0.25초마다 다시 그림(그 밖에는 깨우지 않음). |
 | ④ | **오류 경계**(D-329의 절반) | 편집기의 사건 처리(`tbledit_event`)와 그리기를 `catch_unwind`로 감쌈 → 패닉 = 그 탭의 상태 폐기 + 탭 닫기 + 오류 토스트 + stderr `[tbledit] panic in table editor tab …` · 다른 탭 · 세션 · 결과는 그대로. **Release는 아직 `panic = "abort"`** → 이 경계는 Debug에서만 작동한다(전역 전환 = 아래 실측 · D-567 후보). |
 
-**설계와 다른 점** — F-17의 "안내 모달(창)" 대신 **탭 안 안내 판**(D-566 · 무인 추천안 · 사용자 확인 대기): 창을 하나 더 만들지 않고 탭이 먼저 열린 뒤 그 안에서 막는다 · 3초 뒤에만 [OK] · Esc / Enter로 못 닫음 · 외부에서 시간을 못 바꿈은 설계와 같다. §5-4의 보고 파일 · [보고 파일 열기]는 아직 없다(§10-3 5).
+**설계와 다른 점** — F-17의 "안내 모달(창)" 대신 **탭 안 안내 판**(D-566 · 무인 추천안 · 사용자 확인 대기): 창을 하나 더 만들지 않고 탭이 먼저 열린 뒤 그 안에서 막는다 · 3초 뒤에만 [OK] · Esc / Enter로 못 닫음 · 외부에서 시간을 못 바꿈은 설계와 같다. §5-4의 보고 파일 · [보고 파일 열기]는 아직 없다(§10-3 5) → 11-29에 들어감(§10-11 ⓓ).
 
 **판정 명령(시험 전용)** = `tbledit.notice_ok`(화면 [OK]와 같은 규칙 = 3초 전에는 무시) · `tbledit.edit:<행>:<열>`(칸 편집 열기) · `tbledit.test_panic`(Debug 빌드만 · 다음 그리기에서 패닉) · 덤프 = 머리 줄 끝 ` notice=on` · 목록이 떠 있으면 `sugg|<수>|<타입>|…` 줄.
 
@@ -537,9 +537,9 @@
 
 **확인하지 않은 것(6차)** = 화면에 그려진 모습 전부(진행 문구의 색 · 그리드 흐림 · 안내 줄의 빨간색 · 꺼진 버튼 — 판정은 덤프 글) · 마우스 · 키 사건이 실제로 삼켜지는지(입력 주입 금지 → 단위 시험 + 기동 명령 `tbledit.set`으로만) · 읽기 실패(`StTbeReadFailed`) 길 · 확인 전에 창을 닫아 답을 버리는 길 · 객체 백업 구간의 잠금 · 문장이 여럿일 때 진행 문구의 n / m · 읽기 대기 중 [새로 고침]으로 다시 청하는 출구 · Oracle 외 방언 · 한국어 문구 · Windows · macOS · **사용자 실기 재확인**.
 
-**6차 뒤 실기 지적(11-28 23시대 · 미커밋 = ba415e51 + 소스 3 파일)** = 칸만 고른 채 한글을 치면 반영되지 않던 것 — IME 조합이 시작되면 고른 칸의 편집을 빈 글로 연다(`ime_begin` · 영문 글자의 바꿔 쓰기와 같은 뜻 · 체크 칸 · 잠긴 동안 · DDL 상자 포커스면 열지 않음) · `cargo test -p nexa-sql` 729 / 0 / 10 · V1 `tbledit` 32 / 0 · 실제 한글 입력은 사용자 실기로만(입력 주입 금지 · [journal 11-28 §9](journal/2026-11-28.md) 끝 문단).
+**6차 뒤 실기 지적(11-28 23시대 · 커밋 d11e2ad3 = 7차와 함께 · 작성 당시 = ba415e51 + 소스 3 파일)** = 칸만 고른 채 한글을 치면 반영되지 않던 것 — IME 조합이 시작되면 고른 칸의 편집을 빈 글로 연다(`ime_begin` · 영문 글자의 바꿔 쓰기와 같은 뜻 · 체크 칸 · 잠긴 동안 · DDL 상자 포커스면 열지 않음) · `cargo test -p nexa-sql` 729 / 0 / 10 · V1 `tbledit` 32 / 0 · 실제 한글 입력은 사용자 실기로만(입력 주입 금지 · [journal 11-28 §9](journal/2026-11-28.md) 끝 문단).
 
-### 10-10. 7차(11-28 밤 늦게 · 인덱스 추가 보강 · D-573 · 미커밋 = ba415e51 + 소스 9 파일)
+### 10-10. 7차(11-28 밤 늦게 · 인덱스 추가 보강 · D-573 · 커밋 d11e2ad3)
 
 사용자 지시 11-28 밤 "datagrip에서 Index를 추가하는 방법을 찾아서 인덱스 추가도 반영". 개발이 DataGrip 자료를 찾아 **확인된 만큼만** 참고했다 — 아래 구분은 개발 조사를 그대로 옮긴 것이고, 이 구현이 "DataGrip과 같다"는 뜻이 아니다.
 
@@ -592,3 +592,48 @@
 **발견** — ① **`tbledit.index_name`이 열린 탭에 반영되지 않음**(설정 분기에 새 키가 빠져 있었다 · 다음에 여는 탭부터만 적용) → 개발이 분기에 키를 더함 → 위 표 "틀 바꾸기(열린 탭)"로 확인. ② 기동 명령 `NSQL_STARTUP_CMD`는 `,`로만 갈라서 쉼표가 든 값(`tbledit.set:<행>:2=a, b`)을 넣을 수 없다 = 두 컬럼 인덱스를 헤드리스로 만들지 못했다 → **T-524 ⑤**(이번에는 고치지 않음).
 
 **확인하지 않은 것(7차)** = 화면에 그려진 모습 전부([New index] 버튼의 자리 · 켜짐 / 꺼짐 · 완성 목록이 뜨는 자리 — 판정은 덤프 글) · 완성 목록을 **키 · 마우스로 고르는 조작**(입력 주입 금지 → 단위 시험으로만) · 쉼표 뒤 낱말로 좁혀지는 것과 두 컬럼 이상 인덱스의 이름(단위 시험으로만 — 기동 명령이 쉼표를 값으로 받지 못한다 = 발견 2) · **두 컬럼 이상 인덱스의 실서버 생성** · 제약(키) 섹션 컬럼 칸의 완성 목록 실행 판정(같은 코드 길 · 단위 시험은 인덱스 칸) · 설정 창 화면에서 틀을 고치는 조작(판정은 설정 파일 + `config.set`) · 틀을 바꾼 뒤 **이미 만들어 둔 자동 이름 줄**이 어떻게 되는지(코드로 읽기에는 옛 틀 이름이 새 틀의 자동 이름과 달라 직접 고친 이름처럼 그대로 남는다 · 실행으로 보지 않음) · 발견 1 수정 뒤의 단위 시험 재실행(분기 한 줄 · 빌드 + 판정 C만 다시) · 빌드 전 통합 테스트(이 흐름에 없음) · PostgreSQL · SQL Server · MySQL / MariaDB · 한국어 문구 · Windows · macOS · **사용자 실기**.
+
+### 10-11. 8차(11-29 새벽 · 후속 소묶음 6 = §10-3 · §10-4에 남아 있던 작은 것들 · 커밋 f052f642)
+
+사용자 지시 "내용 정리 후 진행사항 최신화 수행하고 commit 및 main 병합한 뒤 push"에 앞서, 설계 전 조사([journal 11-29 §2](journal/2026-11-29.md))에서 "고칠 자리가 한두 곳"으로 나온 것만 묶었다. 새 설정 키 0 · 새 결정 0.
+
+| # | 무엇 | 꼴 | 자리 |
+|---|---|---|---|
+| ⓐ | 상태줄 `Read-only` 칸 | 구조 편집 탭은 **탭이 읽기 전용일 때만**(운영 접속 + `tbledit.prod=deny`) 칸이 나온다 — 종전에는 뷰 탭이라는 이유로 편집 가능한 탭에도 늘 떴다 · 다른 뷰 탭은 종전대로 | `app/paint.rs` · `tbledit_view.rs` `is_read_only` |
+| ⓑ | Ctrl 링크 카드 진입 | 카드 버튼 **Edit Structure…**(`card.tbledit`) — 대상이 테이블이고(컬럼 · 멤버 아님) `tbledit.enabled`일 때 · 탐색기 메뉴와 같은 진입 | `app/objlink.rs` |
+| ⓒ | 메모리 원장 | `Cat::TableEdit`(묶음 Metadata · 메모리 창 줄 "Table editor tabs") = 열린 탭의 편집 모델 + 되돌리기 단계 어림(`approx_bytes`) | `memstat.rs` · `app/memory.rs` |
+| ⓓ | 내부 오류 보고 파일(§5-4 ①-a) | 경계가 잡은 패닉마다 설정 폴더 `crash/objedit-<시각 17자리>.txt`(tmp → rename) — 머리 = `Time` · `Version` · `Tab` · `Error` + 안내 두 줄 + **그때의 편집 상태 덤프**(미적용 편집을 다시 적을 수 있게) · 영어 고정 · 어디로도 보내지 않는다 · 토스트에 **[Open report]** → `tbreport:<경로>` = 편집기 탭으로 연다 · 쓰기 실패 = stderr 한 줄 + 버튼 없는 토스트(탭 닫기는 그대로) | `app/tbledit.rs` `crash_report` · `write_crash_report_in` · `tbledit_crashed` · `app/menus.rs` |
+| ⓔ | 잠긴 제약의 속성별 이유(§10-3 9) | 속성 질의가 사유 글자를 함께 읽는다(`KeyExtra.why`) — `F` 지연 검사 · `D` 비활성 · `V` 미검증 · `M` `MATCH FULL` · `T` 신뢰 안 됨(`WITH NOCHECK`) · `R` `NOT FOR REPLICATION` · `E` 강제 안 함(`NOT ENFORCED`) · `U` 규칙 · 식을 읽지 못함 → 잠긴 줄을 고르면 안내 줄 "This constraint can only be renamed or removed here - the editor cannot keep: disabled · not validated" · 덤프 `locked\|<행>\|<글자>` | `nsql-catalog` 속성 질의 · `app/tbledit.rs` `lock_reasons` · `tbledit_view.rs` |
+| ⓕ | SQL Server 사전 경고(§10-4 남은 것 2) | 타입 · NULL 허용을 바꾸는 컬럼이 **이미 읽은** 인덱스 · 제약(PK / UQ / FK)에 들어 있으면 미리보기 머리에 `-- NOTE: column X is used by <이름> - SQL Server can refuse ALTER COLUMN while an index or constraint depends on the column. If it does, drop that object first and add it back afterwards.` 한 줄 — **막지 않는다**(문장은 그대로 · 서버가 받아 주는 경우도 있다) · 편집 모델에 없는 것(`INCLUDE` 컬럼 · 필터 인덱스 · 들어오는 FK · 통계)은 알리지 못한다 | `app/tbledit.rs` `mssql_bound_notes` |
+
+함께 들어간 T-524 둘 = ① 창 제목 장부(Linux에서 보조 창을 제목으로 찾는 캡처 · 덤프가 된다 → §10-4 남은 것 3) · ⑤ 기동 명령의 `\,`(글자 쉼표 → 컬럼 칸에 `id\, name`을 헤드리스로 넣는다 = 7차의 발견 2).
+
+**넣지 않은 것(개발 판단)** = 상세 패널의 진입 버튼(패널에 버튼 틀이 없다 → 다음 묶음) · `tbledit.idle_secs` · `tbledit.max_tabs`(하지 않음 — 미적용 편집이 있는 탭을 유휴로 닫는 것은 위험하다 · 탭 수는 기존 탭 상한이 본다) · 인덱스 속성 읽기 · identity(둘 다 카탈로그 꼴을 바꾸는 일 = 따로).
+
+**검증(11-29 01:26 ~ 01:50 · Linux · 작업 트리 = d11e2ad3 + 소스 27 파일 + 스크립트 7 파일 · 한 흐름 · 실패해도 끝까지)**
+
+| 단계 | 결과 |
+|---|---|
+| `cargo test -p nexa-sql -p nsql-catalog -p nsql-i18n -p nsql-ddl -p nsql-settings` | **827 / 0 / 10**(29초) · 새 시험 = `commas_split_and_backslash_comma_is_literal` · `crash_report_keeps_message_and_state_and_is_written_atomically` · `mssql_note_names_objects_that_use_a_changed_column` |
+| 빌드 전 통합(`target/it` · 실서버) | 48 / 0 / 1(38초) |
+| Debug 빌드 | ✓(35초) |
+| V1 전체 32 시나리오 | **707 / 0**(892초) — 알려진 실패 3 해소(`color-list` 25 / 0 · `toolbar-float` 16 / 0) · `tbledit` 32 / 0 · 새 실패 0 |
+| 판정 C · 로컬(SQLite 격리 홈) = ⑤ ⓐ ⓒ ⓓ | **24 / 0** |
+| 판정 C · Oracle 실서버 = ⑤ 두 컬럼 인덱스 | **9 / 0** |
+| 판정 C · 잠금 사유 ⓔ(+ SQL Server ⓕ) | Oracle 12 / 0 · PostgreSQL 13 / 0 · SQL Server 19 / 0 |
+| 실제 설정 Debug 재시작 | ✓ 01:50(옛 인스턴스 종료 확인 · 격리 홈 아님) |
+
+**판정 C의 내용**(키 · 마우스 주입 0 · 기동 명령 + 덤프 글 · 실서버 임시 객체 `NSQLT_*_<pid>` = 끝에 전부 DROP · 남은 수 0 · Oracle 휴지통 0)
+
+| 무엇 | 넣은 것 | 본 것 |
+|---|---|---|
+| ⑤ 두 컬럼 인덱스 | `tbledit.new_index` → `tbledit.set:0:2=id\, name` → `tbledit.apply_now` | SQLite: `row\|0\|+\|item_id_name_index\|N\|id, name` · 문장 `CREATE INDEX main.item_id_name_index ON item (id, name)` · `pragma_index_info` = `id+name` / Oracle: `row\|0\|+\|<T>_ID_NAME_INDEX\|N\|ID, NAME` · `user_indexes` = 비유니크 · `user_ind_columns` = `ID+NAME`(7차에서 못 본 **두 컬럼 인덱스의 실서버 생성**) |
+| ⓐ 상태줄 칸 | 구조 편집 탭에서 `statusbar.dump` | 칸 = `tx define pos autosave enc eol indent syntax mem license`(`readonly` 없음 · 편집 중에도 · Oracle · PostgreSQL · SQL Server 탭도) · 대조 = 확장 상세 탭(뷰 탭)은 `readonly` 있음 · 운영 표식 프로필 + `tbledit.prod=deny`의 구조 편집 탭도 `readonly` 있음 |
+| ⓒ 원장 | 탭을 열기 전 · 뒤 `mem.dump` | `TableEdit=` 0 → 969(3컬럼 테이블) · `group Metadata` 1956 → 2925 |
+| ⓓ 보고 파일 | `NSQL_TEST_HOOKS=1` · 새 컬럼 한 줄(미적용) → `tbledit.test_panic` | 격리 홈 `crash/objedit-<시각>.txt` 1개(618바이트 · 17줄 · tmp 0) · 머리 = `Nexa SQL table editor - internal error report` / `Time:` / `Version:` / `Tab: tbl:/main.item` / `Error: tbledit.test_panic (injected by a startup command)` · 덤프에 미적용 줄 `row\|3\|+\|extra\|TEXT\|` · 탭 닫힘 · 앱 생존 · 종료 코드 0 · 실제 설정 폴더 변화 없음 · `tbreport:<경로>` = 편집기 탭으로 열림 |
+| ⓔ 잠금 사유 | 지연 FK · 비활성 / 미검증 CHECK를 가진 임시 테이블을 열어 `tbledit.dump` | Oracle `locked\|1\|F` · `locked\|2\|DV`(비활성으로 만들면 미검증도 붙는다) / PostgreSQL 지연 FK `F` · `NOT VALID` CHECK `V` · 보통 FK = 잠기지 않음 / SQL Server `NOCHECK` CHECK `locked\|2\|DT` · 보통 FK = 잠기지 않음 · PK = 세 방언 모두 잠기지 않음 · `U` 0 · 안내 줄 = 방언마다 잠긴 CHECK 줄 캡처 한 장씩 눈으로("… cannot keep: disabled · not validated" · "… not validated" · "… disabled · not trusted") |
+| ⓕ 사전 경고 | SQL Server: 인덱스가 걸린 `code`를 NOT NULL로 → `tbledit.apply` | 미리보기 머리에 `-- NOTE: column code is used by <T>_IX - SQL Server can refuse ALTER COLUMN …` + 문장 `ALTER COLUMN code` 그대로 · 대조 = 인덱스 없는 `memo`는 `NOTE: column` 줄 없음 · 적용하지 않음 |
+
+**협업의 기대 오류 1**(제품은 맞음) — ⓐ 대조에서 "운영 표식 프로필이면 탭이 읽기 전용"이라고 기대했으나 `tbledit.prod` 기본은 `allow`(운영 가드와 함께 편집)다 → `deny`를 준 뒤 판정.
+
+**확인하지 않은 것(8차)** = ⓑ 링크 카드 버튼 전부(카드는 마우스를 올려야 뜬다 · 덤프 없음 · 입력 주입 금지 → 사용자 실기) · 토스트 [Open report]를 **누르는** 조작(같은 명령 `tbreport:`로만) · 메모리 창에 그려진 "Table editor tabs" 줄(덤프의 `TableEdit=`로만) · 지연 FK 줄 안내 문구("deferrable")의 그려진 모습(덤프 글자 `F`로만) · `M` · `R` · `E` · `U` 사유(실서버 판정 = `F` · `D` · `V` · `T`) · ⓕ에서 서버가 실제로 거절하는지(미리보기까지만) · PK / UQ / FK에 든 컬럼의 `NOTE`(단위 시험으로만) · 보고 파일 쓰기 실패 길 · 시험 명령이 아닌 진짜 패닉 · 배포판(Release)에서의 보고 파일 · `crash/` 폴더에 쌓이는 파일의 정리(코드에 없음 = 읽기) · 한국어 문구 · MySQL / MariaDB(프로필 없음) · Windows · macOS · 사용자 실기.

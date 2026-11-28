@@ -17,6 +17,7 @@ Works with Oracle · PostgreSQL · SQL Server · MySQL/MariaDB · SQLite. For ot
 | An existing table | Explorer: right-click a table ▸ **Edit Structure…** |
 | A new table | Explorer: right-click the **Tables** folder ▸ **New Table…** |
 | Command Palette | "Edit Structure" (`obj.edit_structure` · no default key — bind one in the keymap if you use it often) |
+| From SQL text | Hold Ctrl and rest the pointer on a table name in the editor ▸ **Edit Structure…** on the card (see [Object links](Object-Links)) |
 
 Each table opens in its own tab titled **Table: name** (a new one = **New table**). The tab shows a dot while it has changes that are not applied yet.
 
@@ -63,7 +64,7 @@ The table editor is a licensed feature. Without a license it still works (free f
 
 1. Press **Apply…**. The preview window opens **right away** with the script. In the background Nexa SQL reads the table from the server once more and runs the risk checks (row counts for changes such as adding NOT NULL). Until that finishes the window is read-only, its **Apply** button is off, and the note line says "Checking the table on the server - [Apply] turns on when the check finishes". With `tbledit.risk_check` off the counts are skipped — except on production connections, where they always run.
 2. If the table was changed on the server after you opened it, or it could not be read, the note line says so, **Apply stays off and nothing is applied** — close the window, press Refresh and edit again.
-3. When the check finishes, **Apply** turns on and the header of the script is complete: the number of statements, a `PRODUCTION` line for production connections, `DANGER` / `WARNING` lines, a `NOTE` line when a changed constraint is dropped and added again, and any check result that is not zero. You can now edit the script in this window (see *Editing the script in the preview* below).
+3. When the check finishes, **Apply** turns on and the header of the script is complete: the number of statements, a `PRODUCTION` line for production connections, `DANGER` / `WARNING` lines, a `NOTE` line when a changed constraint is dropped and added again, and any check result that is not zero. On SQL Server there is also a `NOTE` line for each column whose type or NULL setting you changed while an index or a key uses it — the server can refuse `ALTER COLUMN` in that case; the statement is still in the script, and if the server refuses it, drop that index or constraint first and add it back afterwards. You can now edit the script in this window (see *Editing the script in the preview* below).
 4. Press **Apply** in that window. The statements run **one at a time** on that server's session. The table is backed up first (see [Explorers and filters](Explorers-and-Filters) — object backup).
 5. If a statement fails, the run **stops there**: "Stopped after n of m statement(s)". The statements before it stay applied (DDL is not rolled back automatically), and the edits that were not applied stay in the tab so you can fix them and apply again. Set `tbledit.on_failure` to **Discard** to reload the structure from the server and drop those edits instead.
    - A changed constraint is applied as `DROP` then `ADD`. If the `ADD` fails on existing data, the run stops with the constraint **removed**: fix the data or the definition and apply again — only the `ADD` is left to run. The object backup has the original definition.
@@ -77,7 +78,7 @@ While the statements are running, and while the tab is waiting for the server (o
 - While the tab is only waiting for a read, **Refresh** stays available so you can ask again.
 - Only that tab is locked — the rest of the window keeps working.
 
-On a production connection the usual production guards apply (confirmation and backup). Set `tbledit.prod` to **Deny (read-only)** to open tables on production connections for viewing only.
+On a production connection the usual production guards apply (confirmation and backup). Set `tbledit.prod` to **Deny (read-only)** to open tables on production connections for viewing only — such a tab shows **Read-only** in the status bar.
 
 ### Editing the script in the preview
 
@@ -105,12 +106,18 @@ The statements that were sent are saved next to the table's object backups, in t
 
 Closing the tab clears the list. The files stay.
 
+## If the editor hits an internal error
+
+If the table editor itself fails (a bug in Nexa SQL), only that tab is closed. Other tabs and sessions keep working, and the error does not send anything to the server. A notice tells you so, and its **Open report** button opens the report file in an editor tab.
+
+The report is saved in the settings folder as `crash/objedit-<time>.txt`. It has the time, the program version, the tab, the error text and the edits that were in the tab at that moment, so you can enter them again. It is a local file and is not sent anywhere — attach it when you report the problem.
+
 ## Limits
 
 - **No table re-creation.** A change that would need the table to be dropped and re-created is never applied — it is listed on the warning line instead.
   - Moving a column to another position: only MySQL/MariaDB can do it with a statement.
   - SQLite: changing a column's type, NOT NULL, default or constraints is blocked (adding and renaming columns works). SQLite has no comments.
-- **Foreign keys and checks read from the server** — on Oracle · PostgreSQL · SQL Server · MySQL you can edit their columns and definition; the change is applied as `DROP` then `ADD` (see *Applying*). A constraint with an attribute the editor cannot write back is **locked** — its Columns and definition cells are dimmed, and it can only be renamed or removed: deferrable · disabled or not validated (`DISABLE` · `NOVALIDATE` · `NOT VALID` · `NOCHECK` · `NOT ENFORCED`) · PostgreSQL `MATCH FULL` · SQL Server `NOT FOR REPLICATION`. When you select a locked constraint, a one-line note under the grid says that it can only be renamed or removed. To change a locked constraint, remove it and create it again yourself in an editor. On other databases, or when the attributes could not be read, every foreign key and check read from the server is rename / remove only. New foreign keys and checks are free.
+- **Foreign keys and checks read from the server** — on Oracle · PostgreSQL · SQL Server · MySQL you can edit their columns and definition; the change is applied as `DROP` then `ADD` (see *Applying*). A constraint with an attribute the editor cannot write back is **locked** — its Columns and definition cells are dimmed, and it can only be renamed or removed: deferrable · disabled or not validated (`DISABLE` · `NOVALIDATE` · `NOT VALID` · `NOCHECK` · `NOT ENFORCED`) · PostgreSQL `MATCH FULL` · SQL Server `NOT FOR REPLICATION`. When you select a locked constraint, a one-line note under the grid says that it can only be renamed or removed, and names the attribute the editor cannot keep — for example "the editor cannot keep: disabled · not validated". To change a locked constraint, remove it and create it again yourself in an editor. On other databases, or when the attributes could not be read, every foreign key and check read from the server is rename / remove only. New foreign keys and checks are free.
 - An index that only backs a primary key or a unique constraint is listed under Keys, not under Indexes.
 - **Indexes are name · unique · columns only.** The sort order of each column (ASC / DESC), collation, index comments and database-specific options (index method · clustered · `INCLUDE` · `WHERE`) are not read from the server and cannot be set here. Changing the columns or the Unique check of an existing index is applied as `DROP INDEX` then `CREATE INDEX`, so such an attribute (a descending column, for example) is lost — change those indexes yourself in an editor.
 - Not in this version: views · sequences · partitions · storage options.
