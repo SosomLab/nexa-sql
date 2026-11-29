@@ -1323,7 +1323,8 @@ impl Grid {
                             if self.dialect == Dialect::Oracle && kind == CellKind::Date {
                                 kind = CellKind::DateTime; // Oracle DATE = 시각 포함
                             }
-                            let mut spec = CellSpec::new(c.name.clone(), kind);
+                            let mut spec = CellSpec::new(c.name.clone(), kind)
+                                .with_tz(CellSpec::tz_from_type_name(&c.type_name));
                             spec.max_len = CellSpec::max_len_from_type_name(&c.type_name);
                             ColMeta::new(c.name.clone(), spec, c.type_name.clone())
                         })
@@ -2299,7 +2300,9 @@ impl Grid {
             }
             match gridedit_sql::bound_of(text, e.cols[c].spec.kind, self.dialect) {
                 gridedit_sql::Bound::Val(v, _) => v,
-                gridedit_sql::Bound::Expr(_) => text.clone().map_or(Value::Null, Value::Str),
+                gridedit_sql::Bound::Expr(_) | gridedit_sql::Bound::Tz(_) => {
+                    text.clone().map_or(Value::Null, Value::Str)
+                }
             }
         };
         let mut rows: Vec<usize> = e.cs.edits().map(|((r, _), _)| *r).collect();

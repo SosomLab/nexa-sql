@@ -198,6 +198,7 @@ impl App {
                         let mut sp =
                             nexa_ctl::gridedit::CellSpec::new(names.get(c.name).to_string(), kind);
                         sp.max_len = nexa_ctl::gridedit::CellSpec::max_len_from_type_name(ty);
+                        sp.tz = nexa_ctl::gridedit::CellSpec::tz_from_type_name(ty);
                         sp.nullable = c.nullable.unwrap_or(true);
                         sp.default = c
                             .default

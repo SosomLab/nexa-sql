@@ -907,12 +907,21 @@ fn cell(row: &Row, i: usize, data: &ColumnData<'_>) -> Value {
             .ok()
             .flatten()
             .map_or(Value::Null, |d| Value::Str(d.to_string())),
+        // ★ datetimeoffset(T-535 · 11-29 실서버): 종전에는 `DateTime<Utc>`로 받아 **오프셋만큼 틀린 순간**이 보였다
+        //   (tiberius의 그 변환이 이미 UTC인 시각에서 오프셋을 한 번 더 뺐다 — `03:04:05 -05:30`이 `14:04:05+00:00`으로) ·
+        //   원래 오프셋도 사라졌다. `DateTime<FixedOffset>`로 받아 **저장된 지역 시각 + 오프셋** 그대로 보인다
+        //   (`2025-01-02 03:04:05.000001 -05:30` — 그리드 편집의 시간대 입력 꼴과 같다 · 소수 초는 0이 아닐 때만).
         ColumnData::DateTimeOffset(_) => row
-            .try_get::<chrono::DateTime<chrono::Utc>, usize>(i)
+            .try_get::<chrono::DateTime<chrono::FixedOffset>, usize>(i)
             .ok()
             .flatten()
-            .map_or(Value::Null, |d| Value::Str(d.to_rfc3339())),
+            .map_or(Value::Null, |d| Value::Str(datetimeoffset_text(&d))),
     }
+}
+
+/// datetimeoffset 값의 표시 글: `YYYY-MM-DD HH:MM:SS[.소수] ±HH:MM`(지역 시각 + 원래 오프셋 · 순수).
+fn datetimeoffset_text(d: &chrono::DateTime<chrono::FixedOffset>) -> String {
+    d.format("%Y-%m-%d %H:%M:%S%.f %:z").to_string()
 }
 
 /// 결과 집합 메타데이터(COLMETADATA) → 컬럼 — 행이 0개라도 컬럼은 안다(10-11 · 사용자 "0건이면 결과1에 옛 데이터가 남는다").
@@ -1537,6 +1546,32 @@ mod tests {
         assert!(
             y.is_empty(),
             "첫 메타데이터가 OUT 트레일러면 데이터 결과가 아니다"
+        );
+    }
+
+    #[test]
+    fn datetimeoffset_shows_local_time_and_its_offset() {
+        use chrono::TimeZone;
+        // 서버 값 `2025-01-02 03:04:05.000001 -05:30` = UTC 08:34:05.000001.
+        let off = chrono::FixedOffset::east_opt(-(5 * 3600 + 30 * 60)).expect("offset");
+        let utc = chrono::NaiveDate::from_ymd_opt(2025, 1, 2)
+            .and_then(|d| d.and_hms_micro_opt(8, 34, 5, 1))
+            .expect("date");
+        let d = off.from_utc_datetime(&utc);
+        assert_eq!(datetimeoffset_text(&d), "2025-01-02 03:04:05.000001 -05:30");
+        // 소수 초가 0이면 붙이지 않는다 · +00:00도 그대로 적는다.
+        let z = chrono::FixedOffset::east_opt(0).expect("offset");
+        let whole = chrono::NaiveDate::from_ymd_opt(2026, 11, 29)
+            .and_then(|d| d.and_hms_opt(1, 11, 12))
+            .expect("date");
+        assert_eq!(
+            datetimeoffset_text(&z.from_utc_datetime(&whole)),
+            "2026-11-29 01:11:12 +00:00"
+        );
+        let k = chrono::FixedOffset::east_opt(9 * 3600).expect("offset");
+        assert_eq!(
+            datetimeoffset_text(&k.from_utc_datetime(&whole)),
+            "2026-11-29 10:11:12 +09:00"
         );
     }
 

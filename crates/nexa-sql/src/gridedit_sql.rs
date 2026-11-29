@@ -572,6 +572,31 @@ pub(crate) struct EditStmt {
 pub(crate) enum Bound {
     Val(Value, VarType),
     Expr(String),
+    /// ★ 시간대 붙은 시각(정규형 `YYYY-MM-DD HH:MM:SS[.f] ±HH:MM` · T-533): 글로 묶고 **문장에서** 방언의 변환식으로 감싼다
+    /// ([`tz_wrap`]) — 드라이버의 날짜 바인드는 오프셋을 나르지 못한다(Oracle thin/OCI = TIMESTAMP · SQL Server = DATETIME2).
+    Tz(String),
+}
+
+/// 시간대 붙은 시각 글을 서버 값으로 바꾸는 식의 (앞, 뒤, 묶을 글). 형식을 문장에 적으므로 세션 NLS와 무관하다.
+/// Oracle = `TO_TIMESTAMP_TZ(<자리>, 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')`(소수 초가 없으면 `.0`을 넣어 형식에 맞춘다) ·
+/// PostgreSQL = `(<자리>::text)::timestamptz` · SQL Server = `CAST(<자리> AS DATETIMEOFFSET)` · 그 밖 = 글 그대로. 순수.
+pub(crate) fn tz_wrap(dialect: Dialect, text: &str) -> (&'static str, &'static str, String) {
+    match dialect {
+        Dialect::Oracle => {
+            let bind = match text.rsplit_once(' ') {
+                Some((body, off)) if !body.contains('.') => format!("{body}.0 {off}"),
+                _ => text.to_string(),
+            };
+            (
+                "TO_TIMESTAMP_TZ(",
+                ", 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')",
+                bind,
+            )
+        }
+        Dialect::Postgres => ("(", "::text)::timestamptz", text.to_string()),
+        Dialect::Mssql => ("CAST(", " AS DATETIMEOFFSET)", text.to_string()),
+        _ => ("", "", text.to_string()),
+    }
 }
 
 /// 지수 표기의 수 글(`-9.99E125` · `1e-3` · `1E2`)을 지수 없는 십진 글로 **정확히** 푼다(자릿수 이동뿐 · 반올림 없음).
@@ -663,6 +688,12 @@ pub(crate) fn bound_of(v: &Option<String>, kind: CellKind, dialect: Dialect) -> 
             "now" => Bound::Expr(now_expr(dialect, kind == CellKind::Date)),
             "today" => Bound::Expr(now_expr(dialect, true)),
             "" => Bound::Val(Value::Null, VarType::Auto),
+            // ★ 오프셋이 붙은 값(시간대 열만 검사를 통과한다 · nexa-ctl `CellSpec::tz`) = 문장에서 변환식으로 감싼다.
+            _ if kind == CellKind::DateTime
+                && nexa_ctl::gridedit::datetime::offset_of(s).is_some() =>
+            {
+                Bound::Tz(s.clone())
+            }
             _ => {
                 // ★ 시각 열: Oracle은 DATE에 시각이 있어 소수 초가 없으면 DATE 바인드(§151 진짜 바인드) · 그 밖(SQL Server
                 //   `DECLARE @p DATE` = 시각 절단 · PG date)은 늘 TIMESTAMP(4-DBMS E2E 09-26: LEE2 2026-09-26 00:00:00).
@@ -767,6 +798,12 @@ impl Sink {
     fn value_cast(&mut self, b: Bound, cast: Option<&str>) {
         match b {
             Bound::Expr(e) => self.text(&e),
+            Bound::Tz(text) => {
+                let (pre, post, bind) = tz_wrap(self.dialect, &text);
+                self.text(pre);
+                self.value_cast(Bound::Val(Value::Str(bind), VarType::Auto), None);
+                self.text(post);
+            }
             Bound::Val(v, ty) => {
                 let n = self.params.len() + 1;
                 // ★ 이름은 대문자(`P1`): Oracle 드라이버가 SQL의 자리 표시 이름을 대문자로 모아 `p.name`과 비교한다 — 소문자면
@@ -1893,6 +1930,47 @@ mod tests {
         );
     }
 
+    /// 시간대 붙은 시각 = 글 바인드 + 방언의 변환식(형식을 문장에 적는다 · T-533).
+    #[test]
+    fn time_zone_values_are_wrapped_per_dialect() {
+        let v = Some("2025-01-02 03:04:05 -05:30".to_string());
+        assert!(matches!(
+            bound_of(&v, CellKind::DateTime, Dialect::Oracle),
+            Bound::Tz(_)
+        ));
+        // 오프셋이 없으면 종전 길.
+        let plain = Some("2025-01-02 03:04:05".to_string());
+        assert!(matches!(
+            bound_of(&plain, CellKind::DateTime, Dialect::Oracle),
+            Bound::Val(..)
+        ));
+        let sql = |d: Dialect, text: &str| {
+            let mut s = Sink::new(d);
+            s.text("SET c = ");
+            s.value(Bound::Tz(text.to_string()));
+            (s.sql.clone(), s.preview.clone(), s.params[0].value.clone())
+        };
+        let (q, p, b) = sql(Dialect::Oracle, "2025-01-02 03:04:05 -05:30");
+        assert_eq!(
+            q,
+            "SET c = TO_TIMESTAMP_TZ(:P1, 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')"
+        );
+        assert_eq!(b, Value::Str("2025-01-02 03:04:05.0 -05:30".into()));
+        assert!(
+            p.contains("TO_TIMESTAMP_TZ('2025-01-02 03:04:05.0 -05:30'"),
+            "{p}"
+        );
+        let (_, _, b) = sql(Dialect::Oracle, "2025-01-02 03:04:05.000001 +09:00");
+        assert_eq!(b, Value::Str("2025-01-02 03:04:05.000001 +09:00".into()));
+        let (q, _, b) = sql(Dialect::Postgres, "2025-01-02 03:04:05 -05:30");
+        assert_eq!(q, "SET c = ($1::text)::timestamptz");
+        assert_eq!(b, Value::Str("2025-01-02 03:04:05 -05:30".into()));
+        let (q, _, _) = sql(Dialect::Mssql, "2025-01-02 03:04:05 -05:30");
+        assert_eq!(q, "SET c = CAST(@GE1 AS DATETIMEOFFSET)");
+        let (q, _, _) = sql(Dialect::Sqlite, "2025-01-02 03:04:05 -05:30");
+        assert_eq!(q, "SET c = ?");
+    }
+
     /// 지수 표기 입력은 자릿수 그대로 십진 글로 풀려 묶인다(f64를 거치지 않는다 · 11-29 실서버).
     #[test]
     fn exponent_input_expands_exactly() {
@@ -2067,7 +2145,7 @@ mod tests {
         let v = Some("2026-09-26 10:11:12".to_string());
         let ty = |d: Dialect| match bound_of(&v, CellKind::DateTime, d) {
             Bound::Val(_, t) => t,
-            Bound::Expr(_) => VarType::Auto,
+            Bound::Expr(_) | Bound::Tz(_) => VarType::Auto,
         };
         assert_eq!(ty(Dialect::Oracle), VarType::Date);
         assert_eq!(ty(Dialect::Mssql), VarType::Timestamp);

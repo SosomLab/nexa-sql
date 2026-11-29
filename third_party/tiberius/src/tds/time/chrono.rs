@@ -15,7 +15,7 @@ use crate::tds::codec::ColumnData;
 pub use chrono::offset::{FixedOffset, Utc};
 pub use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime};
 #[cfg(feature = "tds73")]
-use std::ops::Sub;
+// nexa-sql patch (T-535): `Sub` was only used by the removed offset subtraction.
 
 #[inline]
 fn from_days(days: i64, start_year: i32) -> NaiveDate {
@@ -78,8 +78,11 @@ from_sql!(
             let ns = dto.datetime2.time.increments as i64 * 10i64.pow(9 - dto.datetime2.time.scale as u32);
             let time = NaiveTime::from_hms_opt(0,0,0).unwrap() + chrono::Duration::nanoseconds(ns);
 
-            let offset = chrono::Duration::minutes(dto.offset as i64);
-            let naive = NaiveDateTime::new(date, time).sub(offset);
+            // nexa-sql patch (T-535): the date and time of a datetimeoffset on the wire
+            // are already UTC (see the `DateTime<FixedOffset>` conversion below). Upstream
+            // subtracted the offset once more here, which gave an instant that was wrong
+            // by the offset (03:04:05 -05:30 came out as 14:04:05Z instead of 08:34:05Z).
+            let naive = NaiveDateTime::new(date, time);
 
             chrono::DateTime::from_naive_utc_and_offset(naive, Utc)
         }),
