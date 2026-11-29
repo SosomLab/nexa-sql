@@ -1811,6 +1811,17 @@ pub(crate) fn col_extras(
             lit(schema),
             lit(table)
         ),
+        // SQLite(T-530): 생성 컬럼 = `table_xinfo`의 hidden 2(VIRTUAL) · 3(STORED).
+        Dialect::Sqlite => {
+            let rs = query(s, &format!("PRAGMA table_xinfo({})", quote_ident(dialect, table))).ok()?;
+            return Some(
+                rs.rows
+                    .iter()
+                    .filter(|r| matches!(r.get(6).map_or(0, cell_i64), 2 | 3))
+                    .map(|r| (col(r, 1), "G".to_string()))
+                    .collect(),
+            );
+        }
         _ => return None,
     };
     let rs = query(s, &sql).ok()?;
@@ -1821,6 +1832,16 @@ pub(crate) fn col_extras(
             .filter(|(_, f)| !f.is_empty())
             .collect(),
     )
+}
+
+/// SQLite 생성 컬럼의 타입 글 다듬기(T-530): 옛 판은 `INTEGER GENERATED ALWAYS`처럼 선언 꼬리를 타입에 붙여 낸다 → 떼어 낸다. 순수.
+fn sqlite_plain_type(ty: &str) -> String {
+    let t = ty.trim();
+    let u = t.to_ascii_uppercase();
+    match u.find("GENERATED ALWAYS") {
+        Some(i) => t[..i].trim().to_string(),
+        None => t.to_string(),
+    }
 }
 
 /// 인덱스 하나의 덧붙은 속성(구조 편집기용 · T-525 · 11-29).
@@ -3032,14 +3053,17 @@ pub fn columns(s: &mut dyn Session, schema: &str, table: &str) -> Result<Vec<Col
             lit(table)
         ),
         Dialect::Sqlite => {
-            let rs = query(s, &format!("PRAGMA table_info({})", quote_ident(dialect, table)))?;
-            // cid, name, type, notnull, dflt_value, pk
+            // ★ T-530: `table_info`는 생성 컬럼을 내지 않는다 → `table_xinfo`(끝에 hidden: 0 보통 · 1 가상 테이블의 숨은 컬럼 ·
+            //   2 VIRTUAL 생성 · 3 STORED 생성) — 가상 테이블의 숨은 컬럼(1)만 뺀다(`SELECT *`에 나오는 것과 같은 목록).
+            let rs = query(s, &format!("PRAGMA table_xinfo({})", quote_ident(dialect, table)))?;
+            // cid, name, type, notnull, dflt_value, pk, hidden
             return Ok(rs
                 .rows
                 .iter()
+                .filter(|r| r.get(6).map_or(0, cell_i64) != 1)
                 .map(|r| ColumnInfo {
                     name: col(r, 1),
-                    data_type: col(r, 2),
+                    data_type: sqlite_plain_type(&col(r, 2)),
                     nullable: col(r, 3) == "0",
                     position: cell_i64(&r[0]) + 1,
                     default: col(r, 4),
@@ -4835,6 +4859,15 @@ mod tests {
     }
 
     use super::*;
+
+    /// T-530: 옛 SQLite가 타입에 붙여 내는 생성 선언 꼬리를 뗀다 · 보통 타입은 그대로.
+    #[test]
+    fn sqlite_generated_type_tail_is_dropped() {
+        assert_eq!(sqlite_plain_type("INTEGER GENERATED ALWAYS"), "INTEGER");
+        assert_eq!(sqlite_plain_type("text generated always"), "text");
+        assert_eq!(sqlite_plain_type(" VARCHAR(10) "), "VARCHAR(10)");
+        assert_eq!(sqlite_plain_type(""), "");
+    }
 
     #[test]
     fn kinds_parse_and_labels() {

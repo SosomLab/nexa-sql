@@ -295,7 +295,7 @@ pub fn columns_sql(d: Dialect, schemas: &[String], pat: &FindPat, max: usize) ->
             schema_in("s.name", schemas)
         ),
         Dialect::Sqlite => format!(
-            "SELECT 'main', m.name, m.type, p.name, p.type FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%' AND {} ORDER BY m.name, p.cid",
+            "SELECT 'main', m.name, m.type, p.name, p.type FROM sqlite_master m JOIN pragma_table_xinfo(m.name) p WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%' AND p.hidden <> 1 AND {} ORDER BY m.name, p.cid",
             like_pred(d, "p.name", pat)
         ),
         Dialect::Db2 => format!(

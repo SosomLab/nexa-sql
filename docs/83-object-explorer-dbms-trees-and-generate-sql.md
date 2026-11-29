@@ -97,5 +97,5 @@ Package Bodies 폴더는 뗀다(DBeaver와 같이 패키지 노드 아래 멤버
 ## 6. 자체 점검 방법(09-25 · 키 주입 0)
 
 - 단위: `cargo test -p nsql-catalog`(tree·gen) · `cargo test -p nexa-sql explorer`(계층 새로 고침 = Sub 모델) · `exp_icons` 마스크 24.
-- 실서버 CLI(GUI와 같은 함수): `nsql cat -c <프로필> <종류>`(새 종류 코드는 `nsql cat kinds`) · `nsql cat -c <프로필> sub <객체> <하위> [주인 종류]` · `nsql cat -c <프로필> gen <what> <객체> [종류] [하위 이름]`.
+- 실서버 CLI(GUI와 같은 함수): `nsql cat -c <프로필> <종류>`(새 종류 코드는 `nsql cat kinds`) · `nsql cat -c <프로필> sub <객체> <하위> [주인 종류] [소유 테이블]`(11-29 T-529 · 인덱스 컬럼 = `sub <인덱스> columns index <테이블>` — SQL Server · MySQL은 인덱스 이름이 테이블 안에서만 유일해 **테이블을 주지 않으면 같은 이름 인덱스들의 컬럼이 섞인다** = 한계) · `nsql cat -c <프로필> gen <what> <객체> [종류] [하위 이름]`.
 - GUI(격리 `NSQL_HOME` + 데모 SQLite · `NSQL_NO_ACTIVATE=1`): 기동 명령 `@after:1500:explorer.expand1,@after:2500:explorer.expand2,@after:3800:explorer.dump:<파일>,@after:4000:explorer.menu4,@after:4400:explorer.pick:gen:merge,@after:6000:sqlprev.dump:<파일>,…` → 트리 덤프(`깊이|종류|라벨|부가|상태`)와 미리보기 본문을 파일로 대조(§190 결과).

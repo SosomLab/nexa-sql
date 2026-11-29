@@ -436,7 +436,9 @@ pub fn sub_items(
     let d = s.dialect();
     let (schema, name) = (owner.schema.as_str(), owner.name.as_str());
     match sub {
-        SubKind::Columns if owner.kind == ObjectKind::Index => index_columns(s, d, schema, name),
+        SubKind::Columns if owner.kind == ObjectKind::Index => {
+            index_columns(s, d, schema, name, index_table_of(&owner.extra))
+        }
         SubKind::Columns => Ok(super::columns(s, schema, name)?
             .into_iter()
             .map(|c| {
@@ -675,11 +677,29 @@ fn rows_to_items(s: &mut dyn Session, sql: &str, icon: SubIcon) -> Result<Vec<Su
         .collect())
 }
 
+/// 인덱스 객체의 부가 글(`테이블 · UNIQUE · PK`)에서 소유 테이블 이름 — 첫 조각 · 없으면 빈 글. 순수.
+pub(super) fn index_table_of(extra: &str) -> &str {
+    extra.split(" · ").next().unwrap_or("").trim()
+}
+
+/// 인덱스 이름이 **테이블 안에서만** 유일한 방언(SQL Server · MySQL)의 테이블 조건(T-529): 테이블을 알면 그 테이블의
+/// 인덱스로 좁힌다 — 없으면 같은 스키마의 두 테이블에 같은 이름의 인덱스가 있을 때 두 인덱스의 컬럼이 한 목록에 섞인다.
+/// 테이블을 모르면(빈 글) 조건 없음 = 종전. 순수.
+fn index_table_cond(column: &str, table: &str) -> String {
+    if table.is_empty() {
+        String::new()
+    } else {
+        format!(" AND {column} = {}", lit(table))
+    }
+}
+
+/// 인덱스의 컬럼 목록. `table` = 소유 테이블(SQL Server · MySQL만 쓴다 · 모르면 빈 글 — [`index_table_cond`]).
 pub(super) fn index_columns(
     s: &mut dyn Session,
     d: Dialect,
     schema: &str,
     name: &str,
+    table: &str,
 ) -> Result<Vec<SubItem>, DbError> {
     let sql = match d {
         Dialect::Oracle => format!(
@@ -687,8 +707,8 @@ pub(super) fn index_columns(
             lit(schema), lit(name)
         ),
         Dialect::Mssql => format!(
-            "SELECT c.name, CASE WHEN ic.is_descending_key = 1 THEN 'DESC' ELSE '' END + CASE WHEN ic.is_included_column = 1 THEN 'INCLUDE' ELSE '' END FROM sys.indexes i JOIN sys.objects o ON o.object_id = i.object_id JOIN sys.schemas sc ON sc.schema_id = o.schema_id JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id WHERE sc.name = {} AND i.name = {} ORDER BY ic.is_included_column, ic.key_ordinal",
-            lit(schema), lit(name)
+            "SELECT c.name, CASE WHEN ic.is_descending_key = 1 THEN 'DESC' ELSE '' END + CASE WHEN ic.is_included_column = 1 THEN 'INCLUDE' ELSE '' END FROM sys.indexes i JOIN sys.objects o ON o.object_id = i.object_id JOIN sys.schemas sc ON sc.schema_id = o.schema_id JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id WHERE sc.name = {} AND i.name = {}{} ORDER BY ic.is_included_column, ic.key_ordinal",
+            lit(schema), lit(name), index_table_cond("o.name", table)
         ),
         Dialect::Postgres => format!(
             "SELECT pg_get_indexdef(i.indexrelid, k.ord::int, true), '' FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN LATERAL generate_series(1, i.indnatts) AS k(ord) WHERE n.nspname = {} AND c.relname = {} ORDER BY k.ord",
@@ -703,8 +723,8 @@ pub(super) fn index_columns(
             lit(schema), lit(name)
         ),
         Dialect::Mysql => format!(
-            "SELECT column_name, IFNULL(collation, '') FROM information_schema.statistics WHERE table_schema = {} AND index_name = {} ORDER BY seq_in_index",
-            lit(schema), lit(name)
+            "SELECT column_name, IFNULL(collation, '') FROM information_schema.statistics WHERE table_schema = {} AND index_name = {}{} ORDER BY seq_in_index",
+            lit(schema), lit(name), index_table_cond("table_name", table)
         ),
         Dialect::Odbc | Dialect::Duckdb | Dialect::Clickhouse | Dialect::Access => return Ok(Vec::new()),
     };
@@ -912,6 +932,20 @@ fn methods(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T-529: 테이블을 알면 조건을 붙이고(작은따옴표 이스케이프) · 모르면 종전(조건 없음) · 부가 글의 첫 조각 = 테이블.
+    #[test]
+    fn index_table_condition() {
+        assert_eq!(index_table_cond("o.name", ""), "");
+        assert_eq!(index_table_cond("o.name", "T1"), " AND o.name = 'T1'");
+        assert_eq!(
+            index_table_cond("table_name", "a'b"),
+            " AND table_name = 'a''b'"
+        );
+        assert_eq!(index_table_of("T1 · UNIQUE · PK"), "T1");
+        assert_eq!(index_table_of("T1"), "T1");
+        assert_eq!(index_table_of(""), "");
+    }
 
     /// `member_detail` ↔ `member_overload` 왕복(프로시저·함수 · 오버로드 유무).
     #[test]

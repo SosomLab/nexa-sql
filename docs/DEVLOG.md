@@ -2,6 +2,7 @@
 
 > 시간 역순. 상세는 journal.
 
+- **2026-11-29 밤 2 (Linux · 사용자 지시 · 개발 세션 × 협업 세션)** — **T-529 SQL Server 인덱스 컬럼 표 조건 · T-530 SQLite 생성 컬럼**(journal 11-29 §21) = `nsql-catalog` 4파일 + `nsql-cli` `cat sub` 5번째 인자 · 실서버 SQL Server 9/0(고치기 전 섞임 재현 · 왕복 정의 같음) · SQLite 17/0 · V1 tbledit 32/0 · T-537 등재 · 정리 push
 - **2026-11-29 밤 (Linux · 사용자 지시 · 개발 세션 × 협업 세션)** — **T-532 PG 다시 읽은 행의 표시**(journal 11-29 §20) = 단순 질의로 온 결과의 다시 읽기 열을 `format('%s', …)`로(서버 출력 글 · NULL 따로) · 실서버 PG 56/0 · T-533 PG 11/0 · 다른 방언 회귀 생략(사용자 지시) · T-536 등재(바인드 길 표시)
 - **2026-11-29 마감 (Linux · 사용자 지시 · 협업 기록)** — Linux 세션 중지 · TODO 낡은 머리 셋 정정(T-525 · T-182 · T-531) · 작업판 fail 두 줄 = 해결 확인 · STATUS 다음 세션 시작점(T-525 백업 identity → T-529 → T-532 → T-530 · 사용자 쪽 · 앱 릴리스 대기 변경 · Windows · macOS 실기 안 함) · 뒤이어 T-182 ✅(사용자 "완료 처리 해줘" · 87 §11 닫음)(journal 11-29 §19)
 - **2026-11-29 낮 4 (Linux · 개발 세션 × 협업 세션)** — **T-534 TZR 패닉 · T-533 시간대 칸 편집 · T-535 datetimeoffset 표시 정정 · 확장 0.1.18**(journal 11-29 §16 · §17) = a8997e34 thin 패치 사본 지역명 시간대 = UTC(패닉 금지) + V1 격리 홈 잔류 · ea64b4ed 그리드 시간대 칸 입력 · 바인드(Oracle `TO_TIMESTAMP_TZ` · PG `::timestamptz` · MSSQL `CAST(… AS DATETIMEOFFSET)`) + MSSQL datetimeoffset 표시 순간 정정 · 원 오프셋 · nexa-ui e262460 `parse_tz` · `CellSpec.tz` · 판정 = Oracle thin · OCI 28/0 · PG · MSSQL ✓ · V1 707/0 · 날짜 회귀 88/0 · 60db391b `DRIVER_VERSION` 0.1.18 · push(nexa-ui 76b7466..37f2a41 · nexa-sql ac11b0c4..60db391b · 사용자 질문 창 "push하고 0.1.18 게시") · 게시 = drivers.yml 46244040564 ✓ · pre-release · 자산 125 · 봇 색인 ed494054 · 게시판 실기 20/0(journal 11-29 §18)

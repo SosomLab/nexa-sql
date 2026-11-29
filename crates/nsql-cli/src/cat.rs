@@ -243,7 +243,9 @@ pub(crate) fn cmd_cat(o: &Opts) -> i32 {
                     kind,
                     status: String::new(),
                     modified: String::new(),
-                    extra: String::new(),
+                    // 5번째 인자 = 인덱스의 소유 테이블(T-529): SQL Server · MySQL은 인덱스 이름이 테이블 안에서만 유일하다 —
+                    //   주면 그 테이블의 인덱스로 좁힌다(`sub <index> columns index <table>`) · 없으면 종전(이름만).
+                    extra: o.positional.get(4).cloned().unwrap_or_default(),
                 };
                 let list = nsql_catalog::sub_items(s, &owner, sub)?;
                 let rows = list

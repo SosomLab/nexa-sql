@@ -1161,7 +1161,7 @@ fn object_ddl(s: &mut dyn Session, d: Dialect, o: &ObjectInfo) -> Result<String,
             ObjectKind::Table | ObjectKind::ExternalTable => mssql_table_ddl(s, o),
             ObjectKind::Index => {
                 // 부가 = "테이블 · UNIQUE · PK" — 테이블 이름은 첫 조각.
-                let table = o.extra.split(" · ").next().unwrap_or("").trim().to_string();
+                let table = super::tree::index_table_of(&o.extra).to_string();
                 if table.is_empty() {
                     return Err(no_ddl(o));
                 }
@@ -1716,7 +1716,7 @@ fn mssql_index_ddl(
     };
     let unique = matches!(col(r, 0).as_str(), "1" | "true" | "True");
     let ty = col(r, 1);
-    let cols = index_columns(s, d, schema, index)?;
+    let cols = index_columns(s, d, schema, index, table)?;
     let keys: Vec<String> = cols
         .iter()
         .filter(|c| !c.detail.contains("INCLUDE"))
