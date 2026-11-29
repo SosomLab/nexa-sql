@@ -549,4 +549,5 @@
 | docs/1129-t533-t535 | 2026-11-29 | 2026-11-29 → main(삭제) | 2 | b86534df(T-533 · T-535 판정 · journal §17 · 87 · 위키 Data-Editing 시간대 절 · TODO · 협업 작성) · 60db391b(`DRIVER_VERSION` 0.1.17 → 0.1.18) — push ac11b0c4..60db391b(사용자 질문 창 "push하고 0.1.18 게시") |
 | docs/1129-linux-wrapup | 2026-11-29 | 2026-11-29 → main(삭제) | 1 | d59e1308 = Linux 세션 마감(TODO 머리 T-525 · T-182 · T-531 정정 · 작업판 fail 두 줄 해결 확인 · STATUS 다음 세션 시작점 · journal 11-29 §19 · DEVLOG · 협업 작성) — push(docs 전용) |
 | docs/1129-t182-done | 2026-11-29 | 2026-11-29 → main(삭제) | 1 | T-182 완료 처리(사용자 "완료 처리 해줘" · 87 §11 세 줄 ✅ · TODO T-182 ✅ · STATUS · journal §19 · DEVLOG · BRANCHES · 협업 작성) — push 안 함(사용자 요청 때) |
+| fix/1129-t532-pg-refetch-text | 2026-11-29 | 2026-11-29 → main(삭제) | 1 | T-532 PG 다시 읽은 행의 표시(`gridedit_sql.rs` `pg_text_result` · `pg_text_expr` · 시험 1 · +63 / −1) + 기록(87 §11 · journal 11-29 §20 · TODO T-532 ✅ · T-536 · STATUS · DEVLOG · 협업 작성) · 판정 = 시험 740/0/10 · 실서버 PG 56/0 · T-533 PG 11/0 · push 안 함(사용자 요청 때) |
 | main | 2026-09-12 | — | 1 | 착수(조사·골격·엔진) |

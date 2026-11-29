@@ -1325,6 +1325,21 @@ pub(crate) fn split_tagged(
     Some(out)
 }
 
+/// ★ PostgreSQL **글로 온 결과**인가(T-532): 바인드 없는 조회는 단순 질의 프로토콜이라 서버가 모든 칸을 글로 만들어 보내고
+/// 드라이버는 열 타입 이름을 비워 둔다 · 바인드가 있는 조회(재조회 포함)는 바이너리로 와 드라이버가 푼다(타입 이름 있음) —
+/// 두 길의 글이 다르다(`timestamptz` = 세션 시간대 글 ↔ UTC `+00` · `bytea` = `\x…` 글 ↔ 바이트 · 드라이버가 모르는 타입 = 16진).
+/// 판정 = 전 열의 타입 이름이 비었다. 순수.
+fn pg_text_result(d: Dialect, cols: &[ColMeta]) -> bool {
+    d == Dialect::Postgres && !cols.is_empty() && cols.iter().all(|c| c.type_name.is_empty())
+}
+
+/// 글로 온 결과의 재조회 열 식(T-532): 서버가 **타입의 출력 함수**로 글을 만들게 한다 = 단순 질의가 보내는 글과 같다
+/// (`format('%s', …)` · `::text`는 bool `true` · `char(n)` 공백 · inet 마스크처럼 출력 함수와 다른 타입이 있어 쓰지 않는다) ·
+/// `format`은 NULL을 빈 글로 만들므로 NULL은 따로 지킨다. 순수.
+fn pg_text_expr(expr: &str) -> String {
+    format!("CASE WHEN {expr} IS NULL THEN NULL ELSE format('%s', {expr}) END")
+}
+
 /// 재조회 문장 하나를 조립기에 쓴다(`tag` = 묶음 안 순번 → 맨 앞 열).
 fn refetch_into(
     s: &mut Sink,
@@ -1338,10 +1353,18 @@ fn refetch_into(
     if inp.key_cols.is_empty() {
         return None;
     }
+    let as_text = pg_text_result(d, inp.cols);
     let list: Vec<String> = inp
         .cols
         .iter()
-        .map(|c| c.where_expr.clone().unwrap_or_else(|| q(d, &c.name)))
+        .map(|c| {
+            let e = c.where_expr.clone().unwrap_or_else(|| q(d, &c.name));
+            if as_text {
+                pg_text_expr(&e)
+            } else {
+                e
+            }
+        })
         .collect();
     s.text(&format!(
         "SELECT {}{} FROM {} WHERE ",
@@ -1999,6 +2022,45 @@ mod tests {
         assert!(matches!(b("1E2"), Bound::Val(Value::Decimal(d), _) if d == "100"));
         assert!(matches!(b("1e999"), Bound::Val(Value::Float(_), _)));
         assert!(matches!(b("42"), Bound::Val(Value::Int(42), _)));
+    }
+
+    /// ★ T-532: PostgreSQL에서 처음 조회가 글로 왔으면(열 타입 이름이 전부 빔) 재조회도 서버 출력 글로 받는다 —
+    /// 타입 이름이 있으면(바인드 조회 = 바이너리) · 다른 방언이면 종전 그대로.
+    #[test]
+    fn refetch_pg_text_result_reads_server_text() {
+        let text_cols: Vec<ColMeta> = ["id", "ts"]
+            .iter()
+            .map(|n| ColMeta::new(*n, CellSpec::text(*n), ""))
+            .collect();
+        let cs = ChangeSet::new(2);
+        let o = |_: usize, _: usize| Value::Str("1".into());
+        let mk = |dialect, cols: &[ColMeta]| {
+            let inp = GenInput {
+                dialect,
+                table: "t",
+                cols,
+                key_cols: &[0],
+                concurrency: Concurrency::Key,
+                blobs: None,
+            };
+            refetch_batch(&inp, &cs, &o, &[RowRef::Existing(0)])
+                .expect("batch")
+                .sql
+        };
+        assert_eq!(
+            mk(Dialect::Postgres, &text_cols),
+            "SELECT 0, CASE WHEN \"id\" IS NULL THEN NULL ELSE format('%s', \"id\") END, \
+             CASE WHEN \"ts\" IS NULL THEN NULL ELSE format('%s', \"ts\") END FROM t WHERE \"id\" = $1"
+        );
+        let mut typed = text_cols.clone();
+        typed[1].type_name = "timestamptz".into();
+        assert_eq!(
+            mk(Dialect::Postgres, &typed),
+            "SELECT 0, \"id\", \"ts\" FROM t WHERE \"id\" = $1"
+        );
+        assert!(!mk(Dialect::Sqlite, &text_cols).contains("format("));
+        assert!(pg_text_result(Dialect::Postgres, &text_cols));
+        assert!(!pg_text_result(Dialect::Postgres, &[]));
     }
 
     /// 행 단위 재조회 문장(87 §12-4): 기존 행 = 키 원본 값(키를 고쳤으면 새 값) · 추가 행 = 입력한 키 · 키 비었으면/물리 식별자 추가 행/식이면 None.
