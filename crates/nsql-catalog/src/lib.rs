@@ -1863,7 +1863,7 @@ pub(crate) fn fold_index_extras(dialect: Dialect, rows: &[Vec<String>]) -> Vec<I
         let name = at(r, 0);
         if out.last().is_none_or(|e| e.name != name) {
             out.push(IndexExtra {
-                name: name.clone(),
+                name,
                 ..IndexExtra::default()
             });
         }
