@@ -233,6 +233,8 @@ pub(crate) struct EditCfg {
     pub concurrency: Concurrency,
     /// ★ 서버 키 사전 검사(`grid.edit_key_check` · T-231 ④ · 87 §13-2 ①): 바꾼/추가한 키 값이 서버에 이미 있으면 적용 전 거절(1급 키만).
     pub key_check: bool,
+    /// 행 단위 재조회를 한 문장에 몇 행씩 묶는가(`grid.edit_refetch_batch` · 1 = 묶지 않음 = 행마다 한 왕복).
+    pub refetch_batch: usize,
 }
 
 impl Default for EditCfg {
@@ -246,6 +248,7 @@ impl Default for EditCfg {
             all_cols: true,
             concurrency: Concurrency::Key,
             key_check: true,
+            refetch_batch: 50,
         }
     }
 }
@@ -263,6 +266,8 @@ pub(crate) enum EditRequest {
         preview: String,
         /// 적용 성공 뒤 같은 세션에서 돌릴 행 단위 재조회(수정·추가 행마다 하나 · 비어 있으면 전체 재조회 · 87 §12-4).
         refetch: Vec<nsql_core::ExecRequest>,
+        /// ★ 같은 재조회를 묶은 문장들(문장, 행 수 · `refetch`와 같은 순서로 이어 붙이면 전부 · 비어 있으면 묶지 않음 · T-182).
+        refetch_batches: Vec<(nsql_core::ExecRequest, usize)>,
         /// ★ 집합 사전 검사(T-231 ④ · 서버 키 중복 = 기대 0 · 비어 있으면 없음).
         pre: Vec<nsql_run::ApplyPre>,
     },
@@ -2156,6 +2161,7 @@ impl Grid {
                 let mut refetch_rows: Vec<RowRef> = Vec::new();
                 let mut refetch: Vec<nsql_core::ExecRequest> = Vec::new();
                 let mut refetch_ok = true;
+                let mut refetch_batches: Vec<(nsql_core::ExecRequest, usize)> = Vec::new();
                 if let Some(e) = self.edit.as_ref() {
                     let inp = GenInput {
                         dialect: self.dialect,
@@ -2190,6 +2196,22 @@ impl Grid {
                             }
                         }
                     }
+                    // ★ 묶음(T-182): 같은 행들을 조각마다 한 문장으로 — 하나라도 못 만들면 묶지 않는다(행마다 따로).
+                    let chunk = gridedit_sql::refetch_chunk(
+                        self.edit_cfg.refetch_batch,
+                        inp.key_cols.len(),
+                    );
+                    if chunk > 1 && refetch_rows.len() > 1 {
+                        for rows in refetch_rows.chunks(chunk) {
+                            match gridedit_sql::refetch_batch(&inp, &e.cs, &orig, rows) {
+                                Some(req) => refetch_batches.push((req, rows.len())),
+                                None => {
+                                    refetch_batches.clear();
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 }
                 if let Some(e) = self.edit.as_mut() {
                     e.applying = true;
@@ -2220,6 +2242,7 @@ impl Grid {
                     stmts: reqs,
                     preview,
                     refetch,
+                    refetch_batches,
                     pre,
                 });
                 self.sync_edit_tools();

@@ -818,6 +818,7 @@ impl App {
             | "grid.edit_empty"
             | "grid.edit_strict"
             | "grid.edit_refresh"
+            | "grid.edit_refetch_batch"
             | "grid.paste_max_rows"
             | "grid.filter_list_max"
             | "grid.filter_pick_max"

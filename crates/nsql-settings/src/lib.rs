@@ -2354,6 +2354,14 @@ pub const REGISTRY: &[Entry] = &[
         default: "rows",
     },
     Entry {
+        key: "grid.edit_refetch_batch",
+        cat: Msg::CatGrid,
+        label: Msg::LblGridEditRefetchBatch,
+        desc: Msg::DescGridEditRefetchBatch,
+        kind: SettingKind::Int { min: 1, max: 200 },
+        default: "50",
+    },
+    Entry {
         key: "grid.edit_hidden_keys",
         cat: Msg::CatGrid,
         label: Msg::LblGridEditHiddenKeys,

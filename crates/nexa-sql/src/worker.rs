@@ -59,6 +59,8 @@ pub(crate) enum Cmd {
         pre: Vec<nsql_run::ApplyPre>,
         /// ★ 적용이 성공하면 같은 세션에서 바로 돌릴 행 단위 재조회(87 §12-4 · T-230 · 비어 있으면 없음).
         refetch: Vec<nsql_core::ExecRequest>,
+        /// ★ 같은 재조회를 묶은 문장들(문장, 행 수 · T-182) — 먼저 이것으로 읽고, 하나라도 실패하면 `refetch`(행마다)로.
+        refetch_batches: Vec<(nsql_core::ExecRequest, usize)>,
     },
     /// ★ 파일 → 표 대량 적재(docs/89 §3-3 · Import 창 · 09-26): `Runner::import_file` · 진행은 `ImportProgress`(간격 제한) ·
     ///   끝 = `ImportDone`. 취소는 `spec.cancel` 깃발(배치 경계에서 멈춤).
@@ -1759,6 +1761,7 @@ pub(crate) fn spawn(
                         stmts,
                         pre,
                         refetch,
+                        refetch_batches,
                     } => {
                         let alive = ensure_alive(
                             &mut runner,
@@ -1787,15 +1790,36 @@ pub(crate) fn spawn(
                         };
                         let refetched: Vec<Result<nsql_core::ResultSet, String>> =
                             if rep.error.is_none() && rep.done > 0 {
-                                refetch
-                                    .iter()
-                                    .map(|req| {
-                                        runner
-                                            .query_req_once(req, 2)
-                                            .map(|(rs, _, _)| rs)
-                                            .map_err(|e| e.message)
+                                // ★ 묶음 먼저(T-182 · 조각마다 한 왕복): 조각 하나라도 오류·순번 불명·수 불일치면 버리고
+                                //   종전대로 행마다 읽는다(읽기뿐이라 다시 읽어도 해가 없다). 행 상한 = 행마다 2(중복 탐지) + 1.
+                                let batched: Option<Vec<Result<nsql_core::ResultSet, String>>> =
+                                    (!refetch_batches.is_empty()
+                                        && refetch_batches.iter().map(|(_, n)| n).sum::<usize>()
+                                            == refetch.len())
+                                    .then(|| {
+                                        let mut all = Vec::with_capacity(refetch.len());
+                                        for (req, n) in &refetch_batches {
+                                            let rs = runner.query_req_once(req, n * 2 + 1).ok()?.0;
+                                            all.extend(
+                                                crate::gridedit_sql::split_tagged(rs, *n)?
+                                                    .into_iter()
+                                                    .map(Ok),
+                                            );
+                                        }
+                                        Some(all)
                                     })
-                                    .collect()
+                                    .flatten();
+                                batched.unwrap_or_else(|| {
+                                    refetch
+                                        .iter()
+                                        .map(|req| {
+                                            runner
+                                                .query_req_once(req, 2)
+                                                .map(|(rs, _, _)| rs)
+                                                .map_err(|e| e.message)
+                                        })
+                                        .collect()
+                                })
                             } else {
                                 Vec::new()
                             };

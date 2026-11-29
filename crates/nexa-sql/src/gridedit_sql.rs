@@ -1157,18 +1157,99 @@ pub(crate) fn refetch_stmt(
     original: &dyn Fn(usize, usize) -> Value,
     row: RowRef,
 ) -> Option<ExecRequest> {
+    let mut s = Sink::new(inp.dialect);
+    refetch_into(&mut s, inp, cs, original, row, None)?;
+    Some(ExecRequest {
+        sql: s.sql,
+        params: s.params,
+    })
+}
+
+/// ★ 행 단위 재조회를 **한 문장으로 묶는다**(T-182 · 11-29 실측: 100행 적용 시간의 1/3이 행마다 한 왕복인 재조회였다):
+/// `SELECT 0, <열> FROM t WHERE <키0> UNION ALL SELECT 1, <열> FROM t WHERE <키1> …` — 맨 앞 열 = **순번**(요청 자리)이라
+/// 결과를 값 비교 없이 원래 행에 되맞춘다(묶은 값과 돌아온 값의 형·정밀도가 달라도 무관) · 행마다 정확히 1행인지의 판정은
+/// 종전 그대로([`split_tagged`] → `Grid::apply_done_rows`). 읽기만 바꾼다 — 사전 검사·영향 행 수(데이터 보호 세 겹)는 그대로.
+/// 하나라도 만들 수 없으면 None(호스트 = 종전 길).
+pub(crate) fn refetch_batch(
+    inp: &GenInput<'_>,
+    cs: &ChangeSet,
+    original: &dyn Fn(usize, usize) -> Value,
+    rows: &[RowRef],
+) -> Option<ExecRequest> {
+    if rows.is_empty() {
+        return None;
+    }
+    let mut s = Sink::new(inp.dialect);
+    for (i, &row) in rows.iter().enumerate() {
+        if i > 0 {
+            s.text(" UNION ALL ");
+        }
+        refetch_into(&mut s, inp, cs, original, row, Some(i))?;
+    }
+    Some(ExecRequest {
+        sql: s.sql,
+        params: s.params,
+    })
+}
+
+/// 묶음 하나에 넣을 행 수: 설정(`grid.edit_refetch_batch`)과 바인드 수 상한(행 × 키 열 ≤ 900 — SQL Server 2000 · Oracle thin
+/// 2000의 절반 아래) 가운데 작은 쪽 · 최소 1. 순수.
+pub(crate) fn refetch_chunk(setting: usize, key_cols: usize) -> usize {
+    setting.min(900 / key_cols.max(1)).max(1)
+}
+
+/// 묶은 재조회 결과를 요청 자리별 결과로 가른다: 맨 앞 열 = 순번(0..n) → 그 열을 떼고 자리마다 `ResultSet` 하나.
+/// 순번을 읽을 수 없거나 범위 밖이면 None(호스트 = 행마다 따로 읽는 종전 길로). 순수.
+pub(crate) fn split_tagged(
+    rs: nsql_core::ResultSet,
+    n: usize,
+) -> Option<Vec<nsql_core::ResultSet>> {
+    if rs.columns.is_empty() {
+        return None;
+    }
+    let columns: Vec<nsql_core::Column> = rs.columns.iter().skip(1).cloned().collect();
+    let mut out: Vec<nsql_core::ResultSet> = (0..n)
+        .map(|_| nsql_core::ResultSet {
+            columns: columns.clone(),
+            rows: Vec::new(),
+        })
+        .collect();
+    for mut row in rs.rows {
+        if row.is_empty() {
+            return None;
+        }
+        let tag = match row.remove(0) {
+            Value::Int(i) => usize::try_from(i).ok()?,
+            Value::Decimal(d) | Value::Str(d) => d.trim().parse::<usize>().ok()?,
+            Value::Float(f) if f >= 0.0 && f.fract() == 0.0 => f as usize,
+            _ => return None,
+        };
+        out.get_mut(tag)?.rows.push(row);
+    }
+    Some(out)
+}
+
+/// 재조회 문장 하나를 조립기에 쓴다(`tag` = 묶음 안 순번 → 맨 앞 열).
+fn refetch_into(
+    s: &mut Sink,
+    inp: &GenInput<'_>,
+    cs: &ChangeSet,
+    original: &dyn Fn(usize, usize) -> Value,
+    row: RowRef,
+    tag: Option<usize>,
+) -> Option<()> {
     let d = inp.dialect;
     if inp.key_cols.is_empty() {
         return None;
     }
-    let mut s = Sink::new(d);
     let list: Vec<String> = inp
         .cols
         .iter()
         .map(|c| c.where_expr.clone().unwrap_or_else(|| q(d, &c.name)))
         .collect();
     s.text(&format!(
-        "SELECT {} FROM {} WHERE ",
+        "SELECT {}{} FROM {} WHERE ",
+        tag.map_or_else(String::new, |i| format!("{i}, ")),
         list.join(", "),
         inp.table
     ));
@@ -1207,10 +1288,7 @@ pub(crate) fn refetch_stmt(
         let lhs = c.where_expr.clone().unwrap_or_else(|| q(d, &c.name));
         s.key_eq(&lhs, b, c.bind_cast);
     }
-    Some(ExecRequest {
-        sql: s.sql,
-        params: s.params,
-    })
+    Some(())
 }
 
 /// 미리보기 본문(문장마다 `;` 줄 · 머리 주석).
@@ -1787,6 +1865,78 @@ mod tests {
             refetch_stmt(&inp, &cs, &orig, RowRef::Inserted(k2)).is_none(),
             "키 비었음"
         );
+        // ★ 묶음(T-182): 순번 열 + UNION ALL · 바인드 번호는 문장 전체에서 이어진다 · 하나라도 못 만들면 None.
+        let b = refetch_batch(
+            &inp,
+            &cs,
+            &orig,
+            &[
+                RowRef::Existing(0),
+                RowRef::Existing(1),
+                RowRef::Inserted(k),
+            ],
+        )
+        .expect("batch");
+        assert_eq!(
+            b.sql,
+            "SELECT 0, \"ID\", \"NAME\", \"DT\", \"MEMO\" FROM EMP WHERE \"ID\" = :P1 UNION ALL \
+             SELECT 1, \"ID\", \"NAME\", \"DT\", \"MEMO\" FROM EMP WHERE \"ID\" = :P2 UNION ALL \
+             SELECT 2, \"ID\", \"NAME\", \"DT\", \"MEMO\" FROM EMP WHERE \"ID\" = :P3"
+        );
+        let vals: Vec<Value> = b.params.iter().map(|p| p.value.clone()).collect();
+        assert_eq!(vals, vec![Value::Int(1), Value::Int(7), Value::Int(9)]);
+        assert!(refetch_batch(
+            &inp,
+            &cs,
+            &orig,
+            &[RowRef::Existing(0), RowRef::Inserted(k2)]
+        )
+        .is_none());
+        assert!(refetch_batch(&inp, &cs, &orig, &[]).is_none());
+        // 조각 크기: 설정과 바인드 상한(행 × 키 열 ≤ 900) 가운데 작은 쪽 · 최소 1.
+        assert_eq!(refetch_chunk(50, 1), 50);
+        assert_eq!(refetch_chunk(200, 6), 150);
+        assert_eq!(refetch_chunk(1, 1), 1);
+        assert_eq!(refetch_chunk(0, 0), 1);
+        // 결과 가르기: 맨 앞 열 = 순번(정수 · 십진 글 모두) → 떼고 자리별로 · 범위 밖·읽을 수 없는 순번 = None.
+        let col = |n: &str| nsql_core::Column {
+            name: n.into(),
+            type_name: String::new(),
+        };
+        let rs = nsql_core::ResultSet {
+            columns: vec![col("0"), col("ID"), col("NAME")],
+            rows: vec![
+                vec![Value::Int(1), Value::Int(7), Value::Str("b".into())],
+                vec![
+                    Value::Decimal("0".into()),
+                    Value::Int(1),
+                    Value::Str("a".into()),
+                ],
+                vec![Value::Int(1), Value::Int(7), Value::Str("dup".into())],
+            ],
+        };
+        let parts = split_tagged(rs.clone(), 3).expect("split");
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0].columns.len(), 2);
+        assert_eq!(
+            parts[0].rows,
+            vec![vec![Value::Int(1), Value::Str("a".into())]]
+        );
+        assert_eq!(
+            parts[1].rows.len(),
+            2,
+            "같은 순번 둘 = 키가 두 행에 걸린다 → 호스트가 전체 재조회"
+        );
+        assert!(
+            parts[2].rows.is_empty(),
+            "행 없음 = 그 행이 사라졌다 → 호스트가 전체 재조회"
+        );
+        assert!(split_tagged(rs, 1).is_none(), "순번이 범위 밖");
+        let bad = nsql_core::ResultSet {
+            columns: vec![col("0"), col("ID")],
+            rows: vec![vec![Value::Null, Value::Int(1)]],
+        };
+        assert!(split_tagged(bad, 1).is_none());
         // 물리 식별자: 기존 행 = ROWID · 추가 행 = None · NULL 키 = IS NULL.
         let mut pc = self::tests::cols();
         let mut rid = ColMeta::new("ROWID", CellSpec::text("ROWID"), "ROWID");

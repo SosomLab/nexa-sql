@@ -169,8 +169,9 @@ impl App {
                     stmts,
                     preview,
                     refetch,
+                    refetch_batches,
                     pre,
-                } => self.grid_edit_apply(&table, stmts, pre, &preview, refetch),
+                } => self.grid_edit_apply(&table, stmts, pre, &preview, refetch, refetch_batches),
             }
         }
     }
@@ -248,6 +249,7 @@ impl App {
         pre: Vec<nsql_run::ApplyPre>,
         preview: &str,
         refetch: Vec<nsql_core::ExecRequest>,
+        refetch_batches: Vec<(nsql_core::ExecRequest, usize)>,
     ) {
         let Some(pass) = self.gate_pass() else {
             self.grid
@@ -264,10 +266,10 @@ impl App {
         self.sess.aux += 1;
         self.sess.status = t(Msg::StRunning).into();
         // 행 단위 재조회는 설정이 rows일 때만 보낸다(requery/local = 전체 재조회/그대로).
-        let refetch = if self.settings.get("grid.edit_refresh") == Some("rows") {
-            refetch
+        let (refetch, refetch_batches) = if self.settings.get("grid.edit_refresh") == Some("rows") {
+            (refetch, refetch_batches)
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         self.sess.submit(
             pass,
@@ -276,6 +278,7 @@ impl App {
                 stmts,
                 pre,
                 refetch,
+                refetch_batches,
             },
         );
         self.redraw();
@@ -546,6 +549,7 @@ impl App {
                 _ => gridedit_sql::Concurrency::Key,
             },
             key_check: self.settings.flag("grid.edit_key_check"),
+            refetch_batch: self.settings.int("grid.edit_refetch_batch").clamp(1, 200) as usize,
         };
         self.all_grids().for_each(|g| g.set_edit_cfg(cfg.clone()));
         // ★ 조정값(T-66 · 비노출 설정 `grid.*`) — 모든 그리드(잠든 탭 포함)에 · 새 탭은 `fresh_like`가 복사한다.
