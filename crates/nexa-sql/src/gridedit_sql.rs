@@ -574,6 +574,59 @@ pub(crate) enum Bound {
     Expr(String),
 }
 
+/// 지수 표기의 수 글(`-9.99E125` · `1e-3` · `1E2`)을 지수 없는 십진 글로 **정확히** 푼다(자릿수 이동뿐 · 반올림 없음).
+/// 꼴이 아니거나 지수의 크기가 400을 넘으면 None. 결과는 앞뒤 군더더기 0을 뗀 꼴(`100` · `0.001` · `-999000…`). 순수.
+pub(crate) fn expand_exponent(s: &str) -> Option<String> {
+    let t = s.trim();
+    let (mant, exp) = t.split_once(['e', 'E'])?;
+    let exp: i32 = exp.trim().parse().ok()?;
+    if exp.abs() > 400 {
+        return None;
+    }
+    let (neg, mant) = match mant.strip_prefix('-') {
+        Some(m) => (true, m),
+        None => (false, mant.strip_prefix('+').unwrap_or(mant)),
+    };
+    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    if (int.is_empty() && frac.is_empty())
+        || !int.bytes().all(|b| b.is_ascii_digit())
+        || !frac.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let digits = format!("{int}{frac}");
+    // 소수점 자리(자릿수 열에서의 위치) = 정수부 길이 + 지수.
+    let point = int.len() as i64 + i64::from(exp);
+    let (int_part, frac_part) = if point <= 0 {
+        (
+            String::new(),
+            format!("{}{digits}", "0".repeat((-point) as usize)),
+        )
+    } else if point as usize >= digits.len() {
+        (
+            format!("{digits}{}", "0".repeat(point as usize - digits.len())),
+            String::new(),
+        )
+    } else {
+        (
+            digits[..point as usize].to_string(),
+            digits[point as usize..].to_string(),
+        )
+    };
+    let int_part = int_part.trim_start_matches('0');
+    let frac_part = frac_part.trim_end_matches('0');
+    let mut out = String::new();
+    if neg && (!int_part.is_empty() || !frac_part.is_empty()) {
+        out.push('-');
+    }
+    out.push_str(if int_part.is_empty() { "0" } else { int_part });
+    if !frac_part.is_empty() {
+        out.push('.');
+        out.push_str(frac_part);
+    }
+    Some(out)
+}
+
 pub(crate) fn bound_of(v: &Option<String>, kind: CellKind, dialect: Dialect) -> Bound {
     let Some(s) = v else {
         let ty = match kind {
@@ -591,10 +644,16 @@ pub(crate) fn bound_of(v: &Option<String>, kind: CellKind, dialect: Dialect) -> 
             if let Ok(i) = s.parse::<i64>() {
                 Bound::Val(Value::Int(i), VarType::Auto)
             } else if s.contains(['e', 'E']) {
-                s.parse::<f64>()
-                    .map_or(Bound::Val(Value::Decimal(s.clone()), VarType::Auto), |f| {
-                        Bound::Val(Value::Float(f), VarType::Auto)
-                    })
+                // ★ 지수 표기(`9.99E125`)는 **자릿수 그대로** 풀어 십진 글로 묶는다(11-29 실서버: f64로 묶으면 서버의 NUMBER에
+                //   `9.9900000000000004E125`가 저장됐다 = 친 값과 다른 값). 풀 수 없을 때(지수가 지나치게 큼 · 꼴이 아님)만 종전 길.
+                match expand_exponent(s) {
+                    Some(plain) => Bound::Val(Value::Decimal(plain), VarType::Auto),
+                    None => s
+                        .parse::<f64>()
+                        .map_or(Bound::Val(Value::Decimal(s.clone()), VarType::Auto), |f| {
+                            Bound::Val(Value::Float(f), VarType::Auto)
+                        }),
+                }
             } else {
                 Bound::Val(Value::Decimal(s.clone()), VarType::Auto)
             }
@@ -1834,6 +1893,36 @@ mod tests {
         );
     }
 
+    /// 지수 표기 입력은 자릿수 그대로 십진 글로 풀려 묶인다(f64를 거치지 않는다 · 11-29 실서버).
+    #[test]
+    fn exponent_input_expands_exactly() {
+        for (s, want) in [
+            ("1E2", "100"),
+            ("9.99E125", &format!("999{}", "0".repeat(123))[..]),
+            ("-1e35", &format!("-1{}", "0".repeat(35))[..]),
+            ("1e-3", "0.001"),
+            ("12.5e1", "125"),
+            ("12.5e-1", "1.25"),
+            ("1.2300E0", "1.23"),
+            ("+5e0", "5"),
+            ("0e5", "0"),
+            ("-0.0e3", "0"),
+            (".5e1", "5"),
+            ("5.e-1", "0.5"),
+        ] {
+            assert_eq!(expand_exponent(s).as_deref(), Some(want), "{s}");
+        }
+        for s in ["e5", "1e", "1e999", "abc", "1.2.3e1", "1e2e3", "--1e2"] {
+            assert_eq!(expand_exponent(s), None, "{s}");
+        }
+        // 묶음 값: 정수로 읽히는 글 = 정수 · 지수 표기 = 십진 글(f64 아님) · 풀 수 없으면 종전 길.
+        let b = |s: &str| bound_of(&Some(s.to_string()), CellKind::Number, Dialect::Oracle);
+        assert!(matches!(b("9.99E125"), Bound::Val(Value::Decimal(d), _) if d.len() == 126));
+        assert!(matches!(b("1E2"), Bound::Val(Value::Decimal(d), _) if d == "100"));
+        assert!(matches!(b("1e999"), Bound::Val(Value::Float(_), _)));
+        assert!(matches!(b("42"), Bound::Val(Value::Int(42), _)));
+    }
+
     /// 행 단위 재조회 문장(87 §12-4): 기존 행 = 키 원본 값(키를 고쳤으면 새 값) · 추가 행 = 입력한 키 · 키 비었으면/물리 식별자 추가 행/식이면 None.
     #[test]
     fn refetch_stmt_cases() {
@@ -2032,7 +2121,7 @@ mod tests {
         ));
         assert!(matches!(
             bound_of(&Some("2e3".into()), CellKind::Number, Dialect::Oracle),
-            Bound::Val(Value::Float(_), _)
+            Bound::Val(Value::Decimal(d), _) if d == "2000"
         ));
         assert!(
             matches!(bound_of(&Some("today".into()), CellKind::Date, Dialect::Postgres), Bound::Expr(e) if e == "CURRENT_DATE")

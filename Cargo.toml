@@ -41,7 +41,8 @@ members = [
 ]
 # 확장 SDK 작업 공간(게스트 · wasm32 타깃)은 따로 빌드한다(docs/75 · `scripts/ext-build.*`).
 # ★ tiberius 패치 사본(T-471 후속 · 11-06 · docs/121): 작업 공간 안 path 의존은 자동 멤버가 되어 dev-dependencies까지 끌려오므로 제외.
-exclude = ["extensions/sdk", "third_party/tiberius"]
+# ★ oracledb 패치 사본(T-531 · 11-29) — 같은 까닭.
+exclude = ["extensions/sdk", "third_party/tiberius", "third_party/oracledb"]
 
 [workspace.package]
 version = "0.10.2"
@@ -145,3 +146,8 @@ debug = false
 #   token/token_col_metadata.rs · 주석 "nexa-sql patch")에서 값을 Binary로 돌려준다. 상위 판으로 올릴 때 같은 패치를 다시 댄다.
 [patch.crates-io]
 tiberius = { path = "third_party/tiberius" }
+# ★ oracledb 26.0.0-beta.4 패치(11-29 · T-531 · 사용자 "데이터에 문제 없도록 근원적 해결"): 원본의 NUMBER 인코더가 끝이 00인 정수를
+#   비정규 바이트로 보냈다(100 → `c2 02 01`) → 저장소 안 사본 `third_party/oracledb`(변경 = src/ora_type/number.rs · 주석
+#   "nexa-sql patch" · NEXA-PATCH.md)에서 고친다. 상위 beta.6은 같은 결함을 고쳤지만 TIMESTAMP WITH TIME ZONE의 오프셋을 더 주지
+#   않아 올리지 않는다.
+oracledb = { path = "third_party/oracledb" }
