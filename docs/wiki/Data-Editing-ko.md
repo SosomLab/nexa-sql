@@ -93,6 +93,8 @@
 | `requery` | 늘 조회 전체 다시 실행 |
 | `local` | 다시 읽지 않고 편집한 값을 그대로 둠(서버 기본값·트리거 결과는 모름) |
 
+`rows`일 때 바뀐 행은 **한 문장에 50행씩** 다시 읽습니다(`grid.edit_refetch_batch` · 1~200 · 1 = 행마다 한 문장 = 종전). 그래서 100칸을 적용해도 다시 읽기는 왕복 두 번 남짓입니다(종전 = 100번). 묶어 읽지 못하는 경우(일부 LOB/LONG 열 등)에는 그 행들만 하나씩 다시 읽으며, 화면 결과는 같습니다.
+
 ## 동시성(`grid.edit_concurrency`)
 
 | 값 | WHERE에 더 비교하는 것 |
@@ -124,7 +126,7 @@
 
 ## 관련 설정
 
-`grid.edit` · `grid.edit_empty` · `grid.edit_refresh` · `grid.edit_hidden_keys` · `grid.edit_rowid` · `grid.edit_all_cols` · `grid.edit_concurrency` · `grid.edit_key_check` · `grid.paste_max_rows` · `grid.lob_view_max_mb` · `grid.lob_image_preview` · `tx.prod_*`(운영 접속은 편집 불가).
+`grid.edit` · `grid.edit_empty` · `grid.edit_refresh` · `grid.edit_refetch_batch` · `grid.edit_hidden_keys` · `grid.edit_rowid` · `grid.edit_all_cols` · `grid.edit_concurrency` · `grid.edit_key_check` · `grid.paste_max_rows` · `grid.lob_view_max_mb` · `grid.lob_image_preview` · `tx.prod_*`(운영 접속은 편집 불가).
 
 > 기술 문서: 저장소 `docs/87-grid-data-editing.md`(설계 · 행 식별 등급 · 데이터 보호 불변식).
 

@@ -395,3 +395,9 @@ Use this to move settings to another PC or to a reinstalled Nexa SQL.
 | Key | Default | Meaning |
 |---|---|---|
 | `tx.call_probe` (Check for uncommitted changes after a call) | on | In manual commit mode, when a `CALL` · `EXEC` · anonymous block finishes, asks the server once whether "this transaction still has uncommitted changes" (Oracle · SQL Server · PostgreSQL). If the routine committed/rolled back inside or changed nothing, the pending marks are cleared, "No uncommitted changes remain after the call" is shown, and the toolbar Rollback button is dimmed (nothing to roll back). It turns back on when you run the next server statement. If changes remain, the call is added to the pending list so Commit · Rollback are available. SQL Server asks `@@TRANCOUNT` first (no permission needed), and gives the same notice when the server transaction ended even if the call ended with an error (for example 266). If the check query fails or the answer is unknown, it is handled as before, except that on SQL Server, when the answer is unknown because the permission to view server state is missing, the `EXEC` call is added to the pending list (the safe side · an EXEC that only reads may also appear pending). When the call ends with an error, the notice appears after the error summary in the status bar. It does not ask during a production hold, in auto-commit, or on other databases. Each call adds one round trip, so turn it off if you do not want that. |
+
+## Re-reading rows after a grid apply (11-29)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `grid.edit_refetch_batch` (Grid: rows re-read per statement after apply) | 50 | After applying grid edits with `grid.edit_refresh = rows`, the changed rows are re-read this many at a time in one statement instead of one round trip per row (1–200 · 1 = the old behaviour). The pre-check and the one-row guard on each change are not affected. See [Data Editing](Data-Editing.md). |

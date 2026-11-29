@@ -253,6 +253,7 @@
 - ✅ **10-05(T-182 · 112차 win) 포커스별 키맵**: 결과 그리드에 포커스가 있을 때만 **F2 = 셀 편집 시작** · **Ctrl+D(맥 ⌘D) = 행 복제** — 전역 키맵의 F2(다음 북마크)·Ctrl+D(다음 같은 낱말 선택)는 그리드 밖에서 그대로 · 수식 키가 더 붙으면(Ctrl+F2 · Shift+F2 …) 전역 키맵 · 팔레트가 열려 있으면 적용 안 함 · 자동 반복 무시. `keymap.rs` `grid_focus_command`(+ 시험) · `app/event_loop.rs`(키맵 조회 앞 분기 → `grid.edit_command` → `after_grid_event`). 키 입력이 있어야 보이는 동작이라 자체 시험 없음 = 사용자 실기(U-180).
 - 실서버 4방언 시험(SQL Server `@p` · PG `$n`·ctid/xmin · NULL 키 — Oracle·SQLite는 E2E ✓) · 편집 모드 페인트 예산(26 §5) · 확인표 U-* · `Caps.returning`.
 - **10-05 기준 남음 요약** = CLOB 편집 커밋 · 실서버 4방언 · 페인트 예산 · `Caps.returning`.
+- ✅ **11-29 다시 읽기 묶기(⑥)** = §12-4-a 표 줄 · 설정 `grid.edit_refetch_batch` · 판정 통과([journal 11-29 §11](journal/2026-11-29.md)) · `Caps.returning`(`RETURNING`/`OUTPUT`) = 하지 않음 · 페인트 예산 = 닫음(측정 = 예산 안 · 사용자 결정 11-29) · 결함 후보 = PG bytea 열이 다시 읽은 뒤 글 `\x…` → 바이트 표시로 바뀜(묶음 1 = 종전 길에서도 같음 · 값 자체는 같음으로 보임) · 남음 = 값 창 긴 한 줄(⑤ · 개발).
 - ✅ **10-09 CLOB 편집 커밋 = 실서버 검증**(E2E `mac-grid-edit-e2e.sh` ⑬ · 임시 표 NSQLT_GE3 · 40,000자 파일 → `grid.edit.load` → 적용 → 서버 길이 40000 · Oracle(VARCHAR2 바인드 32,767 바이트 밖 = `OracleType::CLOB`) · PG text · SQL Server nvarchar(max) 3/3 ✓ · 표시 상한 `grid.lob_view_max_mb`는 값 창 표시 상한이지 커밋 상한이 아님) · **남음** = 값 창 큰 파일 모드(59) · 페인트 예산 · `Caps.returning`.
 
 ---
@@ -314,10 +315,11 @@
 
 | 조각 | 자리 | 내용 |
 |---|---|---|
-| 재조회 문장 | `gridedit_sql::refetch_stmt(inp, cs, original, row) -> Option<ExecRequest>` | `SELECT <결과 열 그대로 · 숨은 열 = where_expr> FROM t WHERE 키`(행마다 하나 · 100행 `IN` 묶음은 후속) · 기존 행 = 키 원본 값(그 행에서 **키를 고쳤으면 새 값**) · 추가 행 = 입력한 키 · **None(→ 전체 재조회)** = 추가 행 키 비었음(시퀀스/IDENTITY) · 물리 식별자 행 추가(rowid 모름) · 키 값이 식(`now`) · 키 없음 |
+| 재조회 문장 | `gridedit_sql::refetch_stmt(inp, cs, original, row) -> Option<ExecRequest>` | `SELECT <결과 열 그대로 · 숨은 열 = where_expr> FROM t WHERE 키`(행마다 하나 · ★ 11-29 묶음 = 아래 '다시 읽기 묶기' 줄) · 기존 행 = 키 원본 값(그 행에서 **키를 고쳤으면 새 값**) · 추가 행 = 입력한 키 · **None(→ 전체 재조회)** = 추가 행 키 비었음(시퀀스/IDENTITY) · 물리 식별자 행 추가(rowid 모름) · 키 값이 식(`now`) · 키 없음 |
 | 실행 | `Cmd::Apply { stmts, refetch }` → 워커가 `apply_changes` **성공 뒤 같은 세션**에서 `Runner::query_req_once`(바인드 단문 · 상한 2행) → `ConnOutcome::Applied { rep, refetched }` | 수동 커밋이면 열린 트랜잭션 안에서 읽는다(자기 변경이 보임) · 적용 실패면 재조회 0 |
 | 제자리 갱신 | `Grid::apply_done_rows(refetched) -> bool` | 결과가 **행마다 정확히 1행**이고 열 수가 같을 때만: 수정 행 = `ResultData::set_row`(`Arc::make_mut` — 변환 스레드가 쥔 세그먼트만 복사) · 추가 행 = `push_row`(가상 index n+k → 새 번호 · **표시 자리 유지**) · 삭제 행 = `remove_rows`(한 번 다시 짬) · `row_order` 재매김 · Σ = +추가 −삭제 · 정렬 유지(`apply_sort`) · 텍스트 보기 캐시 비움 · 덤프 `patched=u/i/d`. false(다른 세션 삭제 · PG ctid 변경 · 키 모호 · 오류) → 호스트가 **전체 재조회** |
 | 호스트 | `ConnOutcome::Applied` | `grid.edit_refresh`: `rows`(기본 · D-219) = 제자리 갱신 시도(삭제만이면 재조회 0으로 제거) → 실패 시 전체 재조회 · `requery` = 늘 전체 · `local` = `apply_done_local` — 편집한 값을 **종류대로 변환해 세트에 굳힘**(`bound_of` · 서버 기본값·트리거 결과는 모른다) · 로그 "바뀐 행만 제자리에서 다시 읽었습니다" · 공통 몸통 `patch_rows` |
+| ★ 다시 읽기 묶기(11-29 · T-182 ⑥ · 사용자 결정 11-29 ⑥ · [journal 11-29 §11](journal/2026-11-29.md)) | `gridedit_sql::refetch_batch` · `refetch_chunk` · `split_tagged` · 워커 · 설정 `grid.edit_refetch_batch`(Int 1~200 · 기본 50 · 1 = 종전 행마다 한 문장) | 행마다 왕복하던 다시 읽기를 `SELECT 0, <열> FROM t WHERE <키0> UNION ALL SELECT 1, … ` 한 문장으로 묶는다(앞 열 = 순번 · 바인드 번호는 이어짐 · 조각 크기 = 설정 ∧ 900/키 열 수) → 돌아온 행을 순번으로 갈라 행마다 결과를 만든다 · **조각 하나라도 오류(예: LOB/LONG의 UNION ALL 제약) · 순번 불명 · 행 수 어긋남이면 종전 행 단위로** 다시 읽는다 · 사전 검사 · 1행 보호 · 문장 수는 그대로(§14) · 판정 = 실서버 3방언 + SQLite에서 100칸 적용의 다시 읽기 비용 Oracle ≈ 10.1초 → 0.4초 · PG 11.8 → 0.5 · MSSQL 5.3 → 0.1(왕복 ≈ 120~180 ms 환경 · 적용 시작~"Applied") |
 | 시험 | nsql-core `result_data_set_push_remove_rows`(세그먼트 경계 · 공유 세그먼트 복사) · gridedit_sql `refetch_stmt_cases` · grid `apply_done_rows_patches_in_place`(수정 1·추가 1·삭제 1 → `patched=1/1/1` · 자리 유지 · Σ 보정 · 1행 아니면 false) · E2E `patched=3/1/0`(①) `1/0/1`(②) `1/0/0`(⑦ rowid · Oracle ⑥) | PG ctid = UPDATE 뒤 바뀌어 재조회 0행 → 전체 재조회 폴백(정확 · D-217) — `RETURNING`(`Caps.returning`)은 후속 |
 
 ### 12-5. 우선순위(TODO 등재)

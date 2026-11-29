@@ -93,6 +93,8 @@ When something fails, the status bar, the log and a toast say exactly which stat
 | `requery` | Always re-runs the whole query |
 | `local` | Does not re-read; the edited values stay as they are (server defaults and trigger results are not shown) |
 
+With `rows`, the changed rows are re-read **50 at a time in one statement** (`grid.edit_refetch_batch` · 1–200 · 1 = one statement per row, the old behaviour), so applying 100 edits costs about two extra round trips instead of a hundred. If a batch cannot be read that way (for example some LOB/LONG columns), those rows are re-read one by one; the result on screen is the same.
+
 ## Concurrency (`grid.edit_concurrency`)
 
 | Value | Extra columns compared in the WHERE clause |
@@ -124,7 +126,7 @@ To load many rows from a file at once, see [Importing and exporting files](Bulk-
 
 ## Related settings
 
-`grid.edit` · `grid.edit_empty` · `grid.edit_refresh` · `grid.edit_hidden_keys` · `grid.edit_rowid` · `grid.edit_all_cols` · `grid.edit_concurrency` · `grid.edit_key_check` · `grid.paste_max_rows` · `grid.lob_view_max_mb` · `grid.lob_image_preview` · `tx.prod_*` (production connections cannot be edited).
+`grid.edit` · `grid.edit_empty` · `grid.edit_refresh` · `grid.edit_refetch_batch` · `grid.edit_hidden_keys` · `grid.edit_rowid` · `grid.edit_all_cols` · `grid.edit_concurrency` · `grid.edit_key_check` · `grid.paste_max_rows` · `grid.lob_view_max_mb` · `grid.lob_image_preview` · `tx.prod_*` (production connections cannot be edited).
 
 > Technical document: `docs/87-grid-data-editing.md` in the repository (design · row identification grades · data protection invariants).
 
