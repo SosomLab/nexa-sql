@@ -21,6 +21,8 @@ v1_failmsg() { echo "FAIL $V1_NAME $1 :: $2"; _v1_fail=$((_v1_fail + 1)); }
 
 # 격리 홈 — <lang en|ko> [copy-profiles 0|1]. 프로필 사본이 든 홈은 v1_done에서 즉시 지운다.
 v1_home() {
+  # 앞 홈은 지우고 새로(한 시나리오가 여러 번 부르면 v1_done은 마지막 것만 지운다 — 11-29 toolbar-side 3개 잔류)
+  [ -n "${V1_HOME:-}" ] && [ -d "$V1_HOME" ] && rm -rf "${V1_HOME:?}"
   V1_HOME=$(mktemp -d "${TEMP:-/tmp}/nsql-v1-XXXX")
   printf 'ui.lang=%s\ndemo.prompted=on\nexplorer.details=off\n' "${1:-en}" > "$V1_HOME/settings.conf"
   if [ "${2:-0}" = 1 ]; then

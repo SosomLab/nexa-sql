@@ -23,6 +23,8 @@ beta.4 instead of upgrading.
     (the same logic as upstream beta.6).
   - `ToBuf`: trailing zero digits are trimmed before encoding, whatever built the value.
   - tests `nexa_patch_tests`: wire bytes checked against Oracle `DUMP()` output.
+- `src/ora_type/timestamp.rs` (T-534): a `TIMESTAMP WITH TIME ZONE` value stored with a time zone *region*
+  no longer panics on fetch (upstream `todo!()`); it is returned as UTC (+00:00).
 - `src/lib.rs`: the `guide` module no longer includes `doc/*.md` (the guide is not vendored).
 - `Cargo.toml`: `[[bin]]`, `[[example]]` and `[[test]]` targets removed; `src/bin`, `examples`, `tests`
   and `doc` are not vendored.

@@ -232,14 +232,20 @@ impl FromBuf for OracleTimestamp {
             && buf[11] != 0
             && buf[12] != 0
         {
-            if buf[11] & 0x80 != 0 {
-                todo!();
-            }
-            tz_hour_offset =
-                buf[11].wrapping_sub(constants::TZ_HOUR_OFFSET) as i8;
+            // nexa-sql patch (T-534): a value stored with a time zone
+            // *region* (`... Asia/Seoul`) carries a region id here (high bit
+            // set), not an hour/minute offset. Upstream had `todo!()`, which
+            // panicked on fetching such a value. The date and time bytes are
+            // UTC either way, so return the instant as UTC (+00:00) instead
+            // of panicking - the offset of a region needs a time zone
+            // database that this crate does not have.
+            if buf[11] & 0x80 == 0 {
+                tz_hour_offset =
+                    buf[11].wrapping_sub(constants::TZ_HOUR_OFFSET) as i8;
 
-            tz_minute_offset =
-                buf[12].wrapping_sub(constants::TZ_MINUTE_OFFSET) as i8;
+                tz_minute_offset =
+                    buf[12].wrapping_sub(constants::TZ_MINUTE_OFFSET) as i8;
+            }
         }
         Self {
             year: ((buf[0] as i16 - 100) * 100 + buf[1] as i16 - 100),
@@ -334,5 +340,34 @@ impl TryFrom<OracleTimestamp> for chrono::NaiveDateTime {
                 ts.nanoseconds()
             ))
         })
+    }
+}
+
+// nexa-sql patch (T-534): a region-id time zone must not panic.
+#[cfg(test)]
+mod nexa_patch_tests {
+    use super::*;
+
+    /// 2026-01-02 03:04:05.000000006 UTC as TIMESTAMP WITH TIME ZONE bytes.
+    fn wire(tz: [u8; 2]) -> [u8; 13] {
+        [120, 126, 1, 2, 4, 5, 6, 0, 0, 0, 6, tz[0], tz[1]]
+    }
+
+    #[test]
+    fn offset_time_zone_is_read() {
+        let t = OracleTimestamp::from_buf(&wire([29, 60])); // +09:00
+        assert_eq!((t.year(), t.month(), t.day()), (2026, 1, 2));
+        assert_eq!((t.hour(), t.minute(), t.second()), (3, 4, 5));
+        assert_eq!((t.tz_hour_offset(), t.tz_minute_offset()), (9, 0));
+        let t = OracleTimestamp::from_buf(&wire([15, 30])); // -05:30
+        assert_eq!((t.tz_hour_offset(), t.tz_minute_offset()), (-5, -30));
+    }
+
+    #[test]
+    fn region_time_zone_does_not_panic_and_reads_as_utc() {
+        let t = OracleTimestamp::from_buf(&wire([0x80 | 5, 0x10]));
+        assert_eq!((t.year(), t.month(), t.day()), (2026, 1, 2));
+        assert_eq!((t.hour(), t.minute(), t.second()), (3, 4, 5));
+        assert_eq!((t.tz_hour_offset(), t.tz_minute_offset()), (0, 0));
     }
 }
