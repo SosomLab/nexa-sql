@@ -95,6 +95,12 @@
 
 `rows`일 때 바뀐 행은 **한 문장에 50행씩** 다시 읽습니다(`grid.edit_refetch_batch` · 1~200 · 1 = 행마다 한 문장 = 종전). 그래서 100칸을 적용해도 다시 읽기는 왕복 두 번 남짓입니다(종전 = 100번). 묶어 읽지 못하는 경우(일부 LOB/LONG 열 등)에는 그 행들만 하나씩 다시 읽으며, 화면 결과는 같습니다.
 
+## 시간대가 붙은 날짜 · 시각 값(11-29)
+
+시간대 열(Oracle `TIMESTAMP WITH TIME ZONE` / `WITH LOCAL TIME ZONE` · PostgreSQL `timestamptz` · SQL Server `datetimeoffset`) 칸에는 오프셋이 붙은 값을 넣을 수 있습니다: `2025-01-02 03:04:05.000001 -05:30` · `… +09` · `… +0900` · `… Z`. 저장 꼴은 `YYYY-MM-DD HH:MM:SS[.f] ±HH:MM`이라 그리드에 보이는 글을 그대로 다시 넣어도 됩니다. 오프셋을 빼면 세션 시간대로 저장됩니다. 보통 날짜 · 시각 열은 지금처럼 오프셋을 받지 않습니다.
+
+한계: 지역명(`Asia/Seoul`)으로는 넣을 수 없습니다(오프셋으로). PostgreSQL `timestamptz`는 편집 뒤 다시 읽은 행이 UTC(`+00`)로 보입니다(같은 순간). 지역명으로 저장된 Oracle 값은 UTC(`+00:00`)로 보입니다.
+
 ## 동시성(`grid.edit_concurrency`)
 
 | 값 | WHERE에 더 비교하는 것 |

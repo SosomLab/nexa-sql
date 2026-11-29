@@ -95,6 +95,12 @@ When something fails, the status bar, the log and a toast say exactly which stat
 
 With `rows`, the changed rows are re-read **50 at a time in one statement** (`grid.edit_refetch_batch` · 1–200 · 1 = one statement per row, the old behaviour), so applying 100 edits costs about two extra round trips instead of a hundred. If a batch cannot be read that way (for example some LOB/LONG columns), those rows are re-read one by one; the result on screen is the same.
 
+## Date/time values with a time zone (11-29)
+
+Cells of a time-zone column — Oracle `TIMESTAMP WITH TIME ZONE` / `WITH LOCAL TIME ZONE`, PostgreSQL `timestamptz`, SQL Server `datetimeoffset` — accept a value with an offset: `2025-01-02 03:04:05.000001 -05:30`, `… +09`, `… +0900` or `… Z`. It is stored as `YYYY-MM-DD HH:MM:SS[.f] ±HH:MM`, so the text the grid shows can be typed back as is. Without an offset the session time zone is used. Ordinary date/time columns still reject an offset.
+
+Limits: a region name (`Asia/Seoul`) cannot be typed — use an offset. After an edit, PostgreSQL `timestamptz` rows that were re-read are shown in UTC (`+00`); the moment is the same. Oracle values that were stored with a region name are shown in UTC (`+00:00`).
+
 ## Concurrency (`grid.edit_concurrency`)
 
 | Value | Extra columns compared in the WHERE clause |
