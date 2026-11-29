@@ -117,7 +117,8 @@ Dialect::Oracle => match oracle_driver() {        // 프로세스 전역 · set_
 - 트리거 DDL `:NEW/:OLD`(#33) = DDL이면 바인드 0개로 실행(OCI의 `bind_names` 대조 방식 대신).
 - 오류 = `ErrorKind::DbError{code}` → `DbError.code = Some(ORA 번호)` · 끊김 종류 4 → `is_alive=false` + 위층 끊김 분류가 읽는 꼴.
 - `todo!()`/panic 가능 경로는 사전 검사로 막는다(release `panic=abort` — 89·T-309의 tiberius `todo!()` 교훈과 같음).
-- **NUMBER 바인드(11-29 · T-531 · [journal 11-29 §9](journal/2026-11-29.md))** = beta.4 인코더는 정수부가 00으로 끝나고 소수부가 없는 수를 정규형이 아닌 바이트로 보낸다 → IN 방향의 그런 수는 자릿수 글로 묶는다(`integer_text_bind` · 서버 암묵 변환 = 정규형 · NLS 무관). 한계 = 그 값에서만 바인드가 VARCHAR2가 된다(`SELECT :v … UNION ALL SELECT 5 …` ORA-01790 · 글 리터럴과의 비교가 글 비교 · `SELECT :v`가 글로 돌아옴) — crate를 beta.6 이상으로 올릴 때 걷는다(시간대 API 이관 필요 · 10 §4).
+- ★ **NUMBER 바인드 = 근원 수정(11-29 낮 · T-531 · D-574 · [journal 11-29 §13](journal/2026-11-29.md))** — crate 패치 사본 `third_party/oracledb`(beta.4 · `from_str` = beta.6 논리 · `to_buf` 끝 0 정규화)로 정규형을 보낸다 → 아래 우회(`integer_text_bind`)는 걷었다 · 수는 늘 NUMBER로 묶인다(`SELECT :v` = Typ=2 · `UNION ALL` 숫자 · 글과의 비교 = 수 비교 · 실측). 아래 줄은 이력.
+- (이력) **NUMBER 바인드(11-29 · T-531 · [journal 11-29 §9](journal/2026-11-29.md))** = beta.4 인코더는 정수부가 00으로 끝나고 소수부가 없는 수를 정규형이 아닌 바이트로 보낸다 → IN 방향의 그런 수는 자릿수 글로 묶는다(`integer_text_bind` · 서버 암묵 변환 = 정규형 · NLS 무관). 한계 = 그 값에서만 바인드가 VARCHAR2가 된다(`SELECT :v … UNION ALL SELECT 5 …` ORA-01790 · 글 리터럴과의 비교가 글 비교 · `SELECT :v`가 글로 돌아옴) — crate를 beta.6 이상으로 올릴 때 걷는다(시간대 API 이관 필요 · 10 §4).
 
 ## §4. 설계 — 설정(2중 종속)
 
