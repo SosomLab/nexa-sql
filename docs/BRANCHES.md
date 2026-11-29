@@ -547,4 +547,6 @@
 | (nexa-ui) feat/gridedit-tz | 2026-11-29 | 2026-11-29 → nexa-ui main(삭제) | 1 | **nexa-ui 저장소** · e262460 = 시간대 붙은 시각 열 입력(`parse_tz` · `CellSpec.tz` · `tz_from_type_name` · 오프셋은 시간대 열에만) · 2 파일 +161 / −5 · 뒤 37f2a41 CONSUMER-CHANGES 275 · push 76b7466..37f2a41 |
 | feat/grid-edit-tz-mssql-dto | 2026-11-29 | 2026-11-29 → main(삭제) | 1 | ea64b4ed = T-533 시간대 칸 편집(`Bound::Tz` · `tz_wrap` 방언별) + T-535 SQL Server datetimeoffset 표시 순간 정정 · 원 오프셋(드라이버 `DateTime<FixedOffset>` · tiberius 사본 `.sub(offset)` 제거) · 5 파일 +128 / −8 · 판정 Oracle thin · OCI 28/0 · PG · MSSQL ✓ · V1 707/0(journal 11-29 §17) |
 | docs/1129-t533-t535 | 2026-11-29 | 2026-11-29 → main(삭제) | 2 | b86534df(T-533 · T-535 판정 · journal §17 · 87 · 위키 Data-Editing 시간대 절 · TODO · 협업 작성) · 60db391b(`DRIVER_VERSION` 0.1.17 → 0.1.18) — push ac11b0c4..60db391b(사용자 질문 창 "push하고 0.1.18 게시") |
+| docs/1129-linux-wrapup | 2026-11-29 | 2026-11-29 → main(삭제) | 1 | d59e1308 = Linux 세션 마감(TODO 머리 T-525 · T-182 · T-531 정정 · 작업판 fail 두 줄 해결 확인 · STATUS 다음 세션 시작점 · journal 11-29 §19 · DEVLOG · 협업 작성) — push(docs 전용) |
+| docs/1129-t182-done | 2026-11-29 | 2026-11-29 → main(삭제) | 1 | T-182 완료 처리(사용자 "완료 처리 해줘" · 87 §11 세 줄 ✅ · TODO T-182 ✅ · STATUS · journal §19 · DEVLOG · BRANCHES · 협업 작성) — push 안 함(사용자 요청 때) |
 | main | 2026-09-12 | — | 1 | 착수(조사·골격·엔진) |
