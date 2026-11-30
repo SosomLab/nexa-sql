@@ -195,6 +195,7 @@ mod tests {
     /// ★ T-132 ①: HIDE로 받은 이름과 이름 규칙 이름은 비밀 · 지우면 풀림 · 엔진 표시글은 `******`.
     #[test]
     fn secret_names_by_hide_and_rule_are_masked() {
+        let _g = crate::vars::secret_guard(); // `is_secret` → `looks_secret`(전역 키워드 표)
         let mut m = MacroStore::new();
         m.define_secret(MacroLayer::Local, "x", "hunter2");
         m.define_in(MacroLayer::Local, "DB_PASS", "tiger");

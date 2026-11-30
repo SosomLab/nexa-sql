@@ -131,6 +131,7 @@ mod tests {
     /// 줄바꿈이 든 원문은 건너뛴다 · 둘 다 비면 파일 삭제.
     #[test]
     fn global_macros_share_the_file_and_survive_bind_rewrite() {
+        let _g = crate::vars::secret_guard(); // `store_global_full` → `looks_secret`(전역 키워드 표)
         let dir = std::env::temp_dir().join(format!("nsql_globalmacros_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let vars = vec![VarState {

@@ -108,6 +108,15 @@ pub const SECRET_NAMES_DEFAULT: &str = "PASS,PWD,SECRET,TOKEN";
 ///   `None` = 기본값. 러너 스레드도 읽으므로 `RwLock`(쓰기는 설정 변경 때만).
 static SECRET_KEYWORDS: std::sync::RwLock<Option<Vec<String>>> = std::sync::RwLock::new(None);
 
+/// ★ 시험 전용 직렬 잠금 — 비밀 키워드 전역(`SECRET_KEYWORDS`)을 **바꾸거나 읽는** 시험은 이 잠금을 첫 줄에서 잡는다(병렬 시험이
+///   섞이면 `v_password`·`DB_PASS`가 비밀로 안 잡혀 간헐 실패 · windows CI 11-12 `script_round_trip` · 맥 11-30 `varsfile`의
+///   `global_macros_share_the_file_and_survive_bind_rewrite` — 잠금이 `vars` 시험 모듈 안에만 있어 다른 모듈 시험이 못 잡았다).
+#[cfg(test)]
+pub(crate) fn secret_guard() -> std::sync::MutexGuard<'static, ()> {
+    static SECRET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SECRET_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// 키워드 표 적용 — 쉼표·공백·세미콜론으로 나눈 조각을 대문자로 · 빈 조각은 버림 · 빈 문자열 = 이름 규칙 없음(HIDE만 비밀).
 pub fn set_secret_keywords(list: &str) {
     let v: Vec<String> = list
@@ -923,13 +932,6 @@ mod tests {
 
     use super::*;
 
-    /// ★ 비밀 키워드 전역(`SECRET_KEYWORDS`)을 바꾸거나 읽는 시험은 직렬로(병렬 시험이 섞이면 `v_password`가 비밀로 안 잡혀
-    ///   `script_round_trip`이 간헐 실패 · windows CI 11-12).
-    static SECRET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    fn secret_guard() -> std::sync::MutexGuard<'static, ()> {
-        SECRET_LOCK.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
     /// ★ 비밀 이름 키워드 = 설정(11-11): 기본 네 개 · 바꾸면 그것만 · 빈 값 = 이름 규칙 없음 · 끝에 기본값으로 되돌린다(전역 · 다른 시험 보호).
     #[test]
     fn secret_keywords_follow_setting() {
@@ -1382,6 +1384,7 @@ mod tests {
     /// 바뀐 이름만 걷힌다(같은 값 대입 = 바뀜 아님) · 커서 무효화 · 비밀 이름 규칙.
     #[test]
     fn dirty_cursor_secret() {
+        let _g = secret_guard(); // `v_db_password` = 이름 규칙(전역 키워드 표)
         let mut s = VarStore::new();
         s.assign("x", Value::Int(1));
         s.assign("rc", Value::Cursor(nsql_core::CursorId(7)));
