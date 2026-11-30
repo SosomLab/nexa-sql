@@ -89,5 +89,8 @@ objc2-app-kit = { version = "0.2", features = [
     "NSWindow",
     "NSView",
     "NSGraphics",
+    # 앱 메뉴 Quit 항목의 수신자 교체(`macquit` · 11-30 · winit이 이미 켜는 feature = 새 crate 0)
+    "NSMenu",
+    "NSMenuItem",
 ] }
 objc2-foundation = { version = "0.2", features = ["NSString", "NSGeometry", "NSThread"] }

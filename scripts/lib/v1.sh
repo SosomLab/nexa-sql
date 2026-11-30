@@ -7,6 +7,8 @@
 # 화면이 없으면(DISPLAY · WAYLAND_DISPLAY 둘 다 빔 = ssh · cron · CI) 시나리오를 가상 화면(Xvfb) 아래에서 다시 실행한다 — 화면이 있으면 그대로 ·
 #   끝나면 자기가 띄운 Xvfb만 내린다(lib/xvfb.sh · T-524 ③ · 11-29). 그래서 시나리오는 이 조각을 **첫 명령**으로 읽는다(앞의 명령은 두 번 돈다).
 NSQL_XVFB_IF_NO_DISPLAY=1; . "$(dirname "${BASH_SOURCE[0]}")/xvfb.sh"; unset NSQL_XVFB_IF_NO_DISPLAY
+# GNU `timeout`이 없는 OS(macOS 기본) = 대역 함수(lib/timeout.sh) — 없으면 v1_gui가 "timeout: command not found"(127)로 앱을 못 띄운다(11-30 맥 첫 실행).
+. "$(dirname "${BASH_SOURCE[0]}")/timeout.sh"
 V1_ROOT="${V1_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 V1_OUT="${V1_OUT:-$V1_ROOT/target/v1-run}"
 case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _EXE_SUF=.exe;; *) _EXE_SUF=;; esac
@@ -26,7 +28,9 @@ v1_home() {
   V1_HOME=$(mktemp -d "${TEMP:-/tmp}/nsql-v1-XXXX")
   printf 'ui.lang=%s\ndemo.prompted=on\nexplorer.details=off\n' "${1:-en}" > "$V1_HOME/settings.conf"
   if [ "${2:-0}" = 1 ]; then
-    local P="${NSQL_REAL_HOME:-${APPDATA:-$HOME/.config}/nexa-sql}"
+    # 실제 설정 폴더 = Windows %APPDATA% · macOS ~/Library/Application Support · 그 밖 ~/.config(11-30 맥: .config로 보면 프로필 사본이 빔)
+    local base="${APPDATA:-$HOME/.config}"; [ -z "${APPDATA:-}" ] && [ "$(uname -s 2>/dev/null)" = Darwin ] && base="$HOME/Library/Application Support"
+    local P="${NSQL_REAL_HOME:-$base/nexa-sql}"
     cp -R "$P/profiles" "$V1_HOME/" 2>/dev/null; cp "$P/device.key" "$V1_HOME/" 2>/dev/null; cp -R "$P/drivers" "$V1_HOME/" 2>/dev/null
   fi
   export NSQL_HOME="$V1_HOME"

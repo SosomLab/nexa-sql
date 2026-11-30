@@ -83,6 +83,7 @@ mod keys_win;
 mod license_win;
 mod listhead;
 mod log_win;
+mod macquit;
 mod mem_win;
 mod memstat;
 mod memtrim;
@@ -446,6 +447,9 @@ struct App {
     file_purpose: FilePurpose,
     /// 메뉴에서 요청한 종료·로그 창 토글(이벤트 루프 핸들이 필요해 window_event 끝에서 처리).
     exit_requested: bool,
+    /// 종료 저장(hot exit · 프로젝트 자동 저장 · 북마크 · 창 크기 · 세션 Quit)을 이미 했다 — 정상 종료 흐름이 세우고, 흐름을 거치지 않은
+    /// 종료(macOS `terminate:` = Dock 종료 · 로그아웃)에서는 `exiting`이 `exit_save_silent`로 한 번 한다.
+    exit_saved: bool,
     palette: Palette,
     syntax: Rc<SyntaxRegistry>,
     /// 상태줄 구문 이름 영역(클릭 → 팔레트 `Set Syntax`).
@@ -2153,6 +2157,7 @@ fn main() {
         log_hub: None,
         file_purpose: FilePurpose::Editor,
         exit_requested: false,
+        exit_saved: false,
         z_order: Vec::new(),
         palette,
         syntax: syntax_reg,

@@ -10,7 +10,8 @@ if ! command -v timeout >/dev/null 2>&1; then
       local sig=TERM
       if [ "$1" = -s ]; then sig=$2; shift 2; fi
       local secs=$1; shift
-      "$@" &
+      # `<&0` = 비대화형 bash는 백그라운드 명령의 stdin을 /dev/null로 바꾼다 → 파이프 입력(`printf … | timeout 60 nsql run … -`)이 버려졌다(11-30 맥 V1).
+      "$@" <&0 &
       local p=$!
       ( sleep "$secs"; kill -"$sig" "$p" 2>/dev/null ) &
       local w=$!

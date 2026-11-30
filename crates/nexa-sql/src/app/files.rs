@@ -280,7 +280,27 @@ impl App {
     /// 종료 — 미커밋이 있으면 묻는다.
     /// 종료 마무리(저장 · 창 크기 · 워커 종료 · 루프 종료) — 창 이벤트 끝과 유휴 틱 **둘 다**에서 부른다(09-24: 기동 명령·타이머로
     /// 요청한 종료가 창 이벤트가 없으면 영영 처리되지 않았다 — `scripts/func-block-comment.sh`가 잡음).
+    /// ★ 묻지 않는 종료 저장(11-30 · 맥 기능 점검): 종료 흐름(`request_exit` → `finish_exit`)을 **거치지 않고** 이벤트 루프가 끝날 때
+    ///   (`ApplicationHandler::exiting`) 한 번 — macOS는 Dock 메뉴의 종료 · 로그아웃 · 시스템 종료가 `terminate:`로 와서 창에
+    ///   `CloseRequested`가 오지 않는다. 물을 수 없으므로 **물어야 하는 것은 하지 않는다**: hot exit이 해당하면 미저장 탭 보존 ·
+    ///   프로젝트는 자동 저장이 켜져 있을 때만(`flush_on_exit`) · 북마크 · 대기 중 스냅숏 · 창 크기 · 세션 Quit. hot exit 문서를 지우는
+    ///   분기(`finish_exit`의 "묻기 경로를 거쳤다")는 여기 없다 — 묻지 않았으니 지난 보존분을 버릴 근거가 없다.
+    pub(crate) fn exit_save_silent(&mut self) {
+        if std::mem::replace(&mut self.exit_saved, true) {
+            return;
+        }
+        if self.hot_exit_applies() {
+            self.hot_exit_save();
+        }
+        self.flush_on_exit();
+        self.persist_window_sizes(true);
+        for s in self.all_sess() {
+            s.control(worker::Cmd::Quit);
+        }
+    }
+
     pub(crate) fn finish_exit(&mut self, el: &ActiveEventLoop) {
+        self.exit_saved = true;
         // ★ hot exit(파일 모드): 미저장 탭 보존 문서 쓰기(프로젝트 모드는 flush_on_exit의 프로젝트 저장이 한다).
         if self.hot_exit_applies() {
             self.hot_exit_save();

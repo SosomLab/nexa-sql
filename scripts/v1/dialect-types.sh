@@ -4,7 +4,8 @@
 #   대조 낱말 = `DATETIME`(SQLITE_TYPES에 있고 기본 스펙 datatypes 줄 = nexa-ui highlight.rs:591에 없음).
 #   `x TIMESTAMP WITH TIME ZONE` = TIMESTAMP는 자료형 · WITH는 자료형이 아님(여러 낱말 이름은 첫 낱말만) · TIME은 기본 스펙 datatypes에 원래 있어 양쪽 다 Datatype(판정 안 함).
 . "$(dirname "$0")/../lib/v1.sh"
-tok() { grep -P "^$2\t" "$1" 2>/dev/null | head -1 | cut -f2 | tr -d '\r'; }
+# `grep -P`는 GNU 전용(macOS grep에 없음 · 11-30) → awk로 첫 칸 일치.
+tok() { awk -F'\t' -v k="$2" '$1==k { print $2; exit }' "$1" 2>/dev/null | tr -d '\r'; }
 v1_home en
 v1_cli conn add lite "sqlite:$(v1_m "$V1_HOME")/d.sqlite" -d sqlite --no-prompt >/dev/null
 mkdir -p "$V1_OUT"

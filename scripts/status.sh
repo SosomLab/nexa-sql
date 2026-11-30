@@ -6,6 +6,7 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 . "$ROOT/scripts/lib/board.sh"
+. "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역
 MODE=once; [ "${1:-}" = "--watch" ] && MODE=watch; [ "${1:-}" = "--md" ] && MODE=md
 case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) WIN=1;; *) WIN=0;; esac
 procs() {

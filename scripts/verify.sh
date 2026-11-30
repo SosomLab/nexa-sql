@@ -41,15 +41,16 @@ printf '# verify %s · level=%s · v1=%s · %s\n\n| 단계 | 결과 | 초 | 메�
 #   ⑤ 단계 상한 = 중앙값 × 3(최소 120 s · 최대 3600 s · 이력 없으면 기본값) → TIMEOUT + 그 단계 프로세스 트리 종료(내가 띄운 것만) ⑥ 첫 실패 즉시 표시
 #   ⑦ 단계 PID를 신호에 ⑧ 한 화면 = scripts/status.sh · target/status/now.md
 . "$ROOT/scripts/lib/board.sh"
-HIST="$ROOT/target/verify/history.tsv"; touch "$HIST"
+HIST="$ROOT/target/verify/history.tsv"; mkdir -p "$(dirname "$HIST")"; touch "$HIST"
 BID="verify-$STAMP"; SES="${BOARD_SESSION:-협업}"
-declare -A DEF=([fmt-ui]=120 [check3os]=1800 [todo]=60 [test]=1800 [clippy-newer]=3600 [it]=1200 [build]=1800 [v1]=900 [restart]=60)
+# 단계별 기본 상한 — 연관 배열(`declare -A`)은 bash 4 전용이라 macOS 기본 bash 3.2에서 "unbound variable"로 죽었다(11-30 맥 첫 실행) → case 함수.
+def_of() { case "$1" in fmt-ui) echo 120;; todo|restart) echo 60;; check3os|test|build) echo 1800;; clippy-newer) echo 3600;; it) echo 1200;; v1) echo 900;; *) echo 1800;; esac; }
 # 정렬은 손으로(최대 3개) — `asort`는 gawk 전용이라 mawk(Ubuntu 기본)에서 함수 없음 오류였다(11-27 Linux 첫 실행).
 median() { awk -F'\t' -v l="$LEVEL" -v s="$1" '$1==l && $2==s {a[++n]=$3} END { if (!n) { print ""; exit } m=0; k=0; for (i=n; i>=1 && k<3; i--) b[++k]=a[i]; for (i=2; i<=k; i++) { v=b[i]+0; for (j=i-1; j>=1 && b[j]+0>v; j--) b[j+1]=b[j]; b[j+1]=v } print b[int((k+1)/2)] }' "$HIST"; }
 # test 하한 300 s(11-24 · 처음부터 다시 컴파일하는 판이 121 s로 120 s 상한에 걸려 TIMEOUT — 재실행은 rc 0).
 # 단계별 하한(11-22 · v1은 시나리오가 늘면 지난 이력 × 3이 모자라 TIMEOUT — 9개 시나리오 판이 120 s에 잘림 · 하한 600 s).
-declare -A MINS=([v1]=600 [build]=900 [test]=300)
-limit() { local m lo=${MINS[$1]:-120}; m=$(median "$1"); if [ -z "$m" ]; then echo "${DEF[$1]:-1800}"; else m=$((m * 3)); [ $m -lt $lo ] && m=$lo; [ $m -gt 3600 ] && m=3600; echo $m; fi; }
+min_of() { case "$1" in v1) echo 600;; build) echo 900;; test) echo 300;; *) echo 120;; esac; }
+limit() { local m lo; lo=$(min_of "$1"); m=$(median "$1"); if [ -z "$m" ]; then def_of "$1"; else m=$((m * 3)); [ $m -lt $lo ] && m=$lo; [ $m -gt 3600 ] && m=3600; echo $m; fi; }
 PLAN=(); STEPN=0
 remaining() { local s t=0 i m; for ((i=STEPN; i<${#PLAN[@]}; i++)); do s=${PLAN[$i]}; m=$(median "$s"); t=$((t + ${m:-0})); done; echo $t; }
 row() { printf '| %s | %s | %s | %s |\n' "$1" "$2" "$3" "$4" >> "$SUM"; echo "[$2] $1 ($3 s) $4"; }

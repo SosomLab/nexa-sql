@@ -7,8 +7,8 @@ R="$WK/repo"; mkdir -p "$R"
 for i in 1 2 3 4 5 6 7 8 9 10; do echo "SELECT $i FROM dual;"; done > "$R/g.sql"
 cp "$R/g.sql" "$R/d.sql"
 git -C "$R" init -q && git -C "$R" add g.sql d.sql && git -C "$R" -c user.name=v1 -c user.email=v1@example.invalid commit -q -m init
-sed -i 's/^SELECT 7 FROM dual;$/SELECT 77 FROM dual;/' "$R/g.sql"
-sed -i '/^SELECT 5 FROM dual;$/d' "$R/d.sql"
+sed -i.bak 's/^SELECT 7 FROM dual;$/SELECT 77 FROM dual;/' "$R/g.sql" && rm -f "$R/g.sql.bak"   # BSD sed(macOS) = -i 뒤 확장자 필수
+sed -i.bak '/^SELECT 5 FROM dual;$/d' "$R/d.sql" && rm -f "$R/d.sql.bak"
 GM=$(v1_m "$R/g.sql"); DM=$(v1_m "$R/d.sql"); O=$(v1_m "$V1_OUT")
 G0=$(md5sum < "$R/g.sql"); D0=$(md5sum < "$R/d.sql")
 # 기동 1회 = 새 격리 홈(미저장 본문 hot exit가 다음 기동에 새지 않게) · <태그> <명령 목록(open 뒤)>

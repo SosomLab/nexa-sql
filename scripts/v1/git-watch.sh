@@ -11,7 +11,7 @@ WK=$(mktemp -d "${TEMP:-/tmp}/nsql-v1gw-XXXX")
 R="$WK/repo"; mkdir -p "$R"
 for i in 1 2 3 4 5 6 7 8 9 10; do echo "SELECT $i FROM dual;"; done > "$R/g.sql"
 git -C "$R" init -q && git -C "$R" add g.sql && git -C "$R" -c user.name=v1 -c user.email=v1@example.invalid commit -q -m init
-sed -i 's/^SELECT 7 FROM dual;$/SELECT 77 FROM dual;/' "$R/g.sql"
+sed -i.bak 's/^SELECT 7 FROM dual;$/SELECT 77 FROM dual;/' "$R/g.sql" && rm -f "$R/g.sql.bak"   # BSD sed(macOS) = -i 뒤 확장자 필수
 GM=$(v1_m "$R/g.sql"); O=$(v1_m "$V1_OUT")
 run() { # <태그> <설정 줄…>
   local tag=$1; shift

@@ -33,7 +33,7 @@ board_render() {
     awk -F'\t' -v cut=$((now - 86400)) 'NR==FNR { if ($3=="done" && $1<cut) old[$2]=1; next } !($2 in old)' "$BOARD_TSV" "$BOARD_TSV" > "$BOARD_TSV.tmp" && mv "$BOARD_TSV.tmp" "$BOARD_TSV"
   fi
   awk -F'\t' -v now="$now" '
-    function hm(t,  c) { c = "date -d @" t " +%H:%M 2>/dev/null"; c | getline r; close(c); return r }
+    function hm(t,  c) { r = ""; c = "date -d @" t " +%H:%M 2>/dev/null || date -r " t " +%H:%M 2>/dev/null"; c | getline r; close(c); return r }
     function dur(s) { return (s >= 3600 ? int(s/3600) "h" : "") int((s%3600)/60) "m" (s < 600 ? sprintf("%02ds", s%60) : "") }
     function ago(t) { return hm(t) "(" int((now-t)/60) "분 전)" }
     { id=$2 }
@@ -79,7 +79,7 @@ board() {
   local cmd=${1:-render}; shift || true
   # 선택 인자 --by <이름> · --seen 은 어디에 와도 된다(위치 인자에서 걷어낸다).
   local by="" seenf="" evv="" a=(); while [ $# -gt 0 ]; do case "$1" in --by) by=$(_board_clean "${2:-}"); shift 2;; --seen) seenf=seen; shift;; --ev) evv=$(_board_clean "${2:-}"); shift 2;; *) a+=("$1"); shift;; esac; done
-  set -- "${a[@]}"
+  set -- ${a[@]+"${a[@]}"}   # bash 3.2 + set -u = 빈 배열 전개가 unbound(macOS)
   case "$cmd" in
     start) _board_add "$1" start "$(_board_clean "$2")" "$(_board_clean "$3")" "${4:-0}" "" "" "" "" "$by" "" "" ;;
     step)  _board_add "$1" step "" "" "" "$2" "$(_board_clean "${3:-}")" "" "${4:-}" "" "$seenf" "$evv" ;;

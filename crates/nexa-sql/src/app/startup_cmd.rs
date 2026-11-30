@@ -1590,6 +1590,15 @@ cells={n}
         }
         // ★ 174차 자체 시험(T-14 · 키 주입 0): `keymap.dump:<경로>` = 키맵 파일 요약 · context 행 · context 키의 지금 값 ·
         //   `keymap.try:<조합[;둘째]>@<경로>` = 그 조합이 지금 어느 명령에 걸리는지(실행 안 함 · 덧붙여 씀).
+        // ★ 자체 시험(11-30 · 맥 ⌘Q): `macquit.test:menu` = 앱 메뉴 Quit 항목 실행 · `macquit.test:terminate` = `NSApp terminate:`
+        //   (키 주입 0 · 다른 OS = fired=false).
+        if let Some(kind) = id.strip_prefix("macquit.test:") {
+            eprintln!(
+                "[macquit] test {kind} fired={}",
+                crate::macquit::test_fire(kind)
+            );
+            return;
+        }
         if let Some(path) = id.strip_prefix("keymap.dump:") {
             let _ = std::fs::write(path, self.keymap_dump());
             return;

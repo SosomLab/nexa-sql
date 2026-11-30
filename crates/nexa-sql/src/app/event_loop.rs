@@ -12,6 +12,16 @@ impl ApplicationHandler<Wake> for App {
         // macOS Dock 아이콘 — 이벤트 루프 생성 직후에 넣으면 winit의 applicationDidFinishLaunching(활성화 정책 Regular)이
         // Dock 타일을 다시 만들며 덮는다(09-16 실기: 호출은 되나 `exec` 그대로) → 기동이 끝난 첫 resumed에서. 다른 OS no-op.
         icon::set_dock_icon();
+        // macOS ⌘Q · 앱 메뉴 Quit = `terminate:` 대신 앱 종료 흐름으로(`macquit` · 11-30). 메뉴가 없으면(자체 시험 · 헤드리스) 그대로.
+        let quit_proxy = std::sync::Mutex::new(self.wake_proxy.clone());
+        let quit_hooked = crate::macquit::install(move || {
+            if let Ok(p) = quit_proxy.lock() {
+                let _ = p.send_event(Wake);
+            }
+        });
+        if self.frame_trace.is_some() && cfg!(target_os = "macos") {
+            eprintln!("[macquit] quit menu hooked={quit_hooked}");
+        }
         // 메인 창 규칙(사용자 09-17): **마지막 위치에서 종료 시점 크기로** 시작 · `window.monitor`(1-기준 · 왼쪽→오른쪽)가
         //   있으면 그 모니터 왼쪽 위 안쪽. 모니터 목록은 창을 만든 뒤 창 핸들로 얻는다(`el.available_monitors()`는 macOS
         //   `resumed` 시점에 비어 있었다 · 09-17) → 위치는 첫 창 이벤트 때 적용(직후 호출은 캐스케이드 배치가 덮는다).
@@ -218,6 +228,11 @@ impl ApplicationHandler<Wake> for App {
     }
 
     fn user_event(&mut self, _el: &ActiveEventLoop, _ev: Wake) {
+        // macOS 앱 메뉴 Quit(⌘Q) = 창 ×와 같은 종료 흐름(끝은 `about_to_wait`의 `exit_requested` → `finish_exit`).
+        if crate::macquit::take_requested() {
+            self.request_exit_user();
+            self.redraw();
+        }
         self.drain_all();
         if self.ai_poll() {
             self.redraw();
@@ -226,6 +241,8 @@ impl ApplicationHandler<Wake> for App {
 
     /// 이벤트 루프가 끝난다 = 프로그램 종료: 들고 있던 임시 비밀번호(세션 자격 금고)의 봉투와 키를 덮어써 버린다.
     fn exiting(&mut self, _el: &ActiveEventLoop) {
+        // 종료 흐름을 거치지 않은 종료(macOS `terminate:`)면 묻지 않는 저장을 여기서 한 번(거쳤으면 아무것도 하지 않는다).
+        self.exit_save_silent();
         self.pw_once = None;
         nsql_vault::session::shutdown();
     }
@@ -1012,6 +1029,7 @@ impl ApplicationHandler<Wake> for App {
                 for s in self.all_sess() {
                     s.control(worker::Cmd::Quit);
                 }
+                self.exit_saved = true;
                 el.exit();
                 return;
             }
