@@ -2,6 +2,7 @@
 
 > 시간 역순. 상세는 journal.
 
+- **2026-12-01 (macOS · 사용자 지시 · 개발 세션 × 협업 세션)** — **v0.11.0 공개**(Latest · 드라이버 릴리스 없음 = drivers-v0.1.18) · 게이트 ✓(맥 full 첫 실행 · V1 32/32 · v1 상한 TIMEOUT은 스크립트 탓 → b301964e) · prepush 간헐 시험 수정 19f47306 · CI macOS 러너 미배정 2회 → 3차 ✓ · 설치본 +10.3~16.0 % · winget PR #493319 · choco 0.11.0 제출 · APT·RPM 0.11.0 · [journal 12-01](journal/2026-12-01.md)
 - **2026-11-30 (macOS · 사용자 지시 · 개발 세션 × 협업 세션)** — 저장소 최신화(nexa-sql 312커밋 · nexa-ui 21커밋) · 11-17~11-30 변경 분석 · **맥 기능 점검 앱 ❌ 0**(빌드 경고 0 · 단위 707/0/3 · 1625/0/8 · 통합 48/0/1 · V1 32/32) · **맥 ⌘Q 종료 흐름 보강**(`macquit` · 메뉴 Quit = `request_exit_user` · `terminate:` 직행 = `exit_save_silent` · 판정 A~F ✅) · 스크립트 맥 호환 8파일(bash 3.2 · BSD) · [journal 11-30](journal/2026-11-30.md)
 - **2026-11-29 밤 2 (Linux · 사용자 지시 · 개발 세션 × 협업 세션)** — **T-529 SQL Server 인덱스 컬럼 표 조건 · T-530 SQLite 생성 컬럼**(journal 11-29 §21) = `nsql-catalog` 4파일 + `nsql-cli` `cat sub` 5번째 인자 · 실서버 SQL Server 9/0(고치기 전 섞임 재현 · 왕복 정의 같음) · SQLite 17/0 · V1 tbledit 32/0 · T-537 등재 · 정리 push
 - **2026-11-29 밤 (Linux · 사용자 지시 · 개발 세션 × 협업 세션)** — **T-532 PG 다시 읽은 행의 표시**(journal 11-29 §20) = 단순 질의로 온 결과의 다시 읽기 열을 `format('%s', …)`로(서버 출력 글 · NULL 따로) · 실서버 PG 56/0 · T-533 PG 11/0 · 다른 방언 회귀 생략(사용자 지시) · T-536 등재(바인드 길 표시)

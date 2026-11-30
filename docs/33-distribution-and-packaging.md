@@ -156,7 +156,6 @@ Linux    /usr/bin/nexa-sql · /usr/bin/nsql · /usr/lib/nexa-sql/ (공유 so) ·
 - 트리거: 릴리스 **공개**(published) · 수동 dispatch(`tag` · `force` · `channels`). 사전 릴리스(`-`)는 건너뜀.
 - guard: 저장소 변수(`WINGET_PUBLISH` · `CHOCO_PUSH` = true) × 시크릿(`WINGET_TOKEN` · `CHOCO_API_KEY`) 이중 게이트 · winget = 같은 패키지의 **열린 PR이 있으면 건너뜀** · choco = 직전 버전이 OData `IsApproved=true`가 아니면 건너뜀(미승인 중 새 버전 push = 403 · ⚠ 10-27 전제 깨짐 = OData는 승인분만 보여 대기 중 판을 "마지막 제출"로 못 본다 · 대기 중에도 새 버전 접수됨 · T-435) · 포크 동기화(`merge-upstream`) · `winget validate` exit 40 = 경고 · 제출 재시도 3.
 - 릴리스 노트: `release.yml`이 **영어 절을 먼저**(설치 표 · winget/choco/brew/pkg 명령) 쓰고 한국어를 뒤에 둔다 → 매니페스트 ReleaseNotesUrl이 가리켜도 영어가 먼저 보임.
-- 다음 릴리스 노트에 실을 것(11-28) = Release `panic = "unwind"` 전환으로 실행 파일이 커진 까닭(D-567 · 문구 · 숫자 맞추는 법 = [claude-release-rules](claude-release-rules.md) "다음 릴리스 노트 재료").
 - **첫 제출 절차**: winget = 열린 PR이 없으므로 공개 때 자동 · choco = 제출한 적이 없어 "직전 버전 미승인"으로 자동 건너뜀 → 공개 뒤 **`publish-windows-packages`를 수동 1회 `tag=v0.1.5 channels=choco force=true`**(개발 세션). 이후 버전은 직전이 승인되면 자동.
 - 기대치(형제 저장소 실측): 신규 패키지 첫 검수 = winget `Policy-Test-1.2`·바이러스 스캔 Flag 등으로 **수일~44일** · choco 첫 승인 뒤 후속 버전 38시간~6일 · winget 후속 약 40분. 검수 중엔 다음 버전 자동 건너뜀. choco 상태는 패키지 페이지 문구·댓글 전문으로 본다("Waiting for Maintainer" = 우리 차례).
 - 로컬 검증: 0.1.4 MSI(개발 세션) · 0.1.5 MSI(협업 세션 V2) 렌더 → `winget validate` · `choco pack` = journal 10-05 §33.
@@ -183,6 +182,7 @@ Linux    /usr/bin/nexa-sql · /usr/bin/nsql · /usr/lib/nexa-sql/ (공유 so) ·
 - **v0.8.1(11-15) = winget 자동 제출 · choco 건너뜀** — guard winget 제출 true → **PR #480308**(병합 11-14 18:58Z) · choco = 0.8.0이 아직 "Pending automated review"(Scan Testing 대기)라 guard가 건너뜀(T-435 · nupkg 0.8.1 = 워크플로 아티팩트) → 0.8.0 승인 뒤 `channels=choco` 수동 dispatch · Homebrew 9f17d87 · pkg.sosomlab.com APT·RPM 0.8.1 ✓ · [journal 11-15 §6](journal/2026-11-15.md)
 - **v0.8.2(11-16) = winget 자동 제출 · choco 제출** — guard winget 제출 true → **PR #480985**(병합 2026-11-15T18:25:16Z) · choco guard "마지막으로 올린 0.8.0 승인됨 · 대기 중인 제출 없음 — 제출." → 0.8.2 push(검수 대기 · 0.8.1은 choco에 올리지 않고 건너뜀 = 위 줄의 수동 dispatch 불필요) · 드라이버 `drivers-v0.1.13` 함께(먼저 · pre-release) · Homebrew 0a26b62 · pkg.sosomlab.com APT·RPM 0.8.2 ✓ · [journal 11-16 §8](journal/2026-11-16.md)
 - **v0.9.0(11-20) = winget 자동 제출 · choco 제출** — guard winget 제출 true → **PR #484277**(검수 대기) · choco guard "마지막으로 올린 0.8.2 승인됨 · 대기 중인 제출 없음 — 제출." → 0.9.0 push(검수 대기) · 드라이버 `drivers-v0.1.14` 함께(먼저 · pre-release) · Homebrew f6c31a0 · pkg.sosomlab.com APT 0.9.0 ✓ · [journal 11-20 §3](journal/2026-11-20.md)
+- **v0.11.0(12-01) = winget 자동 제출 · choco 제출 · 드라이버 릴리스 없음** — guard winget 제출 true → **PR #493319**(검수 대기) · choco guard "마지막으로 올린 0.10.2 승인됨 · 대기 중인 제출 없음 — 제출." → 0.11.0 제출(검수 대기) · pkg.sosomlab.com APT·RPM 0.11.0 ✓ · Homebrew b718580(macOS 러너 미배정 취소 → 재실행 ✓) · 설치본 v0.10.2 대비 +10.3~16.0 %(D-567 문구 실음) · [journal 12-01](journal/2026-12-01.md)
 
 ### 5-4. 남은 확인
 

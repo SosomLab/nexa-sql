@@ -4,7 +4,8 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
-| `fix/1130-mac-quit` | 2026-11-30(macOS · 777bec38 위) | 2026-11-30 → main ff 병합·삭제 · push(해시 = 병합 뒤) | 1 | T-538 맥 ⌘Q 종료 흐름(`macquit`) · T-539 스크립트 맥 호환 8파일 · 협업 작성 기록(journal 11-30 · STATUS · DEVLOG · TODO · 61 §3 · 102 §12) · [journal 11-30](journal/2026-11-30.md) |
+| `release/0.11.0` | 2026-12-01(macOS · 19fa19de 위) | 2026-12-01 → main ff 병합·삭제 · push ✓(19fa19de..b301964e) · CI ✓(ci 46454438335 attempt 3 · integration 46454438229) · 태그 v0.11.0 = b301964e | 2 | e3710f88 버전 0.11.0 · **b301964e** fix(scripts) verify.sh v1 상한 3000 s · mac-restart-debug.sh 절대 경로 · [journal 12-01](journal/2026-12-01.md) |
+| `fix/1130-mac-quit` | 2026-11-30(macOS · 777bec38 위) | 2026-11-30 → main ff 병합·삭제 · push ✓(777bec38..19fa19de) · CI ✓(ci 46446051022 · integration 46446051278) | 2 | 19f47306 간헐 시험 직렬 잠금 · **19fa19de** T-538 맥 ⌘Q 종료 흐름(`macquit`) · T-539 스크립트 맥 호환 8파일 · 협업 작성 기록(journal 11-30 · STATUS · DEVLOG · TODO · 61 §3 · 102 §12) · [journal 11-30](journal/2026-11-30.md) |
 | `t513-source-token` | 2026-11-23(Windows · 0e1cc319 위) | 2026-11-23 → main ff 병합·삭제 · push ✓(0e1cc319..9a9408db) | 5 | T-513 O-1 서버 소스 요청 전용 통로(73e3b88a · 검토 후속 a9b320c8) · 협업 기록 907c1d2b · d10632f6 · 9a9408db(전체 V1 559/0 · T-514 등재) · CI ci 45063832017 ✓ · it 45063832464 ✓ · [journal 11-23 §18](journal/2026-11-23.md) |
 | `review-fixes-4` | 2026-11-23(Windows · 3222588f 위) | 2026-11-23 → main ff 병합·삭제 · push ✓(3222588f..0e1cc319) | 3 | 넷째 독립 검토 지적 6 수정(b129e8c2) · 협업 기록 de30167d · 0e1cc319(history-check 44/0 · T-513 등재) · CI ✓(ci 45059721626 · integration 45059721625) · [journal 11-23 §17](journal/2026-11-23.md) |
 | `review-fixes-3` | 2026-11-23(Windows · 0dea0bf8 위) | 2026-11-23 → main ff 병합·삭제 · push ✓(1c4c3688..3222588f) | 2 | 셋째 독립 검토 지적 6 수정(1273b9f0) · 협업 기록 3222588f · CI ✓(ci 45058431396 · integration 45058431367) · [journal 11-23 §16](journal/2026-11-23.md) |
