@@ -62,7 +62,9 @@ if [ -f "$PIDF" ]; then
         sleep 1
     fi
 fi
-nohup target/debug/nexa-sql > "$LOG" 2>&1 &
+# 절대 경로로 띄운다 — verify.sh `debug_running`/`s_build`가 `pgrep -f "$ROOT/target/debug/nexa-sql"`로 실기 인스턴스를 찾는다
+#   (상대 경로로 띄우면 못 찾아 `--restart`가 종료 없이 빌드·둘째 인스턴스 기동 · 12-01 맥 full 게이트).
+nohup "$ROOT/target/debug/nexa-sql" > "$LOG" 2>&1 &
 NEW=$!
 echo "PID=$NEW" > "$PIDF"
 echo "PID=$NEW (log: $LOG)"

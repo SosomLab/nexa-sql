@@ -43,8 +43,9 @@ printf '# verify %s · level=%s · v1=%s · %s\n\n| 단계 | 결과 | 초 | 메�
 . "$ROOT/scripts/lib/board.sh"
 HIST="$ROOT/target/verify/history.tsv"; mkdir -p "$(dirname "$HIST")"; touch "$HIST"
 BID="verify-$STAMP"; SES="${BOARD_SESSION:-협업}"
+# v1 기본 3000 s = 이력이 없는 첫 실행용(맥 V1 32개 ≈ 35분 · 12-01 full 게이트가 900 s에서 TIMEOUT · 이력이 생기면 중앙값 × 3 · 최대 3600).
 # 단계별 기본 상한 — 연관 배열(`declare -A`)은 bash 4 전용이라 macOS 기본 bash 3.2에서 "unbound variable"로 죽었다(11-30 맥 첫 실행) → case 함수.
-def_of() { case "$1" in fmt-ui) echo 120;; todo|restart) echo 60;; check3os|test|build) echo 1800;; clippy-newer) echo 3600;; it) echo 1200;; v1) echo 900;; *) echo 1800;; esac; }
+def_of() { case "$1" in fmt-ui) echo 120;; todo|restart) echo 60;; check3os|test|build) echo 1800;; clippy-newer) echo 3600;; it) echo 1200;; v1) echo 3000;; *) echo 1800;; esac; }
 # 정렬은 손으로(최대 3개) — `asort`는 gawk 전용이라 mawk(Ubuntu 기본)에서 함수 없음 오류였다(11-27 Linux 첫 실행).
 median() { awk -F'\t' -v l="$LEVEL" -v s="$1" '$1==l && $2==s {a[++n]=$3} END { if (!n) { print ""; exit } m=0; k=0; for (i=n; i>=1 && k<3; i--) b[++k]=a[i]; for (i=2; i<=k; i++) { v=b[i]+0; for (j=i-1; j>=1 && b[j]+0>v; j--) b[j+1]=b[j]; b[j+1]=v } print b[int((k+1)/2)] }' "$HIST"; }
 # test 하한 300 s(11-24 · 처음부터 다시 컴파일하는 판이 121 s로 120 s 상한에 걸려 TIMEOUT — 재실행은 rc 0).
