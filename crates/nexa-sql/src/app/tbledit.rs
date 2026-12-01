@@ -53,6 +53,26 @@ pub(crate) struct TbRun {
     next: usize,
     /// 사용자가 미리보기에서 고친 스크립트인가.
     edited: bool,
+    /// 고친 스크립트의 원문(주석 포함 · 12-01) — 문장을 전부 보냈으면 보관 글에 이것을 그대로 남긴다(`edited`일 때만).
+    edited_src: Option<String>,
+}
+
+/// 보관할 스크립트 본문(순수 · 12-01): 고친 스크립트를 **끝까지 보냈으면** 사용자가 쓴 글 그대로(주석 보존) · 도중에 멈췄으면
+/// 보낸 문장만(보내지 않은 문장이 "실행한 스크립트"에 남지 않게).
+pub(crate) fn applied_body<'a>(
+    edited_src: Option<&'a str>,
+    sent: usize,
+    total: usize,
+    sent_script: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    match edited_src {
+        Some(src) if sent >= total => {
+            let mut s = src.trim_end().to_string();
+            s.push('\n');
+            std::borrow::Cow::Owned(s)
+        }
+        _ => std::borrow::Cow::Borrowed(sent_script),
+    }
 }
 
 /// 코어 방언 → 구조 편집기 방언(그 밖 = 읽기 전용으로도 열지 않는다).
@@ -948,11 +968,11 @@ impl App {
             .collect();
         let d = tab.view.dialect();
         let offered = self.tbledit_apply_shown.take();
-        let (stmts, edited) = match (shown, offered) {
+        let (stmts, edited, edited_src) = match (shown, offered) {
             (Some(now), Some(was)) if now.trim() != was.trim() => {
-                (edited_statements(d, &now), true)
+                (edited_statements(d, &now), true, Some(now))
             }
-            _ => (generated, false),
+            _ => (generated, false, None),
         };
         if stmts.is_empty() {
             self.sess.status = t(Msg::TbeNoChanges).into();
@@ -982,6 +1002,7 @@ impl App {
             stmts,
             next: 0,
             edited,
+            edited_src,
         });
         self.tbledit_send_next(true);
     }
@@ -1084,7 +1105,12 @@ impl App {
                 total,
                 ok,
                 run.edited,
-                &nsql_ddl::script(d, &sent_stmts),
+                &applied_body(
+                    run.edited_src.as_deref(),
+                    sent,
+                    total,
+                    &nsql_ddl::script(d, &sent_stmts),
+                ),
             );
             let file = crate::backups::objects_dir()
                 .ok_or_else(|| "no config dir".to_string())
@@ -1613,6 +1639,13 @@ mod tests {
         ));
         assert!(!ok.contains("STOPPED"));
         assert!(ok.ends_with("\nA;\nB;\n"));
+        // 12-01: 고친 스크립트를 끝까지 보냈으면 원문 그대로(주석 보존) · 도중에 멈췄으면 보낸 문장만.
+        assert_eq!(
+            applied_body(Some("-- why\nA;\n\n"), 2, 2, "A;\n"),
+            "-- why\nA;\n"
+        );
+        assert_eq!(applied_body(Some("-- why\nA;\nB;\n"), 1, 2, "A;\n"), "A;\n");
+        assert_eq!(applied_body(None, 2, 2, "A;\n"), "A;\n");
         let bad = applied_script("APP.T", "x", 1, 3, false, true, "A;\nB;\n");
         assert!(bad.contains("-- Source: script edited in the preview window"));
         assert!(bad.contains("applied 1 of 3"));

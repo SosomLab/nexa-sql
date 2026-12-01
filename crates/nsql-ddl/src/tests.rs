@@ -622,7 +622,7 @@ fn index_column_collation_survives_render_and_column_rename() {
         pg.stmts[0].sql
     );
     // 원본에 있던 콜레이션 인덱스: 컬럼 이름만 바꾸면 인덱스 항목은 새 이름 + 같은 꼬리(달라진 것으로 보지 않는다).
-    let mut with_ix = orig.clone();
+    let mut with_ix = orig;
     with_ix.indexes.push(Index {
         name: "t_ix".into(),
         cols: vec!["a COLLATE NOCASE".into()],
