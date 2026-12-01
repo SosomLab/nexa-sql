@@ -1031,6 +1031,7 @@ impl App {
             | "ai.bare"
             | "ai.max_rows"
             | "ai.timeout_secs"
+            | "ai.stall_secs"
             | "ai.max_tokens"
             | "ai.layout_cache_sessions"
             | "ai.history_keep_days"

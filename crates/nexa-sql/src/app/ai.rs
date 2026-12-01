@@ -192,6 +192,9 @@ pub(crate) struct AiState {
     pub write_ok: Option<(String, String)>,
 }
 
+/// ★ 서버 무응답을 화면에 보이기 시작하는 시간(초 · T-541): 서버의 ping 간격보다 넉넉히 길고 `ai.stall_secs`(끊김 판정)보다 짧게.
+const NET_SILENT_SHOW_SECS: u64 = 20;
+
 impl App {
     pub(crate) fn ai_enabled(&self) -> bool {
         self.settings.flag("ai.enabled")
@@ -225,6 +228,7 @@ impl App {
     }
 
     /// 진행 중 활동 줄(사용자 11-12): "진행: <마지막 도구> · 도구 N회 · N s" — 턴 중에만(없으면 빈 글).
+    /// 서버 무응답이 [`NET_SILENT_SHOW_SECS`]를 넘으면 그 사실을 대신 보인다(T-541).
     fn ai_activity_text(&self) -> String {
         if !self.ai.host.as_ref().is_some_and(|h| h.busy) {
             return String::new();
@@ -253,10 +257,16 @@ impl App {
                 now.saturating_sub(s.messages[lu].at) as f64 / 1000.0,
             ),
         };
-        tf(
+        let line = tf(
             Msg::AiActivityLine,
             &[&last, &calls.len().to_string(), &format!("{since:.0}")],
-        )
+        );
+        // ★ 서버 무응답 표시(T-541 · 사용자 12-01 "네트워크 끊어진 상태를 명시적으로"): 응답을 기다리는데 서버에서 아무것도
+        //   오지 않은 지 `NET_SILENT_SHOW_SECS`를 넘으면 활동 줄 자리에 그 사실을 보인다(서버는 생각 중에도 ping을 보낸다).
+        match self.ai.host.as_ref().and_then(|h| h.net_silent_secs()) {
+            Some(n) if n >= NET_SILENT_SHOW_SECS => tf(Msg::AiNetSilent, &[&n.to_string()]),
+            _ => line,
+        }
     }
 
     /// 진행 단계(사용자 11-12 "①②③ 중 현재 단계 깜빡임"): 0 = 턴 없음 · 1 = 요청 보냄(첫 응답 전) · 2 = 응답 수신 중 · 3 = 완료.
@@ -2066,6 +2076,7 @@ impl App {
                     effort,
                     system,
                     timeout_secs: self.settings.int("ai.timeout_secs").max(10) as u64,
+                    stall_secs: self.settings.int("ai.stall_secs").max(0) as u64,
                     max_tokens: self.settings.int("ai.max_tokens").max(256) as u64,
                     prices: self.ai_prices(),
                 };

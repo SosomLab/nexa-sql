@@ -188,7 +188,9 @@ impl App {
                         );
                     }
                 }
+                self.run_doc_hint = true;
                 self.run_text_whole(src);
+                self.run_doc_hint = false;
                 // T-371: 객체 소스 탭 = 편집기 본문 전체가 한 단위(글자 0부터).
                 self.sess.run_src_base = Some(0);
                 if self.sess.busy {
@@ -237,7 +239,9 @@ impl App {
             }
         };
         let src = text.unwrap_or_else(|| self.ed_mut().text());
+        self.run_doc_hint = true;
         self.run_text(src, line_base, all);
+        self.run_doc_hint = false;
         // `run_text_in`이 `None`으로 되돌린 뒤 편집기 기준값을 적는다(디스크 실행 경로는 `None` 그대로).
         self.sess.run_src_base = src_base;
     }
@@ -289,6 +293,8 @@ impl App {
         self.sess.touch();
         self.sess.run_line_base = line_base;
         self.sess.run_src_base = None;
+        // T-542: 문서에서 온 실행인가 — `run_sql`이 부를 때만 선다(객체 백업으로 미뤄진 재진입은 그때의 값을 되살린다).
+        self.sess.run_from_doc = self.run_doc_hint;
         let target = self.run_target_tab();
         // AI 도구의 숨김 실행(`PendingTool::silent`)은 보이는 그리드의 실행문 원문을 건드리지 않는다(새로고침·건수가 엉뚱한 문장을 쓰지 않게).
         let silent = self.ai.pending.as_ref().is_some_and(|p| p.silent);
@@ -510,6 +516,8 @@ impl App {
         // 실행 계획 = 래핑한 스크립트라 편집기 좌표와 무관(T-371 폴백 = 줄).
         self.sess.last_run_starts = Vec::new();
         self.sess.run_src_base = None;
+        // 실행 계획의 문장은 편집기 문서에서 온다(T-542 · 줄 폴백 유지).
+        self.sess.run_from_doc = true;
         self.sess
             .submit(pass, worker::Cmd::Explain { stmt, analyze });
         self.live_start();

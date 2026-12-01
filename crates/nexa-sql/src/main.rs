@@ -276,6 +276,8 @@ struct App {
     objbk: Option<app::objbackup::ObjBackupRun>,
     /// 백업 게이트 한 번 건너뜀(재진입 · 삭제 창).
     objbk_skip_once: bool,
+    /// ★ T-542: 지금 부르는 `run_text_in`의 본문이 활성 편집기 문서에서 왔다(`run_sql`만 세운다 → `Sess::run_from_doc`).
+    run_doc_hint: bool,
     /// 주기 정리 다음 시각(`backup.prune_interval_min`).
     objbk_prune_next: Option<Instant>,
     /// ★ 운영 2단 확인을 **이미 거친** 실행 한 번(삭제 창 모달 2단 · 백업 뒤 재진입 · 114 G6 · 10-15): `run_text_in`이 소비한다.
@@ -2063,6 +2065,7 @@ fn main() {
         drop_backup_wait: None,
         objbk: None,
         objbk_skip_once: false,
+        run_doc_hint: false,
         objbk_prune_next: None,
         prod_confirmed_once: false,
         hold_commit_ok_once: false,

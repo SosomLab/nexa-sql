@@ -187,6 +187,9 @@ pub(crate) struct Sess {
     ///   편집기 본문이 아니면(디스크 실행 · 실행 계획 래핑) `None`.
     pub run_src_base: Option<usize>,
     pub run_line_base: usize,
+    /// ★ T-542: 이번 실행의 본문이 **실행한 편집기 탭의 문서에서** 왔나(F5 · Ctrl+Enter · 객체 소스 탭) — AI 도구 · 디스크 실행 ·
+    ///   메뉴·패널이 만든 문장처럼 문서 밖에서 온 실행은 줄 번호가 문서의 줄이 아니므로 오류 위치로 캐럿을 옮기지 않는다.
+    pub run_from_doc: bool,
     pub single_run: bool,
     /// 이번 실행에 결과 셋이 하나라도 왔나(Output 탭 전환 정책 `no_results` · 09-30).
     pub run_had_rs: bool,
@@ -328,6 +331,7 @@ impl Sess {
             last_run_starts: Vec::new(),
             run_src_base: None,
             run_line_base: 0,
+            run_from_doc: false,
             single_run: false,
             run_had_rs: false,
             run_had_err: false,

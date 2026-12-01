@@ -331,6 +331,8 @@ pub(crate) struct Host {
     steer_ids: Arc<Mutex<Vec<u64>>>,
     /// 넣는 줄 식별자 일련번호.
     steer_seq: u64,
+    /// ★ API 응답을 기다리는 동안 서버 바이트가 마지막으로 온 시각(ms · 기다리지 않으면 0 · T-541) — 턴 스레드와 공유.
+    pub net_beat: Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub(crate) struct CliLaunch {
@@ -352,6 +354,8 @@ pub(crate) struct ApiLaunch {
     pub effort: String,
     pub system: String,
     pub timeout_secs: u64,
+    /// 서버 무응답 상한(설정 `ai.stall_secs` · 0 = `timeout_secs`만).
+    pub stall_secs: u64,
     pub max_tokens: u64,
     /// 비용 표(설정 `ai.prices`).
     pub prices: String,
@@ -373,6 +377,18 @@ impl Host {
             steer_keys: Vec::new(),
             steer_ids: Arc::new(Mutex::new(Vec::new())),
             steer_seq: 0,
+            net_beat: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        }
+    }
+
+    /// ★ API 응답을 기다리는데 서버에서 아무것도 오지 않은 시간(초 · T-541) — 기다리는 중이 아니면 `None`.
+    pub(crate) fn net_silent_secs(&self) -> Option<u64> {
+        if !self.busy {
+            return None;
+        }
+        match self.net_beat.load(Ordering::Relaxed) {
+            0 => None,
+            at => Some(super::now_ms().saturating_sub(at) / 1000),
         }
     }
 
@@ -900,6 +916,9 @@ impl Host {
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         let stop2 = stop.clone();
+        // 턴마다 새 박동 칸(멈춘 옛 스레드가 늦게 적는 값이 새 턴에 섞이지 않게).
+        self.net_beat = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let beat = self.net_beat.clone();
         let spawned = std::thread::Builder::new()
             .name("ai-api".into())
             .spawn(move || {
@@ -955,6 +974,8 @@ impl Host {
                     &l.system,
                     &mut msgs,
                     l.timeout_secs,
+                    l.stall_secs,
+                    &beat,
                     l.max_tokens,
                     &l.prices,
                     &wtx,

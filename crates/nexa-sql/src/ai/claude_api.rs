@@ -212,6 +212,8 @@ pub(crate) struct Assembled {
     pub stop_reason: String,
     pub usage: Usage,
     pub error: Option<String>,
+    /// `message_stop`을 받았다(T-541 · 스트림이 끝까지 왔다는 표시 — 도중에 끊긴 본문과 구분).
+    pub ended: bool,
 }
 
 impl Assembled {
@@ -248,6 +250,8 @@ pub(crate) struct SseSink<'a> {
     emit: &'a mut dyn FnMut(AiEvent),
     /// ■ 깃발(11-15): 서 있으면 다음 조각에서 받기를 끊는다 — 종전에는 멈춘 뒤에도 응답을 끝까지 받았다.
     stop: Option<&'a std::sync::atomic::AtomicBool>,
+    /// ★ 서버 바이트가 마지막으로 온 시각(ms · T-541): 조각(ping 포함)마다 적는다 — UI가 "서버 무응답 N초"를 보이는 근거.
+    beat: Option<&'a std::sync::atomic::AtomicU64>,
 }
 
 impl<'a> SseSink<'a> {
@@ -259,7 +263,14 @@ impl<'a> SseSink<'a> {
             partial_json: Vec::new(),
             emit,
             stop: None,
+            beat: None,
         }
+    }
+
+    /// 서버 바이트 도착 시각을 적을 자리(T-541).
+    pub(crate) fn with_beat(mut self, beat: Option<&'a std::sync::atomic::AtomicU64>) -> Self {
+        self.beat = beat;
+        self
     }
 
     /// ■ 깃발을 건다 — 서면 `write`가 오류로 돌아가 요청이 끊긴다.
@@ -363,6 +374,7 @@ impl<'a> SseSink<'a> {
                     self.out.usage.output = u.output;
                 }
             }
+            "message_stop" => self.out.ended = true,
             "error" => {
                 let msg = jget(&v, "error")
                     .map(|e| jstr(e, "message"))
@@ -445,6 +457,9 @@ impl Write for SseSink<'_> {
         {
             return Err(std::io::Error::other("stopped"));
         }
+        if let Some(b) = self.beat {
+            b.store(super::now_ms(), std::sync::atomic::Ordering::Relaxed);
+        }
         if self.raw.len() < RAW_KEEP {
             let n = buf.len().min(RAW_KEEP - self.raw.len());
             self.raw.extend_from_slice(&buf[..n]);
@@ -500,20 +515,83 @@ pub(crate) fn http_error_text(
     out
 }
 
+/// ★ 서버 무응답 상한(순수 · T-541): `ai.stall_secs`(0 = 따로 두지 않음)와 `ai.timeout_secs` 가운데 짧은 쪽 · 최소 10초.
+pub(crate) fn stall_limit(timeout_secs: u64, stall_secs: u64) -> u64 {
+    let t = timeout_secs.max(10);
+    if stall_secs == 0 {
+        t
+    } else {
+        stall_secs.max(10).min(t)
+    }
+}
+
+/// 네트워크 실패의 갈래(순수 · T-541).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NetFail {
+    /// 상한 동안 서버에서 한 바이트도 오지 않았다(조용히 끊긴 회선).
+    Stalled,
+    /// 연결이 끊겼거나 서버에 닿지 못했다(리셋 · 도중 종료 · 이름 풀이 실패 · 경로 없음).
+    Lost,
+    /// 그 밖(TLS · 프로토콜) — 원문 그대로.
+    Other,
+}
+
+/// 네트워크 오류의 갈래(순수).
+pub(crate) fn net_fail(e: &nsql_net::NetError) -> NetFail {
+    use std::io::ErrorKind as K;
+    match e {
+        nsql_net::NetError::Io(io) => match io.kind() {
+            K::TimedOut | K::WouldBlock => NetFail::Stalled,
+            K::ConnectionReset
+            | K::ConnectionAborted
+            | K::ConnectionRefused
+            | K::BrokenPipe
+            | K::UnexpectedEof
+            | K::NotConnected
+            | K::NetworkUnreachable
+            | K::HostUnreachable
+            | K::NetworkDown => NetFail::Lost,
+            // 이름 풀이 실패(`resolve <host>: …` · nsql-net) = 회선이 없을 때 가장 먼저 나는 오류.
+            _ if io.to_string().starts_with("resolve ") => NetFail::Lost,
+            _ => NetFail::Other,
+        },
+        nsql_net::NetError::Http(s) if s.starts_with("connection closed") => NetFail::Lost,
+        _ => NetFail::Other,
+    }
+}
+
+/// 네트워크 오류 글(T-541): 끊김·무응답이면 안내 한 줄 + 괄호 안 원문 · 아니면 원문.
+pub(crate) fn net_error_text(e: &nsql_net::NetError, stall_secs: u64) -> String {
+    use nsql_i18n::{t, tf, Msg};
+    match net_fail(e) {
+        NetFail::Stalled => format!(
+            "{}\n({e})",
+            tf(Msg::AiNetStalled, &[&stall_secs.to_string()])
+        ),
+        NetFail::Lost => format!("{}\n({e})", t(Msg::AiNetLost)),
+        NetFail::Other => e.to_string(),
+    }
+}
+
 /// 한 턴의 네트워크 호출 — 응답을 조립해 돌려준다(HTTP 오류는 본문을 오류로).
+/// ★ T-541: 연결·읽기 상한 = `stall_secs`(서버는 생각 중에도 ping을 보낸다 → 그동안 한 바이트도 없으면 끊긴 것) ·
+///   `beat` = 서버 바이트 도착 시각(기다리는 동안만 0이 아님 · UI 표시용).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn stream_once(
     base_url: &str,
     auth: &ApiAuth,
     workspace: &str,
     body: &Json,
-    timeout_secs: u64,
+    stall_secs: u64,
     emit: &mut dyn FnMut(AiEvent),
     stop: Option<&std::sync::atomic::AtomicBool>,
+    beat: Option<&std::sync::atomic::AtomicU64>,
 ) -> Result<Assembled, String> {
     let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
+    let stall_secs = stall_secs.max(10);
     let mut o = nsql_net::Options {
-        timeout: std::time::Duration::from_secs(timeout_secs.max(10)),
-        io_timeout: Some(std::time::Duration::from_secs(timeout_secs.max(10))),
+        timeout: std::time::Duration::from_secs(stall_secs),
+        io_timeout: Some(std::time::Duration::from_secs(stall_secs)),
         ..nsql_net::Options::default()
     };
     o.headers.push(auth.header());
@@ -528,13 +606,26 @@ pub(crate) fn stream_once(
             .push(("anthropic-workspace-id".into(), workspace.to_string()));
     }
     let payload = json_dump(body).into_bytes();
-    let mut sink = SseSink::new(emit).with_stop(stop);
+    let mut sink = SseSink::new(emit).with_stop(stop).with_beat(beat);
+    if let Some(b) = beat {
+        b.store(super::now_ms(), std::sync::atomic::Ordering::Relaxed);
+    }
     let r = nsql_net::request("POST", &url, Some(&payload), &o, &mut sink, &mut |_, _| {});
+    if let Some(b) = beat {
+        b.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
     sink.finish();
     match r {
         Ok(resp) if (200..300).contains(&resp.status) => {
             if let Some(e) = sink.out.error.take() {
                 return Err(e);
+            }
+            // ★ 끝 표시 없이 닫힌 본문 = 도중에 끊긴 것(T-541): 종전에는 받은 데까지를 정상 종료(`end_turn`)로 쳤다.
+            if sink.out.stop_reason.is_empty() && !sink.out.ended {
+                return Err(format!(
+                    "{}\n(stream ended before the response was complete)",
+                    nsql_i18n::t(nsql_i18n::Msg::AiNetLost)
+                ));
             }
             Ok(sink.out)
         }
@@ -548,7 +639,7 @@ pub(crate) fn stream_once(
                 resp.header("retry-after"),
             ))
         }
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(net_error_text(&e, stall_secs)),
     }
 }
 
@@ -669,6 +760,8 @@ pub(crate) fn run_turn(
     system: &str,
     messages: &mut Vec<Json>,
     timeout_secs: u64,
+    stall_secs: u64,
+    beat: &std::sync::atomic::AtomicU64,
     max_tokens: u64,
     prices: &str,
     tx: &mpsc::Sender<AiEvent>,
@@ -704,9 +797,10 @@ pub(crate) fn run_turn(
             auth,
             workspace,
             &body,
-            timeout_secs,
+            stall_limit(timeout_secs, stall_secs),
             &mut emit,
             Some(stop),
+            Some(beat),
         ) {
             Ok(a) => a,
             // ■로 끊은 요청은 오류가 아니다.
@@ -1034,5 +1128,142 @@ mod tests {
             },
         )]));
         assert!(r.contains("\"tool_use_id\":\"t1\"") && r.contains("\"is_error\":false"));
+    }
+
+    /// T-541: 무응답 상한 = `ai.stall_secs`와 `ai.timeout_secs` 가운데 짧은 쪽(0 = 따로 없음 · 최소 10초).
+    #[test]
+    fn stall_limit_is_the_shorter_of_the_two() {
+        assert_eq!(super::stall_limit(300, 60), 60);
+        assert_eq!(super::stall_limit(300, 0), 300);
+        assert_eq!(super::stall_limit(30, 60), 30);
+        assert_eq!(super::stall_limit(300, 3), 10);
+        assert_eq!(super::stall_limit(5, 0), 10);
+    }
+
+    /// T-541: 끊김·무응답으로 보이는 오류만 안내 글로 바꾼다(원문은 괄호 안에 남긴다).
+    #[test]
+    fn net_errors_are_classified() {
+        use super::{net_error_text, net_fail, NetFail};
+        use std::io::{Error, ErrorKind};
+        let io = |k: ErrorKind| nsql_net::NetError::Io(Error::new(k, "x"));
+        assert_eq!(net_fail(&io(ErrorKind::TimedOut)), NetFail::Stalled);
+        assert_eq!(net_fail(&io(ErrorKind::WouldBlock)), NetFail::Stalled);
+        assert_eq!(net_fail(&io(ErrorKind::ConnectionReset)), NetFail::Lost);
+        assert_eq!(net_fail(&io(ErrorKind::ConnectionAborted)), NetFail::Lost);
+        assert_eq!(net_fail(&io(ErrorKind::UnexpectedEof)), NetFail::Lost);
+        let dns = nsql_net::NetError::Io(Error::other("resolve api.example.com: no such host"));
+        assert_eq!(net_fail(&dns), NetFail::Lost);
+        let cut = nsql_net::NetError::Http("connection closed inside chunked body".into());
+        assert_eq!(net_fail(&cut), NetFail::Lost);
+        assert_eq!(
+            net_fail(&nsql_net::NetError::Tls("bad cert".into())),
+            NetFail::Other
+        );
+        assert_eq!(net_fail(&io(ErrorKind::PermissionDenied)), NetFail::Other);
+        let t = net_error_text(&io(ErrorKind::TimedOut), 60);
+        assert!(t.contains("60") && t.ends_with("(x)"), "{t}");
+        assert_eq!(
+            net_error_text(&nsql_net::NetError::Tls("bad cert".into()), 60),
+            "TLS: bad cert"
+        );
+    }
+
+    /// 요청을 한 번 받고 `body`를 SSE 본문으로 돌려준 뒤 닫는 로컬 서버(평문 · 길이 표시 없음 = 닫힘이 끝).
+    fn serve_once(body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = l.accept() {
+                let mut buf = [0u8; 4096];
+                let mut got = Vec::new();
+                // 요청을 끝까지(머리 + `Content-Length` 본문) 읽는다 — 읽지 않은 바이트를 둔 채 닫으면 OS가 리셋을 보내
+                //   보낸 응답이 상대에 닿기 전에 버려질 수 있다(Windows 실측).
+                let need = |g: &[u8]| -> Option<usize> {
+                    let end = g.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
+                    let head = String::from_utf8_lossy(&g[..end]).to_ascii_lowercase();
+                    let cl = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    Some(end + cl)
+                };
+                while need(&got).is_none_or(|n| got.len() < n) {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => got.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = s.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+                );
+                let _ = s.write_all(body.as_bytes());
+                let _ = s.flush();
+                // 쓰기만 닫고 상대가 닫을 때까지 기다린다(정상 종료 = FIN).
+                let _ = s.shutdown(std::net::Shutdown::Write);
+                let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                while matches!(s.read(&mut buf), Ok(n) if n > 0) {}
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    /// T-541: 끝 표시(`stop_reason` · `message_stop`) 없이 닫힌 본문은 정상 종료가 아니라 끊김 오류다(종전 = `end_turn`).
+    #[test]
+    fn stream_cut_before_the_end_is_an_error() {
+        let cut = concat!(
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"half\"}}\n\n",
+        );
+        let url = serve_once(cut);
+        let beat = std::sync::atomic::AtomicU64::new(0);
+        let mut emit = |_e: super::AiEvent| {};
+        let body = super::json_parse("{}").expect("json");
+        let r = super::stream_once(
+            &url,
+            &super::ApiAuth::Key("k".into()),
+            "",
+            &body,
+            10,
+            &mut emit,
+            None,
+            Some(&beat),
+        );
+        let e = r.expect_err("cut stream must be an error");
+        // 서버가 요청 본문을 다 읽지 않고 닫으면 OS에 따라 리셋으로 보인다 — 어느 쪽이든 끊김 안내로 시작한다.
+        assert!(
+            e.starts_with(nsql_i18n::t(nsql_i18n::Msg::AiNetLost)),
+            "{e}"
+        );
+        // 기다림이 끝나면 박동 칸은 0(기다리는 중이 아님).
+        assert_eq!(beat.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    /// T-541 대조: 끝까지 온 본문은 그대로 성공.
+    #[test]
+    fn complete_stream_is_ok() {
+        let full = concat!(
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"done\"}}\n\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        );
+        let url = serve_once(full);
+        let mut emit = |_e: super::AiEvent| {};
+        let body = super::json_parse("{}").expect("json");
+        let out = super::stream_once(
+            &url,
+            &super::ApiAuth::Key("k".into()),
+            "",
+            &body,
+            10,
+            &mut emit,
+            None,
+            None,
+        )
+        .expect("complete stream");
+        assert_eq!(out.stop_reason, "end_turn");
+        assert!(out.ended);
     }
 }

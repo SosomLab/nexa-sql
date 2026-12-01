@@ -524,14 +524,18 @@ impl App {
             self.explorer
                 .note_missing(self.sess.spec.as_ref(), name.as_deref(), schema.as_deref());
         }
-        if self.settings.flag("editor.minimap_errors") && line > 0 {
+        // ★ T-542(사용자 12-01 "AI가 조회한 뒤 편집기가 1줄로 간다"): 문서 밖에서 온 실행(AI 도구 · 디스크 실행 · 메뉴가 만든 문장)의
+        //   줄 번호는 그 문장 안의 줄이다 — 문서 줄로 읽으면 미니맵 표식과 캐럿이 엉뚱한 줄(대개 1줄)로 간다.
+        let from_doc = self.sess.run_from_doc;
+        if from_doc && self.settings.flag("editor.minimap_errors") && line > 0 {
             let ed_line = self.sess.run_line_base + line - 1;
             self.editors
                 .set_error_line(self.sess.run_editor, Some(ed_line));
         }
         // ★ T-371(사용자 10-19): 오류 위치로 캐럿 — 드라이버 위치(문장 안 글자)가 있으면 그 자리 · 없으면 문장 시작 줄.
         //   실행한 편집기 탭이 지금 활성일 때만(다른 탭·Output 보는 중엔 옮기지 않는다) · 선택은 만들지 않는다.
-        if self.settings.flag("editor.error_goto")
+        if from_doc
+            && self.settings.flag("editor.error_goto")
             && self.editors.active_id() == self.sess.run_editor
         {
             let start = self.sess.last_run_starts.get(index).copied().flatten();

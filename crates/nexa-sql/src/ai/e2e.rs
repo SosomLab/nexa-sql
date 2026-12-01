@@ -249,6 +249,7 @@ fn claude_api_tool_round_trip() {
         effort: p.effort.clone(),
         system: system.clone(),
         timeout_secs: 120,
+        stall_secs: 0,
         max_tokens: 4096,
         prices: String::new(),
     };

@@ -6574,6 +6574,15 @@ pub const REGISTRY: &[Entry] = &[
         default: "300",
     },
     Entry {
+        key: "ai.stall_secs",
+        cat: Msg::CatAi,
+        label: Msg::LblAiStall,
+        desc: Msg::DescAiStall,
+        // 60(T-541 · 12-01): 서버는 응답 중에 ping을 주기적으로 보낸다 → 그동안 한 바이트도 없으면 끊긴 회선. 0 = `ai.timeout_secs`만.
+        kind: SettingKind::Int { min: 0, max: 3600 },
+        default: "60",
+    },
+    Entry {
         key: "ai.max_tokens",
         cat: Msg::CatAi,
         label: Msg::LblAiMaxTokens,

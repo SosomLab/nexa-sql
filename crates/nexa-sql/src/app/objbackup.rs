@@ -261,6 +261,8 @@ pub(crate) struct ObjBackupRun {
     line_base: usize,
     all: bool,
     whole: bool,
+    /// 미뤄 둔 실행이 편집기 문서에서 온 것인가(T-542 · 재진입 때 되살린다).
+    from_doc: bool,
     sid: u64,
     server: ConnectSpec,
     profile: String,
@@ -325,6 +327,7 @@ impl App {
             line_base,
             all,
             whole,
+            from_doc: self.run_doc_hint,
             sid: self.sess.id,
             profile: self.sess.profile.clone(),
             prod,
@@ -496,11 +499,14 @@ impl App {
             return;
         }
         let (src, lb, all, whole) = (run.src, run.line_base, run.all, run.whole);
+        let from_doc = run.from_doc;
         // 재진입이 실제로 시작됐는가(문지기·열린 트랜잭션 가드에 막히면 시작되지 않는다) · 막혔으면 그 이유(상태줄 글).
         let started = self.with_sess(run.sid, |a| {
             a.objbk_skip_once = true;
             a.prod_confirmed_once = true;
+            a.run_doc_hint = from_doc;
             a.run_text_in(src, lb, all, whole);
+            a.run_doc_hint = false;
             a.objbk_skip_once = false;
             a.prod_confirmed_once = false;
             if a.sess.busy {

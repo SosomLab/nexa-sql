@@ -1432,6 +1432,8 @@ impl App {
         // 실행 계획 = 래핑한 스크립트라 편집기 좌표와 무관(T-371 폴백 = 줄).
         self.sess.last_run_starts = Vec::new();
         self.sess.run_src_base = None;
+        // 결과 새로고침의 문장은 그리드가 든 원문이다 — 문서 줄과 무관(T-542 · 오류가 나도 캐럿을 옮기지 않는다).
+        self.sess.run_from_doc = false;
         let max_rows = self.grid.page_rows();
         self.sess.submit(
             pass,
