@@ -183,6 +183,7 @@ Linux    /usr/bin/nexa-sql · /usr/bin/nsql · /usr/lib/nexa-sql/ (공유 so) ·
 - **v0.8.2(11-16) = winget 자동 제출 · choco 제출** — guard winget 제출 true → **PR #480985**(병합 2026-11-15T18:25:16Z) · choco guard "마지막으로 올린 0.8.0 승인됨 · 대기 중인 제출 없음 — 제출." → 0.8.2 push(검수 대기 · 0.8.1은 choco에 올리지 않고 건너뜀 = 위 줄의 수동 dispatch 불필요) · 드라이버 `drivers-v0.1.13` 함께(먼저 · pre-release) · Homebrew 0a26b62 · pkg.sosomlab.com APT·RPM 0.8.2 ✓ · [journal 11-16 §8](journal/2026-11-16.md)
 - **v0.9.0(11-20) = winget 자동 제출 · choco 제출** — guard winget 제출 true → **PR #484277**(검수 대기) · choco guard "마지막으로 올린 0.8.2 승인됨 · 대기 중인 제출 없음 — 제출." → 0.9.0 push(검수 대기) · 드라이버 `drivers-v0.1.14` 함께(먼저 · pre-release) · Homebrew f6c31a0 · pkg.sosomlab.com APT 0.9.0 ✓ · [journal 11-20 §3](journal/2026-11-20.md)
 - **v0.11.0(12-01) = winget 자동 제출 · choco 제출 · 드라이버 릴리스 없음** — guard winget 제출 true → **PR #493319**(검수 대기) · choco guard "마지막으로 올린 0.10.2 승인됨 · 대기 중인 제출 없음 — 제출." → 0.11.0 제출(검수 대기) · pkg.sosomlab.com APT·RPM 0.11.0 ✓ · Homebrew b718580(macOS 러너 미배정 취소 → 재실행 ✓) · 설치본 v0.10.2 대비 +10.3~16.0 %(D-567 문구 실음) · [journal 12-01](journal/2026-12-01.md)
+- **v0.11.1(12-02) = winget 자동 제출 · choco 제출 · 드라이버 릴리스 없음** — guard winget 제출 true → **PR #494211**(검수 대기 · 0.11.0 #493319 병합) · choco guard "마지막으로 올린 0.11.0 승인됨 · 대기 중인 제출 없음 — 제출." → 0.11.1 제출(검수 대기) · pkg.sosomlab.com repo.json·APT 0.11.1 ✓ · Homebrew f26426c · 설치본 v0.11.0 대비 +0.04~0.12 % · [journal 12-01 §9](journal/2026-12-01.md)
 
 ### 5-4. 남은 확인
 
