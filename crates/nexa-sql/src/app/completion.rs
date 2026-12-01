@@ -384,6 +384,39 @@ impl App {
         };
         let to = text[..end_b].chars().count();
         let mut inv = Invalidations::default();
+        // ★ 다중 캐럿(사용자 12-01 "멀티커서 모드인 경우 여러 컬럼에 동시에"): 종전 = 주 캐럿 한 곳만 바꾸고 다중 캐럿이 풀렸다 →
+        //   캐럿마다 같은 꼴의 구간(주 캐럿의 접두·꼬리 길이 · 글이 같을 때)을 잡아 한 번의 편집으로 모두 바꾼다(되돌리기 한 번).
+        let regions = self.editors.cur().regions();
+        let primary = self.editors.cur().caret();
+        if regions.len() > 1 && (from..=to).contains(&primary) {
+            let spans = {
+                let buf = self.editors.cur().buf();
+                let carets: Vec<usize> = regions.iter().map(|r| r.1).collect();
+                let len = buf.len();
+                multi_caret_spans(&carets, primary, from, to, len, |a, b| {
+                    buf.slice_string(a, b)
+                })
+            };
+            if let Some(spans) = spans {
+                let back = a.caret_back;
+                let ed = self.ed_mut();
+                ed.set_regions_pub(&spans);
+                ed.paste(&a.text, &mut inv);
+                if back > 0 {
+                    let moved: Vec<(usize, usize)> = ed
+                        .regions()
+                        .iter()
+                        .map(|r| {
+                            let at = r.1.saturating_sub(back);
+                            (at, at)
+                        })
+                        .collect();
+                    ed.set_regions_pub(&moved);
+                }
+                self.redraw();
+                return;
+            }
+        }
         self.ed_mut().replace_range(from, to, &a.text, &mut inv);
         if a.caret_back > 0 {
             let at = (from + a.text.chars().count()).saturating_sub(a.caret_back);
@@ -620,5 +653,91 @@ impl App {
         c.grammar = ok;
         c.detail_card = c.detail_card && ok;
         c
+    }
+}
+
+/// ★ 다중 캐럿 완성의 바꿀 구간(순수 · 12-01): 주 캐럿이 `[from, to)`를 바꿀 때 다른 캐럿은 **같은 길이의 접두**(캐럿 앞 `primary - from`
+/// 글자)와 **같은 길이의 꼬리**(캐럿 뒤 `to - primary` 글자)를 바꾼다 — 그 글이 주 캐럿 것과 같을 때만(대소문자 무시). 접두가 다르면
+/// 그 캐럿은 **끼워 넣기만**(앞 글을 지우지 않는다 · 엉뚱한 글을 지우지 않는 쪽이 보수적) · 꼬리가 다르면 꼬리는 건드리지 않는다.
+/// 구간이 겹치면 `None`(호출자가 종전처럼 주 캐럿만 바꾼다). `slice(a, b)` = 글자 구간의 글 · `len` = 문서 글자 수.
+pub(crate) fn multi_caret_spans(
+    carets: &[usize],
+    primary: usize,
+    from: usize,
+    to: usize,
+    len: usize,
+    slice: impl Fn(usize, usize) -> String,
+) -> Option<Vec<(usize, usize)>> {
+    let (pre, post) = (primary.checked_sub(from)?, to.checked_sub(primary)?);
+    let (head, tail) = (slice(from, primary), slice(primary, to));
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    let mut out: Vec<(usize, usize)> = Vec::with_capacity(carets.len());
+    for &c in carets {
+        let c = c.min(len);
+        let a = if c >= pre && same(&slice(c - pre, c), &head) {
+            c - pre
+        } else {
+            c
+        };
+        let b = if post > 0 && c + post <= len && same(&slice(c, c + post), &tail) {
+            c + post
+        } else {
+            c
+        };
+        out.push((a, b));
+    }
+    out.sort_unstable();
+    out.dedup();
+    out.windows(2).all(|w| w[0].1 <= w[1].0).then_some(out)
+}
+
+#[cfg(test)]
+mod multi_caret_tests {
+    use super::multi_caret_spans;
+
+    fn spans(
+        text: &str,
+        carets: &[usize],
+        primary: usize,
+        from: usize,
+        to: usize,
+    ) -> Option<Vec<(usize, usize)>> {
+        let cs: Vec<char> = text.chars().collect();
+        multi_caret_spans(carets, primary, from, to, cs.len(), |a, b| {
+            cs[a..b].iter().collect()
+        })
+    }
+
+    #[test]
+    fn same_prefix_on_every_line_is_replaced_everywhere() {
+        // 세 줄 `AND A.Z = 1` — 캐럿은 각 줄의 `Z` 뒤 · 주 캐럿 = 마지막 줄 · 접두 `Z`.
+        let text = "AND A.Z = 1
+AND A.Z = 2
+AND A.z = 3";
+        let carets = [7, 19, 31];
+        assert_eq!(
+            spans(text, &carets, 31, 30, 31),
+            Some(vec![(6, 7), (18, 19), (30, 31)])
+        );
+    }
+
+    #[test]
+    fn different_prefix_only_inserts_and_tail_is_matched_separately() {
+        // 둘째 줄은 접두가 다르다(`Q`) → 끼워 넣기만 · 꼬리(`OLD`)는 같은 줄에서만 바꾼다.
+        let text = "A.ZOLD
+A.Q
+A.ZOLD";
+        // 주 캐럿 = 첫 줄 `Z` 뒤(3) · 바꿀 구간 2..6(`ZOLD`).
+        assert_eq!(
+            spans(text, &[3, 10, 14], 3, 2, 6),
+            Some(vec![(2, 6), (10, 10), (13, 17)])
+        );
+    }
+
+    #[test]
+    fn overlapping_spans_fall_back() {
+        // 캐럿 둘이 붙어 있어 구간이 겹친다 → None(주 캐럿만 바꾸는 종전 길).
+        assert_eq!(spans("ZZ", &[1, 2], 2, 1, 2), Some(vec![(0, 1), (1, 2)]));
+        assert_eq!(spans("ZZZ", &[2, 3], 3, 1, 3), None);
     }
 }

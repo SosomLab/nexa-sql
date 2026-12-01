@@ -727,6 +727,12 @@ cells={n}
             self.intel_request(true);
             return;
         }
+        // 자체 시험(12-01 · 다중 캐럿 완성): `intel.pick:<n>` = 후보 n번(0부터)을 확정한다(팝업 클릭·Enter와 같은 길).
+        if let Some(n) = id.strip_prefix("intel.pick:") {
+            self.intel.pick_with(&format!("intel:{n}"), false);
+            self.intel_apply();
+            return;
+        }
         if let Some(path) = id.strip_prefix("intel.dump:") {
             let _ = std::fs::write(path, self.intel.dump_cands());
             return;
