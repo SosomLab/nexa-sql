@@ -6,7 +6,7 @@ Open it with **Edit ▸ Preferences** (Ctrl+,). The left side has a search box a
 
 ![Settings window](images/settings-window.png)
 
-*Settings window — cards filtered by the search text (result filter) · key names · default values · category tree on the left*
+*Settings window — cards filtered by the search text (`grid.filter`) · key names · default values · category tree on the left*
 
 ## Card order
 

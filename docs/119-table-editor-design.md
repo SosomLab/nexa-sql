@@ -761,3 +761,21 @@ SQLite(9차 보완 = 20e7706b에 든 자동 인덱스 숨김) — `item`(`code T
 1회차(03:13 ~ 03:47)는 컬럼을 고른 상태의 누름이 열리지 않아 실패 → 위 표의 마지막 줄대로 고친 뒤 2회차. 있음 신호의 판정 표 = journal 11-29 §7.
 
 **한계 · 확인하지 않은 것(11차 · 버튼)** = 버튼에 글 · 툴팁은 없다(도형만 · `objdetail.rs`에 툴팁 코드 없음 = grep) · 외래 키 · 트리거 줄 선택 상태의 누름 · SQLite 밖 방언에서의 누름(PostgreSQL은 머리 글 그림만) · 실제 마우스의 hover 모습 · 높은 배율(HiDPI)에서의 도형 · 한국어 UI · 키보드로 버튼에 닿는 길(없는 것으로 보임 — 명령 `obj.edit_structure`는 따로 있다) · Windows · macOS · 사용자 실기.
+
+### 10-15. 12차(12-01 · 인덱스 콜레이션 읽기 · 쓰기 + 보관 글 주석 보존 · journal 12-01 §6)
+
+§10-3 11의 둘째 조각(첫 조각 = 9차 정렬).
+
+| 조각 | 내용 |
+|---|---|
+| 모델 | `Index.cols` 한 항목 = `이름 [COLLATE 콜레이션] [DESC]`(한 칸씩 · 대문자 낱말 · 콜레이션 이름에 빈칸 없음) — `split_index_col` · `index_col`(순수). 새 필드 없이 9차의 정렬 꼬리와 같은 방식 |
+| 읽기 | 인덱스 속성 질의의 아홉째 칸 = 콜레이션 이름(PostgreSQL `pg_collation.collname` · SQLite `pragma_index_xinfo.coll`). 깃발 `C`에 이름이 함께 오면 **잠그지 않고** 항목에 싣는다 · 이름을 모르면 종전처럼 `C` 잠금 |
+| 쓰기 | `CREATE INDEX … (이름 COLLATE x [DESC])` — PostgreSQL은 콜레이션 이름을 늘 인용(`"en_US"`) · 그 밖은 단순 식별자면 그대로(SQLite `NOCASE`) |
+| 화면 | 새 칸 없음 — 컬럼 칸에 `name collate nocase desc`처럼 친다(낱말은 대소문자 무시 · 콜레이션 이름은 친 그대로 · 감싼 따옴표만 뗀다) |
+| 보관 글 | 미리보기에서 고친 스크립트를 **끝까지 보냈으면** `_applied.sql`에 사용자가 쓴 글 그대로(주석 보존 · `applied_body`) · 도중에 멈췄으면 보낸 문장만 |
+
+**제약** — 콜레이션을 인덱스 컬럼에 쓸 수 없는 방언(Oracle · SQL Server · MySQL)에서 치면 서버가 구문 오류로 거절한다(편집기가 미리 막지 않는다). 컬럼 선언의 콜레이션을 물려받은 SQLite 인덱스도 이제 `COLLATE` 꼬리와 함께 보인다(다시 만들어도 같은 뜻).
+
+**검증** — nsql-ddl 시험 1 · nsql-catalog 시험 1 · 화면 시험 1 · V1 `tbledit-ixcoll`(SQLite · 기존 인덱스 읽기 · 새 인덱스 문장 · 적용 뒤 CLI에서 정의 확인 = 7/0). **PostgreSQL 질의는 실서버로 돌려 보지 않았다.**
+
+**남은 것(§10-3 11)** — 인덱스 코멘트 · 방언 옵션 쓰기(`INCLUDE` · `WHERE` · 메서드 · clustered …).

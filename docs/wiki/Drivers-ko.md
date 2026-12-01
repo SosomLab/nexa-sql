@@ -6,6 +6,38 @@
 
 > **드라이버 자체 완결(10-25).** Db2 드라이버는 DRDA를 직접 말하므로 IBM 클라이언트가 필요 없습니다(아래 clidriver 절차는 Windows ODBC 폴백용). Linux/macOS의 ODBC 드라이버는 드라이버 관리자를 함께 담고 있어 **벤더 ODBC 드라이버만 설치하면 되고 unixODBC는 필요 없습니다.**
 
+## Oracle Thin — 드라이버 0.1.17 이전에 저장된 수
+
+**0.1.17**보다 오래된 Oracle Thin 드라이버는 100의 배수인 정수(100, 1000, 12300 …)를 **바인드 값**으로 보낼 때 정규형이 아닌 NUMBER로 보냈습니다. 현재 드라이버(`drivers-v0.1.18`)에서 고쳐졌습니다. 갱신:
+
+```
+nsql driver update oracle-thin
+```
+
+드라이버를 갱신해도 이미 저장된 값은 **바뀌지 않습니다.** 그렇게 저장된 행은 결과 그리드에서는 정상으로 보이지만 `WHERE c = 300`으로 찾아지지 않습니다.
+
+영향받은 행 **찾기**(깨진 값만 나옵니다):
+
+```sql
+SELECT * FROM t WHERE c <> c * 1;
+```
+
+`DUMP(c) <> DUMP(c * 1)`, `VSIZE(c) <> VSIZE(c * 1)`도 같은 행을 돌려줍니다.
+
+**고치기**:
+
+```sql
+UPDATE t SET c = c * 1 WHERE c <> c * 1;
+COMMIT;
+```
+
+`c / 1`, `c + 1 - 1`, `POWER(c, 1)`도 정규화합니다. `c + 0`, `ROUND`, `CAST`, 자기 대입은 정규화하지 **않고**, `TO_CHAR(c)`는 ORA-01722로 실패합니다.
+
+- **유니크 칸** — 깨진 300 옆에 정상 300이 들어가 있을 수 있습니다. 그러면 고치기 문장이 ORA-00001로 실패하므로 겹친 행을 먼저 정리합니다.
+- **키 칸** — 키 자체가 깨졌으면 `WHERE id = 500`이 0행이고, 그리드에서 그 행을 편집하면 거절됩니다(대상 행 = 0). `UPDATE t SET id = id * 1 WHERE id <> id * 1; COMMIT;`을 먼저 실행한 뒤 다시 편집합니다.
+
+설치본에 든 Oracle OCI 드라이버는 해당하지 않습니다.
+
 ## IBM Db2 — 네이티브 드라이버(권장)
 
 Nexa SQL은 자체 DRDA 드라이버로 Db2(LUW)에 접속합니다 — IBM 클라이언트·ODBC가 필요 없습니다. `db2://사용자:비밀번호@호스트:50000/DB`로 처음 접속하면(또는 데이터베이스 로그인 창 DB 종류 **Db2**) 드라이버 패키지(`db2` · 최신 `drivers-v<ver>` 릴리스)를 자동으로 내려받아 설치합니다(`nsql driver install db2`로도 설치). 폐쇄망은 `nsql driver install --file nsql-drivers-all-<버전>-<os>-<arch>.zip`. 서버가 지원하면 암호화 로그인(SECMEC 9)을 쓰며, 운영 환경은 TLS(`?tls=required`)를 권장합니다.

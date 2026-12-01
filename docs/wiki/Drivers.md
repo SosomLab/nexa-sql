@@ -6,6 +6,38 @@
 
 > **Self-contained drivers (10-25).** Each driver package works on its own: the IBM Db2 driver speaks DRDA natively (no IBM client needed — the clidriver steps below are only for the Windows ODBC fallback), and on Linux/macOS the ODBC driver bundles its own driver manager — **install only the vendor's ODBC driver; unixODBC is not required**.
 
+## Oracle Thin — numbers stored before driver 0.1.17
+
+Oracle Thin drivers older than **0.1.17** sent whole numbers that are multiples of 100 (100, 1000, 12300 …) in a non-normalized NUMBER form when they were passed as **bind values**. The current driver (`drivers-v0.1.18`) fixes this. Update with:
+
+```
+nsql driver update oracle-thin
+```
+
+Updating the driver does **not** change values that were already stored. A row written that way looks right in a result grid, but `WHERE c = 300` does not find it.
+
+**Find** the affected rows (only broken values are returned):
+
+```sql
+SELECT * FROM t WHERE c <> c * 1;
+```
+
+`DUMP(c) <> DUMP(c * 1)` and `VSIZE(c) <> VSIZE(c * 1)` return the same rows.
+
+**Fix** them:
+
+```sql
+UPDATE t SET c = c * 1 WHERE c <> c * 1;
+COMMIT;
+```
+
+`c / 1`, `c + 1 - 1` and `POWER(c, 1)` normalize as well. `c + 0`, `ROUND`, `CAST` and assigning the column to itself do **not**, and `TO_CHAR(c)` fails with ORA-01722.
+
+- **Unique columns** — a normal 300 can have been inserted next to a broken 300. The fix then fails with ORA-00001: remove the duplicate first.
+- **Key columns** — when the key itself is broken, `WHERE id = 500` finds no row and editing that row in the grid is refused (target rows = 0). Run `UPDATE t SET id = id * 1 WHERE id <> id * 1; COMMIT;` first, then edit again.
+
+The Oracle OCI driver (in the installer) was not affected.
+
 ## IBM Db2 — native driver (recommended)
 
 Nexa SQL connects to IBM Db2 (LUW) with its own DRDA driver — no IBM client, no ODBC. The driver package (`db2`, from the latest `drivers-v<ver>` release) downloads and installs itself the first time you connect with `db2://user:password@host:50000/DATABASE` (or choose Database type **Db2** in the Database Login window); you can also run `nsql driver install db2`. Offline: `nsql driver install --file nsql-drivers-all-<ver>-<os>-<arch>.zip`. Encrypted login (SECMEC 9) is used when the server offers it; for production use TLS (`?tls=required`).

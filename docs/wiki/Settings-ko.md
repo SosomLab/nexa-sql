@@ -6,7 +6,7 @@
 
 ![설정 창](images/settings-window.png)
 
-*설정 창 — 검색어(result filter)로 거른 카드 · 키 이름 · 기본값 · 왼쪽 분류 트리*
+*설정 창 — 검색어(`grid.filter`)로 거른 카드 · 키 이름 · 기본값 · 왼쪽 분류 트리*
 
 ## 카드 순서
 

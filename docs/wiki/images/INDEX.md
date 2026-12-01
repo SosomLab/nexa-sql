@@ -3,6 +3,8 @@
 Captured 2026-10-07 on Windows · English UI · light theme · SQLite demo database (`departments` · `employees` · `customers` · `products` · `orders` · `order_items` · 2 views) · Release build · window 1280×800.
 Full-window shots are 1280×831 with the window shadow trimmed; `detail-*` files are close-ups cut from the same shots.
 
+Recaptured 2026-12-01 on Windows (headless · Debug build · same demo schema, larger data · main window 1280×800 without the OS title bar): main-window · import-window · settings-window · object-explorer-details · object-explorer-filter · variables-window · transaction-log · table-editor · memory-window · sessions-window · run-status-card · detail-run-status-card · bookmarks · outline · project-explorer · project-explorer-filter · find-in-files · output-tab. The other files are still the 2026-10-07 shots (license-window is kept because its device code is masked by hand).
+
 | File | Wiki page | English caption (for the homepage) |
 |---|---|---|
 | main-window.png | Home | The main window: object explorer, SQL editor and the result grid with column type badges |
