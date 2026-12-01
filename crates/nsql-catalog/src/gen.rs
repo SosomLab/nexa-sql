@@ -1264,6 +1264,103 @@ fn close_table_body(
     Ok(())
 }
 
+/// ★ 자동 증가 컬럼의 정의 절(T-528 ⑤ · 12-01): 컬럼 이름 → `CREATE TABLE` 컬럼 줄에 끼울 절.
+///   종전에는 컬럼 메타(`columns`)가 identity를 읽지 않아 생성 DDL(객체 백업 포함)에서 **조용히 빠졌다** — 그 DDL로 되살리면
+///   자동 증가가 사라진다. 사전 질의가 실패하면(옛 서버 · 권한) 빈 표 = 종전 출력 그대로(생성 자체를 막지 않는다).
+///   - PostgreSQL: `GENERATED ALWAYS|BY DEFAULT AS IDENTITY [(START WITH s INCREMENT BY i)]`(시작·증분이 1·1이면 괄호 없음).
+///     `serial`은 서버가 `DEFAULT nextval(...)`로 돌려주므로 대상이 아니다(시퀀스는 따로 있다).
+///   - SQL Server: `IDENTITY(seed,increment)`.
+///
+/// 시퀀스의 **현재 값**은 DDL에 없다(구조만 · 데이터와 함께 되살릴 때는 값을 다시 맞춰야 한다).
+fn identity_clauses(
+    s: &mut dyn Session,
+    d: Dialect,
+    o: &ObjectInfo,
+) -> std::collections::HashMap<String, String> {
+    let sql = match d {
+        Dialect::Postgres => format!(
+            "SELECT a.attname, a.attidentity::text, COALESCE(q.seqstart::text, ''), COALESCE(q.seqincrement::text, '') FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid JOIN pg_namespace n ON n.oid = t.relnamespace LEFT JOIN pg_sequence q ON q.seqrelid = pg_get_serial_sequence(quote_ident(n.nspname) || '.' || quote_ident(t.relname), a.attname)::regclass WHERE n.nspname = {} AND t.relname = {} AND a.attnum > 0 AND NOT a.attisdropped AND a.attidentity <> ''",
+            lit(&o.schema),
+            lit(&o.name)
+        ),
+        Dialect::Mssql => format!(
+            "SELECT name, '', CAST(seed_value AS varchar(40)), CAST(increment_value AS varchar(40)) FROM sys.identity_columns WHERE object_id = OBJECT_ID({})",
+            lit(&qfull(d, o))
+        ),
+        _ => return Default::default(),
+    };
+    query(s, &sql)
+        .map(|rs| {
+            rs.rows
+                .iter()
+                .filter_map(|r| {
+                    identity_clause(d, &col(r, 1), &col(r, 2), &col(r, 3)).map(|c| (col(r, 0), c))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 자동 증가 절 한 개(순수): `kind` = PostgreSQL `attidentity`(`a` ALWAYS · `d` BY DEFAULT) · `start`/`incr` = 사전 글 그대로
+/// (비면 모름 → PostgreSQL은 괄호 없이 · SQL Server는 1).
+fn identity_clause(d: Dialect, kind: &str, start: &str, incr: &str) -> Option<String> {
+    // 사전 값만 숫자로 받아들인다(그 밖의 글은 DDL에 넣지 않는다).
+    let num = |v: &str| {
+        let t = v.trim();
+        let body = t.strip_prefix('-').unwrap_or(t);
+        (!body.is_empty() && body.chars().all(|c| c.is_ascii_digit())).then(|| t.to_string())
+    };
+    match d {
+        Dialect::Postgres => {
+            let mode = match kind.trim() {
+                "a" => "ALWAYS",
+                "d" => "BY DEFAULT",
+                _ => return None,
+            };
+            let mut out = format!("GENERATED {mode} AS IDENTITY");
+            if let (Some(st), Some(inc)) = (num(start), num(incr)) {
+                if st != "1" || inc != "1" {
+                    out.push_str(&format!(" (START WITH {st} INCREMENT BY {inc})"));
+                }
+            }
+            Some(out)
+        }
+        Dialect::Mssql => Some(format!(
+            "IDENTITY({},{})",
+            num(start).unwrap_or_else(|| "1".into()),
+            num(incr).unwrap_or_else(|| "1".into())
+        )),
+        _ => None,
+    }
+}
+
+/// ★ MySQL 계열의 자동 증가 컬럼 이름(T-528 ⑤): 이 방언의 생성 DDL은 키를 `ALTER`로 따로 붙이는데, `AUTO_INCREMENT`는
+///   `CREATE TABLE` 안에서 키와 함께 있어야 해 지금 구조로는 실을 수 없다 → 빠졌다는 사실을 DDL 머리에 주석으로 남긴다
+///   (조용히 빠지지 않게 · 실제로 싣는 것은 MySQL 환경에서 확인하며 = T-528 ①~④와 함께).
+fn mysql_auto_increment_cols(s: &mut dyn Session, o: &ObjectInfo) -> Vec<String> {
+    query(
+        s,
+        &format!(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = {} AND table_name = {} AND extra LIKE '%auto_increment%' ORDER BY ordinal_position",
+            lit(&o.schema),
+            lit(&o.name)
+        ),
+    )
+    .map(|rs| rs.rows.iter().map(|r| col(r, 0)).collect())
+    .unwrap_or_default()
+}
+
+/// 자동 증가가 빠졌다는 주석 줄(순수 · 빈 목록이면 빈 글).
+fn auto_increment_note(cols: &[String]) -> String {
+    if cols.is_empty() {
+        return String::new();
+    }
+    format!(
+        "-- NOTE: AUTO_INCREMENT is not included in this DDL (column: {}) - add it back after the key is created.\n",
+        cols.join(", ")
+    )
+}
+
 fn mssql_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbError> {
     let d = Dialect::Mssql;
     let c = cx();
@@ -1281,6 +1378,7 @@ fn mssql_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbErro
     )
     .map(|rs| rs.rows.iter().map(|r| (col(r, 0), col(r, 1))).collect())
     .unwrap_or_default();
+    let idents = identity_clauses(s, d, o);
     let qn = q(d, o);
     let mut out = header(d, o);
     out.push_str(&format!("-- Drop table\n\n-- DROP TABLE {qn};\n\n"));
@@ -1290,6 +1388,9 @@ fn mssql_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbErro
         let mut l = format!("\t{} {}", ident(d, &cdef.name), cdef.data_type);
         if let Some(cl) = coll.get(&cdef.name).filter(|v| !v.is_empty()) {
             l.push_str(&format!(" COLLATE {cl}"));
+        }
+        if let Some(ic) = idents.get(&cdef.name) {
+            l.push_str(&format!(" {ic}"));
         }
         if !cdef.default.is_empty() {
             l.push_str(&format!(" DEFAULT {}", strip_parens(&cdef.default)));
@@ -1469,6 +1570,7 @@ fn pg_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbError> 
         return Err(no_ddl(o));
     }
     let det = table_detail(s, &o.schema, &o.name)?;
+    let idents = identity_clauses(s, d, o);
     let qn = q(d, o);
     let mut out = header(d, o);
     out.push_str(&format!("-- Drop table\n\n-- DROP TABLE {qn};\n\n"));
@@ -1476,6 +1578,9 @@ fn pg_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbError> 
     let mut lines: Vec<String> = Vec::new();
     for cdef in &cols {
         let mut l = format!("\t{} {}", ident(d, &cdef.name), cdef.data_type);
+        if let Some(ic) = idents.get(&cdef.name) {
+            l.push_str(&format!(" {ic}"));
+        }
         if !cdef.default.is_empty() {
             l.push_str(&format!(" DEFAULT {}", cdef.default));
         }
@@ -1520,6 +1625,10 @@ fn pg_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbError> 
 /// 테이블 DDL 한 벌(일반 방언): CREATE TABLE + 제약 ALTER + 인덱스 CREATE.
 fn table_with_keys(s: &mut dyn Session, d: Dialect, o: &ObjectInfo) -> Result<String, DbError> {
     let mut out = table_ddl(s, &o.schema, &o.name)?;
+    if d == Dialect::Mysql {
+        let note = auto_increment_note(&mysql_auto_increment_cols(s, o));
+        out.insert_str(0, &note);
+    }
     let det = table_detail(s, &o.schema, &o.name)?;
     let qn = q(d, o);
     let extras = extras_for(s, d, o, &det.keys);
@@ -2228,5 +2337,50 @@ mod tests {
             "CREATE INDEX T_IX ON T (A)"
         ));
         assert!(!index_already_in(body, "garbage"));
+    }
+
+    /// T-528 ⑤: 자동 증가 절 — PostgreSQL은 ALWAYS/BY DEFAULT · 시작·증분이 1·1이면 괄호 없음 · SQL Server는 `IDENTITY(seed,incr)`.
+    #[test]
+    fn identity_clause_per_dialect() {
+        use super::{identity_clause, Dialect};
+        let pg = |k, s, i| identity_clause(Dialect::Postgres, k, s, i);
+        assert_eq!(
+            pg("a", "1", "1").as_deref(),
+            Some("GENERATED ALWAYS AS IDENTITY")
+        );
+        assert_eq!(
+            pg("d", "100", "5").as_deref(),
+            Some("GENERATED BY DEFAULT AS IDENTITY (START WITH 100 INCREMENT BY 5)")
+        );
+        // 시퀀스 값을 읽지 못했으면(빈 글) 괄호 없이.
+        assert_eq!(
+            pg("d", "", "").as_deref(),
+            Some("GENERATED BY DEFAULT AS IDENTITY")
+        );
+        assert_eq!(
+            pg("a", "1", "-1").as_deref(),
+            Some("GENERATED ALWAYS AS IDENTITY (START WITH 1 INCREMENT BY -1)")
+        );
+        assert_eq!(pg("", "1", "1"), None);
+        let ms = |s, i| identity_clause(Dialect::Mssql, "", s, i);
+        assert_eq!(ms("1", "1").as_deref(), Some("IDENTITY(1,1)"));
+        assert_eq!(ms("1000", "10").as_deref(), Some("IDENTITY(1000,10)"));
+        // 숫자가 아닌 글은 DDL에 넣지 않는다.
+        assert_eq!(ms("1; DROP", "x").as_deref(), Some("IDENTITY(1,1)"));
+        assert_eq!(identity_clause(Dialect::Oracle, "a", "1", "1"), None);
+    }
+
+    /// T-528 ⑤: MySQL 계열 = 자동 증가가 빠졌다는 주석 줄(없으면 빈 글).
+    #[test]
+    fn auto_increment_note_lists_columns() {
+        use super::auto_increment_note;
+        assert_eq!(auto_increment_note(&[]), "");
+        let n = auto_increment_note(&["id".to_string()]);
+        assert!(
+            n.starts_with("-- NOTE: AUTO_INCREMENT")
+                && n.contains("(column: id)")
+                && n.ends_with('\n'),
+            "{n}"
+        );
     }
 }
