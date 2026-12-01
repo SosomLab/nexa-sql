@@ -307,3 +307,8 @@
   - **`alias_follows_at` 오판**(f00ba3a8): 뒤 낱말 `INNER`(완성 키워드 표에 없음)를 별칭으로 보아 `FROM t@링크|⏎INNER JOIN …`·`FROM t|⏎INNER JOIN …`에서 별칭이 안 붙던 결함 → `NOT_ALIAS` 낱말도 키워드로.
   - **UNION류 가지마다 자동 별칭 A부터** = 현 코드로 통과(시험 `auto_alias_restarts_in_each_set_operator_branch` · 호스트 `auto_alias_restarts_per_set_operator_branch`) · 사용자가 본 "넷째 줄만 B"는 재현 안 됨(집합 연산자를 쓰기 전에 테이블을 골랐거나 설치본 창 입력으로 추정).
 - **남는 일**: 원격(DB 링크 너머) 테이블 메타 = **T-502(보류 · 사용자가 직접 지시할 때만)** · 설정 `intel.dblink_remote_meta`는 구현 전 잠금 · ~~도메인 붙은 링크 이름~~ ✅ 11-20 5c5747b6(T-501 · `t@LNK.EX|`도 링크 자리 · 접두·치환 = `@` 뒤 전체 · 실서버 판정은 도메인 링크가 없어 못 함 = 단위 시험만).
+
+## 다중 캐럿에서의 확정(12-01 · T-540)
+
+후보 목록은 주 캐럿의 문맥으로 만들고, 확정하면 **모든 캐럿**에 같은 글이 들어간다(다중 캐럿 유지 · 되돌리기 한 번). 다른 캐럿은 주 캐럿과 같은 길이의 접두(캐럿 앞)·꼬리(캐럿 뒤)를 그 글이 같을 때만 함께 바꾸고, 접두가 다르면 끼워 넣기만 한다. 구간이 겹치면 주 캐럿만 바꾼다(종전 동작). 순수 함수 = `app/completion.rs` `multi_caret_spans` · 판정 = V1 `intel-multicaret`.
+
