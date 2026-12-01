@@ -182,18 +182,30 @@ pub(crate) enum TbAction {
 
 /// `A, B` → 이름 목록(빈 조각 제외 · 방언 접힘).
 /// 인덱스 컬럼 목록 글 → 모델 항목들: 항목 끝의 `ASC`/`DESC`(대소문자 무시)는 정렬 꼬리 — 이름만 접고 `DESC`는 모델 꼴
-/// (`이름 DESC`)로 다시 붙인다 · `ASC`는 기본이라 버린다. 순수.
+/// (`이름 DESC`)로 다시 붙인다 · `ASC`는 기본이라 버린다. 이름 뒤의 `COLLATE <콜레이션>`(대소문자 무시 · 12-01)은 모델 꼴
+/// (`이름 COLLATE 콜레이션`)로 — 콜레이션 이름은 친 그대로(감싼 따옴표만 뗀다 · 접지 않는다). 순수.
 fn split_index_cols(d: Dialect, s: &str) -> Vec<String> {
     s.split(',')
         .filter_map(|p| {
             let p = p.trim();
-            let (name, desc) = match p.rsplit_once(char::is_whitespace) {
-                Some((n, o)) if o.eq_ignore_ascii_case("desc") => (n, true),
-                Some((n, o)) if o.eq_ignore_ascii_case("asc") => (n, false),
+            let (rest, desc) = match p.rsplit_once(char::is_whitespace) {
+                Some((n, o)) if o.eq_ignore_ascii_case("desc") => (n.trim_end(), true),
+                Some((n, o)) if o.eq_ignore_ascii_case("asc") => (n.trim_end(), false),
                 _ => (p, false),
             };
+            // `이름 COLLATE x` — 끝에서 둘째 낱말이 COLLATE일 때만(이름에 그 낱말이 든 컬럼을 건드리지 않게).
+            let (name, coll) = match rest.rsplit_once(char::is_whitespace) {
+                Some((head, c)) => match head.trim_end().rsplit_once(char::is_whitespace) {
+                    Some((n, kw)) if kw.eq_ignore_ascii_case("collate") && !n.trim().is_empty() => {
+                        let c = c.trim_matches(|ch| ch == '"' || ch == '\'' || ch == '`');
+                        (n.trim_end(), (!c.is_empty()).then_some(c))
+                    }
+                    _ => (rest, None),
+                },
+                None => (rest, None),
+            };
             let name = nsql_ddl::fold_new_name(d, name);
-            (!name.is_empty()).then(|| nsql_ddl::with_order(&name, desc))
+            (!name.is_empty()).then(|| nsql_ddl::index_col(&name, coll, desc))
         })
         .collect()
 }
@@ -653,7 +665,7 @@ impl TableEditView {
                 // 이름에는 컬럼 이름만(정렬 꼬리 `DESC`는 뺀다).
                 &cols
                     .iter()
-                    .map(|c| nsql_ddl::split_order(c).0.to_string())
+                    .map(|c| nsql_ddl::split_index_col(c).0.to_string())
                     .collect::<Vec<_>>(),
                 unique,
             ),
@@ -3018,6 +3030,31 @@ mod tests {
         v.commit_edit();
         assert_eq!(v.cell_text(row, 2), "NAME, ID");
         assert_eq!(v.cell_text(row, 0), "ITEM_NAME_ID_INDEX");
+    }
+
+    /// 12-01 콜레이션: `이름 COLLATE x [ASC|DESC]`(대소문자 무시) → 모델 꼴 · 콜레이션 이름은 접지 않는다.
+    #[test]
+    fn index_columns_accept_collation() {
+        assert_eq!(
+            split_index_cols(
+                Dialect::Sqlite,
+                "name collate NOCASE desc, id, code COLLATE \"C\" asc"
+            ),
+            vec![
+                "name COLLATE NOCASE DESC".to_string(),
+                "id".to_string(),
+                "code COLLATE C".to_string()
+            ]
+        );
+        // 이름만 COLLATE인 컬럼 · 꼬리가 모자란 글은 건드리지 않는다.
+        assert_eq!(
+            split_index_cols(Dialect::Sqlite, "collate, a collate"),
+            vec!["collate".to_string(), "a collate".to_string()]
+        );
+        assert_eq!(
+            split_index_cols(Dialect::Oracle, "name collate binary_ci"),
+            vec!["NAME COLLATE binary_ci".to_string()]
+        );
     }
 
     #[test]

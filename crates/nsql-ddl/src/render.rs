@@ -175,16 +175,33 @@ fn cols(d: Dialect, names: &[String]) -> String {
         .join(", ")
 }
 
-/// 인덱스 컬럼 목록 — 항목의 정렬 꼬리(`이름 DESC`)를 이름만 인용한 뒤 다시 붙인다.
+/// 인덱스 컬럼 목록 — 항목의 꼬리(`이름 [COLLATE 콜레이션] [DESC]`)를 떼어 이름만 인용한 뒤 다시 붙인다.
 fn index_cols(d: Dialect, items: &[String]) -> String {
     items
         .iter()
         .map(|c| {
-            let (name, desc) = crate::split_order(c);
-            crate::with_order(&ident(d, name), desc)
+            let (name, coll, desc) = crate::split_index_col(c);
+            let mut out = ident(d, name);
+            if let Some(cl) = coll {
+                out.push_str(" COLLATE ");
+                out.push_str(&collation_name(d, cl));
+            }
+            crate::with_order(&out, desc)
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// 콜레이션 이름의 표기(T-525 · 12-01): PostgreSQL은 늘 인용(`"C"` · `"en_US"` — 대소문자를 지킨다) · 그 밖은 단순 식별자
+/// (영문자·숫자·`_`)면 그대로(SQLite `NOCASE`) · 아니면 인용.
+fn collation_name(d: Dialect, name: &str) -> String {
+    let simple = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && name.chars().next().is_some_and(|c| !c.is_ascii_digit());
+    if d != Dialect::Postgres && simple {
+        name.to_string()
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    }
 }
 
 /// 외래 키 대상(`스키마.이름` 또는 `이름`).

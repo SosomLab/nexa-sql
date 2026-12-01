@@ -1848,7 +1848,7 @@ fn sqlite_plain_type(ty: &str) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IndexExtra {
     pub name: String,
-    /// 키 컬럼(포함 컬럼 제외) — 항목 = `이름` 또는 `이름 DESC`(nsql-ddl 모델과 같은 꼴). `locked`가 비어 있을 때만 믿는다.
+    /// 키 컬럼(포함 컬럼 제외) — 항목 = `이름 [COLLATE 콜레이션] [DESC]`(nsql-ddl 모델과 같은 꼴). `locked`가 비어 있을 때만 믿는다.
     pub cols: Vec<String>,
     /// 편집기가 표현하지 못하는 속성의 사유 글자: `X` 식(함수 기반) · `I` 포함 컬럼 · `W` 필터(부분 인덱스) · `K` 종류(비트맵 ·
     /// 클러스터 · 해시 등) · `P` 앞머리 길이(MySQL) · `N` NULL 순서가 기본과 다름 · `O` 연산자 클래스 · `C` 콜레이션 ·
@@ -1858,7 +1858,10 @@ pub struct IndexExtra {
     pub unique: Option<bool>,
 }
 
-/// 인덱스 속성 행들 → 인덱스별 묶음. 행 = (이름, 순번, 컬럼 이름, `DESC`|그 밖, 종류, 깃발 글자, [Oracle 식], [유니크 Y/N]). 순수.
+/// 인덱스 속성 행들 → 인덱스별 묶음. 행 = (이름, 순번, 컬럼 이름, `DESC`|그 밖, 종류, 깃발 글자, [Oracle 식], [유니크 Y/N],
+/// [콜레이션 이름]). 순수.
+/// ★ 콜레이션(12-01 · T-525): 깃발 `C`에 이름이 함께 오면(빈칸 없는 이름) 잠그지 않고 항목에 `COLLATE 이름`으로 싣는다 —
+///   이름을 모르면 종전처럼 잠근다(모르는 속성을 잃지 않게).
 pub(crate) fn fold_index_extras(dialect: Dialect, rows: &[Vec<String>]) -> Vec<IndexExtra> {
     let kind_ok = |k: &str| {
         let k = k.trim().to_ascii_uppercase();
@@ -1903,7 +1906,12 @@ pub(crate) fn fold_index_extras(dialect: Dialect, rows: &[Vec<String>]) -> Vec<I
             flag('K');
         }
         let flags = at(r, 5);
+        let coll = Some(at(r, 8))
+            .filter(|c| flags.contains('C') && !c.is_empty() && !c.contains(char::is_whitespace));
         for c in flags.chars().filter(|c| "XIWPNOCA".contains(*c)) {
+            if c == 'C' && coll.is_some() {
+                continue; // 이름을 아는 콜레이션은 표현할 수 있다.
+            }
             flag(c);
         }
         if flags.contains('I') {
@@ -1934,6 +1942,9 @@ pub(crate) fn fold_index_extras(dialect: Dialect, rows: &[Vec<String>]) -> Vec<I
             flag('X');
             col_name = "(expression)".to_string();
         }
+        if let Some(cl) = coll {
+            col_name = format!("{col_name} COLLATE {cl}");
+        }
         e.cols.push(if desc {
             format!("{col_name} DESC")
         } else {
@@ -1958,7 +1969,7 @@ pub(crate) fn index_extras(
             lit(table)
         ),
         Dialect::Postgres => format!(
-            "SELECT ic.relname, k.ord, COALESCE(a.attname, ''), CASE WHEN (ix.indoption[(k.ord - 1)::int] & 1) = 1 THEN 'DESC' ELSE 'ASC' END, am.amname, CASE WHEN k.attnum = 0 THEN 'X' ELSE '' END || CASE WHEN k.ord > ix.indnkeyatts THEN 'I' ELSE '' END || CASE WHEN ix.indpred IS NOT NULL THEN 'W' ELSE '' END || CASE WHEN ((ix.indoption[(k.ord - 1)::int] & 1) = 1) <> ((ix.indoption[(k.ord - 1)::int] & 2) = 2) THEN 'N' ELSE '' END || CASE WHEN k.ord <= ix.indnkeyatts AND NOT EXISTS (SELECT 1 FROM pg_opclass oc WHERE oc.oid = ix.indclass[(k.ord - 1)::int] AND oc.opcdefault) THEN 'O' ELSE '' END || CASE WHEN k.ord <= ix.indnkeyatts AND a.attcollation IS NOT NULL AND ix.indcollation[(k.ord - 1)::int] <> 0 AND ix.indcollation[(k.ord - 1)::int] <> a.attcollation THEN 'C' ELSE '' END, '', CASE WHEN ix.indisunique THEN 'Y' ELSE 'N' END FROM pg_index ix JOIN pg_class t ON t.oid = ix.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace JOIN pg_class ic ON ic.oid = ix.indexrelid JOIN pg_am am ON am.oid = ic.relam CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY k(attnum, ord) LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum AND k.attnum > 0 WHERE n.nspname = {} AND t.relname = {}",
+            "SELECT ic.relname, k.ord, COALESCE(a.attname, ''), CASE WHEN (ix.indoption[(k.ord - 1)::int] & 1) = 1 THEN 'DESC' ELSE 'ASC' END, am.amname, CASE WHEN k.attnum = 0 THEN 'X' ELSE '' END || CASE WHEN k.ord > ix.indnkeyatts THEN 'I' ELSE '' END || CASE WHEN ix.indpred IS NOT NULL THEN 'W' ELSE '' END || CASE WHEN ((ix.indoption[(k.ord - 1)::int] & 1) = 1) <> ((ix.indoption[(k.ord - 1)::int] & 2) = 2) THEN 'N' ELSE '' END || CASE WHEN k.ord <= ix.indnkeyatts AND NOT EXISTS (SELECT 1 FROM pg_opclass oc WHERE oc.oid = ix.indclass[(k.ord - 1)::int] AND oc.opcdefault) THEN 'O' ELSE '' END || CASE WHEN k.ord <= ix.indnkeyatts AND a.attcollation IS NOT NULL AND ix.indcollation[(k.ord - 1)::int] <> 0 AND ix.indcollation[(k.ord - 1)::int] <> a.attcollation THEN 'C' ELSE '' END, '', CASE WHEN ix.indisunique THEN 'Y' ELSE 'N' END, COALESCE((SELECT cl.collname::text FROM pg_collation cl WHERE cl.oid = ix.indcollation[(k.ord - 1)::int]), '') FROM pg_index ix JOIN pg_class t ON t.oid = ix.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace JOIN pg_class ic ON ic.oid = ix.indexrelid JOIN pg_am am ON am.oid = ic.relam CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY k(attnum, ord) LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum AND k.attnum > 0 WHERE n.nspname = {} AND t.relname = {}",
             lit(schema),
             lit(table)
         ),
@@ -1977,7 +1988,7 @@ pub(crate) fn index_extras(
         Dialect::Sqlite => {
             let sc = if schema.trim().is_empty() { "main" } else { schema };
             format!(
-                "SELECT il.name, xi.seqno, COALESCE(xi.name, ''), CASE WHEN xi.\"desc\" = 1 THEN 'DESC' ELSE 'ASC' END, 'BTREE', CASE WHEN xi.cid = -2 THEN 'X' ELSE '' END || CASE WHEN il.partial = 1 THEN 'W' ELSE '' END || CASE WHEN UPPER(COALESCE(xi.coll, 'BINARY')) <> 'BINARY' THEN 'C' ELSE '' END || CASE WHEN il.origin <> 'c' THEN 'A' ELSE '' END, '', CASE WHEN il.\"unique\" = 1 THEN 'Y' ELSE 'N' END FROM pragma_index_list({tb}, {sc}) il, pragma_index_xinfo(il.name, {sc}) xi WHERE xi.key = 1",
+                "SELECT il.name, xi.seqno, COALESCE(xi.name, ''), CASE WHEN xi.\"desc\" = 1 THEN 'DESC' ELSE 'ASC' END, 'BTREE', CASE WHEN xi.cid = -2 THEN 'X' ELSE '' END || CASE WHEN il.partial = 1 THEN 'W' ELSE '' END || CASE WHEN UPPER(COALESCE(xi.coll, 'BINARY')) <> 'BINARY' THEN 'C' ELSE '' END || CASE WHEN il.origin <> 'c' THEN 'A' ELSE '' END, '', CASE WHEN il.\"unique\" = 1 THEN 'Y' ELSE 'N' END, COALESCE(xi.coll, '') FROM pragma_index_list({tb}, {sc}) il, pragma_index_xinfo(il.name, {sc}) xi WHERE xi.key = 1",
                 tb = lit(table),
                 sc = lit(sc)
             )
@@ -1988,7 +1999,7 @@ pub(crate) fn index_extras(
     let rows: Vec<Vec<String>> = rs
         .rows
         .iter()
-        .map(|r| (0..8).map(|i| col(r, i)).collect())
+        .map(|r| (0..9).map(|i| col(r, i)).collect())
         .collect();
     Some(fold_index_extras(dialect, &rows))
 }
@@ -4635,6 +4646,33 @@ mod tests {
             "SETOF"
         ));
         assert!(!table_function(Dialect::Sqlite, ObjectKind::Function, "TF"));
+    }
+
+    /// 12-01 콜레이션: 이름을 아는 콜레이션은 잠그지 않고 항목에 싣는다 · 이름이 없으면 종전처럼 `C` 잠금.
+    #[test]
+    fn index_extras_fold_collation_name() {
+        let row = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<Vec<String>>();
+        let s = fold_index_extras(
+            Dialect::Sqlite,
+            &[
+                row(&["IX1", "0", "name", "DESC", "BTREE", "C", "", "N", "NOCASE"]),
+                row(&["IX1", "1", "id", "ASC", "BTREE", "", "", "N", "BINARY"]),
+                row(&["IX2", "0", "name", "ASC", "BTREE", "C", "", "N", ""]),
+                row(&["IX3", "0", "name", "ASC", "BTREE", "CW", "", "N", "NOCASE"]),
+            ],
+        );
+        assert_eq!(s[0].cols, ["name COLLATE NOCASE DESC", "id"]);
+        assert_eq!(s[0].locked, "");
+        // 이름을 모름(옛 꼴의 8칸 행 포함) → 잠금.
+        assert_eq!(s[1].locked, "C");
+        assert_eq!(s[1].cols, ["name"]);
+        // 다른 사유(부분 인덱스)는 그대로 잠근다.
+        assert_eq!(s[2].locked, "W");
+        let p = fold_index_extras(
+            Dialect::Postgres,
+            &[row(&["ix", "1", "name", "ASC", "btree", "C", "", "N"])],
+        );
+        assert_eq!(p[0].locked, "C");
     }
 
     #[test]

@@ -306,8 +306,11 @@ pub(crate) fn mssql_bound_notes(
             continue;
         }
         let has = |cols: &[String]| {
-            cols.iter()
-                .any(|x| nsql_ddl::split_order(x).0.eq_ignore_ascii_case(&was.name))
+            cols.iter().any(|x| {
+                nsql_ddl::split_index_col(x)
+                    .0
+                    .eq_ignore_ascii_case(&was.name)
+            })
         };
         let mut users: Vec<&str> = orig
             .indexes

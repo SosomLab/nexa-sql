@@ -472,14 +472,14 @@ fn renamed(cols: &[String], orig: &Table, edit: &Table) -> Vec<String> {
     let _ = orig;
     cols.iter()
         .map(|c| {
-            // 인덱스 컬럼 항목은 `이름 DESC`일 수 있다 — 이름만 옮기고 꼬리는 그대로.
-            let (name, desc) = split_order(c);
+            // 인덱스 컬럼 항목은 `이름 [COLLATE 콜레이션] [DESC]`일 수 있다 — 이름만 옮기고 꼬리는 그대로.
+            let (name, coll, desc) = split_index_col(c);
             let now = edit
                 .columns
                 .iter()
                 .find(|e| e.origin.as_deref() == Some(name))
                 .map_or(name, |e| e.name.as_str());
-            with_order(now, desc)
+            index_col(now, coll, desc)
         })
         .collect()
 }
@@ -501,6 +501,30 @@ pub fn with_order(name: &str, desc: bool) -> String {
         format!("{name} DESC")
     } else {
         name.to_string()
+    }
+}
+
+/// ★ 인덱스 컬럼 항목 전체(T-525 · 12-01 콜레이션): `이름` · `이름 DESC` · `이름 COLLATE 콜레이션` · `이름 COLLATE 콜레이션 DESC`
+/// (정확히 이 꼴 = 한 칸씩 · 대문자 낱말 · 콜레이션 이름에 빈칸 없음) → (이름, 콜레이션, 내림차순인가). 순수.
+#[must_use]
+pub fn split_index_col(col: &str) -> (&str, Option<&str>, bool) {
+    let (rest, desc) = split_order(col);
+    match rest.rsplit_once(" COLLATE ") {
+        Some((name, coll))
+            if !name.is_empty() && !coll.is_empty() && !coll.contains(char::is_whitespace) =>
+        {
+            (name, Some(coll), desc)
+        }
+        _ => (rest, None, desc),
+    }
+}
+
+/// (이름, 콜레이션, 내림차순) → 모델 항목. 순수.
+#[must_use]
+pub fn index_col(name: &str, coll: Option<&str>, desc: bool) -> String {
+    match coll.filter(|c| !c.is_empty()) {
+        Some(c) => with_order(&format!("{name} COLLATE {c}"), desc),
+        None => with_order(name, desc),
     }
 }
 

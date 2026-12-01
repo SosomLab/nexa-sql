@@ -561,3 +561,81 @@ fn add_not_null_without_default_is_warned() {
         CheckKind::TableRows
     );
 }
+
+/// 12-01 콜레이션(T-525): 인덱스 컬럼 항목 `이름 COLLATE x [DESC]` — 이름만 인용 · PostgreSQL은 콜레이션 이름을 인용 ·
+/// SQLite는 단순 이름 그대로 · 컬럼 이름이 바뀌어도 꼬리가 남는다.
+#[test]
+fn index_column_collation_survives_render_and_column_rename() {
+    assert_eq!(split_index_col("A"), ("A", None, false));
+    assert_eq!(split_index_col("A DESC"), ("A", None, true));
+    assert_eq!(
+        split_index_col("A COLLATE NOCASE"),
+        ("A", Some("NOCASE"), false)
+    );
+    assert_eq!(
+        split_index_col("A COLLATE en_US DESC"),
+        ("A", Some("en_US"), true)
+    );
+    // 꼴이 다르면 이름으로 둔다.
+    assert_eq!(split_index_col("A COLLATE "), ("A COLLATE ", None, false));
+    assert_eq!(split_index_col(" COLLATE X"), (" COLLATE X", None, false));
+    assert_eq!(
+        index_col("A", Some("NOCASE"), true),
+        "A COLLATE NOCASE DESC"
+    );
+    assert_eq!(index_col("A", None, false), "A");
+    let col = |n: &str| Column {
+        name: n.into(),
+        data_type: "text".into(),
+        nullable: true,
+        ..Column::default()
+    };
+    let orig = Table {
+        schema: "main".into(),
+        name: "t".into(),
+        columns: vec![col("a"), col("b")],
+        ..Table::default()
+    };
+    let mut edit = orig.editable();
+    edit.indexes.push(Index {
+        name: "t_ix".into(),
+        cols: vec!["a COLLATE NOCASE DESC".into(), "b".into()],
+        ..Index::default()
+    });
+    let lite = plan(Dialect::Sqlite, &orig, &diff(&orig, &edit));
+    assert_eq!(lite.stmts.len(), 1);
+    assert!(
+        lite.stmts[0].sql.contains("(a COLLATE NOCASE DESC, b)"),
+        "{}",
+        lite.stmts[0].sql
+    );
+    let mut pg_edit = orig.editable();
+    pg_edit.indexes.push(Index {
+        name: "t_ix".into(),
+        cols: vec!["a COLLATE en_US".into()],
+        ..Index::default()
+    });
+    let pg = plan(Dialect::Postgres, &orig, &diff(&orig, &pg_edit));
+    assert!(
+        pg.stmts[0].sql.contains("(a COLLATE \"en_US\")"),
+        "{}",
+        pg.stmts[0].sql
+    );
+    // 원본에 있던 콜레이션 인덱스: 컬럼 이름만 바꾸면 인덱스 항목은 새 이름 + 같은 꼬리(달라진 것으로 보지 않는다).
+    let mut with_ix = orig.clone();
+    with_ix.indexes.push(Index {
+        name: "t_ix".into(),
+        cols: vec!["a COLLATE NOCASE".into()],
+        origin: Some("t_ix".into()),
+        ..Index::default()
+    });
+    let mut renamed = with_ix.editable();
+    renamed.columns[0].name = "a2".into();
+    renamed.indexes[0].cols = vec!["a2 COLLATE NOCASE".into()];
+    let ch = diff(&with_ix, &renamed);
+    assert!(
+        !ch.iter()
+            .any(|c| matches!(c, Change::AddIndex(_) | Change::DropIndex(_))),
+        "{ch:?}"
+    );
+}
