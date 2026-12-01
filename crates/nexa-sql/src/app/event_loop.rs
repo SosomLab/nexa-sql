@@ -420,6 +420,12 @@ impl ApplicationHandler<Wake> for App {
         let search_poll = self.search.poll();
         // AI 전용 검색기(화면 없음) — 결과만 받는다(완료 판정은 `ai_tick_pending`).
         self.ai_search.poll();
+        // ★ 구조 편집기 그리기 패닉의 뒤처리(12-01 · Windows V1 `tbledit` panic-* 실패): 경계(paint)는 표식만 남기고 탭 걷기는 다음
+        //   그리기·포커스 변경에서 했다 → 그 뒤 사건이 없으면(헤드리스 · 손을 뗀 사용자) 빈 탭이 남았다. 틱에서 바로 걷는다.
+        if self.tbledit_panicked.is_some() {
+            self.tbledit_sync();
+            self.redraw();
+        }
         if search_tick || search_poll {
             self.redraw();
         }
