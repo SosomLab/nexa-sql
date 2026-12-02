@@ -2,13 +2,16 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
-> ★ **12-03 새벽 · 변형 측정 2 = 중간안 mid-s + full 수준**([journal 12-03 §7](journal/2026-12-03.md) · [129 §4-2-b](129-performance-size-build-roadmap.md)) = 전역 `opt-level=s` + 뜨거운 14개만 3 → GUI −3.95 MB(−14 %) · CLI −3.10 MB(−23 %) · 속도 = 대조군 두 번의 흔들림 안 · REGRESS 0 → **S2 채택 후보(cold-s 대체 · T-548 · 사용자 결정 대기)** · 전역 s는 full에서도 CPU +8~12 % → 보류 · mid-s 변형 판은 기호가 남아 strip 뒤 크기로 적음(정식 적용 때 확인) · **미push**
+> ★ **12-03 새벽 · 성능 · 메모리 · 크기 · 빌드 연구 결론 + 정규 측정 흐름 → 12-03 아침 push(…59318317 + 마감 정리 커밋)**([journal 12-03 §4~§8](journal/2026-12-03.md) · 수치 원장 [docs/129](129-performance-size-build-roadmap.md) · D-577)
 >
-> ★ **12-03 새벽 · 문구(`Msg`) 추가 증분 빌드 실측**([journal 12-03 §6](journal/2026-12-03.md) · [129 §5-2](129-performance-size-build-roadmap.md)) = b74b799f perf.sh 지표 `build.edit.i18n_add_s` · 31.3 s = 주석 한 줄(9.1 s)의 3.4배 · 몸통 = 본체 bin 재컴파일(끼우는 자리 무관 · 번역 글만 고치면 싸다) → "본체 분할 근거 없음"은 본문 편집에 한정 · T-550 다시 꺼낼 조건 추가 · 대책 후보 [미측정] = 사용자 결정 대기 · **미push**
+> | 축 | 결론 [실측 · macOS Intel] | 다음 |
+> |---|---|---|
+> | 흐름 | `scripts/perf.sh --level quick\|full`(Release lite · 격리 홈 · 창 1400×900 · min + 눈금 → NOISY) · 기준선 `perf/baseline-macos.tsv`(29a61545) · 지표 `build.edit.i18n_add_s` 추가(b74b799f · NOBASE) | 기준선 다시 뜨기(결정 3) · Linux · Windows |
+> | 기동 · 메모리 | `main` → 창 380 · 첫 페인트 끝 465 ms(누적) · 접속 유휴 35.9 MB(창 고정) · 10만 행 정점 = 창 표면 몫이 결과 데이터보다 큼 | R1 T-546 · R4 T-549 |
+> | 크기 | **mid-s(전역 `opt-level=s` + 뜨거운 14개만 3) = GUI −3.95 MB(−14 %) · CLI −3.10 MB(−23 %) · full 속도 손해 없음**(cold-s −1.6 MB 대체) · `wat` 끄기 GUI −605 KB · 전역 s −26 %는 CPU +8~12 % → 보류 · thin LTO +15 % → 배포 기각 · 크기 손잡이는 메모리 영향 없음 | 결정 1 · 2 · 5 |
+> | 빌드 | 본문 편집 한 주기 ≈30 s(증분 7~15 + 시험 ≈9 + clippy ≈11) → 순수 로직 lib 분리(T-550) 보류 · **문구(`Msg`) 추가 · 삭제 = 31.3 s(주석의 3.4배 · bin 재컴파일 · 끼우는 자리 무관)** · Release 깨끗한 546 s 중 ≈77 % = 본체 codegen + LTO | 결정 4 |
 >
-> ★ **12-03 새벽 · 크기 · 빌드 변형 실측**([journal 12-03 §5](journal/2026-12-03.md) · [129 §4-2-a](129-performance-size-build-roadmap.md)) = 차가운 의존 31개만 `opt-level=s` → GUI −1.60 · CLI −1.12 MB · 속도 손해 없음(S2 채택 후보 · T-548) · `wat` 끄기 GUI −605 KB · 전역 s −26 %지만 CPU 자리 ≈10 %p 느림 → 보류 · thin LTO +15 % → 배포 기각(빠른 로컬 프로필 후보 239 s) · Release 546 s 중 ≈77 % = 본체 codegen + LTO · 메모리 영향 없음 · **미push** · 사용자 결정 대기 = S1 · S2 채택 · thin 로컬 프로필
->
-> ★ **12-03 새벽 · 연구 결론 = [docs/129](129-performance-size-build-roadmap.md) · 정규 측정 흐름 `scripts/perf.sh` + 기준선 macOS(29a61545 · D-577)**([journal 12-03 §4](journal/2026-12-03.md)) = 편집 한 주기 ≈30 s(빌드 7~15 + 시험 ≈9 + clippy ≈11) → R5 lib 분리 보류 · 로드맵 T-545~T-556 · **미push** · 사용자 결정 대기 = mac 기동 예산 · S3~S6 · T-198 · T-102 · 다음 = 개발 크기·빌드 변형 측정
+> **다음 세션 시작점** = ⓪ 이 push의 CI 결과 → journal 12-03 §8에 덧붙임 → ① **사용자 결정 대기(순서대로)**: (1) mid-s 정식 프로필 적용 T-548 — **추천 = 적용** (2) `wat` 끄기 T-547(.wat 글 플러그인 로드 불가) (3) 기준선 다시 뜨기(밤사이 기동 min이 기준선보다 8~12 % 빠름 · 새 지표 `build.edit.i18n_add_s` 포함) — **추천 = 다시 뜨기** (4) 문구 추가 주기 대책 T-550(본체 기능 lib 분할 · `Msg` 영역별 열거형을 먼저 재 볼지 · 전부 [미측정]) (5) thin LTO 로컬 측정용 프로필 (6) 종전 대기 = mac 기동 예산(S-14) 재정의 · TLS 공급자 교체(T-551) · 내보내기 형식 분리(T-553) · 아이콘 분리 · mac 아키텍처별 dmg(T-556) · 전각 공백(U+3000) 코드 표시 대상 여부(D-575) · 드라이버 확장 0.1.19 게시 · Docker 컨테이너 넷 유지 · T-198 · T-102 보류 해제(= 번복 · T-102 결과 데이터 열 지향은 D-486 보류 · T-198 부분 다시 그리기는 D-437 보류) → ② **결정되면 할 일**(1이 적용이면) = mid-s를 Cargo.toml 정식 프로필로 → strip 확인(변형 판은 기호가 남았다) → `perf.sh --level full` + 71 A~G(스크롤 · 래스터 부하) → 기준선 갱신(사용자 확인) → ③ 남은 측정(129 §6 끝) = 큰 파일 "다 열릴 때까지" · `resumed` 내부 · Linux · Windows 같은 HEAD · 종전 = `~/.claude/CLAUDE.md` 전역 규칙 설치 · 로컬 stable 1.99.1 → 1.100
 >
 > ★ **12-03 새벽 · 연구 2단계 측정 끝 · T-525 14차 인덱스 방언 옵션**([journal 12-03 §2 · §3](journal/2026-12-03.md)) = 7ee16fa8(옵션 열 PG · SQL Server + SQL Server 사전 경고 · V1 `tbledit-ixopts` 30/0) · 연구 측정(macOS Release lite · HEAD 7ee16fa8) = 기동 `main` → 창 380 ms · 첫 페인트 끝 465 ms(누적 · 글꼴 −75 %) · 유휴 접속 35.9 MB(창 1400×900 고정 · 미고정 56.1 = 대부분 창 크기 차이) · 크기 GUI 28.3 / CLI 13.4 MB · 빌드 깨끗한 4:25 · 링크 2 % · **미push** · 실기 Debug PID 8783 · 다음 = 개발 `scripts/perf.sh` · 기준선 · docs/129 설계
 >
