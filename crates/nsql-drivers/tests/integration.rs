@@ -3137,24 +3137,61 @@ fn mssql_generated_ddl_keeps_identity() {
     let _ = s.commit();
 }
 
+/// T-528: MySQL 계열 생성 DDL = 서버 정의 그대로(`SHOW CREATE TABLE`) — 자동 증가 · 시작 값 · `unsigned` · 컬럼 코멘트 ·
+/// 문자열 기본값 · CHECK · 외래 키 규칙이 실리고, 그 DDL로 지우고 되살린 테이블의 정의가 처음과 같다(왕복).
 #[test]
-fn mysql_generated_ddl_notes_missing_auto_increment() {
+fn mysql_generated_ddl_round_trips_server_definition() {
     let Some(mut s) = gen_session("NSQL_MYSQL_URL", Dialect::Mysql) else {
         return;
     };
     let schema = nsql_catalog::current_schema(&mut *s).expect("schema");
     let _ = gen_exec(&mut s, "DROP TABLE IF EXISTS nsqlt_ident");
+    let _ = gen_exec(&mut s, "DROP TABLE IF EXISTS nsqlt_ident_p");
     gen_exec(
         &mut s,
-        "CREATE TABLE nsqlt_ident (id int NOT NULL AUTO_INCREMENT PRIMARY KEY, name varchar(20))",
+        "CREATE TABLE nsqlt_ident_p (id int NOT NULL PRIMARY KEY)",
+    )
+    .expect("parent");
+    gen_exec(
+        &mut s,
+        "CREATE TABLE nsqlt_ident (id int NOT NULL AUTO_INCREMENT, code varchar(10) NOT NULL DEFAULT 'x' COMMENT 'c1', \
+         seq bigint unsigned NOT NULL DEFAULT 0, pid int, qty int, PRIMARY KEY (id), UNIQUE KEY nsqlt_ident_uq (code), \
+         KEY nsqlt_ident_ix (seq), CONSTRAINT nsqlt_ident_ck CHECK (qty >= 0), \
+         CONSTRAINT nsqlt_ident_fk FOREIGN KEY (pid) REFERENCES nsqlt_ident_p (id) ON DELETE SET NULL) AUTO_INCREMENT=100",
     )
     .expect("create");
     let ddl = gen_table_ddl(&mut s, &schema, "nsqlt_ident");
+    for want in [
+        "AUTO_INCREMENT,",
+        "AUTO_INCREMENT=100",
+        "unsigned",
+        "DEFAULT 'x' COMMENT 'c1'",
+        "nsqlt_ident_ck",
+        "ON DELETE SET NULL",
+        "UNIQUE KEY `nsqlt_ident_uq`",
+    ] {
+        assert!(ddl.contains(want), "missing {want}: {ddl}");
+    }
+    assert!(!ddl.contains("-- NOTE: AUTO_INCREMENT"), "{ddl}");
     assert!(
-        ddl.contains("-- NOTE: AUTO_INCREMENT is not included in this DDL (column: id)"),
+        ddl.starts_with(&format!("CREATE TABLE `{schema}`.`nsqlt_ident` (")),
         "{ddl}"
     );
+    // 왕복: 지우고 생성 DDL로 되살리면 서버가 말하는 정의가 처음과 같고, 값을 주지 않은 INSERT가 시작 값 100을 받는다.
+    gen_exec(&mut s, "DROP TABLE nsqlt_ident").expect("drop");
+    gen_exec(&mut s, ddl.trim_end().trim_end_matches(';'))
+        .unwrap_or_else(|e| panic!("recreate: {} · {ddl}", e.message));
+    assert_eq!(gen_table_ddl(&mut s, &schema, "nsqlt_ident"), ddl);
+    gen_exec(&mut s, "INSERT INTO nsqlt_ident (code) VALUES ('a')").expect("insert");
+    let r = gen_exec(&mut s, "SELECT CAST(id AS char) FROM nsqlt_ident").expect("select");
+    let rs = r.result_sets.first().expect("rows");
+    assert!(
+        format!("{:?}", rs.rows[0][0]).contains("100"),
+        "{:?}",
+        rs.rows
+    );
     let _ = gen_exec(&mut s, "DROP TABLE nsqlt_ident");
+    let _ = gen_exec(&mut s, "DROP TABLE nsqlt_ident_p");
 }
 
 /// T-536: 바인드 있는 조회(확장 질의 = 바이너리로 받아 드라이버가 푼다)의 글이 바인드 없는 조회(단순 질의 = 서버 글)와 같다 —

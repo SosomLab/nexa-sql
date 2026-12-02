@@ -1622,8 +1622,56 @@ fn pg_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbError> 
     Ok(out)
 }
 
+/// MySQL 계열 테이블의 서버 정의(`SHOW CREATE TABLE` 둘째 칸) — 머리의 테이블 이름을 스키마로 한정하고(보수적 생성 원칙 ·
+/// 다른 기본 데이터베이스에서 실행해도 같은 자리에 생긴다) `;`로 닫는다. 실패 · 뜻밖의 답 = `None`.
+fn mysql_show_create(s: &mut dyn Session, o: &ObjectInfo) -> Option<String> {
+    let d = Dialect::Mysql;
+    let sql = format!(
+        "SHOW CREATE TABLE {}",
+        crate::qualified(d, &o.schema, &o.name)
+    );
+    let rs = query(s, &sql).ok()?;
+    let body = rs.rows.first().map(|r| col(r, 1))?;
+    mysql_qualify_create(&body, &crate::qualified(d, &o.schema, &o.name))
+}
+
+/// `CREATE TABLE \`t\` (…` → `CREATE TABLE <한정 이름> (…;` — 머리의 이름 하나만 바꾼다(본문은 서버 글 그대로). 순수.
+/// `CREATE TABLE`로 시작하지 않으면(뷰 등) `None`.
+fn mysql_qualify_create(body: &str, qualified: &str) -> Option<String> {
+    let rest = body.trim().strip_prefix("CREATE TABLE ")?;
+    // 이름 = 백틱 글(안의 백틱은 둘로 겹쳐 적힌다) 뒤의 ` (`까지.
+    let b = rest.as_bytes();
+    if b.first() != Some(&b'`') {
+        return None;
+    }
+    let mut i = 1;
+    while i < b.len() {
+        if b[i] == b'`' {
+            if b.get(i + 1) == Some(&b'`') {
+                i += 2;
+                continue;
+            }
+            break;
+        }
+        i += 1;
+    }
+    let tail = rest.get(i + 1..)?;
+    Some(format!(
+        "CREATE TABLE {qualified}{};\n",
+        tail.trim_end().trim_end_matches(';')
+    ))
+}
+
 /// 테이블 DDL 한 벌(일반 방언): CREATE TABLE + 제약 ALTER + 인덱스 CREATE.
 fn table_with_keys(s: &mut dyn Session, d: Dialect, o: &ObjectInfo) -> Result<String, DbError> {
+    // ★ T-528(12-02 · MySQL 8.4 · MariaDB 11.4 실서버로 확인): MySQL 계열은 서버가 주는 정의를 그대로 쓴다. 자체 조립은 자동 증가 ·
+    //   `unsigned` · 컬럼 코멘트 · CHECK · 저장 옵션을 잃고 문자열 기본값을 따옴표 없이 냈다(되살리면 다른 테이블 · 실행도 안 됨).
+    //   읽지 못하면(권한 등) 종전 조립 길 — 빠진 것은 주석으로 알린다.
+    if d == Dialect::Mysql {
+        if let Some(ddl) = mysql_show_create(s, o) {
+            return Ok(ddl);
+        }
+    }
     let mut out = table_ddl(s, &o.schema, &o.name)?;
     if d == Dialect::Mysql {
         let note = auto_increment_note(&mysql_auto_increment_cols(s, o));
@@ -2368,6 +2416,27 @@ mod tests {
         // 숫자가 아닌 글은 DDL에 넣지 않는다.
         assert_eq!(ms("1; DROP", "x").as_deref(), Some("IDENTITY(1,1)"));
         assert_eq!(identity_clause(Dialect::Oracle, "a", "1", "1"), None);
+    }
+
+    /// T-528: MySQL 계열 서버 정의의 머리 이름만 한정한다 — 본문(자동 증가 · 코멘트 · 저장 옵션)은 그대로 · 백틱 든 이름 · 뷰는 None.
+    #[test]
+    fn mysql_show_create_head_is_qualified() {
+        use super::mysql_qualify_create;
+        let body = "CREATE TABLE `t` (\n  `id` int NOT NULL AUTO_INCREMENT,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB AUTO_INCREMENT=100";
+        assert_eq!(
+            mysql_qualify_create(body, "`db`.`t`").as_deref(),
+            Some("CREATE TABLE `db`.`t` (\n  `id` int NOT NULL AUTO_INCREMENT,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB AUTO_INCREMENT=100;\n")
+        );
+        assert_eq!(
+            mysql_qualify_create("CREATE TABLE `a``b` (\n  `x` int\n)", "`db`.`a``b`").as_deref(),
+            Some("CREATE TABLE `db`.`a``b` (\n  `x` int\n);\n")
+        );
+        assert!(mysql_qualify_create(
+            "CREATE ALGORITHM=UNDEFINED VIEW `v` AS select 1",
+            "`db`.`v`"
+        )
+        .is_none());
+        assert!(mysql_qualify_create("", "`db`.`t`").is_none());
     }
 
     /// T-528 ⑤: MySQL 계열 = 자동 증가가 빠졌다는 주석 줄(없으면 빈 글).
