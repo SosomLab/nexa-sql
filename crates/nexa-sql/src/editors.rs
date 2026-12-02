@@ -223,6 +223,8 @@ pub(crate) struct Editors {
     indent: (u8, bool),
     /// 탭 정지점 방식(설정 `editor.tab_stops` · 09-16).
     tab_stops: bool,
+    /// 보이지 않는 글자를 `<0xa0>` 꼴 코드로 그리는가(설정 `editor.invisible_codes` · 12-02).
+    invisible_codes: bool,
     /// 휠 스크롤을 줄 경계에 맞추는가(설정 `editor.scroll` = row · 기본 pixel · 09-16).
     scroll_snap: bool,
     /// 미니맵(켬 · 폭 논리 px · T-97).
@@ -421,6 +423,7 @@ impl Editors {
             ids: Vec::new(),
             next_id: 1,
             tab_stops: true,
+            invisible_codes: true,
             scroll_snap: false,
             minimap: (false, 160),
             word_wrap: false,
@@ -570,6 +573,7 @@ impl Editors {
         let (ts, sp) = self.indent_for_syntax(&syntax.name);
         tb.set_indent(ts, sp);
         tb.set_tab_stops(self.tab_stops);
+        tb.set_invisible_codes(self.invisible_codes);
         tb.set_scroll_snap(self.scroll_snap);
         tb.set_minimap(self.minimap.0);
         tb.set_minimap_width(self.minimap.1);
@@ -808,6 +812,14 @@ impl Editors {
     }
 
     /// 들여쓰기 **기본값**(설정) — 재정의가 없는 탭에 적용하고 새 탭의 시작값이 된다.
+    /// 보이지 않는 글자의 코드 표시(설정 `editor.invisible_codes` · 모든 탭 공통).
+    pub(crate) fn set_invisible_codes(&mut self, on: bool) {
+        self.invisible_codes = on;
+        for b in &mut self.bufs {
+            b.set_invisible_codes(on);
+        }
+    }
+
     /// 탭/공백 적용 방식(설정 `editor.tab_stops` · 모든 탭 공통).
     pub(crate) fn set_tab_stops(&mut self, on: bool) {
         self.tab_stops = on;

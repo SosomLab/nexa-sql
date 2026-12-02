@@ -2114,6 +2114,15 @@ pub const REGISTRY: &[Entry] = &[
         default: "40",
     },
     Entry {
+        key: "editor.invisible_codes",
+        cat: Msg::CatEditor,
+        label: Msg::LblInvisibleCodes,
+        desc: Msg::DescInvisibleCodes,
+        // on(사용자 12-02 · Sublime Text): 보이지 않는 글자(U+00A0 등)를 `<0xa0>` 꼴로 — 문서에서 복사해 온 SQL이 깨지는 원인이 보인다.
+        kind: SettingKind::Bool,
+        default: "on",
+    },
+    Entry {
         key: "grid.auto_fetch",
         cat: Msg::CatFetch,
         label: Msg::LblGridAutoFetch,

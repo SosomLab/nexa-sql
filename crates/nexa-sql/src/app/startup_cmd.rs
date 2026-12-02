@@ -722,6 +722,12 @@ cells={n}
             self.redraw();
             return;
         }
+        // ★ 자체 시험(보이지 않는 글자의 코드 표시 판정 · 12-02): `editor.caret_x:<파일>` = 마지막 페인트의 캐럿 x(화소)를 파일에.
+        if let Some(path) = id.strip_prefix("editor.caret_x:") {
+            let x = self.editors.cur().caret_point().map_or(-1, |p| p.x);
+            let _ = std::fs::write(path, format!("x={x}\n"));
+            return;
+        }
         if id == "intel.probe" {
             self.focus = Focus::Editor;
             self.intel_request(true);

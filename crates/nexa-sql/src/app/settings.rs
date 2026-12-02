@@ -320,6 +320,8 @@ impl App {
         nexa_gfx::text::set_tab_stops(stops);
         self.editors.set_tab_stops(stops);
         self.editors
+            .set_invisible_codes(self.settings.flag("editor.invisible_codes"));
+        self.editors
             .set_indent(ts as u8, self.settings.flag("editor.indent_spaces"));
         // ★ T-69 잔여(10-30): 파일 열 때 감지 스위치.
         self.editors
@@ -1129,6 +1131,7 @@ impl App {
             | "editor.smart_indent"
             | "editor.indent_to_bracket"
             | "editor.trim_auto_whitespace"
+            | "editor.invisible_codes"
             | "editor.indent_rules" => self.apply_indent(),
             "file.eol_new" => self
                 .editors
