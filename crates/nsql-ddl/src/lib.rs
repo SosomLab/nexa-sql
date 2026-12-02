@@ -68,6 +68,110 @@ pub struct Index {
     pub origin: Option<String>,
     /// 인덱스 코멘트(빈 값 = 없음 · PostgreSQL · SQL Server · MySQL 계열 — Oracle · SQLite에는 없다 · T-525 12-02).
     pub comment: String,
+    /// 방언별 옵션 글(빈 값 = 없음 · T-525 12-03) — 정규 꼴 `[CLUSTERED] [USING 메서드] [INCLUDE (a, b)] [WHERE 조건]`
+    /// ([`normalize_index_options`]). PostgreSQL = 메서드 · 포함 컬럼 · 조건 / SQL Server = CLUSTERED · 포함 컬럼 · 조건.
+    pub options: String,
+}
+
+/// 인덱스 옵션 글을 푼 것([`parse_index_options`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndexOptions {
+    pub clustered: bool,
+    /// 접근 메서드(소문자 · 빈 값 = 기본).
+    pub method: String,
+    /// 포함 컬럼(키가 아닌 컬럼 · 이름 그대로).
+    pub include: Vec<String>,
+    /// 부분(필터) 인덱스의 조건 — 서버가 준 글 그대로(뒤따르는 글 전부).
+    pub filter: String,
+}
+
+impl IndexOptions {
+    /// 정규 꼴 글(빈 옵션 = 빈 글).
+    #[must_use]
+    pub fn text(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if self.clustered {
+            parts.push("CLUSTERED".into());
+        }
+        if !self.method.is_empty() {
+            parts.push(format!("USING {}", self.method));
+        }
+        if !self.include.is_empty() {
+            parts.push(format!("INCLUDE ({})", self.include.join(", ")));
+        }
+        if !self.filter.is_empty() {
+            parts.push(format!("WHERE {}", self.filter));
+        }
+        parts.join(" ")
+    }
+}
+
+/// 옵션 글 → 조각. 낱말은 대소문자를 가리지 않고 순서도 자유지만 `WHERE` 뒤는 전부 조건이다. 모르는 낱말 · 닫히지 않은 괄호 ·
+/// 같은 절 두 번 = `None`. 순수.
+#[must_use]
+pub fn parse_index_options(text: &str) -> Option<IndexOptions> {
+    fn kw<'a>(s: &'a str, word: &str) -> Option<&'a str> {
+        let head = s.get(..word.len())?;
+        if !head.eq_ignore_ascii_case(word) {
+            return None;
+        }
+        let rest = &s[word.len()..];
+        match rest.chars().next() {
+            Some(c) if c.is_alphanumeric() || c == '_' => None,
+            _ => Some(rest.trim_start()),
+        }
+    }
+    let mut o = IndexOptions::default();
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        if let Some(r) = kw(rest, "CLUSTERED") {
+            if o.clustered {
+                return None;
+            }
+            o.clustered = true;
+            rest = r;
+        } else if let Some(r) = kw(rest, "USING") {
+            let end = r
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(r.len());
+            if end == 0 || !o.method.is_empty() {
+                return None;
+            }
+            o.method = r[..end].to_ascii_lowercase();
+            rest = r[end..].trim_start();
+        } else if let Some(r) = kw(rest, "INCLUDE") {
+            let inner = r.strip_prefix('(')?;
+            let close = inner.find(')')?;
+            let cols: Vec<String> = inner[..close]
+                .split(',')
+                .map(|c| c.trim().to_string())
+                .collect();
+            if !o.include.is_empty() || cols.iter().any(|c| c.is_empty() || c.contains('(')) {
+                return None;
+            }
+            o.include = cols;
+            rest = inner[close + 1..].trim_start();
+        } else {
+            // 남은 것은 `WHERE 조건`뿐이다(모르는 낱말 · 빈 조건 = 풀지 못함) — 뒤따르는 글 전부가 조건.
+            let r = kw(rest, "WHERE").filter(|r| !r.is_empty())?;
+            o.filter = r.trim_end().to_string();
+            rest = "";
+        }
+    }
+    Some(o)
+}
+
+/// 옵션 글을 그 방언이 받는 것만으로 정규화한다 — 못 받는 절이 있거나 풀 수 없으면 `None`(편집기가 입력을 거절한다).
+/// PostgreSQL = `USING` · `INCLUDE` · `WHERE` / SQL Server = `CLUSTERED` · `INCLUDE` · `WHERE` / 그 밖 = 빈 글만. 순수.
+#[must_use]
+pub fn normalize_index_options(d: Dialect, text: &str) -> Option<String> {
+    let o = parse_index_options(text)?;
+    let ok = match d {
+        Dialect::Postgres => !o.clustered,
+        Dialect::Mssql => o.method.is_empty(),
+        _ => o == IndexOptions::default(),
+    };
+    ok.then(|| o.text())
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -448,7 +552,10 @@ pub fn diff(orig: &Table, edit: &Table) -> Vec<Change> {
         match o {
             None => out.push(Change::AddIndex(i.clone())),
             Some(o) => {
-                if o.unique != i.unique || renamed(&o.cols, orig, edit) != i.cols {
+                if o.unique != i.unique
+                    || renamed(&o.cols, orig, edit) != i.cols
+                    || o.options != i.options
+                {
                     out.push(Change::DropIndex(o.clone()));
                     out.push(Change::AddIndex(i.clone()));
                 } else {

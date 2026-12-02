@@ -143,6 +143,11 @@ const COLS_INDEXES: &[ColSpec] = &[
         weight: 30,
         check: false,
     },
+    ColSpec {
+        title: Msg::TbeColIndexOptions,
+        weight: 40,
+        check: false,
+    },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1181,6 +1186,7 @@ impl TableEditView {
                         0 => i.name.clone(),
                         1 => String::new(),
                         3 => i.comment.clone(),
+                        4 => i.options.clone(),
                         _ => i.cols.join(", "),
                     })
             }
@@ -1207,6 +1213,13 @@ impl TableEditView {
             Section::Indexes => match col {
                 0 => true,
                 3 => self.index_comment_editable(row),
+                // 옵션 = 그 방언이 받는 것이 있을 때만(PostgreSQL · SQL Server) · 잠긴 인덱스는 다른 칸과 같이 막는다.
+                4 => {
+                    matches!(
+                        self.dialect(),
+                        nsql_ddl::Dialect::Postgres | nsql_ddl::Dialect::Mssql
+                    ) && self.index_lock(row).is_none()
+                }
                 _ => self.index_lock(row).is_none(),
             },
             Section::History => false,
@@ -1315,6 +1328,19 @@ impl TableEditView {
                         return false;
                     };
                     i.comment = text.trim().to_string();
+                }
+                4 => {
+                    if !self.cell_editable(row, 4) {
+                        return false;
+                    }
+                    // 방언이 받지 않는 절 · 풀 수 없는 글 = 거절(칸은 그대로) · 받으면 정규 꼴로.
+                    let Some(norm) = nsql_ddl::normalize_index_options(d, text) else {
+                        return false;
+                    };
+                    let Some(i) = self.edit.indexes.get_mut(row) else {
+                        return false;
+                    };
+                    i.options = norm;
                 }
                 _ => return false,
             },
@@ -2892,6 +2918,7 @@ mod tests {
                 cols: vec!["NAME".into()],
                 origin: None,
                 comment: String::new(),
+                options: String::new(),
             }],
         });
         v
@@ -3268,6 +3295,7 @@ mod tests {
             cols: vec!["EXTRA".into()],
             origin: None,
             comment: String::new(),
+            options: String::new(),
         });
         v.rebase(server);
         // 서버에 새로 생긴 컬럼·인덱스를 "지울 것"으로 잡지 않는다 · 남은 편집은 그대로.

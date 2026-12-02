@@ -1777,6 +1777,10 @@ pub struct TableEditData {
     /// ★ 인덱스 코멘트(이름, 코멘트 — 있는 것만 · T-525 12-02). `None` = 그 방언에 인덱스 코멘트가 없거나(Oracle · SQLite) 읽지
     /// 못했다 → 편집기는 코멘트 칸을 잠근다(모르는 것을 덮어쓰지 않게).
     pub index_comment: Option<Vec<(String, String)>>,
+    /// ★ 편집 모델 밖에서 컬럼에 기대는 것(컬럼 이름, 무엇 — 영어 글 · SQL Server만 · T-525 12-03): 이 테이블을 가리키는 외래 키 ·
+    /// 사용자가 만든 통계 · 그 컬럼을 쓰는 계산 열. 이런 것이 있으면 서버가 `ALTER COLUMN`을 거절한다 → 미리보기에서 알린다.
+    /// `None` = 다른 방언이거나 읽지 못했다(알리지 못할 뿐 막지 않는다).
+    pub col_deps: Option<Vec<(String, String)>>,
     /// ★ 컬럼의 덧붙은 속성(이름, 글자 묶음 — `I` 자동 증가(identity) · `G` 생성(계산) 컬럼 · `M` MySQL에서 정의를 통째로 다시
     /// 써야 지켜지는 속성이 있다) — 편집기가 그 컬럼의 일부 칸을 잠그는 데 쓴다. `None` = 읽지 못했다(종전대로 잠그지 않는다).
     pub col_extra: Option<Vec<(String, String)>>,
@@ -1857,6 +1861,38 @@ fn sqlite_plain_type(ty: &str) -> String {
     }
 }
 
+/// SQL Server: 편집 모델(이 테이블의 컬럼 · 제약 · 인덱스) 밖에서 컬럼에 기대는 것 — 서버가 `ALTER COLUMN`을 거절하는 흔한 사유
+/// (T-525 12-03). 들어오는 외래 키(다른 테이블 · 자기 참조 포함) · 사용자가 만든 통계(자동 통계는 서버가 알아서 지운다) ·
+/// 그 컬럼을 쓰는 계산 열. 그 밖 방언 · 질의 실패 = `None`.
+pub(crate) fn column_dependents(
+    s: &mut dyn Session,
+    schema: &str,
+    table: &str,
+) -> Option<Vec<(String, String)>> {
+    let dialect = s.dialect();
+    if dialect != Dialect::Mssql {
+        return None;
+    }
+    let obj = lit(&format!(
+        "{}.{}",
+        quote_ident(dialect, schema),
+        quote_ident(dialect, table)
+    ));
+    let sql = format!(
+        "SELECT c.name, 'foreign key ' + fk.name + ' on ' + OBJECT_SCHEMA_NAME(fk.parent_object_id) + '.' + OBJECT_NAME(fk.parent_object_id) FROM sys.foreign_key_columns fkc JOIN sys.foreign_keys fk ON fk.object_id = fkc.constraint_object_id JOIN sys.columns c ON c.object_id = fkc.referenced_object_id AND c.column_id = fkc.referenced_column_id WHERE fkc.referenced_object_id = OBJECT_ID({obj}) \
+         UNION ALL SELECT c.name, 'statistics ' + st.name FROM sys.stats st JOIN sys.stats_columns sc ON sc.object_id = st.object_id AND sc.stats_id = st.stats_id JOIN sys.columns c ON c.object_id = sc.object_id AND c.column_id = sc.column_id WHERE st.object_id = OBJECT_ID({obj}) AND st.user_created = 1 \
+         UNION ALL SELECT c.name, 'computed column ' + cc.name FROM sys.sql_expression_dependencies d JOIN sys.computed_columns cc ON cc.object_id = d.referencing_id AND cc.column_id = d.referencing_minor_id JOIN sys.columns c ON c.object_id = d.referenced_id AND c.column_id = d.referenced_minor_id WHERE d.referencing_id = OBJECT_ID({obj}) AND d.referenced_id = OBJECT_ID({obj}) AND d.referenced_minor_id > 0"
+    );
+    let rs = query(s, &sql).ok()?;
+    Some(
+        rs.rows
+            .iter()
+            .map(|r| (col(r, 0), col(r, 1)))
+            .filter(|(n, w)| !n.is_empty() && !w.is_empty())
+            .collect(),
+    )
+}
+
 /// 테이블에 딸린 인덱스의 코멘트(T-525 12-02) — PostgreSQL `obj_description` · SQL Server 확장 속성 `MS_Description`(class 7 =
 /// 인덱스) · MySQL 계열 `statistics.index_comment`. 코멘트가 있는 인덱스만 돌려준다. 그 밖 방언 · 질의 실패 = `None`.
 pub(crate) fn index_comments(
@@ -1906,6 +1942,15 @@ pub struct IndexExtra {
     pub locked: String,
     /// 유니크인가(질의가 알려 준 때만 — 인덱스 목록 질의가 못 본 인덱스(식만으로 된 것)를 보일 때 쓴다).
     pub unique: Option<bool>,
+    /// ★ 방언별 옵션 글(T-525 12-03 · nsql-ddl `Index.options`와 같은 정규 꼴 `[CLUSTERED] [USING 메서드] [INCLUDE (a, b)]
+    /// [WHERE 조건]`) — PostgreSQL(메서드 · 포함 컬럼 · 조건) · SQL Server(CLUSTERED · 포함 컬럼 · 조건)만. 글로 옮길 수 있는
+    /// 속성은 `locked`에 넣지 않는다(다시 만들어도 잃지 않으므로).
+    pub options: String,
+}
+
+/// 옵션 글에 그대로 실을 수 있는 이름인가(쉼표 · 괄호 · 빈칸이 없다) — 아니면 그 속성은 종전처럼 잠근다.
+fn option_name_ok(n: &str) -> bool {
+    !n.is_empty() && !n.contains(|c: char| c == ',' || c == '(' || c == ')' || c.is_whitespace())
 }
 
 /// 인덱스 속성 행들 → 인덱스별 묶음. 행 = (이름, 순번, 컬럼 이름, `DESC`|그 밖, 종류, 깃발 글자, [Oracle 식], [유니크 Y/N],
@@ -1933,6 +1978,9 @@ pub(crate) fn fold_index_extras(dialect: Dialect, rows: &[Vec<String>]) -> Vec<I
         )
     });
     let mut out: Vec<IndexExtra> = Vec::new();
+    // 옵션 조각(인덱스마다 · `out`과 같은 자리): (CLUSTERED, 메서드, 포함 컬럼, 조건).
+    let opts_dialect = matches!(dialect, Dialect::Postgres | Dialect::Mssql);
+    let mut acc: Vec<(bool, String, Vec<String>, String)> = Vec::new();
     for r in sorted {
         let name = at(r, 0);
         if out.last().is_none_or(|e| e.name != name) {
@@ -1940,8 +1988,10 @@ pub(crate) fn fold_index_extras(dialect: Dialect, rows: &[Vec<String>]) -> Vec<I
                 name,
                 ..IndexExtra::default()
             });
+            acc.push(Default::default());
         }
         let Some(e) = out.last_mut() else { continue };
+        let Some(a) = acc.last_mut() else { continue };
         match at(r, 7).as_str() {
             "Y" => e.unique = Some(true),
             "N" => e.unique = Some(false),
@@ -1953,18 +2003,37 @@ pub(crate) fn fold_index_extras(dialect: Dialect, rows: &[Vec<String>]) -> Vec<I
             }
         };
         if !kind_ok(&at(r, 4)) {
-            flag('K');
+            // 글로 옮길 수 있는 종류 = PostgreSQL 접근 메서드(`USING hash` …) · SQL Server 클러스터 인덱스.
+            let kind = at(r, 4);
+            match dialect {
+                Dialect::Postgres if option_name_ok(&kind) => a.1 = kind.to_ascii_lowercase(),
+                Dialect::Mssql if kind.eq_ignore_ascii_case("CLUSTERED") => a.0 = true,
+                _ => flag('K'),
+            }
         }
         let flags = at(r, 5);
+        // 포함 컬럼 · 조건(부분 인덱스)을 글로 옮길 수 있는가.
+        let include_ok = opts_dialect && option_name_ok(&at(r, 2));
+        let filter = at(r, 9);
+        let filter_ok = opts_dialect && !filter.is_empty();
         let coll = Some(at(r, 8))
             .filter(|c| flags.contains('C') && !c.is_empty() && !c.contains(char::is_whitespace));
         for c in flags.chars().filter(|c| "XIWPNOCA".contains(*c)) {
             if c == 'C' && coll.is_some() {
                 continue; // 이름을 아는 콜레이션은 표현할 수 있다.
             }
+            if (c == 'I' && include_ok) || (c == 'W' && filter_ok) {
+                continue; // 옵션 글로 옮긴다(아래).
+            }
             flag(c);
         }
+        if flags.contains('W') && filter_ok {
+            a.3 = filter;
+        }
         if flags.contains('I') {
+            if include_ok {
+                a.2.push(at(r, 2));
+            }
             continue; // 포함 컬럼은 키 컬럼 목록에 넣지 않는다.
         }
         let desc = at(r, 3).eq_ignore_ascii_case("DESC");
@@ -2001,6 +2070,22 @@ pub(crate) fn fold_index_extras(dialect: Dialect, rows: &[Vec<String>]) -> Vec<I
             col_name
         });
     }
+    for (e, (clustered, method, include, filter)) in out.iter_mut().zip(acc) {
+        let mut parts: Vec<String> = Vec::new();
+        if clustered {
+            parts.push("CLUSTERED".into());
+        }
+        if !method.is_empty() {
+            parts.push(format!("USING {method}"));
+        }
+        if !include.is_empty() {
+            parts.push(format!("INCLUDE ({})", include.join(", ")));
+        }
+        if !filter.is_empty() {
+            parts.push(format!("WHERE {filter}"));
+        }
+        e.options = parts.join(" ");
+    }
     out
 }
 
@@ -2019,14 +2104,14 @@ pub(crate) fn index_extras(
             lit(table)
         ),
         Dialect::Postgres => format!(
-            "SELECT ic.relname, k.ord, COALESCE(a.attname, ''), CASE WHEN (ix.indoption[(k.ord - 1)::int] & 1) = 1 THEN 'DESC' ELSE 'ASC' END, am.amname, CASE WHEN k.attnum = 0 THEN 'X' ELSE '' END || CASE WHEN k.ord > ix.indnkeyatts THEN 'I' ELSE '' END || CASE WHEN ix.indpred IS NOT NULL THEN 'W' ELSE '' END || CASE WHEN ((ix.indoption[(k.ord - 1)::int] & 1) = 1) <> ((ix.indoption[(k.ord - 1)::int] & 2) = 2) THEN 'N' ELSE '' END || CASE WHEN k.ord <= ix.indnkeyatts AND NOT EXISTS (SELECT 1 FROM pg_opclass oc WHERE oc.oid = ix.indclass[(k.ord - 1)::int] AND oc.opcdefault) THEN 'O' ELSE '' END || CASE WHEN k.ord <= ix.indnkeyatts AND a.attcollation IS NOT NULL AND ix.indcollation[(k.ord - 1)::int] <> 0 AND ix.indcollation[(k.ord - 1)::int] <> a.attcollation THEN 'C' ELSE '' END, '', CASE WHEN ix.indisunique THEN 'Y' ELSE 'N' END, COALESCE((SELECT cl.collname::text FROM pg_collation cl WHERE cl.oid = ix.indcollation[(k.ord - 1)::int]), '') FROM pg_index ix JOIN pg_class t ON t.oid = ix.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace JOIN pg_class ic ON ic.oid = ix.indexrelid JOIN pg_am am ON am.oid = ic.relam CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY k(attnum, ord) LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum AND k.attnum > 0 WHERE n.nspname = {} AND t.relname = {}",
+            "SELECT ic.relname, k.ord, COALESCE(a.attname, ''), CASE WHEN (ix.indoption[(k.ord - 1)::int] & 1) = 1 THEN 'DESC' ELSE 'ASC' END, am.amname, CASE WHEN k.attnum = 0 THEN 'X' ELSE '' END || CASE WHEN k.ord > ix.indnkeyatts THEN 'I' ELSE '' END || CASE WHEN ix.indpred IS NOT NULL THEN 'W' ELSE '' END || CASE WHEN ((ix.indoption[(k.ord - 1)::int] & 1) = 1) <> ((ix.indoption[(k.ord - 1)::int] & 2) = 2) THEN 'N' ELSE '' END || CASE WHEN k.ord <= ix.indnkeyatts AND NOT EXISTS (SELECT 1 FROM pg_opclass oc WHERE oc.oid = ix.indclass[(k.ord - 1)::int] AND oc.opcdefault) THEN 'O' ELSE '' END || CASE WHEN k.ord <= ix.indnkeyatts AND a.attcollation IS NOT NULL AND ix.indcollation[(k.ord - 1)::int] <> 0 AND ix.indcollation[(k.ord - 1)::int] <> a.attcollation THEN 'C' ELSE '' END, '', CASE WHEN ix.indisunique THEN 'Y' ELSE 'N' END, COALESCE((SELECT cl.collname::text FROM pg_collation cl WHERE cl.oid = ix.indcollation[(k.ord - 1)::int]), ''), COALESCE(pg_get_expr(ix.indpred, ix.indrelid), '') FROM pg_index ix JOIN pg_class t ON t.oid = ix.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace JOIN pg_class ic ON ic.oid = ix.indexrelid JOIN pg_am am ON am.oid = ic.relam CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY k(attnum, ord) LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum AND k.attnum > 0 WHERE n.nspname = {} AND t.relname = {}",
             lit(schema),
             lit(table)
         ),
         Dialect::Mssql => {
             let obj = lit(&format!("{}.{}", quote_ident(dialect, schema), quote_ident(dialect, table)));
             format!(
-                "SELECT i.name, CASE WHEN ic.is_included_column = 1 THEN 1000 + ic.index_column_id ELSE ic.key_ordinal END, c.name, CASE WHEN ic.is_descending_key = 1 THEN 'DESC' ELSE 'ASC' END, i.type_desc, CASE WHEN ic.is_included_column = 1 THEN 'I' ELSE '' END + CASE WHEN i.has_filter = 1 THEN 'W' ELSE '' END + CASE WHEN c.is_computed = 1 THEN 'X' ELSE '' END + CASE WHEN i.is_disabled = 1 OR i.ignore_dup_key = 1 OR i.fill_factor NOT IN (0, 100) THEN 'A' ELSE '' END, '', CASE WHEN i.is_unique = 1 THEN 'Y' ELSE 'N' END FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id WHERE i.object_id = OBJECT_ID({obj}) AND i.name IS NOT NULL"
+                "SELECT i.name, CASE WHEN ic.is_included_column = 1 THEN 1000 + ic.index_column_id ELSE ic.key_ordinal END, c.name, CASE WHEN ic.is_descending_key = 1 THEN 'DESC' ELSE 'ASC' END, i.type_desc, CASE WHEN ic.is_included_column = 1 THEN 'I' ELSE '' END + CASE WHEN i.has_filter = 1 THEN 'W' ELSE '' END + CASE WHEN c.is_computed = 1 THEN 'X' ELSE '' END + CASE WHEN i.is_disabled = 1 OR i.ignore_dup_key = 1 OR i.fill_factor NOT IN (0, 100) THEN 'A' ELSE '' END, '', CASE WHEN i.is_unique = 1 THEN 'Y' ELSE 'N' END, '', COALESCE(i.filter_definition, '') FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id WHERE i.object_id = OBJECT_ID({obj}) AND i.name IS NOT NULL"
             )
         }
         Dialect::Mysql => format!(
@@ -2049,7 +2134,7 @@ pub(crate) fn index_extras(
     let rows: Vec<Vec<String>> = rs
         .rows
         .iter()
-        .map(|r| (0..9).map(|i| col(r, i)).collect())
+        .map(|r| (0..10).map(|i| col(r, i)).collect())
         .collect();
     Some(fold_index_extras(dialect, &rows))
 }
@@ -2202,6 +2287,7 @@ pub fn table_edit_load(
     let index_extra = index_extras(s, schema, table);
     let col_extra = col_extras(s, schema, table);
     let index_comment = index_comments(s, schema, table);
+    let col_deps = column_dependents(s, schema, table);
     Ok(TableEditData {
         cols,
         detail,
@@ -2209,6 +2295,7 @@ pub fn table_edit_load(
         key_extra,
         index_extra,
         index_comment,
+        col_deps,
         col_extra,
     })
 }
@@ -4760,7 +4847,8 @@ mod tests {
         assert_eq!(o[0].locked, "");
         assert_eq!(o[1].locked, "X");
         assert_eq!(o[2].locked, "K");
-        // PostgreSQL: 포함 컬럼은 키 목록에서 빠지고 잠근다(I) · 부분 인덱스(W) · gin(K).
+        // PostgreSQL: 포함 컬럼은 키 목록에서 빠지고 옵션 글로 간다(12-03 · 종전 = 잠금 I) · 조건 글을 모르는 부분 인덱스(W) = 잠금 ·
+        //   gin = 옵션 `USING gin`(종전 = 잠금 K) · 식 컬럼(X)은 그대로 잠금.
         let p = fold_index_extras(
             Dialect::Postgres,
             &[
@@ -4773,22 +4861,103 @@ mod tests {
         );
         assert_eq!(
             (p[0].cols.clone(), p[0].locked.as_str()),
-            (vec!["a DESC".to_string()], "I")
+            (vec!["a DESC".to_string()], "")
         );
+        assert_eq!(p[0].options, "INCLUDE (b)");
         assert_eq!(p[1].locked, "W");
-        assert_eq!(p[2].locked, "KX");
+        assert_eq!(
+            (p[2].locked.as_str(), p[2].options.as_str()),
+            ("X", "USING gin")
+        );
         assert_eq!(
             (p[3].cols.clone(), p[3].locked.as_str()),
             (vec!["a".to_string()], "")
         );
-        // SQL Server: 클러스터 = 종류 · MySQL: 앞머리 길이.
+        // SQL Server: 클러스터 = 옵션 `CLUSTERED`(종전 = 잠금 K) · 그 밖의 종류(컬럼스토어 등)는 잠금 · MySQL: 앞머리 길이.
+        let c = fold_index_extras(
+            Dialect::Mssql,
+            &[row(&["c", "1", "a", "ASC", "CLUSTERED", ""])],
+        );
+        assert_eq!(
+            (c[0].locked.as_str(), c[0].options.as_str()),
+            ("", "CLUSTERED")
+        );
         assert_eq!(
             fold_index_extras(
                 Dialect::Mssql,
-                &[row(&["c", "1", "a", "ASC", "CLUSTERED", ""])]
+                &[row(&["c", "1", "a", "ASC", "NONCLUSTERED COLUMNSTORE", ""])]
             )[0]
             .locked,
             "K"
+        );
+        // 옵션 글 = 정규 순서(CLUSTERED · USING · INCLUDE · WHERE) · 조건은 서버 글 그대로(10번째 칸) · 포함 컬럼은 순번대로.
+        let f = fold_index_extras(
+            Dialect::Postgres,
+            &[
+                row(&["i", "1", "a", "ASC", "hash", "W", "", "N", "", "(qty > 0)"]),
+                row(&[
+                    "j",
+                    "3",
+                    "y",
+                    "ASC",
+                    "btree",
+                    "IW",
+                    "",
+                    "Y",
+                    "",
+                    "(a IS NOT NULL)",
+                ]),
+                row(&[
+                    "j",
+                    "1",
+                    "a",
+                    "ASC",
+                    "btree",
+                    "W",
+                    "",
+                    "Y",
+                    "",
+                    "(a IS NOT NULL)",
+                ]),
+                row(&[
+                    "j",
+                    "2",
+                    "x",
+                    "ASC",
+                    "btree",
+                    "IW",
+                    "",
+                    "Y",
+                    "",
+                    "(a IS NOT NULL)",
+                ]),
+            ],
+        );
+        assert_eq!(
+            (f[0].locked.as_str(), f[0].options.as_str()),
+            ("", "USING hash WHERE (qty > 0)")
+        );
+        assert_eq!(f[1].cols, ["a"]);
+        assert_eq!(
+            (f[1].locked.as_str(), f[1].options.as_str()),
+            ("", "INCLUDE (x, y) WHERE (a IS NOT NULL)")
+        );
+        // 옵션 글로 옮길 수 없는 이름(빈칸) · 옵션이 없는 방언(MySQL · SQLite 부분 인덱스) = 종전처럼 잠금.
+        let odd = fold_index_extras(
+            Dialect::Mssql,
+            &[
+                row(&["k", "1", "a", "ASC", "NONCLUSTERED", ""]),
+                row(&["k", "1001", "my col", "ASC", "NONCLUSTERED", "I"]),
+            ],
+        );
+        assert_eq!((odd[0].locked.as_str(), odd[0].options.as_str()), ("I", ""));
+        let lite = fold_index_extras(
+            Dialect::Sqlite,
+            &[row(&["s", "0", "a", "ASC", "BTREE", "W", "", "N", "", "x"])],
+        );
+        assert_eq!(
+            (lite[0].locked.as_str(), lite[0].options.as_str()),
+            ("W", "")
         );
         assert_eq!(
             fold_index_extras(

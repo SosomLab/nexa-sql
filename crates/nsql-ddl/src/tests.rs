@@ -108,6 +108,7 @@ fn base() -> Table {
             cols: vec!["NAME".into()],
             origin: None,
             comment: String::new(),
+            options: String::new(),
         }],
     }
 }
@@ -357,6 +358,7 @@ fn keys_and_indexes() {
         cols: vec!["QTY".into(), "NAME".into()],
         origin: None,
         comment: String::new(),
+        options: String::new(),
     });
     let ch = diff(&o, &e);
     assert_eq!(
@@ -769,4 +771,112 @@ fn index_comment_change_and_recreate_keep_the_comment() {
         .map(|s| s.sql)
         .collect();
     assert!(my.iter().any(|s| s.ends_with("(a) COMMENT 'c'")), "{my:?}");
+}
+
+/// T-525(12-03) 인덱스 옵션: 글 ↔ 조각 왕복 · 방언별로 받는 절만 · 옵션이 바뀌면 다시 만든다 · 문장 자리(메서드 = 테이블 뒤 ·
+/// CLUSTERED = INDEX 앞 · INCLUDE · WHERE = 컬럼 뒤) · 포함 컬럼은 방언 규칙으로 인용.
+#[test]
+fn index_options_parse_normalize_and_render() {
+    let o = parse_index_options("using GIN include ( a , b ) where (qty > 0) AND x = 'USING y'")
+        .expect("parse");
+    assert_eq!(o.method, "gin");
+    assert_eq!(o.include, ["a", "b"]);
+    assert_eq!(o.filter, "(qty > 0) AND x = 'USING y'");
+    assert_eq!(
+        o.text(),
+        "USING gin INCLUDE (a, b) WHERE (qty > 0) AND x = 'USING y'"
+    );
+    assert_eq!(parse_index_options("  "), Some(IndexOptions::default()));
+    for bad in [
+        "FOO",
+        "INCLUDE a",
+        "INCLUDE (a",
+        "INCLUDE (a,)",
+        "USING",
+        "WHERE",
+        "CLUSTERED CLUSTERED",
+        "CLUSTEREDX",
+    ] {
+        assert!(parse_index_options(bad).is_none(), "{bad}");
+    }
+    // 방언이 받는 절만.
+    assert_eq!(
+        normalize_index_options(Dialect::Postgres, "include(a) using hash").as_deref(),
+        Some("USING hash INCLUDE (a)")
+    );
+    assert!(normalize_index_options(Dialect::Postgres, "CLUSTERED").is_none());
+    assert_eq!(
+        normalize_index_options(Dialect::Mssql, "clustered where ([qty]>(0))").as_deref(),
+        Some("CLUSTERED WHERE ([qty]>(0))")
+    );
+    assert!(normalize_index_options(Dialect::Mssql, "USING hash").is_none());
+    for d in [Dialect::Oracle, Dialect::Mysql, Dialect::Sqlite] {
+        assert!(normalize_index_options(d, "INCLUDE (a)").is_none(), "{d:?}");
+        assert_eq!(normalize_index_options(d, "").as_deref(), Some(""));
+    }
+    let col = |n: &str| Column {
+        name: n.into(),
+        data_type: "int".into(),
+        nullable: true,
+        ..Column::default()
+    };
+    let server = Table {
+        schema: "s".into(),
+        name: "t".into(),
+        columns: vec![col("a"), col("b"), col("Qty")],
+        indexes: vec![Index {
+            name: "t_ix".into(),
+            cols: vec!["a".into()],
+            options: "INCLUDE (b)".into(),
+            comment: "c".into(),
+            ..Index::default()
+        }],
+        ..Table::default()
+    };
+    // 옵션만 바꿔도 다시 만든다(코멘트도 다시 싣는다).
+    let mut e = server.editable();
+    e.indexes[0].options = "USING hash WHERE (a > 0)".into();
+    let ch = diff(&server, &e);
+    assert!(
+        matches!(ch.as_slice(), [Change::DropIndex(_), Change::AddIndex(_)]),
+        "{ch:?}"
+    );
+    let pg: Vec<String> = plan(Dialect::Postgres, &server, &ch)
+        .stmts
+        .into_iter()
+        .map(|s| s.sql)
+        .collect();
+    assert_eq!(
+        pg[1],
+        "CREATE INDEX t_ix ON s.t USING hash (a) WHERE (a > 0)"
+    );
+    assert_eq!(pg[2], "COMMENT ON INDEX s.t_ix IS 'c'");
+    // 손대지 않으면 변경 없음.
+    assert!(diff(&server, &server.editable()).is_empty());
+    // SQL Server: CLUSTERED = INDEX 앞 · 포함 컬럼 인용(대소문자 섞인 이름) · 조건 그대로.
+    let mut e = server.editable();
+    e.indexes[0].unique = true;
+    e.indexes[0].options = "CLUSTERED INCLUDE (b, Qty) WHERE ([a]>(0))".into();
+    let ms: Vec<String> = plan(Dialect::Mssql, &server, &diff(&server, &e))
+        .stmts
+        .into_iter()
+        .map(|s| s.sql)
+        .collect();
+    assert!(
+        ms.iter().any(|s| s
+            .starts_with("CREATE UNIQUE CLUSTERED INDEX t_ix ON s.t (a) INCLUDE (b, ")
+            && s.ends_with(" WHERE ([a]>(0))")),
+        "{ms:?}"
+    );
+    // 옵션이 없는 방언에서는 문장에 싣지 않는다(편집기가 입력을 받지 않는다).
+    let my: Vec<String> = plan(Dialect::Mysql, &server, &diff(&server, &e))
+        .stmts
+        .into_iter()
+        .map(|s| s.sql)
+        .collect();
+    assert!(
+        my.iter()
+            .all(|s| !s.contains("INCLUDE") && !s.contains("CLUSTERED")),
+        "{my:?}"
+    );
 }

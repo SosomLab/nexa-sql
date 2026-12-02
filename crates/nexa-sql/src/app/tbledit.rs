@@ -41,6 +41,8 @@ pub(crate) struct TbTab {
     pub pending: TbPending,
     /// 위험 검사 질의의 뜻(응답의 행 수와 같은 순서).
     checks: Vec<(CheckKind, String)>,
+    /// 편집 모델 밖에서 컬럼에 기대는 것(SQL Server · 컬럼 이름 → 무엇) — 미리보기 머리의 사전 경고가 쓴다.
+    col_deps: Vec<(String, String)>,
 }
 
 /// 적용 중인 문장 열(한 번에 하나 · 세션 하나).
@@ -85,6 +87,16 @@ pub(crate) fn tb_dialect(d: Dialect) -> Option<nsql_ddl::Dialect> {
         Dialect::Sqlite => Some(nsql_ddl::Dialect::Sqlite),
         _ => None,
     }
+}
+
+/// 읽어 온 인덱스의 방언별 옵션 글(없으면 빈 글).
+fn index_options_of(d: &TableEditData, name: &str) -> String {
+    d.index_extra
+        .iter()
+        .flatten()
+        .find(|e| e.name == name)
+        .map(|e| e.options.clone())
+        .unwrap_or_default()
 }
 
 /// 읽어 온 인덱스 코멘트(없으면 빈 글).
@@ -193,6 +205,7 @@ pub(crate) fn to_model(schema: &str, table: &str, d: &TableEditData) -> nsql_ddl
                 .map_or_else(|| i.cols.clone(), |e| e.cols.clone()),
             origin: None,
             comment: index_comment_of(d, &i.name),
+            options: index_options_of(d, &i.name),
         })
         .collect();
     // ★ 인덱스 목록 질의가 못 본 인덱스(PostgreSQL의 식만으로 된 인덱스 등 · 11-29 실서버)도 보인다 — 속성 질의에는 있다.
@@ -211,6 +224,7 @@ pub(crate) fn to_model(schema: &str, table: &str, d: &TableEditData) -> nsql_ddl
                 cols: e.cols.clone(),
                 origin: None,
                 comment: index_comment_of(d, &e.name),
+                options: e.options.clone(),
             });
         }
     }
@@ -319,6 +333,7 @@ pub(crate) fn mssql_bound_notes(
     d: nsql_ddl::Dialect,
     orig: &nsql_ddl::Table,
     edit: &nsql_ddl::Table,
+    deps: &[(String, String)],
 ) -> String {
     if d != nsql_ddl::Dialect::Mssql {
         return String::new();
@@ -344,10 +359,17 @@ pub(crate) fn mssql_bound_notes(
                     .eq_ignore_ascii_case(&was.name)
             })
         };
+        // 인덱스 = 키 컬럼 · 포함 컬럼(`INCLUDE`) · 필터 조건이 그 컬럼을 말하는 것(12-03 · 옵션 글에서).
+        let in_options = |i: &nsql_ddl::Index| {
+            nsql_ddl::parse_index_options(&i.options).is_some_and(|o| {
+                o.include.iter().any(|x| x.eq_ignore_ascii_case(&was.name))
+                    || mentions_column(&o.filter, &was.name)
+            })
+        };
         let mut users: Vec<&str> = orig
             .indexes
             .iter()
-            .filter(|i| has(&i.cols))
+            .filter(|i| has(&i.cols) || in_options(i))
             .map(|i| i.name.as_str())
             .collect();
         users.extend(
@@ -355,6 +377,12 @@ pub(crate) fn mssql_bound_notes(
                 .iter()
                 .filter(|k| has(&k.cols))
                 .map(|k| k.name.as_str()),
+        );
+        // 편집 모델 밖의 것(들어오는 외래 키 · 사용자 통계 · 계산 열 — 카탈로그가 읽어 온 글 그대로).
+        users.extend(
+            deps.iter()
+                .filter(|(c, _)| c.eq_ignore_ascii_case(&was.name))
+                .map(|(_, w)| w.as_str()),
         );
         if !users.is_empty() {
             out.push_str(&format!(
@@ -365,6 +393,26 @@ pub(crate) fn mssql_bound_notes(
         }
     }
     out
+}
+
+/// 조건 글이 그 컬럼을 말하는가 — 이름이 낱말 경계로 나온다(`[qty]>(0)` · `qty > 0` · 대소문자 무시 · `qty2`는 아님). 순수.
+fn mentions_column(text: &str, col: &str) -> bool {
+    if col.is_empty() {
+        return false;
+    }
+    let (t, c) = (text.to_ascii_lowercase(), col.to_ascii_lowercase());
+    let word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let mut from = 0;
+    while let Some(i) = t[from..].find(&c) {
+        let at = from + i;
+        let before = t[..at].chars().next_back().is_none_or(|ch| !word(ch));
+        let after = t[at + c.len()..].chars().next().is_none_or(|ch| !word(ch));
+        if before && after {
+            return true;
+        }
+        from = at + c.len().max(1);
+    }
+    false
 }
 
 /// 미리보기 머리 주석(영어 고정 = 스크립트의 일부 · 파일로 저장·보관된다): 위험 등급 · 0이 아닌 검사 결과 · 막힌 변경. 순수.
@@ -611,6 +659,7 @@ impl App {
                     server,
                     pending: TbPending::None,
                     checks: Vec::new(),
+                    col_deps: Vec::new(),
                 },
             );
         }
@@ -726,6 +775,7 @@ impl App {
                     data.index_extra.is_some() || tab.view.dialect() == nsql_ddl::Dialect::Sqlite;
                 tab.view.set_index_lock(ix_complete, locked_indexes(&data));
                 tab.view.set_index_comments(data.index_comment.is_some());
+                tab.col_deps = data.col_deps.clone().unwrap_or_default();
                 tab.view.set_col_lock(data.col_extra.unwrap_or_default());
                 tab.view.load(model);
             }
@@ -737,6 +787,7 @@ impl App {
                     data.index_extra.is_some() || tab.view.dialect() == nsql_ddl::Dialect::Sqlite;
                 tab.view.set_index_lock(ix_complete, locked_indexes(&data));
                 tab.view.set_index_comments(data.index_comment.is_some());
+                tab.col_deps = data.col_deps.clone().unwrap_or_default();
                 tab.view.set_col_lock(data.col_extra.unwrap_or_default());
                 // 멈춘 뒤 남은 편집: 기본 = 남김(설정 `tbledit.on_failure = discard`면 서버에서 다시 읽은 것으로 덮는다).
                 if discard_on_failure {
@@ -777,7 +828,8 @@ impl App {
                             &mssql_bound_notes(
                                 tab.view.dialect(),
                                 tab.view.orig(),
-                                tab.view.edited()
+                                tab.view.edited(),
+                                &tab.col_deps,
                             ),
                         ),
                         tab.view.script()
@@ -909,7 +961,12 @@ impl App {
                     &[],
                     &[],
                     prod,
-                    &mssql_bound_notes(tab.view.dialect(), tab.view.orig(), tab.view.edited()),
+                    &mssql_bound_notes(
+                        tab.view.dialect(),
+                        tab.view.orig(),
+                        tab.view.edited(),
+                        &tab.col_deps,
+                    ),
                 ),
                 tab.view.script()
             );
@@ -944,7 +1001,12 @@ impl App {
                 &[],
                 &[],
                 prod,
-                &mssql_bound_notes(tab.view.dialect(), tab.view.orig(), tab.view.edited()),
+                &mssql_bound_notes(
+                    tab.view.dialect(),
+                    tab.view.orig(),
+                    tab.view.edited(),
+                    &tab.col_deps,
+                ),
             ),
             tab.view.script()
         );
@@ -1513,6 +1575,7 @@ mod tests {
             key_extra: None,
             index_extra: None,
             index_comment: None,
+            col_deps: None,
             col_extra: None,
         }
     }
@@ -1539,13 +1602,45 @@ mod tests {
         let mut edit = orig.editable();
         edit.columns[0].nullable = false;
         edit.columns[1].nullable = false;
-        let n = mssql_bound_notes(D::Mssql, &orig, &edit);
+        let n = mssql_bound_notes(D::Mssql, &orig, &edit, &[]);
         // 인덱스에 든 A만 알린다(B는 묶인 것이 없다) · 다른 방언은 알리지 않는다.
         assert!(n.contains("column A is used by T_A_IX"), "{n}");
         assert!(!n.contains("column B"));
         assert_eq!(n.lines().count(), 1);
-        assert!(mssql_bound_notes(D::Oracle, &orig, &edit).is_empty());
-        assert!(mssql_bound_notes(D::Mssql, &orig, &orig.editable()).is_empty());
+        assert!(mssql_bound_notes(D::Oracle, &orig, &edit, &[]).is_empty());
+        assert!(mssql_bound_notes(D::Mssql, &orig, &orig.editable(), &[]).is_empty());
+        // 12-03: 포함 컬럼 · 필터 조건이 말하는 컬럼 · 편집 모델 밖의 것(들어오는 외래 키 · 통계 · 계산 열)도 알린다.
+        let orig2 = Table {
+            name: "T".into(),
+            columns: vec![
+                col("A", "int", true),
+                col("B", "int", true),
+                col("QTY", "int", true),
+                col("QTY2", "int", true),
+            ],
+            indexes: vec![Index {
+                name: "T_INC".into(),
+                cols: vec!["A".into()],
+                options: "INCLUDE (B) WHERE ([qty]>(0))".into(),
+                ..Index::default()
+            }],
+            ..Table::default()
+        };
+        let mut e2 = orig2.editable();
+        e2.columns[1].nullable = false; // B = 포함 컬럼
+        e2.columns[2].nullable = false; // QTY = 필터 조건
+        e2.columns[3].nullable = false; // QTY2 = 조건의 낱말이 아니다 · 모델 밖 통계만
+        let deps = vec![
+            ("QTY2".to_string(), "statistics ST_Q2".to_string()),
+            ("A".to_string(), "foreign key FK_X on dbo.CHILD".to_string()),
+        ];
+        let n = mssql_bound_notes(D::Mssql, &orig2, &e2, &deps);
+        assert!(n.contains("column B is used by T_INC"), "{n}");
+        assert!(n.contains("column QTY is used by T_INC"), "{n}");
+        assert!(n.contains("column QTY2 is used by statistics ST_Q2"), "{n}");
+        assert!(!n.contains("column A "), "{n}"); // A는 바꾸지 않았다
+        assert_eq!(n.lines().count(), 3, "{n}");
+        assert!(mentions_column("([qty]>(0))", "QTY") && !mentions_column("([qty2]>(0))", "qty"));
     }
 
     #[test]

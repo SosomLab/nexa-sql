@@ -350,11 +350,36 @@ fn index_create(d: Dialect, t: &Table, tq: &str, i: &Index) -> String {
     } else {
         tq.to_string()
     };
+    // 방언별 옵션(T-525 12-03): PostgreSQL = `USING` · `INCLUDE` · `WHERE` / SQL Server = `CLUSTERED` · `INCLUDE` · `WHERE`.
+    //   그 밖 방언의 옵션 글은 편집기가 받지 않는다(여기 오면 무시).
+    let opt = match d {
+        Dialect::Postgres | Dialect::Mssql => {
+            crate::parse_index_options(&i.options).unwrap_or_default()
+        }
+        _ => crate::IndexOptions::default(),
+    };
     let mut sql = format!(
-        "CREATE {}INDEX {name} ON {on} ({})",
+        "CREATE {}{}INDEX {name} ON {on}{} ({})",
         if i.unique { "UNIQUE " } else { "" },
+        if opt.clustered && d == Dialect::Mssql {
+            "CLUSTERED "
+        } else {
+            ""
+        },
+        if !opt.method.is_empty() && d == Dialect::Postgres {
+            format!(" USING {}", opt.method)
+        } else {
+            String::new()
+        },
         index_cols(d, &i.cols)
     );
+    if !opt.include.is_empty() {
+        let cols: Vec<String> = opt.include.iter().map(|c| ident(d, c)).collect();
+        sql.push_str(&format!(" INCLUDE ({})", cols.join(", ")));
+    }
+    if !opt.filter.is_empty() {
+        sql.push_str(&format!(" WHERE {}", opt.filter));
+    }
     // MySQL 계열 = 코멘트가 인덱스 정의의 일부(따로 바꾸는 문장이 없다).
     if d == Dialect::Mysql && !i.comment.is_empty() {
         sql.push_str(&format!(" COMMENT {}", lit(&i.comment)));
