@@ -1,0 +1,400 @@
+#!/usr/bin/env bash
+# perf.sh — 한 명령 측정 흐름(사용자 12-03 "정규화된 검증 방법을 통해 지속적으로 시도/관리" · docs/129 · verify.sh와 같은 골격).
+#   속도(구간별) · 메모리(구간별) · 실행 파일 크기 · 빌드 시간을 **같은 절차**로 재고, 저장소의 기준선과 대조해 판정한다.
+#   결과 = target/perf/<시각>/summary.txt(사람용 · 첫 줄 = REGRESS n · BETTER n · PASS n · NOBASE n) + metrics.tsv(기계용) + 단계별 원 로그.
+#   기준선 = perf/baseline-<os>.tsv(저장소 · OS별) — 올리는 것은 `--update-baseline`으로만(= 후퇴 승인 · 사용자 확인 뒤 · 커밋에 사유).
+# 사용:
+#   scripts/perf.sh --level quick          # 크기 · 기동 · 2 MB 열기 · 10만 행(조회 구간 + 메모리 4시점) · CLI wall  (≈ 10분 + 첫 Release 빌드)
+#   scripts/perf.sh --level full           # quick + 큰 파일(6 · 20 · 65 MB) · 누수 주기 · 빌드 시간(증분 · 전체 --timings)
+#   옵션: --no-build(있는 Release lite를 그대로 쓴다) · --only <단계,…>(size,startup,scenario,memory,cli,build) ·
+#         --update-baseline(이번 값으로 기준선을 쓴다) · --runs <N>(기동 반복 · 기본 quick 5 / full 10) · --out <폴더> ·
+#         --lite-dir <폴더>(그 폴더의 nexa-sql · nsql · SQLite 확장을 잰다 = 프로필 변형 비교 · 빌드 안 함)
+# 원칙:
+#   · 측정 대상 = **Release lite**(배포하는 판 · D-363) — 전용 폴더 target/lite에 빌드하고 거기 exe를 그대로 쓴다(target/release를 건드리지 않는다).
+#     SQLite는 lite에서 확장이라 같은 빌드의 cdylib를 `scripts/lite-dev-drivers.sh`로 드라이버 폴더에 놓고 `NSQL_DRIVER_DIR`로 준다.
+#   · 격리 설정 폴더(`NSQL_HOME` = OS 임시의 nsql-perf-*) · 입력 주입 0 · `NSQL_NO_ACTIVATE=1` · 끝나면 격리 홈 삭제(시험 자료는 target/perf/data에 남겨 재사용).
+#   · 조용한 기계에서만 뜻이 있다 — 다른 cargo · rustc가 돌고 있으면 시작을 거부한다(`--force`로 무시 · 결과에 표시).
+#   · 실패해도 끝까지 간다 · 못 잰 지표는 metrics.tsv에 없다(요약에 `MISSING`) · 종료 코드 = REGRESS 수(+ 실패 단계 수).
+#   · 실서버 수치는 재지 않는다(네트워크 변동 = 기준선 부적합 · 익명화) — 필요하면 기존 `*-perf-all` 스크립트를 env와 함께 따로.
+# 지표 키(metrics.tsv 첫 칸 · 기준선과 같은 이름): size.* · start.* · open.* · query.* · mem.* · cli.* · build.* — docs/129 §4 표가 원장.
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
+LEVEL=quick; NOBUILD=0; ONLY=""; UPDATE=0; RUNS=""; OUT=""; FORCE=0; LITE_DIR=""
+while [ $# -gt 0 ]; do case "$1" in
+  --level) LEVEL=$2; shift 2;; --no-build) NOBUILD=1; shift;; --only) ONLY=$2; shift 2;; --update-baseline) UPDATE=1; shift;;
+  --runs) RUNS=$2; shift 2;; --out) OUT=$2; shift 2;; --force) FORCE=1; shift;; --lite-dir) LITE_DIR=$2; NOBUILD=1; shift 2;;
+  -h|--help) sed -n '2,22p' "$0"; exit 0;; *) echo "알 수 없는 인자: $1"; exit 2;; esac; done
+case "$LEVEL" in quick|full) ;; *) echo "--level quick|full"; exit 2;; esac
+case "$(uname -s 2>/dev/null)" in
+  Darwin) OS=macos;; Linux) OS=linux;; MINGW*|MSYS*|CYGWIN*) OS=windows;; *) OS=other;; esac
+if [ "$OS" != macos ]; then
+  # 지금은 macOS 판만 있다(12-03 첫 판) — Linux · Windows는 같은 지표 키로 `linux-*.sh` · `win-*.ps1` 부품을 이어 붙이는 것이 남은 일(docs/129 §6).
+  echo "perf.sh: 이 OS($OS)의 측정 부품 연결은 아직 없다 — macOS에서 돌리거나 기존 ${OS}-perf-all 스크립트를 쓴다(docs/129 §6)"; exit 2
+fi
+. "$ROOT/scripts/mac-common.sh"
+. "$ROOT/scripts/lib/board.sh"
+[ -z "$RUNS" ] && { [ "$LEVEL" = full ] && RUNS=10 || RUNS=5; }
+STAMP=$(date +%Y%m%d-%H%M%S); OUT="${OUT:-$ROOT/target/perf/$STAMP}"; mkdir -p "$OUT"
+SUM="$OUT/summary.txt"; MET="$OUT/metrics.tsv"; : > "$MET"
+BASE="$ROOT/perf/baseline-$OS.tsv"
+# `--lite-dir <폴더>` = 다른 폴더의 Release 판을 잰다(프로필 변형 비교용 · 빌드하지 않는다 · 기준선은 고치지 않는 것이 보통).
+LITE="${LITE_DIR:-$ROOT/target/lite/release}"; case "$LITE" in /*) ;; *) LITE="$ROOT/$LITE";; esac
+APP="$LITE/nexa-sql"; NSQL="$LITE/nsql"
+DATA="$ROOT/target/perf/data"; mkdir -p "$DATA"
+HOME_DIR=$(mktemp -d "${TMPDIR:-/tmp}/nsql-perf-XXXXXX")
+COMMIT=$(git rev-parse --short HEAD 2>/dev/null); DIRTY=$(git status --porcelain 2>/dev/null | grep -c .)
+BID="perf-$STAMP"; SES="${BOARD_SESSION:-협업}"
+FAILN=0; NOTE=""
+want() { [ -z "$ONLY" ] || printf ',%s,' "$ONLY" | grep -q ",$1,"; }
+# 지표 한 줄: 키 · 값 · 단위 · 반복 수 · 흔들림(최소~최대 또는 빈칸).
+m() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-1}" "${5:-}" >> "$MET"; }
+log() { echo "[perf] $*"; }
+num() { printf '%s' "$1" | grep -Eq '^-?[0-9]+(\.[0-9]+)?$'; }
+EDIT_RESTORE=""
+cleanup() {
+  # 내용 변경 증분 측정 중에 끊겼으면 원본을 되돌린다(소스에 흔적을 남기지 않는다).
+  [ -n "${EDIT_RESTORE:-}" ] && [ -f "$OUT/edit-backup.rs" ] && cp -p "$OUT/edit-backup.rs" "$EDIT_RESTORE"
+  [ -n "${HOME_DIR:-}" ] && [ -d "$HOME_DIR" ] && rm -rf "$HOME_DIR"
+}
+trap cleanup EXIT
+
+# ── 0. 조용한 기계인가 ───────────────────────────────────────────────────────────────────────────
+BUSY=$(pgrep -fl 'cargo (build|test|clippy|check)|rustc ' 2>/dev/null | grep -vc "perf.sh")
+if [ "${BUSY:-0}" -gt 0 ] && [ "$FORCE" = 0 ]; then
+  echo "perf.sh: 다른 빌드가 돌고 있다(cargo/rustc ${BUSY}개) — 측정이 흔들린다. 끝난 뒤 다시 돌리거나 --force"; exit 3
+fi
+[ "${BUSY:-0}" -gt 0 ] && NOTE="$NOTE busy=$BUSY"
+RUNNING=$(pgrep -f "$ROOT/target/(debug|release|lite/release)/nexa-sql" 2>/dev/null | wc -l | tr -d ' ')
+[ "${RUNNING:-0}" -gt 0 ] && NOTE="$NOTE app-running=$RUNNING"
+board start "$BID" "$SES" "perf --level $LEVEL${ONLY:+ --only $ONLY}" "$([ "$LEVEL" = full ] && echo 60 || echo 15)" >/dev/null 2>&1
+
+# ── 1. 빌드(Release lite + SQLite 확장) ──────────────────────────────────────────────────────────
+s_release() {
+  [ "$NOBUILD" = 1 ] && { [ -x "$APP" ] && [ -x "$NSQL" ] || { echo "Release lite 없음: $APP"; return 1; }; echo "--no-build: 있는 판 그대로"; return 0; }
+  local t0=$SECONDS
+  CARGO_TARGET_DIR="$ROOT/target/lite" cargo build --release -p nexa-sql -p nsql-cli -p nsql-driver-sqlite \
+    --no-default-features --features nexa-sql/driver-oracle-oci,nsql-cli/driver-oracle-oci 2>&1 | grep -E '^(warning|error)|Finished|Compiling nexa-sql'
+  [ "${PIPESTATUS[0]}" = 0 ] || return 1
+  echo "release lite build ${SECONDS}s(이번 호출 $((SECONDS - t0))s)"
+}
+s_drivers() {
+  DRV="$ROOT/target/perf/drivers"; rm -rf "$DRV"
+  bash "$ROOT/scripts/lite-dev-drivers.sh" -s "$LITE" -o "$DRV" -i sqlite || return 1
+  export NSQL_DRIVER_DIR="$DRV"
+}
+gen_data() {
+  [ -f "$DATA/rows100k.sql" ] && [ -f "$DATA/mid2m.sql" ] && { [ "$LEVEL" != full ] || [ -f "$DATA/big65m.sql" ]; } && return 0
+  python3 - "$DATA" "$LEVEL" <<'PY'
+import random, sys; random.seed(7); D=sys.argv[1]; full=sys.argv[2]=="full"
+tables=["orders","customers","products","invoices","shipments","emp","dept"]; cols=["id","name","amount","created_at","status","project_cd","qty","memo"]
+def line(i, ko):
+    t=random.choice(tables); c=random.choice(cols); c2=random.choice(cols)
+    if i%7==0: return f"-- section {i}: {'주석 한글 설명 줄' if ko else 'comment line'} {random.randint(1,999999)}"
+    if i%5==0: return f"INSERT INTO {t} ({c}, {c2}, status) VALUES ({i}, '{'값_' if ko else 'v_'}{random.randint(1,99999)}', 'A');"
+    if i%3==0: return f"UPDATE {t} SET {c} = {c} + {random.randint(1,50)} WHERE {c2} = {i} AND status IN ('A','B');"
+    return f"SELECT {c}, {c2}, COUNT(*) AS cnt FROM {t} WHERE {c} > {i} GROUP BY {c}, {c2} ORDER BY cnt DESC;"
+def gen(name, target, ko=False, crlf=False):
+    eol="\r\n" if crlf else "\n"; size=0; i=0
+    with open(f"{D}/{name}","w",encoding="utf-8",newline="") as f:
+        while size<target: s=line(i,ko)+eol; f.write(s); size+=len(s.encode()); i+=1
+gen("mid2m.sql",2_000_000)
+if full:
+    gen("big6m.sql",6_400_000); gen("big20m_ko_crlf.sql",20_000_000,True,True); gen("big65m.sql",65_000_000)
+q="WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<%d)\nSELECT x AS id, 'name_'||x AS name, x*1.5 AS amount, 'status'||(x%%7) AS status, 'memo text for row '||x AS memo FROM n;\n"
+open(f"{D}/rows100k.sql","w").write(q%100000); open(f"{D}/rows200.sql","w").write(q%200)
+PY
+}
+prep_home() {
+  export NSQL_HOME="$HOME_DIR" NSQL_NO_ACTIVATE=1
+  # 창 크기를 고정한다 — 창 표면이 메모리의 가장 큰 몫이라(12-03 실측: 유휴 19.8 MB · 결과를 띄우면 79.3 MB) 창 크기 · 디스플레이 배율이
+  #   다르면 값이 비교되지 않는다. 배율은 고칠 수 없으므로 지표로 함께 적는다(env.display_scale · 기준선과 다르면 메모리 판정은 참고).
+  printf 'ui.lang=en\ndemo.prompted=on\nproject.autosave=off\nwindow.main_size=1400,900\n' > "$HOME_DIR/settings.conf"
+  local scale; scale=$(system_profiler SPDisplaysDataType 2>/dev/null | grep -c 'Retina')
+  m env.display_retina "$([ "${scale:-0}" -gt 0 ] && echo 1 || echo 0)" flag
+  # 기계 부하(1분 평균 × 100) — 판정하지 않는다. 시간 지표가 흔들렸을 때 원인을 가르는 데 쓴다.
+  m env.load1_x100 "$(sysctl -n vm.loadavg 2>/dev/null | awk '{printf "%d", $2 * 100}')" count
+  "$NSQL" conn add Local "sqlite:$HOME_DIR/local.sqlite" -d sqlite --no-prompt >/dev/null 2>&1 || { echo "프로필 Local 만들기 실패"; return 1; }
+  # 빌드 직후 첫 실행은 버린다(디스크 캐시 · 서명 검사 · 26 §7-5).
+  "$APP" >/dev/null 2>&1 & local p=$!; sleep 4; kill $p 2>/dev/null; wait $p 2>/dev/null
+  return 0
+}
+
+# ── 눈금(기계 상태) ─────────────────────────────────────────────────────────────────────────────
+#   같은 판인데도 기계 상태(다른 앱 · 화면 서버 부하 · 전원 상태)에 따라 시간이 통째로 15~45 % 움직였다(12-03 실측 02:05 ↔ 02:16).
+#   → 고정된 연산(perl 정수 합 300만 번)의 가장 빠른 소요를 **눈금**으로 함께 잰다. 기준선의 눈금과 10 % 넘게 다르면 시간 지표의
+#     REGRESS · BETTER는 믿지 않는다(`NOISY`로 내린다 · 크기 · 메모리 판정은 그대로). 시작과 끝에 재어 작은 쪽.
+calib() {
+  local best=999999 v i
+  for i in 1 2 3 4 5 6 7; do
+    v=$(perl -MTime::HiRes=time -e '$t=time; $s=0; $s+=$_ for 1..3000000; printf "%d", (time-$t)*1000000')
+    [ "$v" -lt "$best" ] && best=$v
+  done
+  echo "$best"
+}
+CAL1=$(calib)
+
+# ── 2. 크기 ─────────────────────────────────────────────────────────────────────────────────────
+s_size() {
+  local b
+  for b in nexa-sql:gui nsql:cli; do
+    local f="$LITE/${b%%:*}" k=${b##*:}
+    [ -f "$f" ] || { echo "없음: $f"; return 1; }
+    m "size.${k}_bytes" "$(stat -f %z "$f")" bytes
+    # 섹션(구간): 코드 · 상수 · 되감기 표(unwind 비용) — `size -m`의 Mach-O 섹션 바이트.
+    size -m "$f" 2>/dev/null | awk -v k="$k" '
+      /Section __text:/ {t+=$3} /Section __const:/ {c+=$3} /Section __cstring:/ {c+=$3}
+      /Section __eh_frame:/ {e+=$3} /Section __gcc_except_tab:/ {e+=$3} /Section __unwind_info:/ {e+=$3}
+      END { printf "size.%s.text_bytes\t%d\tbytes\t1\t\nsize.%s.const_bytes\t%d\tbytes\t1\t\nsize.%s.unwind_bytes\t%d\tbytes\t1\t\n", k, t, k, c, k, e }' >> "$MET"
+  done
+  echo "크기 기록"
+}
+
+# ── 3. 기동(구간: 앱 조립 → 창 → 첫 페인트 · 3초 CPU · 유휴 메모리) ─────────────────────────────────
+#   mac-startup.sh의 MEDIAN 줄 + 마지막 실행의 `[startup] … (ms, cumulative)` 표식에서 단계별 누적 시각.
+s_startup() {
+  local tag out
+  for tag in startup:"" startup.conn:Local; do
+    local t=${tag%%:*} a=${tag##*:} key=login; [ -n "$a" ] && key=conn
+    out=$(bash "$ROOT/scripts/mac-startup.sh" -e "$APP" -H "$HOME_DIR" -n "$RUNS" -s 3 -t "$t" ${a:+-a "$a"})
+    echo "$out"
+    local med; med=$(echo "$out" | grep 'MEDIAN:')
+    [ -n "$med" ] || { echo "MEDIAN 줄 없음($t)"; return 1; }
+    # 흔들림 = 실행별 app-win의 최소~최대.
+    local spread; spread=$(echo "$out" | sed -n 's/.*app-win *\([0-9-]*\) |.*/\1/p' | sort -n | awk 'NR==1{a=$1} {b=$1} END{print a"~"b}')
+    # ★ 판정용 = **가장 빠른 실행**(min) — 사용자 앱이 떠 있는 기계에서는 화면 서버 부하로 같은 판이 378~546 ms로 흔들렸다(12-03 실측).
+    #   가장 빠른 값은 "방해받지 않았을 때의 비용"에 가깝고 반복 수가 늘수록 안정된다 · 중앙값은 참고 지표로 함께 적는다.
+    local best
+    best=$(echo "$out" | grep -v MEDIAN | sed -n 's/.*app-win *\([0-9]*\) |.*/\1/p' | sort -n | head -1); num "${best:-}" && m "start.$key.appwin_min_ms" "$best" ms "$RUNS" "$spread"
+    best=$(echo "$out" | grep -v MEDIAN | sed -n 's/.*paint +* *\([0-9]*\) |.*/\1/p' | sort -n | head -1); num "${best:-}" && m "start.$key.paint_min_ms" "$best" ms "$RUNS"
+    best=$(echo "$out" | grep -v MEDIAN | sed -n 's/.*cpu([0-9]*s) *\([0-9]*\) ms.*/\1/p' | sort -n | head -1); num "${best:-}" && m "start.$key.cpu3s_min_ms" "$best" ms "$RUNS"
+    m "start.$key.window_ms"  "$(echo "$med" | sed -n 's/.*window \([0-9-]*\) ms.*/\1/p')" ms "$RUNS"
+    m "start.$key.appwin_ms"  "$(echo "$med" | sed -n 's/.*app-win \([0-9-]*\) .*/\1/p' | awk '{print $1}')" ms "$RUNS" "$spread"
+    m "start.$key.paint_ms"   "$(echo "$med" | sed -n 's/.*paint +\([0-9-]*\) .*/\1/p' | awk '{print $1}')" ms "$RUNS"
+    m "start.$key.cpu3s_ms"   "$(echo "$med" | sed -n 's/.*cpu \([0-9-]*\) ms.*/\1/p')" ms "$RUNS"
+    m "mem.$key.idle_foot_mb" "$(echo "$med" | sed -n 's/.*footprint \([0-9.]*\) MB.*/\1/p')" MB "$RUNS"
+    m "mem.$key.idle_rss_mb"  "$(echo "$med" | sed -n 's/.*rss \([0-9.]*\) MB.*/\1/p')" MB "$RUNS"
+    # 구간별 누적(마지막 실행 1회 · 참고 지표 = 기준선 판정은 위 중앙값으로): `[startup] <표식> … <누적 ms>`.
+    if [ "$key" = login ]; then
+      grep -E '^\[startup\]' "$HOME_DIR/$t.stderr" > "$OUT/startup-phases.txt" 2>/dev/null
+      # 구간별 ms(= 누적의 차): `[startup] <표식> <누적> · <표식> <누적> … (ms, cumulative)` 한 줄 → start.phase.<표식>_ms(참고 지표).
+      #   10 ms 넘는 구간만 싣는다(나머지는 원 로그 startup-phases.txt).
+      grep -m1 -E '^\[startup\] ' "$HOME_DIR/$t.stderr" | sed 's/^\[startup\] //; s/ *(ms, cumulative).*//' | awk -F' · ' '{
+        prev = 0
+        for (i = 1; i <= NF; i++) {
+          n = split($i, w, " "); v = w[n] + 0; name = ""
+          for (j = 1; j < n; j++) name = name (j > 1 ? "_" : "") w[j]
+          gsub(/[^A-Za-z0-9_]/, "_", name); d = v - prev; prev = v
+          if (name != "" && d >= 10) printf "start.phase.%s_ms\t%d\tms\t1\t\n", tolower(name), d
+        }
+        printf "start.phase.assembled_total_ms\t%d\tms\t1\t\n", prev }' >> "$MET"
+    fi
+  done
+}
+
+# ── 4. 시나리오(구간: 파일 열기 · 조회 Timeline · 프레임) + 메모리 4시점 ──────────────────────────────
+#   run_app <태그> <초> <기동 명령> [인자] — NSQL_TRACE_FRAMES=1로 띄우고 stderr를 $OUT/<태그>.stderr에 남긴다.
+run_app() {
+  local tag=$1 secs=$2 cmd=$3 arg=${4:-}
+  # shellcheck disable=SC2086
+  NSQL_TRACE_FRAMES=1 NSQL_STARTUP_CMD="$cmd" "$APP" $arg > "$OUT/$tag.stdout" 2> "$OUT/$tag.stderr" &
+  local pid=$! i=0
+  while [ $i -lt "$secs" ] && kill -0 $pid 2>/dev/null; do sleep 1; i=$((i+1)); done
+  kill -0 $pid 2>/dev/null && { LAST_FOOT=$(foot_mb $pid); LAST_RSS=$(rss_mb $pid); kill $pid 2>/dev/null; } || { LAST_FOOT=""; LAST_RSS=""; }
+  wait $pid 2>/dev/null
+}
+# `[load] fill <이름>: 12.3 ms on the UI thread`(이름에 숫자가 있을 수 있어 `: ` 뒤만 읽는다 · 여러 줄이면 가장 큰 값).
+load_ms() { sed -n 's/.*\[load\] fill .*: \([0-9][0-9.]*\) ms.*/\1/p' "$1" | sort -n | tail -1; }
+frame_max() { sed -n 's/.*\[frames\] n=[0-9]* .*max[ =]*\([0-9.]*\).*/\1/p' "$1" | sort -n | tail -1; }
+s_scenario() {
+  local v
+  run_app open2m 10 "open:$DATA/mid2m.sql" Local
+  v=$(load_ms "$OUT/open2m.stderr"); num "${v:-}" && m open.2m.fill_ms "$v" ms
+  num "${LAST_FOOT:-}" && m mem.open2m_foot_mb "$LAST_FOOT" MB
+  v=$(frame_max "$OUT/open2m.stderr"); num "${v:-}" && m open.2m.frame_max_ms "$v" ms
+  if [ "$LEVEL" = full ]; then
+    local f
+    for f in big6m:6m:14 big20m_ko_crlf:20m:16 big65m:65m:24; do
+      local name=${f%%:*} rest=${f#*:}; local k=${rest%%:*} secs=${rest##*:}
+      run_app "open$k" "$secs" "open:$DATA/$name.sql,@after:2500:bigfile.open" Local
+      v=$(load_ms "$OUT/open$k.stderr"); num "${v:-}" && m "open.$k.fill_ms" "$v" ms
+      num "${LAST_FOOT:-}" && m "mem.open${k}_foot_mb" "$LAST_FOOT" MB
+    done
+  fi
+  grep -hc '\[stall\]' "$OUT"/open*.stderr 2>/dev/null | awk '{s+=$1} END{printf "open.stall_count\t%d\tcount\t1\t\n", s}' >> "$MET"
+}
+#   10만 행: 상태줄 Timeline(구간별) + 메모리 = 조회 뒤 → 결과 탭 닫은 뒤 → 줄인 뒤(앱 안 `mem.dump` = footprint · 범주별).
+s_memory() {
+  "$NSQL" config set grid.max_rows 100000 >/dev/null 2>&1
+  local O="$OUT"
+  # 시점: 조회 전 → 조회 직후 정점(+6.5 s · 창 표면이 부풀어 있다) → 안정(+16.5 s · 유휴 표면 해제 뒤) → 결과 탭 닫은 뒤 → 줄인 뒤.
+  run_app rows100k 44 "open:$DATA/rows100k.sql,@after:3000:mem.dump:$O/m0.txt,@after:3500:run.all,@after:9500:status.dump:$O/q-status.txt,@after:10000:mem.dump:$O/m1.txt,@after:20000:mem.dump:$O/m4.txt,@after:21000:result.tab.close,@after:23000:mem.dump:$O/m2.txt,@after:24000:mem.trim,@after:38000:mem.dump:$O/m3.txt" Local
+  "$NSQL" config set grid.max_rows 200 >/dev/null 2>&1
+  local i k
+  for i in 0:before 1:peak 4:settled 2:closed 3:trimmed; do
+    k=${i##*:}; local f="$O/m${i%%:*}.txt"
+    [ -f "$f" ] || { echo "mem.dump 없음: $f"; continue; }
+    # mem.dump 첫 줄들 = `footprint=<바이트>` 꼴(startup_cmd.rs · 80 §3) — MB로.
+    local b; b=$(grep -m1 -oE 'footprint[=: ]+[0-9]+' "$f" | grep -oE '[0-9]+$')
+    num "${b:-}" && m "mem.rows100k.${k}_mb" "$(awk -v b="$b" 'BEGIN{printf "%.1f", b/1048576}')" MB
+    # 범주(원장)별 몫 — 창 표면 · 결과 데이터(참고 지표 · 어디가 커졌는지 가르는 데 쓴다).
+    local c
+    for c in Surfaces ResultData; do
+      b=$(grep -m1 -E "^$c=" "$f" | cut -d= -f2)
+      num "${b:-}" && m "mem.rows100k.${k}.$(echo "$c" | tr 'A-Z' 'a-z')_mb" "$(awk -v b="$b" 'BEGIN{printf "%.1f", b/1048576}')" MB
+    done
+  done
+  # 조회 구간(Timeline): 상태줄 글의 `<이름> <수> ms` 조각들 → query.100k.<이름>_ms(소문자).
+  if [ -f "$O/q-status.txt" ]; then
+    tr '·|,' '\n\n\n' < "$O/q-status.txt" | sed -n 's/^ *\([A-Za-z][A-Za-z ]*[A-Za-z]\) *[:=]\{0,1\} *\([0-9][0-9.]*\) *ms.*/\1\t\2/p' \
+      | awk -F'\t' '{k=tolower($1); gsub(/ +/,"_",k); printf "query.100k.%s_ms\t%s\tms\t1\t\n", k, $2}' >> "$MET"
+  fi
+  local v; v=$(frame_max "$OUT/rows100k.stderr"); num "${v:-}" && m query.100k.frame_max_ms "$v" ms
+  if [ "$LEVEL" = full ]; then
+    # 누수 기울기(되풀이 주기 뒤 절반의 MB/주기).
+    local out
+    out=$(bash "$ROOT/scripts/mac-leak.sh" -e "$APP" -H "$HOME_DIR" -n 8 -p 5000 -C "open:$DATA/big6m.sql;file.close_tab" -a Local -t leak.big 2>&1); echo "$out"
+    v=$(echo "$out" | sed -n 's/.*slope(last half) = \(-\{0,1\}[0-9.]*\) MB.*/\1/p'); num "${v:-}" && m mem.leak.open6m_mb_per_cycle "$v" MB/cycle 8
+  fi
+}
+
+# ── 5. CLI(프로세스 wall · 하네스 오버헤드 없는 cli-wall.py) ───────────────────────────────────────
+s_cli() {
+  local f k out
+  for f in rows100k:100k rows200:200; do
+    k=${f##*:}
+    out=$(python3 "$ROOT/scripts/cli-wall.py" -n 12 -w 2 -- "$NSQL" run -c Local "$DATA/${f%%:*}.sql"); echo "cli.$k $out"
+    m "cli.sqlite.${k}_wall_ms" "$(echo "$out" | sed -n 's/.*med=\([0-9.]*\).*/\1/p')" ms 10 "$(echo "$out" | sed -n 's/.*min=\([0-9.]*\) .*max=\([0-9.]*\) .*/\1~\2/p')"
+    m "cli.sqlite.${k}_wall_min_ms" "$(echo "$out" | sed -n 's/.*min=\([0-9.]*\).*/\1/p')" ms 10
+  done
+  # 버전 한 줄(가장 짧은 실행 = 프로세스 시작 비용).
+  out=$(python3 "$ROOT/scripts/cli-wall.py" -n 12 -w 2 -- "$NSQL" --version)
+  m cli.version_wall_ms "$(echo "$out" | sed -n 's/.*med=\([0-9.]*\).*/\1/p')" ms 10
+  m cli.version_wall_min_ms "$(echo "$out" | sed -n 's/.*min=\([0-9.]*\).*/\1/p')" ms 10
+}
+
+# ── 6. 빌드 시간(full만) — 개발 주기의 실제 비용: 허리 파일을 건드린 뒤 Debug 증분 빌드 ─────────────
+#   파일 내용은 바꾸지 않는다(mtime만 · `touch`) · 전용 폴더 target/perf-build(앱 빌드 캐시와 섞지 않는다) · 첫 호출은 전체 빌드라 오래 걸린다.
+s_build() {
+  local T="$ROOT/target/perf-build" t0 f k
+  t0=$SECONDS; CARGO_TARGET_DIR="$T" cargo build -q -p nexa-sql 2>&1 | tail -3; [ "${PIPESTATUS[0]}" = 0 ] || return 1
+  echo "기준 빌드 $((SECONDS - t0))s(캐시가 있으면 짧다 = 지표 아님)"
+  for f in crates/nexa-sql/src/app/menus.rs:bin_leaf crates/nsql-i18n/src/lib.rs:i18n crates/nsql-settings/src/lib.rs:settings crates/nsql-core/src/lib.rs:core ../nexa-ui/crates/nexa-ctl/src/controls/textbox.rs:nexa_ctl; do
+    k=${f##*:}; local p=${f%%:*} a=() i s
+    [ -f "$p" ] || { echo "없음: $p"; continue; }
+    for i in 1 2 3; do
+      touch "$p"; s=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
+      CARGO_TARGET_DIR="$T" cargo build -q -p nexa-sql 2>&1 | tail -2; [ "${PIPESTATUS[0]}" = 0 ] || return 1
+      a+=("$(perl -MTime::HiRes=time -e "printf '%.1f', time - $s")")
+    done
+    m "build.incr.${k}_s" "$(med "${a[@]}")" s 3 "$(printf '%s\n' "${a[@]}" | sort -n | awk 'NR==1{x=$1} {y=$1} END{print x"~"y}')"
+    echo "build.incr.$k = ${a[*]}"
+  done
+  # ★ 내용을 바꾼 증분(touch는 내용 불변 = 하한): 파일 **맨 위에 주석 한 줄**을 넣어 모든 줄 번호를 한 칸 민다(자리 정보가 통째로
+  #   바뀌는 편집의 상한에 가깝다) → 빌드 → 원본으로 되돌린다(사본에서 복원 · 끊겨도 EXIT 덫이 되돌린다). 공개 항목을 더하는 편집
+  #   (예: 문구 하나 추가)은 이보다 클 수 있다 = 아직 재지 않는 것.
+  for f in crates/nexa-sql/src/app/menus.rs:bin_leaf crates/nsql-i18n/src/lib.rs:i18n; do
+    k=${f##*:}; local p=${f%%:*} a=() i s
+    cp -p "$p" "$OUT/edit-backup.rs"; EDIT_RESTORE="$p"
+    for i in 1 2 3; do
+      { printf '// perf.sh edit probe %s\n' "$i"; cat "$OUT/edit-backup.rs"; } > "$p"
+      s=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
+      CARGO_TARGET_DIR="$T" cargo build -q -p nexa-sql 2>&1 | tail -2
+      a+=("$(perl -MTime::HiRes=time -e "printf '%.1f', time - $s")")
+    done
+    cp -p "$OUT/edit-backup.rs" "$p"; EDIT_RESTORE=""
+    m "build.edit.${k}_s" "$(med "${a[@]}")" s 3 "$(printf '%s\n' "${a[@]}" | sort -n | awk 'NR==1{x=$1} {y=$1} END{print x"~"y}')"
+    echo "build.edit.$k = ${a[*]}"
+  done
+  # ★ 편집 뒤 시험 · 검사(잎 파일 하나를 건드린 뒤 시험 실행 파일 만들기 · 시험 포함 clippy). 첫 호출은 그 구성의 전체 빌드
+  #   (차가운 값 = 12-03 2단계의 45 s · 62 s가 이것이었다)라 버리고 둘째 값을 적는다 — 12-03 실측 = 8.9 s · 11.9 s.
+  local c s2 v
+  for c in "test_norun:cargo test -q -p nexa-sql --no-run" "clippy_tests:cargo clippy -q -p nexa-sql --tests"; do
+    k=${c%%:*}
+    for i in 1 2; do
+      touch crates/nexa-sql/src/app/menus.rs; s2=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
+      # shellcheck disable=SC2086
+      CARGO_TARGET_DIR="$T" ${c#*:} 2>&1 | tail -2
+      v=$(perl -MTime::HiRes=time -e "printf '%.1f', time - $s2")
+    done
+    m "build.${k}_s" "$v" s 1; echo "build.$k = $v"
+  done
+}
+
+# ── 단계 실행기(verify.sh와 같은 꼴: 실패해도 끝까지 · 단계 로그 · 작업판) ───────────────────────────
+PLAN=(release drivers prep); want size && PLAN+=(size); want startup && PLAN+=(startup); want scenario && PLAN+=(scenario)
+want memory && PLAN+=(memory); want cli && PLAN+=(cli); { [ "$LEVEL" = full ] && want build; } && PLAN+=(build)
+printf '# perf %s · level=%s · os=%s · %s%s ·%s\n\n| 단계 | 결과 | 초 |\n|---|---|---|\n' "$STAMP" "$LEVEL" "$OS" "$COMMIT" "$([ "$DIRTY" -gt 0 ] && echo "+dirty")" "${NOTE:- quiet}" > "$SUM"
+STEPN=0; READY=1
+step() {
+  local name=$1 fn=$2; STEPN=$((STEPN + 1)); local t0=$SECONDS rc
+  board step "$BID" "$STEPN/${#PLAN[@]}" "$name" >/dev/null 2>&1
+  if [ "$READY" = 0 ] && [ "$name" != release ]; then printf '| %s | SKIP | 0 |\n' "$name" >> "$SUM"; return; fi
+  "$fn" > "$OUT/$name.log" 2>&1; rc=$?
+  if [ $rc -eq 0 ]; then printf '| %s | OK | %s |\n' "$name" "$((SECONDS - t0))" >> "$SUM"; log "OK $name ($((SECONDS - t0)) s)"
+  else FAILN=$((FAILN + 1)); printf '| %s | FAIL | %s |\n' "$name" "$((SECONDS - t0))" >> "$SUM"; tail -3 "$OUT/$name.log" | sed 's/^/    /' >> "$SUM"; log "FAIL $name — $OUT/$name.log"
+    case "$name" in release|drivers|prep) READY=0;; esac
+  fi
+}
+s_prep() { gen_data && prep_home; }
+for s in "${PLAN[@]}"; do step "$s" "s_$s"; done
+
+CAL2=$(calib); CAL=$([ "$CAL2" -lt "$CAL1" ] && echo "$CAL2" || echo "$CAL1"); m env.calib_cpu_us "$CAL" us 14 "$CAL1~$CAL2"
+
+# ── 판정: 기준선 대조 ───────────────────────────────────────────────────────────────────────────
+#   기준선 칸 = 키 · 값 · 단위 · 허용(%) · 방향(lower|higher|info) · 판 · 커밋 · 날짜. `info` = 판정하지 않는 참고 지표.
+# 누수 기울기는 값이 0 근처라 비율 허용을 넓게(±200 %) — 눈에 띄는 변화(몇 배)만 잡는다.
+tol_of() { case "$1" in bytes) echo 2;; MB) echo 10;; MB/cycle) echo 200;; s) echo 25;; count) echo 0;; *) echo 15;; esac; }
+if [ "$UPDATE" = 1 ]; then
+  mkdir -p "$ROOT/perf"
+  { printf '# perf 기준선 · %s · Release lite · %s · %s(갱신 = scripts/perf.sh --update-baseline · 사유는 커밋 메시지에 · docs/129)\n' "$OS" "$COMMIT" "$(date +%F)"
+    printf '# key\tvalue\tunit\ttol_pct\tdir\tbuild\tcommit\tdate\n'
+    # 이번에 재지 않은 키(--only · quick)는 종전 기준선 줄을 그대로 둔다.
+    if [ -f "$BASE" ]; then awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen)' "$MET" "$BASE"; fi
+    while IFS=$'\t' read -r k v u n sp; do
+      dir=lower; case "$k" in start.phase.*|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
+      case "$k" in query.100k.frame_max_ms) dir=lower;; esac
+      printf '%s\t%s\t%s\t%s\t%s\tlite\t%s\t%s\n' "$k" "$v" "$u" "$(tol_of "$u")" "$dir" "$COMMIT" "$(date +%F)"
+    done < "$MET"; } | sort -t$'\t' -k1,1 -s | awk '/^#/ {print; next} {body[++n]=$0} END {for (i=1;i<=n;i++) print body[i]}' > "$BASE.new"
+  # 머리 주석 두 줄을 맨 위로.
+  { grep '^# perf' "$BASE.new"; grep '^# key' "$BASE.new"; grep -v '^#' "$BASE.new"; } > "$BASE"; rm -f "$BASE.new"
+  log "기준선 갱신: $BASE($(grep -vc '^#' "$BASE")개 지표)"
+fi
+REG=0; BET=0; PAS=0; NOB=0; MIS=0; NOI=0
+# 눈금 비(이번 ÷ 기준선) — 0.90~1.10 밖이면 시간 지표(ms · s)의 후퇴·개선 판정을 NOISY로 내린다.
+BCAL=$( [ -f "$BASE" ] && awk -F'\t' '$1=="env.calib_cpu_us" {print $2; exit}' "$BASE" )
+CALOK=1; CALNOTE=""
+if num "${BCAL:-}" && [ "$BCAL" -gt 0 ]; then
+  CALR=$(awk -v a="$CAL" -v b="$BCAL" 'BEGIN{printf "%.2f", a/b}')
+  CALOK=$(awk -v r="$CALR" 'BEGIN{print (r >= 0.90 && r <= 1.10) ? 1 : 0}')
+  CALNOTE=" · 눈금 ×$CALR$([ "$CALOK" = 0 ] && echo "(기계 상태가 기준선과 다름 → 시간 판정은 NOISY)")"
+fi
+{ printf '\n| 지표 | 값 | 기준 | 변화 | 허용 | 판정 |\n|---|---|---|---|---|---|\n'
+  while IFS=$'\t' read -r k v u n sp; do
+    line=$( [ -f "$BASE" ] && awk -F'\t' -v k="$k" '$1==k {print; exit}' "$BASE" )
+    if [ -z "$line" ]; then NOB=$((NOB + 1)); printf '| %s | %s %s | - | - | - | NOBASE |\n' "$k" "$v" "$u"; continue; fi
+    bv=$(echo "$line" | cut -f2); tol=$(echo "$line" | cut -f4); dir=$(echo "$line" | cut -f5)
+    res=$(awk -v v="$v" -v b="$bv" -v t="$tol" -v d="$dir" 'BEGIN {
+      if (b == 0) { pct = (v == 0) ? 0 : 100 } else { pct = (v - b) * 100.0 / (b < 0 ? -b : b) }
+      j = "PASS"; if (d == "info") j = "INFO"; else if (d == "higher") { if (pct < -t) j = "REGRESS"; else if (pct > t) j = "BETTER" } else { if (pct > t) j = "REGRESS"; else if (pct < -t) j = "BETTER" }
+      printf "%+.1f%%\t%s", pct, j }')
+    j=${res##*$'\t'}
+    if [ "$CALOK" = 0 ]; then case "$u:$j" in ms:REGRESS|ms:BETTER|s:REGRESS|s:BETTER) j=NOISY;; esac; fi
+    case "$j" in REGRESS) REG=$((REG + 1));; BETTER) BET=$((BET + 1));; PASS) PAS=$((PAS + 1));; NOISY) NOI=$((NOI + 1));; esac
+    printf '| %s | %s %s | %s | %s | ±%s%% | %s |\n' "$k" "$v" "$u" "$bv" "${res%%$'\t'*}" "$tol" "$j"
+  done < "$MET"
+  # 기준선에는 있는데 이번에 재지 못한 지표(같은 수준에서 기대되는 것만 알 수 없으므로 전부 적는다).
+  if [ -f "$BASE" ] && [ -z "$ONLY" ]; then
+    awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen) {print $1}' "$MET" "$BASE" | while read -r k; do
+      case "$LEVEL:$k" in quick:build.*|quick:open.6m*|quick:open.20m*|quick:open.65m*|quick:mem.open6m*|quick:mem.open20m*|quick:mem.open65m*|quick:mem.leak.*) continue;; esac
+      printf '| %s | - | (기준선에 있음) | - | - | MISSING |\n' "$k"
+    done
+  fi
+} > "$OUT/judge.md"
+MIS=$(grep -c '| MISSING |' "$OUT/judge.md" 2>/dev/null)
+HEAD="REGRESS $REG · BETTER $BET · PASS $PAS · NOISY $NOI · NOBASE $NOB · MISSING ${MIS:-0} · 실패 단계 $FAILN$CALNOTE"
+{ echo "$HEAD"; echo; cat "$SUM"; cat "$OUT/judge.md"; printf '\n로그 = %s\n' "$OUT"; } > "$SUM.tmp" && mv "$SUM.tmp" "$SUM"
+# 이력(지표별 시계열 · verify history와 같은 꼴): 날짜 · 커밋 · 수준 · 키 · 값 · 단위.
+awk -F'\t' -v d="$(date +%F)" -v c="$COMMIT" -v l="$LEVEL" '{printf "%s\t%s\t%s\t%s\t%s\t%s\n", d, c, l, $1, $2, $3}' "$MET" >> "$ROOT/target/perf/history.tsv"
+board "done" "$BID" "$([ $((REG + FAILN)) -eq 0 ] && echo ok || echo fail)" "$HEAD · perf/$(basename "$OUT")/summary.txt" >/dev/null 2>&1
+echo "$HEAD"; echo "요약 = $SUM"
+exit $((REG + FAILN))
