@@ -132,8 +132,11 @@ expect_eq "t514-reopen-no-new-tab" "$(grep -c 'v1[.]sql' "$V1_OUT/hr-8cb.txt" 2>
 expect_eq "t514-reopen-same-tab-count" "$(grep -c '' "$V1_OUT/hr-8cb.txt" 2>/dev/null)" "$(grep -c '' "$V1_OUT/hr-8ca.txt" 2>/dev/null)"
 expect "t514-reopened-tab-active" "$V1_OUT/hr-8cb.txt" "*v1.sql|"
 fresh; mkv2
-v1_gui hr9 "$OPEN,${C}@after:6000:explorer.select:v2,${C}@after:6100:explorer.pick:source,${C}@after:6150:edit.history_check,${C}@after:6400:status.dump:$O/hr-9s.txt,${C}@after:10000:tabs.dump:$O/hr-9t.txt,${C}@after:10300:log.dump:$O/hr-9log.txt,${C}@after:10600:file.exit,${C}@after:11100:toolbar.pick:project.exit_skip" 25 lite
-if grep -qE 'still in progress|server source (unchanged|changed) since|no earlier server version' "$V1_OUT/hr-9s.txt" 2>/dev/null; then v1_pass "r9-check-busy-or-ok"; else v1_failmsg "r9-check-busy-or-ok" "$(head -c 200 "$V1_OUT/hr-9s.txt" 2>/dev/null)"; fi
+v1_gui hr9 "$OPEN,${C}@after:6000:explorer.select:v2,${C}@after:6100:explorer.pick:source,${C}@after:6150:edit.history_check,${C}@after:6150:status.dump:$O/hr-9s0.txt,${C}@after:9000:status.dump:$O/hr-9s.txt,${C}@after:10000:tabs.dump:$O/hr-9t.txt,${C}@after:10300:log.dump:$O/hr-9log.txt,${C}@after:10600:file.exit,${C}@after:11100:toolbar.pick:project.exit_skip" 25 lite
+# T-543(12-01 게이트 간헐): 상태줄은 마지막 글 하나뿐이다 → v2 응답이 확인 **뒤**에 오면 "still in progress"가 "Source of v2 opened"로 덮인다.
+#   두 시점을 본다: hr-9s0 = 확인과 **같은 틱**(같은 시각의 예약 명령은 사이에 작업자 사건 없이 차례로 돈다 → 진행 중 안내를 놓치지 않는다) ·
+#   hr-9s = 한참 뒤(v2가 먼저 열려 확인이 서버로 간 경우의 결과). 둘 중 하나가 맞으면 통과.
+if grep -qE 'still in progress' "$V1_OUT/hr-9s0.txt" 2>/dev/null || grep -qE 'server source (unchanged|changed) since|no earlier server version' "$V1_OUT/hr-9s.txt" 2>/dev/null; then v1_pass "r9-check-busy-or-ok"; else v1_failmsg "r9-check-busy-or-ok" "at-check=$(head -c 120 "$V1_OUT/hr-9s0.txt" 2>/dev/null) · later=$(head -c 120 "$V1_OUT/hr-9s.txt" 2>/dev/null)"; fi
 expect "r9-v2-tab-opened" "$V1_OUT/hr-9t.txt" "v2.sql"
 expect_eq "r9-one-v1-tab" "$(grep -c 'v1[.]sql' "$V1_OUT/hr-9t.txt" 2>/dev/null)" "1"
 expect_not "r9-no-late-drop" "$V1_OUT/hr-9log.txt" "late source response dropped"
