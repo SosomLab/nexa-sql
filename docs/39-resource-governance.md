@@ -33,6 +33,8 @@
 
 ## 2. 기준(표준) — 도메인별 수치 · 최종 제품이 지켜야 하는 것
 
+> ★ **12-03 · 기준을 재는 길 = `scripts/perf.sh`**(129 §3 · D-577) — S-1(유휴) ↔ `mem.{login,conn}.idle_foot_mb` · S-14(기동) ↔ `start.{login,conn}.{appwin,paint}_min_ms` · 10만 행 ↔ `mem.rows100k.settled_mb` · 바이너리 ↔ `size.gui_bytes` · 기준선 `perf/baseline-<os>.tsv` · mac S-14 300 ms 재정의(창 생성 바닥 측정 T-546 뒤) = **사용자 결정 대기** · Linux unwind GUI 31.99 MB(11-28) > DR-17 30 MB = 같은 HEAD 재측 대기(129 §4-1).
+
 도메인은 여섯: **DB · NET · CPU · GFX(화면) · UI(반응) · MEM**. GPU는 우리 앱이 직접 쓰지 않는다(CPU 래스터 + softbuffer) — GPU 부하는 곧 **"다시 그리는 횟수 × 영역"**이므로 GFX 도메인으로 다룬다.
 
 | # | 도메인 | 기준 | 측정 | 지금(09-16 실측) |
@@ -395,6 +397,8 @@ pub struct BudgetCell(Arc<RwLock<Arc<Budget>>>);   // 워커·스레드가 쥔�
 ---
 
 ## 6. 상시 점검 — 4층 게이트(사람 손 없이 준수를 증명)
+
+> ★ **12-03 · 게이트의 측정 단계 = `scripts/perf.sh --level quick`(릴리스 게이트) · `--level full`(구조 · 프로필 · 큰 의존 변경 뒤 · 분기)** — 산출 `target/perf/<시각>/summary.txt` 첫 줄 REGRESS 0이 통과 · NOISY는 재실행 · 누수(G-3)는 `mem.leak.open6m_mb_per_cycle` · 129 §3-5.
 
 > ★ **현행 운영(11-01 · 사용자 · D-439 후속)** = 상시 검증은 [102 §5-7](102-collab-session-operation.md)(차수마다 V1·V2 · 워크스페이스 전체 = push 뒤 CI = G-1의 실제 자리) · 아래 게이트 표는 성능 점검([71](71-performance-review-process.md)) 또는 릴리스 게이트를 요청받았을 때만 · G-4 `perf.yml` = 신설 안 함(보류).
 

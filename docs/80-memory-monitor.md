@@ -46,6 +46,8 @@ about_to_wait     ── mem_win 열림 ─▶ now ≥ mem_next ? mem_sample() �
 색은 테마와 무관한 고정 팔레트(밝은/어두운 배경 모두 읽히는 중간 채도) · 글자는 테마 색.
 
 ## 5. 성능 점검(71 체크리스트 · 39 §3 등재)
+
+> ★ 12-03 · `mem.dump` 덤프 → perf.sh 지표 키: `Surfaces` → `mem.rows100k.*.surfaces_mb` · `ResultData` → `….resultdata_mb` · footprint → `mem.*_foot_mb` / `mem.rows100k.{peak,settled,closed,trimmed}_mb` — 정점(동작 직후)과 안정(+10 s)을 나눠 적는다(표면 풀이 화면 큰 변화 때 4장까지 늘었다가 몇 초 뒤 1장 · 12-03 mac 실측 79.3 → 19.8 MB · [129](129-performance-size-build-roadmap.md) §2).
 | 항목 | 값 |
 |---|---|
 | 창 닫힘 | 스레드 0 · 타이머 0 · 그릴 때 OS 조회 1회/5 s(≈ 3 µs) · 상주 +0 |

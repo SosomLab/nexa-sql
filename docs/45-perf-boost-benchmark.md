@@ -106,6 +106,8 @@
 
 ### 4-4. 남은 것
 
+- ★ 12-03: boost 시나리오는 정규 흐름 `scripts/perf.sh`(129 §3)의 시나리오 단계와 같은 틀로 잰다(전수 s8 = `perf.boost on` 유휴 footprint 55.9 MB [실측 12-03 mac · 창 미고정]) · A/B 판정은 perf.sh 기준선 대조로.
+
 - 입력 지연·프레임 시간의 A/B(체감의 직접 지표 · `NSQL_TRACE_FRAMES`·`win-latency-probe.ps1`를 boost 단계에 붙인다).
 - macOS·Linux에서의 향상 모드 A/B(지금은 Windows만 자동화 · [71 §7](71-performance-review-process.md) 표의 빈칸).
 - 실서버 질의(§2-2)는 1차에서 "차이 0"이 확인돼 이번엔 다시 재지 않았다 — 실행 경로를 건드리는 키가 추가되면 다시 잰다.

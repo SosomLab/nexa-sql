@@ -22,6 +22,8 @@
 
 ## 2. 사실(측정 · 10-21)
 
+> ★ **12-03 mac x86_64 Release lite(HEAD 7ee16fa8 · unwind)** = GUI 28,270,632 B · CLI 13,376,224 B · `__text` 80 % · unwind 표 0.95 MB(3.4 %) · cargo-bloat 크레이트 = nexa_sql 6.4 MiB · std 3.2 · TLS ≈2.1 · 내보내기 형식 ≈2.1 · WASM ≈1.2 MiB → [129](129-performance-size-build-roadmap.md) §4(수치 원장). 아래 10-21 표는 Windows full(abort) 기록(종전).
+
 | 항목 | GUI `nexa-sql.exe` | CLI `nsql.exe` | 비고 |
 |---|---|---|---|
 | 전체 | 21,692,416 B | 11,270,656 B | 10-21 12:35 · 12:32 |
@@ -308,6 +310,8 @@
 - 검증(착수 때 · 협업 V1·V2) = APPDB_MS_DEV(172.16.1.58:1433/PLANDB_MS · 10-22 등록) 실서버 = grid-edit MSSQL · conn-cmd 38 · tdsbulk(13.9k행/s 기준) · 동일성 E2E · encrypt on/off 접속 · Attention 취소·stop-latency · Linux·mac = CI `integration`(SQL Server 컨테이너) + 세션 실기 1회.
 
 ## 6. 결정안(측정 1·3·4 반영 · 성능(F·B 벤치)은 §5-2 대기)
+
+> ★ 12-03 · 손잡이 ↔ 129 §4-2: 1 최적화 수준 = S2(T-548 · D-332) · 2 아이콘 = S5(T-556 · D-330) · 3 TLS = S3(T-551 · D-331 · D-348 · lite TLS 사용처 확인 먼저) · 4 `wat` = S1(T-547 · D-336a) · 5 피처 정리 = (S2와 함께) · 새 = S4 내보내기 형식 분리(T-553) · S6 mac 아키텍처별 dmg(T-556) — S3 · S4 · S5 · S6 = **사용자 결정 대기**.
 
 **묶음 요약(GUI 맵 합계 21.17 MB · §5-1)** = 앱 본체 4.16(20 %) · 무명 상수·문자열 3.70(17 % · 아이콘 1.60 포함) · 표준 라이브러리 단형화 2.67(13 %) · TLS·암호 2.35(11 % = aws-lc C 1.30 · rustls 0.52 · ring 0.42) · SQLite C 1.51(7 %) · nsql 코어 1.46(7 %) · WASM 1.28(6 % · 그중 `wast` 0.50) · UI 1.09(5 %) · regex 0.78(4 %) · Oracle 0.65 · SQL Server 0.31 · PG 0.25 · encoding_rs 0.20.
 
