@@ -4,6 +4,9 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `t537-realserver-tests` | 2026-12-02(macOS · e6b24839 위) | 2026-12-02 → main ff 병합·삭제 · 미push | 1 | 845373ec test(integration) 생성 컬럼 목록 실서버(PG · MySQL · MariaDB) · T-537 · [journal 12-02 §4](journal/2026-12-02.md) |
+| `t528-mysql-show-create` | 2026-12-02(macOS · 4835710c 위) | 2026-12-02 → main ff 병합·삭제 · 미push | 1 | e6b24839 fix(catalog) MySQL · MariaDB 테이블 DDL = SHOW CREATE TABLE · T-528 · D-576 · [journal 12-02 §4](journal/2026-12-02.md) |
+| `t536-pg-bind-text` | 2026-12-02(macOS · 1f1f4ec3 위) | 2026-12-02 → main ff 병합·삭제 · 미push | 1 | 4835710c fix(pg) 바인드 조회 결과 글 = 단순 질의 글 · T-536 · [journal 12-02 §4](journal/2026-12-02.md) |
 | `feat/invisible-codes` | 2026-12-02(macOS · 8693b121 위 · nexa-ui는 37f2a41 위) | 2026-12-02 → main ff 병합·삭제(두 저장소) · 미push | 1 + nexa-ui 1 | 38173e08 feat(editor) `editor.invisible_codes` · nexa-ui d8ab1de feat(text) 코드 그리기(CONSUMER-CHANGES 276) · T-544 · D-575 · [journal 12-02 §3](journal/2026-12-02.md) |
 | `t537-grid-generated-lock` | 2026-12-02(macOS · 73468b0c 위) | 2026-12-02 → main ff 병합·삭제 · 미push | 1 | 8693b121 fix(grid) 생성 컬럼 칸 잠금 · T-537 · [journal 12-02 §2](journal/2026-12-02.md) |
 | `t543-history-check-r9` | 2026-12-02(macOS · cb383f98 위) | 2026-12-02 → main ff 병합·삭제 · 미push | 1 | 38a57990 test(v1) history-check r9 판정 두 시점(확인과 같은 틱 + 9000 ms) · T-543 ✅ · [journal 12-02 §1](journal/2026-12-02.md) |
