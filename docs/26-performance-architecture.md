@@ -1152,6 +1152,7 @@ R5(refcursor) = 실서버 필요 · 미측정(종전과 같음).
 | ★ O-1 서버 변경 확인(11-22 수동 5f159344 · 11-23 자동 48ebaeab · D-499 · [19 §3](19-compare-git-and-object-history.md)) | 객체 소스 재조회 1(그 탭의 접속 · 기존 `reload_source_for` 길) | 수동 = 명령 `edit.history_check` 1회 · 자동 = 오브젝트 탭이 **활성화된 순간**에만 · 탭당 최소 간격 `history.server_check_secs`(**기본 0 = 끔**) · 처음 본 탭은 시각만 · 실행 중/대기 중이면 건너뜀 · 접속한 서버에만(새 접속 없음) · 동시 1(대기 중 요청이 있으면 새로 안 보냄) | 없음(응답 없으면 30초 뒤 버림) | `app/history.rs` `history_check` · `history_auto_check` |
 | ★ 그리드 편집 생성 컬럼 조회(12-02 · T-537 · [87 §17](87-grid-data-editing.md)) | 키 조회(`Cmd::Keys`) 1회에 질의 +1(`col_extras`) | 키 조회와 함께 **테이블당 1회**(결과는 키 캐시에 같이 든다 · 캐시가 있으면 0) · 새 트리거 없음(키 조회가 일어날 때만) | 없음(실패 = 빈 목록 = 잠그지 않음 · 종전 동작) | `nsql_catalog::generated_columns` · `KeyInfo.generated` |
 | ★ 구조 편집기 인덱스 코멘트 읽기(12-03 · T-525 13차 · [119 §10-16](119-table-editor-design.md)) | 질의 +1(`index_comments` · PG · SQL Server · MySQL만) | 구조 편집기 **열기 · 새로 고침 · 적용 직전 재확인**의 읽기 묶음(`table_edit_load`)마다 1회 · 새 트리거 없음 | 없음(실패 = `None` = 코멘트 칸 잠금) | `nsql_catalog::index_comments` · `TableEditData.index_comment` |
+| ★ 구조 편집기 SQL Server 컬럼 의존 조회(12-03 · T-525 14차 · [119 §10-17](119-table-editor-design.md)) | 질의 +1(`column_dependents` · SQL Server만 · 들어오는 FK · 사용자 통계 · 계산 열) | SQL Server 구조 편집기 **열기 · 새로 고침 · 적용 직전 재확인**마다 1회 · 새 트리거 없음 | 없음(실패 = 경고 없이 종전대로) | `nsql_catalog::column_dependents` |
 
 > 메모(11-14 · 2872aa63): AI `search_objects`의 코멘트 지연 적재(`ai_warm_comments` · 0건 + 코멘트 미적재 스키마)는 기존 메타 적재 큐(스키마 하나 · 탐색기 메타 세션)를 그대로 쓰는 것이라 **새 부하원 아님** — 표에 행을 더하지 않는다.
 

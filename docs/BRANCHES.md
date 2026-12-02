@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `t525-index-options` | 2026-12-03(macOS · ade011ca 위) | 2026-12-03 → main ff 병합·삭제 · 미push | 1 | 7ee16fa8 feat(tbledit) 인덱스 방언 옵션(옵션 열) + SQL Server 사전 경고 · T-525 14차 · [journal 12-03 §2](journal/2026-12-03.md) |
 | `t525-index-comment` | 2026-12-02(macOS · 845373ec 위 · 1c96b48d가 그 위에 함께 올라 ff로 들어감) | 2026-12-03 → main ff 병합·삭제 · 미push | 1 | 884c4045 feat(tbledit) 인덱스 코멘트 읽기·쓰기(PG · SQL Server · MySQL) · T-525 13차 · [journal 12-03 §1](journal/2026-12-03.md) |
 | `t537-realserver-tests` | 2026-12-02(macOS · e6b24839 위) | 2026-12-02 → main ff 병합·삭제 · 미push | 1 | 845373ec test(integration) 생성 컬럼 목록 실서버(PG · MySQL · MariaDB) · T-537 · [journal 12-02 §4](journal/2026-12-02.md) |
 | `t528-mysql-show-create` | 2026-12-02(macOS · 4835710c 위) | 2026-12-02 → main ff 병합·삭제 · 미push | 1 | e6b24839 fix(catalog) MySQL · MariaDB 테이블 DDL = SHOW CREATE TABLE · T-528 · D-576 · [journal 12-02 §4](journal/2026-12-02.md) |

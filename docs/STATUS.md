@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-03 새벽 · 연구 2단계 측정 끝 · T-525 14차 인덱스 방언 옵션**([journal 12-03 §2 · §3](journal/2026-12-03.md)) = 7ee16fa8(옵션 열 PG · SQL Server + SQL Server 사전 경고 · V1 `tbledit-ixopts` 30/0) · 연구 측정(macOS Release lite · HEAD 7ee16fa8) = 기동 app-win 380 ms + 페인트 +465(글꼴 −75 %) · 유휴 56~87 MB(조건 재측 필요) · 크기 GUI 28.3 / CLI 13.4 MB · 빌드 깨끗한 4:25 · 링크 2 % · **미push** · 실기 Debug PID 8783 · 다음 = 개발 `scripts/perf.sh` · 기준선 · docs/129 설계
+>
 > ★ **12-03 · T-525 13차 인덱스 코멘트 읽기·쓰기**([journal 12-03 §1](journal/2026-12-03.md) · [119 §10-16](119-table-editor-design.md)) = 884c4045 · PG · SQL Server · MySQL(MariaDB) · Drop+Add 코멘트 손실도 고침 · V1 새 `tbledit-ixcomment` 실서버 4종 ✓ · 통합 53/0/1 · **미push** · 실기 Debug PID 77288 · T-525 남음 = 방언 인덱스 옵션 쓰기 · SQL Server 사전 경고 나머지 · 저장 옵션 · 2단계
 >
 > ★ **12-02 밤 · 로컬 실서버(Docker PG 17 · MySQL 8.4 · MariaDB 11.4) · T-536 ✅ PG 바인드 결과 글 · T-528 MySQL 테이블 DDL = `SHOW CREATE TABLE`(D-576) · T-537 카탈로그 실서버 시험**([journal 12-02 §4](journal/2026-12-02.md)) = 4835710c · e6b24839 · 845373ec · pg 통합 11/0 · mysql 통합 8/0(MySQL · MariaDB) · **미push** · 남음 = T-536 드라이버 0.1.19 릴리스(사용자 결정) · T-528 단일 제약 · 인덱스 DDL 길 · T-525 인덱스 코멘트(개발 구현 중)

@@ -54,6 +54,7 @@ Oracle · PostgreSQL · SQL Server · MySQL/MariaDB · SQLite에서 동작합니
 - 키·인덱스의 컬럼 칸에는 여러 컬럼을 쉼표로 나눠 적습니다. 치는 동안 그 테이블의 컬럼 목록이 칸 아래에 열립니다 — 마지막 쉼표 뒤에 친 글로 시작하는 컬럼만 남고, 이미 칸에 적은 컬럼은 빠집니다. **↑ / ↓** 뒤 **Enter** 또는 클릭 = 그 이름을 넣고 편집은 이어집니다 — 쉼표를 치고 다음 컬럼을 고르면 됩니다.
 - 인덱스에서는 컬럼 이름 뒤에 `DESC`를 적으면 내림차순 컬럼입니다 — `A, B DESC`. 오름차순이 기본이라 표시하지 않습니다(`ASC`는 받아서 지웁니다). 서버에서 읽은 인덱스에 보이는 정렬은 서버의 것입니다.
 - **인덱스 코멘트**(PostgreSQL · SQL Server · MySQL · MariaDB) — 인덱스 섹션의 넷째 열입니다. 바꾼 코멘트는 `COMMENT ON INDEX`(PostgreSQL) 또는 `MS_Description` 확장 속성(SQL Server)으로 적용합니다. MySQL · MariaDB는 코멘트만 바꾸는 문장이 없어 한 `ALTER TABLE` 문장 안에서 인덱스를 지우고 다시 만듭니다(경고로 표시). 컬럼이나 유니크를 바꿔 인덱스를 다시 만들 때도 코멘트는 그대로 남습니다. Oracle · SQLite에는 인덱스 코멘트가 없어 칸이 잠깁니다.
+- **인덱스 옵션**(PostgreSQL · SQL Server) — 인덱스 섹션의 옵션 열에 인덱스 옵션을 한 줄로 적습니다: PostgreSQL `USING <메서드>` · `INCLUDE (…)` · `WHERE <조건>` / SQL Server `CLUSTERED` · `INCLUDE (…)` · `WHERE <조건>`. 낱말은 대소문자와 순서를 가리지 않고(`WHERE` 뒤는 전부 조건), 편집기가 정규 꼴로 고쳐 적습니다 — 예: `include(a) using hash` → `USING hash INCLUDE (a)`. 데이터베이스가 받지 않는 절은 거절합니다. 서버에서 읽은 옵션은 인덱스를 잠그는 대신 이 칸에 보이고, 인덱스를 다시 만들어도 남습니다. 옵션을 바꾸면 인덱스를 다시 만듭니다. 컬럼 섹션에서 컬럼 이름을 바꿔도 조건 · 포함 컬럼 글 안의 이름은 바뀌지 않습니다. SQL Server에서는 바꾸려는 컬럼에 걸린 포함 컬럼 · 필터 조건 · 들어오는 외래 키 · 사용자 통계 · 계산 열을 미리보기 머리에 알립니다. 그 밖 데이터베이스의 인덱스 옵션은 종전처럼 잠깁니다.
 - **외래 키 정의** — 참조 칸은 `테이블(컬럼, …)` 뒤에 규칙을 붙여 적습니다. 예: `parent(id) ON DELETE SET NULL ON UPDATE CASCADE`. 규칙을 빼면 데이터베이스 기본(`NO ACTION`)입니다. 다른 스키마의 테이블은 `스키마.테이블`로 적습니다. Oracle에는 `ON UPDATE`가 없습니다. CHECK는 칸에 식을 적습니다.
 
 ### 인덱스 추가
