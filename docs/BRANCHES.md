@@ -4,6 +4,8 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `feat/invisible-codes` | 2026-12-02(macOS · 8693b121 위 · nexa-ui는 37f2a41 위) | 2026-12-02 → main ff 병합·삭제(두 저장소) · 미push | 1 + nexa-ui 1 | 38173e08 feat(editor) `editor.invisible_codes` · nexa-ui d8ab1de feat(text) 코드 그리기(CONSUMER-CHANGES 276) · T-544 · D-575 · [journal 12-02 §3](journal/2026-12-02.md) |
+| `t537-grid-generated-lock` | 2026-12-02(macOS · 73468b0c 위) | 2026-12-02 → main ff 병합·삭제 · 미push | 1 | 8693b121 fix(grid) 생성 컬럼 칸 잠금 · T-537 · [journal 12-02 §2](journal/2026-12-02.md) |
 | `t543-history-check-r9` | 2026-12-02(macOS · cb383f98 위) | 2026-12-02 → main ff 병합·삭제 · 미push | 1 | 38a57990 test(v1) history-check r9 판정 두 시점(확인과 같은 틱 + 9000 ms) · T-543 ✅ · [journal 12-02 §1](journal/2026-12-02.md) |
 | `release/0.11.1` | 2026-12-01(macOS · 128e446a 위) | 2026-12-01 → main ff 병합·삭제 · push ✓(128e446a..6ffe89c8) · CI ✓(ci 46667642213 · integration 46667642248 attempt 2) · 태그 v0.11.1 = 6ffe89c8 | 1 | 6ffe89c8 버전 0.11.1 · [journal 12-01 §9](journal/2026-12-01.md) |
 | `release/0.11.0` | 2026-12-01(macOS · 19fa19de 위) | 2026-12-01 → main ff 병합·삭제 · push ✓(19fa19de..b301964e) · CI ✓(ci 46454438335 attempt 3 · integration 46454438229) · 태그 v0.11.0 = b301964e | 2 | e3710f88 버전 0.11.0 · **b301964e** fix(scripts) verify.sh v1 상한 3000 s · mac-restart-debug.sh 절대 경로 · [journal 12-01](journal/2026-12-01.md) |

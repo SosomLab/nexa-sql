@@ -449,6 +449,14 @@
 
 - 자체 시험 = 기동 명령 `result.tab.close` 뒤 `rclose.discard` · `rclose.cancel`(접두 `rclose.`) · V1 = SQLite 표 · `grid.edit.set` 1칸 → 팝업 · 취소 = 탭과 편집 유지 · 버리기 = 닫힘 · 편집 없음 = 바로 닫힘 · [journal 11-21 §27](journal/2026-11-21.md).
 
+## 17. 생성(계산) 컬럼 칸 잠금(12-02 · T-537 · 8693b121)
+
+- 키 조회(`Cmd::Keys`)가 생성 컬럼 이름도 함께 가져온다(`KeyInfo.generated` ← `nsql_catalog::generated_columns` = `col_extras`의 `G` · 구조 편집기 잠금과 같은 원천 · 테이블당 1회 · 키 캐시에 같이 든다).
+- 그리드는 그 컬럼을 읽기 전용 칸으로 잠근다(`GridEdit::lock_generated` → `spec.read_only` + `ColMeta.generated`) — 편집 거절 + 상태줄 `Msg::StGeGenerated` · UPDATE의 SET · INSERT 열(행 추가 · 행 복제)에서 제외.
+- 읽지 못하면 빈 목록 = 종전대로(서버가 거부 → §14 롤백).
+- identity 컬럼은 잠그지 않는다(`BY DEFAULT`는 쓸 수 있음 · `ALWAYS`/SQL Server identity의 UPDATE는 서버 오류 → 롤백).
+- 시험 = 단위 `generated_column_cells_are_locked` · V1 `grid-generated`(SQLite VIRTUAL · STORED) · [journal 12-02 §2](journal/2026-12-02.md).
+
 ## 부록 A. 업계 조사 — 날짜 셀 "지금" 넣기(10-13 협업 · 전문 출처 = 조사 당시 target/date-now-survey-1013.md)
 
 | 제품 | '지금/오늘' 넣는 법 | 근거 |

@@ -401,3 +401,9 @@ Use this to move settings to another PC or to a reinstalled Nexa SQL.
 | Key | Default | Meaning |
 |---|---|---|
 | `grid.edit_refetch_batch` (Grid: rows re-read per statement after apply) | 50 | After applying grid edits with `grid.edit_refresh = rows`, the changed rows are re-read this many at a time in one statement instead of one round trip per row (1–200 · 1 = the old behaviour). The pre-check and the one-row guard on each change are not affected. See [Data Editing](Data-Editing.md). |
+
+## Invisible characters shown as codes (12-02)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `editor.invisible_codes` (Show invisible characters as codes) | on | Characters you cannot see — no-break space, zero-width and control characters, spaces of other widths — are drawn in the editor as a dimmed code such as `<0xa0>`, like Sublime Text. The code takes the width of its text, but the caret, selection and Delete still treat it as one character. Turn it off to draw them as the font does (blank), like Notepad. Only editor tabs are affected; the grid, search boxes, the value window and diff views are unchanged. |

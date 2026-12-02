@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-02 · T-537 ✅ 그리드 생성 컬럼 칸 잠금 · T-544 ✅ 편집기 보이지 않는 글자 코드 표시(D-575 · `editor.invisible_codes` 기본 켬)**([journal 12-02 §2·§3](journal/2026-12-02.md)) = 8693b121 · 38173e08 · nexa-ui d8ab1de · verify v2 rc 0 · V1 새 `grid-generated` 11/0 · `invisible-codes` 10/0 · **미push**(두 저장소) · 실기 Debug PID 49463 · 미확인 = 실서버 3종 그리드 생성 컬럼 · Windows · Linux 표시 · 사용자 판단 대기 = U+3000(전각 공백) 대상 여부
+>
 > ★ **12-02 · T-543 ✅ V1 `history-check` r9 간헐 실패 수정**([journal 12-02 §1](journal/2026-12-02.md)) = 앱 결함 아님(진행 중 안내가 v2 응답에 덮임) · 판정 두 시점(38a57990) · 단독 3회 65/0 · **미push** · 다음 세션 시작점은 아래 v0.11.1 줄 그대로(② 완료)
 >
 > ★ **12-02 · v0.11.1 공개(패치 · Latest · 드라이버 릴리스 없음 = drivers-v0.1.18)**([journal 12-01 §9](journal/2026-12-01.md)) = 게이트 ✓(실서버 통합 51/0/1 · V1 729/1 = history-check r9 간헐 → 단독 5회 65/0) · 태그 = 6ffe89c8 · release.yml 46672448245 ✓(macOS 러너 미배정 1회 → 재실행) · 공개 2026-12-01T15:38:27Z · 채널 = winget PR #494211(검수 대기) · choco 0.11.1 제출(검수 대기) · pkg.sosomlab.com repo.json·APT 0.11.1 ✓ · Homebrew f26426c · **다음 세션 시작점** = ⓪ 이 기록 push의 CI → ① 채널 검수(winget #494211 병합 · choco 0.11.1 승인) → ② T-543 history-check r9 판정 보강 → ③ 사용자 실기(맥) = ⌘Q 세 경우(T-538) · T-541 실제 네트워크 끊김 · Thin 확장 0.1.18 갱신 → ④ T-525 남은 것 · T-536 · T-537(개발) → ⑤ 사용자 결정 = `~/.claude/CLAUDE.md` 전역 규칙 설치 · 로컬 stable 1.99.1 → 1.100
