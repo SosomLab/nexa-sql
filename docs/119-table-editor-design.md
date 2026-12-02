@@ -263,7 +263,7 @@
 8. 고친 스크립트가 **그리드에서 편집 중인 항목 자체**를 서버에서 바꾼 경우(예: 편집 중인 컬럼을 스크립트가 다른 이름으로 바꿈) — 다시 읽은 뒤 남은 편집이 옛 이름을 가리킨다 · 코드로 읽기에는 다음 적용 문장이 실패할 뿐이나 **실행으로 확인하지 않았다**(판정 추가 + 필요하면 남은 편집 정리 · 3차 검증 소견). → **11-28 저녁 = 성공한 경우는 해당 없음**(화면의 편집을 버리고 서버 상태로 다시 읽는다 · §10-8 ⑦) · 남은 것 = 고친 스크립트가 **멈춘** 경우(앞 문장이 편집 중인 항목을 바꾼 뒤 멈춤 · `tbledit.on_failure=keep`).
 9. 잠긴 제약의 **속성별 이유** — 잠긴 줄을 고르면 안내 한 줄이 나온다(11-28 · §10-7 덧붙임 · 종전 = 흐린 글뿐)지만 문구는 하나로 고정이라 어느 속성 때문인지(지연 검사 / 비활성 / 미검증 / `MATCH FULL` / `NOT FOR REPLICATION` / 읽지 못함)는 가리지 않는다 · 명령 길의 `tbledit.set`은 여전히 조용히 무시된다. 잠긴 속성을 유지한 채 다시 만드는 편집(예: `DEFERRABLE` FK의 삭제 규칙만 바꾸기)은 하지 않는다(= 지우고 편집기에서 직접 다시 만든다). → **11-29 = 속성별 이유가 들어감**(8차 · §10-11 ⓔ · 사유 글자 8 · 안내 줄에 이유를 적는다) · 남은 것 = 명령 길의 조용한 무시 · 잠긴 속성을 유지한 채 다시 만드는 편집(하지 않음 그대로).
 10. Generate DDL · 객체 백업 DDL의 FK 규칙 — 생성기(`nsql-catalog` `gen.rs`)가 FK에 `ON DELETE` · `ON UPDATE`를 싣지 않는다(SQL Server 객체 백업에서 확인 · §10-7 소견) → **T-526** ✅ 11-28(편집기 밖 · 보수적 생성 원칙 · journal 11-28 §3 · 제약 상태는 T-527).
-11. 인덱스의 나머지 속성 — 컬럼별 정렬(ASC / DESC) · Collation · 인덱스 코멘트 · 방언별 옵션(메서드 · clustered · `INCLUDE` · `WHERE`) = **카탈로그 읽기 보강 뒤**(지금은 서버에서 그 속성을 읽지 않는다 → 쓰게만 하면 다시 읽을 때 화면과 어긋난다 · 서버에서 읽은 인덱스의 컬럼 · 유니크를 고치면 `DROP INDEX` + `CREATE INDEX`라 그런 속성(예: `DESC`)을 잃는 것은 1차부터의 한계 · 설계 표 F-6의 "컬럼(순서·정렬)" 가운데 정렬 = 미구현 · 7차 §10-10 · D-573). → **11-29 = 정렬(ASC / DESC) 읽기 · 쓰기가 들어감**(9차 · §10-12 · 서버에서 읽은 인덱스를 다시 만들어도 `DESC`가 남는다) · 방언별 옵션(식 · `INCLUDE` · `WHERE` · 메서드 · clustered · 앞머리 길이 · NULL 순서 · 연산자 클래스 · 콜레이션 · 비활성 · 숨김 · 압축 · 파티션)은 **읽어서 잠근다**(그런 인덱스 = 이름 변경 · 삭제만) · 남은 것 = Collation · 인덱스 코멘트 · 그 옵션들을 **쓰는** 것 · 읽지 않는 속성(테이블스페이스 · PostgreSQL `NULLS NOT DISTINCT` · SQL Server 데이터 압축 · §10-12).
+11. 인덱스의 나머지 속성 — 컬럼별 정렬(ASC / DESC) · Collation · 인덱스 코멘트 · 방언별 옵션(메서드 · clustered · `INCLUDE` · `WHERE`) = **카탈로그 읽기 보강 뒤**(지금은 서버에서 그 속성을 읽지 않는다 → 쓰게만 하면 다시 읽을 때 화면과 어긋난다 · 서버에서 읽은 인덱스의 컬럼 · 유니크를 고치면 `DROP INDEX` + `CREATE INDEX`라 그런 속성(예: `DESC`)을 잃는 것은 1차부터의 한계 · 설계 표 F-6의 "컬럼(순서·정렬)" 가운데 정렬 = 미구현 · 7차 §10-10 · D-573). → **11-29 = 정렬(ASC / DESC) 읽기 · 쓰기가 들어감**(9차 · §10-12 · 서버에서 읽은 인덱스를 다시 만들어도 `DESC`가 남는다) · 방언별 옵션(식 · `INCLUDE` · `WHERE` · 메서드 · clustered · 앞머리 길이 · NULL 순서 · 연산자 클래스 · 콜레이션 · 비활성 · 숨김 · 압축 · 파티션)은 **읽어서 잠근다**(그런 인덱스 = 이름 변경 · 삭제만) · 남은 것 = Collation · 인덱스 코멘트 · 그 옵션들을 **쓰는** 것(→ 12-01 Collation = 12차 §10-15 · 12-03 인덱스 코멘트 = 13차 §10-16 · **남은 것 = 방언 옵션 쓰기**) · 읽지 않는 속성(테이블스페이스 · PostgreSQL `NULLS NOT DISTINCT` · SQL Server 데이터 압축 · §10-12).
 
 검증에서 남은 둘(§10-4) = 구조 편집 탭 상태줄 `Read-only` 칸 · SQL Server 인덱스 종속 NOT NULL 사전 경고. → ✅ 둘 다 11-29(8차 · §10-11 ⓐ · ⓕ).
 
@@ -779,3 +779,20 @@ SQLite(9차 보완 = 20e7706b에 든 자동 인덱스 숨김) — `item`(`code T
 **검증** — nsql-ddl 시험 1 · nsql-catalog 시험 1 · 화면 시험 1 · V1 `tbledit-ixcoll`(SQLite · 기존 인덱스 읽기 · 새 인덱스 문장 · 적용 뒤 CLI에서 정의 확인 = 7/0). **PostgreSQL 질의는 실서버로 돌려 보지 않았다.**
 
 **남은 것(§10-3 11)** — 인덱스 코멘트 · 방언 옵션 쓰기(`INCLUDE` · `WHERE` · 메서드 · clustered …).
+
+### 10-16. 13차(12-03 · 인덱스 코멘트 읽기 · 쓰기 · 커밋 884c4045 · journal 12-03 §1)
+
+§10-3 11의 셋째 조각(첫째 = 9차 정렬 · 둘째 = 12차 콜레이션).
+
+| 조각 | 내용 |
+|---|---|
+| 읽기 | `nsql_catalog::index_comments`(별도 질의 하나) → `TableEditData.index_comment` — PostgreSQL `obj_description(indexrelid, 'pg_class')` · SQL Server `sys.extended_properties` class 7 `MS_Description` · MySQL `statistics.index_comment` · 그 밖 · 실패 = `None`(코멘트 칸 잠금) |
+| 모델 | `nsql_ddl::Index.comment` · `Change::IndexComment{index, from}`(정의가 같고 코멘트만 다를 때 · 이름 변경과 함께 가능) · `AddIndex`가 코멘트를 싣는다 = Drop+Add로 다시 만들 때 서버 코멘트를 잃던 것도 고침 |
+| 쓰기 | PostgreSQL `COMMENT ON INDEX s.ix IS '…'`(빈 글 = `NULL`) · SQL Server `sp_add/update/dropextendedproperty` level2 `INDEX` · MySQL 계열 `ALTER TABLE t DROP INDEX ix, ADD [UNIQUE] INDEX ix (…) COMMENT '…'` 한 문장(`Risk::Warn` · 코멘트만 바꾸는 문장이 없다) · 새 인덱스 = `CREATE INDEX … COMMENT '…'` · Oracle · SQLite = 막음(`NotSupported` · 인덱스 코멘트 없음) · 새 테이블 = 인덱스 뒤 코멘트 |
+| 화면 | 인덱스 섹션 넷째 열 = 코멘트(`TbeColComment` · 폭 30) · `index_comment_editable` = 새 인덱스는 방언이 받으면 · 기존 인덱스는 코멘트를 읽었고 `U`가 아니며 MySQL 계열의 잠긴 인덱스가 아닐 때(PostgreSQL · SQL Server는 잠긴 인덱스도 코멘트 칸은 열림) |
+
+**검증** — nsql-ddl 시험 `index_comment_change_and_recreate_keep_the_comment` · 편집기 단위 28/0 · V1 새 `tbledit-ixcomment`(실서버 = env가 있는 방언만) PG 17 14/0 · MySQL 8.4 13/0 · MariaDB 11.4 13/0 · SQL Server 2022 14/0(로컬 Docker · 61 §3) · 통합 53/0/1.
+
+**미확인** — Oracle 실서버(칸 잠김) · 제약이 받치는 인덱스(목록에서 빠지는 PK/UK 인덱스)의 코멘트 = 화면에 없음(범위 밖) · MySQL FULLTEXT/SPATIAL 등 잠긴 인덱스의 코멘트 칸 · 4000자 넘는 SQL Server 코멘트 · Windows · Linux · 사용자 실기.
+
+**남은 것(§10-3 11)** — 방언 옵션 쓰기(`INCLUDE` · `WHERE` · 메서드 · clustered …).
