@@ -305,6 +305,36 @@ s_build() {
     m "build.edit.${k}_s" "$(med "${a[@]}")" s 3 "$(printf '%s\n' "${a[@]}" | sort -n | awk 'NR==1{x=$1} {y=$1} END{print x"~"y}')"
     echo "build.edit.$k = ${a[*]}"
   done
+  # ★ 공개 꼴을 바꾸는 증분 = 문구(`Msg`) 하나 추가(열거형 · 대응표 · 전수 목록 세 자리 · 맨 끝에 덧붙임). 12-03 실측 = 주석 변경의
+  #   2.4~2.8배(본체 bin이 통째로 다시 돈다 · 끼우는 자리와 무관). 되돌릴 때는 `cat`으로 써서 mtime을 새로 한다(`cp -p`로 되돌리면
+  #   cargo가 "안 바뀜"으로 보아 탐침이 든 산출물이 남는다).
+  local ip=crates/nsql-i18n/src/lib.rs ia=() ii is
+  cp -p "$ip" "$OUT/edit-backup.rs"; EDIT_RESTORE="$ip"
+  for ii in 1 2 3; do
+    if ! python3 - "$ii" "$OUT/edit-backup.rs" "$ip" <<'PY'
+import sys
+i, src, dst = sys.argv[1:4]
+s = open(src, encoding="utf-8").read()
+h = s.rindex("\n}\n", 0, s.index("\nimpl Msg {"))           # 열거형 끝
+last = s[s.rindex("\n", 0, h) + 1:h].strip().rstrip(",")    # 마지막 문구 이름
+arm = s.index("\n", s.index(f"Msg::{last} => [")) + 1        # 대응표의 그 줄 다음
+lst = s.index("\n", s.index(f"        Msg::{last},\n    ];")) + 1
+assert h < arm < lst
+s = (s[:h] + f"\n    PerfProbe{i}," + s[h:arm] + f'            Msg::PerfProbe{i} => ["probe {i}", "probe {i}"],\n'
+     + s[arm:lst] + f"        Msg::PerfProbe{i},\n" + s[lst:])
+open(dst, "w", encoding="utf-8").write(s)
+PY
+    then echo "build.edit.i18n_add: 문구 자리 못 찾음"; ia=(); break; fi
+    is=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
+    CARGO_TARGET_DIR="$T" cargo build -q -p nexa-sql 2>&1 | tail -2
+    ia+=("$(perl -MTime::HiRes=time -e "printf '%.1f', time - $is")")
+  done
+  cat "$OUT/edit-backup.rs" > "$ip"; EDIT_RESTORE=""
+  CARGO_TARGET_DIR="$T" cargo build -q -p nexa-sql 2>&1 | tail -2
+  if [ ${#ia[@]} -gt 0 ]; then
+    m "build.edit.i18n_add_s" "$(med "${ia[@]}")" s 3 "$(printf '%s\n' "${ia[@]}" | sort -n | awk 'NR==1{x=$1} {y=$1} END{print x"~"y}')"
+    echo "build.edit.i18n_add = ${ia[*]}"
+  fi
   # ★ 편집 뒤 시험 · 검사(잎 파일 하나를 건드린 뒤 시험 실행 파일 만들기 · 시험 포함 clippy). 첫 호출은 그 구성의 전체 빌드
   #   (차가운 값 = 12-03 2단계의 45 s · 62 s가 이것이었다)라 버리고 둘째 값을 적는다 — 12-03 실측 = 8.9 s · 11.9 s.
   local c s2 v
