@@ -454,6 +454,7 @@ mod tests {
         let info = KeyInfo {
             pk: vec!["ID".into()],
             unique: vec![("UX".into(), vec!["CODE".into(), "NAME".into()])],
+            ..Default::default()
         };
         assert_eq!(
             choose_key(KeyMode::Pk, Some(&info), &n).source,

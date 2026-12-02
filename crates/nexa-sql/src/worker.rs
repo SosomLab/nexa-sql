@@ -1750,7 +1750,11 @@ pub(crate) fn spawn(
                         let info = alive.ok().and(runner.session.as_mut()).and_then(|s| {
                             let schema =
                                 schema.or_else(|| nsql_catalog::current_schema(s.as_mut()).ok())?;
-                            nsql_catalog::keys(s.as_mut(), &schema, &table).ok()
+                            let mut info = nsql_catalog::keys(s.as_mut(), &schema, &table).ok()?;
+                            // T-537: 생성 컬럼(서버가 채운다)도 같은 답에 — 그리드가 그 칸을 잠근다(실패 = 빈 목록 = 종전대로).
+                            info.generated =
+                                nsql_catalog::generated_columns(s.as_mut(), &schema, &table);
+                            Some(info)
                         });
                         let _ = ctx_tx.send(ConnOutcome::Keys(key, info));
                         wake_now();

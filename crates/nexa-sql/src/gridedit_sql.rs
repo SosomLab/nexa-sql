@@ -466,6 +466,8 @@ pub(crate) struct ColMeta {
     pub where_expr: Option<String>,
     /// 바인드 캐스트(PG `($1::text)::tid`).
     pub bind_cast: Option<&'static str>,
+    /// 생성(계산) 컬럼(T-537) — `spec.read_only`와 함께 선다(안내 문구를 가르는 데 쓴다).
+    pub generated: bool,
 }
 
 impl ColMeta {
@@ -481,6 +483,7 @@ impl ColMeta {
             hidden: false,
             where_expr: None,
             bind_cast: None,
+            generated: false,
         }
     }
 

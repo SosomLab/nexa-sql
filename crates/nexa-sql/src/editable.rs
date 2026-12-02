@@ -209,6 +209,7 @@ mod tests {
                 .enumerate()
                 .map(|(i, u)| (format!("U{i}"), u.iter().map(|s| s.to_string()).collect()))
                 .collect(),
+            ..Default::default()
         }
     }
 

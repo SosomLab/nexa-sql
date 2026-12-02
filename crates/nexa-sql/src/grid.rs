@@ -353,6 +353,20 @@ struct GridEdit {
     blobs: BlobMap,
 }
 
+impl GridEdit {
+    /// ★ 생성(계산) 컬럼 칸 잠금(T-537): 키 답에 실려 온 이름의 열 = 읽기 전용(편집 거절 · UPDATE의 SET · INSERT 열에서 빠진다).
+    /// 종전 = 편집되는 것처럼 보이고 적용하면 서버 오류로 전체 롤백. 명세가 다시 와도(`set_col_specs`) 유지되게 두 곳에서 부른다.
+    fn lock_generated(&mut self) {
+        let Some(k) = self.keys.as_ref() else { return };
+        for c in &mut self.cols {
+            if k.generated.iter().any(|g| g.eq_ignore_ascii_case(&c.name)) {
+                c.spec.read_only = true;
+                c.generated = true;
+            }
+        }
+    }
+}
+
 /// ★ 결과 그리드 조정값(T-66 · D-515 · 접속 창 `ConnTuning`과 같은 방식): 구현 상수를 한곳에 모아 비노출 설정 `grid.*`에서
 /// 채운다(`main.rs::grid_tuning`). 기본값 = 종전 상수 그대로(값 불변 · 시험 `tuning_defaults_match_registry`).
 /// ⚠ 새 탭의 그리드는 `fresh_like`가 설정 필드를 하나씩 복사해 만든다 — 이 구조체도 거기서 복사한다(빠지면 새 탭부터 기본값).
@@ -1401,6 +1415,7 @@ impl Grid {
     pub(crate) fn set_keys(&mut self, info: Option<&nsql_core::KeyInfo>) {
         let Some(e) = self.edit.as_mut() else { return };
         e.keys = info.cloned();
+        e.lock_generated();
         let injected = self.inject.is_some() || self.inject_tried.is_some();
         self.classify_apply(injected);
     }
@@ -1559,6 +1574,7 @@ impl Grid {
                 c.spec = sp;
             }
         }
+        e.lock_generated();
     }
 
     pub(crate) fn take_edit_requests(&mut self) -> Vec<EditRequest> {
@@ -1761,7 +1777,13 @@ impl Grid {
             } else {
                 gridedit::EditError::Binary
             };
-            self.status(why.message());
+            let generated = e.cols.get(ci).is_some_and(|c| c.generated);
+            let msg = if generated {
+                t(Msg::StGeGenerated).to_string()
+            } else {
+                why.message()
+            };
+            self.status(msg);
             return;
         }
         e.live_at = Some((di, pos));
@@ -2582,6 +2604,9 @@ impl Grid {
         let Some(c) = e.cols.get(col) else {
             return Err(String::new());
         };
+        if c.generated && !e.applying {
+            return Err(t(Msg::StGeGenerated).to_string());
+        }
         if c.spec.read_only || c.hidden || e.applying {
             return Err(t(Msg::GeCellReadOnly).to_string());
         }
@@ -2681,7 +2706,12 @@ impl Grid {
             Some(c) => match c.spec.validate(value.as_deref()) {
                 Ok(v) => v,
                 Err(e) => {
-                    self.status(e.message());
+                    let msg = if c.generated {
+                        t(Msg::StGeGenerated).to_string()
+                    } else {
+                        e.message()
+                    };
+                    self.status(msg);
                     return false;
                 }
             },
@@ -11798,6 +11828,39 @@ mod edit_key_path_tests {
         assert_eq!(g.read_only, Some(ReadOnly::NoKey));
     }
 
+    /// T-537: 생성(계산) 컬럼 칸 = 읽기 전용(편집 거절 · UPDATE의 SET에 없음) — 명세가 뒤에 다시 와도 유지 · 보통 칸은 그대로.
+    #[test]
+    fn generated_column_cells_are_locked() {
+        let mut g = Grid::default();
+        g.set_result(rs_cols(
+            &["ID", "T", "GV"],
+            vec![Value::Int(1), Value::Str("a".into()), Value::Int(2)],
+        ));
+        g.set_result_origin("select * from gen_t", true);
+        let keys = nsql_core::KeyInfo {
+            pk: vec!["ID".into()],
+            unique: vec![],
+            generated: vec!["gv".into()],
+        };
+        g.set_keys(Some(&keys));
+        g.set_col_specs(&[CellSpec::new("GV", CellKind::Number)]);
+        let e = g.edit.as_ref().expect("editable");
+        assert!(e.cols[2].generated && e.cols[2].spec.read_only);
+        assert!(!e.cols[1].generated && !e.cols[1].spec.read_only);
+        let err = g
+            .set_cell_value(RowRef::Existing(0), 2, Some("9".into()))
+            .expect_err("generated cell rejects edits");
+        assert_eq!(err, t(Msg::StGeGenerated));
+        assert!(g.set_cell_for_test(0, 1, "b"));
+        let (st, _, _, _) = g.generated().expect("generate");
+        assert_eq!(st.len(), 1);
+        assert!(
+            st[0].req.sql.contains("\"T\" = ") && !st[0].req.sql.contains("GV"),
+            "{}",
+            st[0].req.sql
+        );
+    }
+
     /// 1급-보완(D-214): PK는 있는데 결과에 없다 → 키 열 주입 → 재조회 결과에서 1급 · 숨은 키 열은 명세가 와도 읽기 전용.
     #[test]
     fn hidden_key_inject_when_pk_missing() {
@@ -11815,6 +11878,7 @@ mod edit_key_path_tests {
         let keys = nsql_core::KeyInfo {
             pk: vec!["ID".into()],
             unique: vec![],
+            ..Default::default()
         };
         g.set_keys(Some(&keys));
         assert_eq!(
@@ -11889,6 +11953,7 @@ mod edit_key_path_tests {
         let keys = nsql_core::KeyInfo {
             pk: vec!["ID".into()],
             unique: vec![],
+            ..Default::default()
         };
         g.set_keys(Some(&keys));
         g.set_total(3);
@@ -12004,6 +12069,7 @@ mod edit_key_path_tests {
         let keys = nsql_core::KeyInfo {
             pk: vec!["ID".into()],
             unique: vec![],
+            ..Default::default()
         };
         g.set_keys(Some(&keys));
         // 삭제만 → 재조회 문장 0 · 결과 0으로도 제자리 제거.

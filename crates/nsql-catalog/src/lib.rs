@@ -1834,6 +1834,16 @@ pub(crate) fn col_extras(
     )
 }
 
+/// 생성(계산) 컬럼 이름만(T-537 · 그리드 편집이 그 칸을 잠근다) — [`col_extras`]의 `G`. 읽지 못했으면 빈 목록.
+pub fn generated_columns(s: &mut dyn Session, schema: &str, table: &str) -> Vec<String> {
+    col_extras(s, schema, table)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, f)| f.contains('G'))
+        .map(|(n, _)| n)
+        .collect()
+}
+
 /// SQLite 생성 컬럼의 타입 글 다듬기(T-530): 옛 판은 `INTEGER GENERATED ALWAYS`처럼 선언 꼬리를 타입에 붙여 낸다 → 떼어 낸다. 순수.
 fn sqlite_plain_type(ty: &str) -> String {
     let t = ty.trim();

@@ -397,6 +397,8 @@ pub struct ExecRequest {
 pub struct KeyInfo {
     pub pk: Vec<String>,
     pub unique: Vec<(String, Vec<String>)>,
+    /// 생성(계산) 컬럼 이름(T-537) — 서버가 값을 채우므로 UPDATE·INSERT 대상이 아니다. 읽지 못했으면 빈 목록(잠그지 않는다).
+    pub generated: Vec<String>,
 }
 
 /// 결과 컬럼 메타.
