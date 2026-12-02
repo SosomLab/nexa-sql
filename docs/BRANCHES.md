@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `t543-history-check-r9` | 2026-12-02(macOS · cb383f98 위) | 2026-12-02 → main ff 병합·삭제 · 미push | 1 | 38a57990 test(v1) history-check r9 판정 두 시점(확인과 같은 틱 + 9000 ms) · T-543 ✅ · [journal 12-02 §1](journal/2026-12-02.md) |
 | `release/0.11.1` | 2026-12-01(macOS · 128e446a 위) | 2026-12-01 → main ff 병합·삭제 · push ✓(128e446a..6ffe89c8) · CI ✓(ci 46667642213 · integration 46667642248 attempt 2) · 태그 v0.11.1 = 6ffe89c8 | 1 | 6ffe89c8 버전 0.11.1 · [journal 12-01 §9](journal/2026-12-01.md) |
 | `release/0.11.0` | 2026-12-01(macOS · 19fa19de 위) | 2026-12-01 → main ff 병합·삭제 · push ✓(19fa19de..b301964e) · CI ✓(ci 46454438335 attempt 3 · integration 46454438229) · 태그 v0.11.0 = b301964e | 2 | e3710f88 버전 0.11.0 · **b301964e** fix(scripts) verify.sh v1 상한 3000 s · mac-restart-debug.sh 절대 경로 · [journal 12-01](journal/2026-12-01.md) |
 | `fix/1130-mac-quit` | 2026-11-30(macOS · 777bec38 위) | 2026-11-30 → main ff 병합·삭제 · push ✓(777bec38..19fa19de) · CI ✓(ci 46446051022 · integration 46446051278) | 2 | 19f47306 간헐 시험 직렬 잠금 · **19fa19de** T-538 맥 ⌘Q 종료 흐름(`macquit`) · T-539 스크립트 맥 호환 8파일 · 협업 작성 기록(journal 11-30 · STATUS · DEVLOG · TODO · 61 §3 · 102 §12) · [journal 11-30](journal/2026-11-30.md) |
