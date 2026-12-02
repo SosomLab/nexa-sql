@@ -3228,3 +3228,39 @@ fn pg_bind_query_text_matches_simple_query() {
         assert_eq!(pv, bv, "column {i}");
     }
 }
+
+/// T-537: 그리드가 잠그는 생성(계산) 컬럼 목록 = 실서버 사전에서 읽은 것(PostgreSQL STORED · MySQL 계열 VIRTUAL + STORED) —
+/// 보통 컬럼 · 자동 증가 컬럼은 들어가지 않는다.
+#[test]
+fn generated_columns_are_listed_for_grid_lock() {
+    for (env, dialect, create) in [
+        (
+            "NSQL_PG_URL",
+            Dialect::Postgres,
+            "CREATE TABLE nsqlt_gen (id integer GENERATED ALWAYS AS IDENTITY, t text, gs text GENERATED ALWAYS AS (t || '!') STORED)",
+        ),
+        (
+            "NSQL_MYSQL_URL",
+            Dialect::Mysql,
+            "CREATE TABLE nsqlt_gen (id int NOT NULL AUTO_INCREMENT PRIMARY KEY, t varchar(10), n int, gv int GENERATED ALWAYS AS (n * 2) VIRTUAL, gs varchar(12) GENERATED ALWAYS AS (concat(t, '!')) STORED)",
+        ),
+    ] {
+        let Some(mut s) = gen_session(env, dialect) else {
+            continue;
+        };
+        let schema = nsql_catalog::current_schema(&mut *s).expect("schema");
+        let _ = gen_exec(&mut s, "DROP TABLE IF EXISTS nsqlt_gen");
+        gen_exec(&mut s, create).unwrap_or_else(|e| panic!("create: {}", e.message));
+        let _ = s.commit();
+        let mut got = nsql_catalog::generated_columns(&mut *s, &schema, "nsqlt_gen");
+        got.sort();
+        let want: Vec<String> = if dialect == Dialect::Postgres {
+            vec!["gs".into()]
+        } else {
+            vec!["gs".into(), "gv".into()]
+        };
+        assert_eq!(got, want, "{dialect:?}");
+        let _ = gen_exec(&mut s, "DROP TABLE nsqlt_gen");
+        let _ = s.commit();
+    }
+}
