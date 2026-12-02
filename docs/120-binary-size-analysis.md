@@ -312,7 +312,7 @@
 ## 6. 결정안(측정 1·3·4 반영 · 성능(F·B 벤치)은 §5-2 대기)
 
 > ★ 12-03 · 손잡이 ↔ 129 §4-2: 1 최적화 수준 = S2(T-548 · D-332) · 2 아이콘 = S5(T-556 · D-330) · 3 TLS = S3(T-551 · D-331 · D-348 · lite TLS 사용처 확인 먼저) · 4 `wat` = S1(T-547 · D-336a) · 5 피처 정리 = (S2와 함께) · 새 = S4 내보내기 형식 분리(T-553) · S6 mac 아키텍처별 dmg(T-556) — S3 · S4 · S5 · S6 = **사용자 결정 대기**.
-> ★ 12-03 새벽 변형 실측([129 §4-2-a](129-performance-size-build-roadmap.md) · mac lite): 차가운 의존 31개만 s = GUI −1.60 · CLI −1.12 MB(속도 손해 없음) · `wat` 끄기 = GUI −605 KB · 전역 s = GUI −25.7 % · CLI −29.5 %(CPU 자리 ≈10 %p 느림 → 보류) · 본체까지 s = 오히려 커짐(fat LTO 인라인) · thin LTO = +15 %(배포 기각) · 메모리 영향 없음.
+> ★ 12-03 새벽 변형 실측([129 §4-2-a](129-performance-size-build-roadmap.md) · mac lite): 차가운 의존 31개만 s = GUI −1.60 · CLI −1.12 MB(속도 손해 없음) · `wat` 끄기 = GUI −605 KB · 전역 s = GUI −25.7 % · CLI −29.5 %(CPU 자리 ≈10 %p 느림 → 보류) · 본체까지 s = 오히려 커짐(fat LTO 인라인) · thin LTO = +15 %(배포 기각) · 메모리 영향 없음. ★ 변형 측정 2([129 §4-2-b](129-performance-size-build-roadmap.md) · full 수준): **mid-s(전역 s + 뜨거운 14개만 3) = GUI −3.95 · CLI −3.10 MB · 속도 손해 없음 → S2 채택 후보(cold-s 대체)** · 전역 s는 full에서도 CPU +8~12 % → 보류.
 
 **묶음 요약(GUI 맵 합계 21.17 MB · §5-1)** = 앱 본체 4.16(20 %) · 무명 상수·문자열 3.70(17 % · 아이콘 1.60 포함) · 표준 라이브러리 단형화 2.67(13 %) · TLS·암호 2.35(11 % = aws-lc C 1.30 · rustls 0.52 · ring 0.42) · SQLite C 1.51(7 %) · nsql 코어 1.46(7 %) · WASM 1.28(6 % · 그중 `wast` 0.50) · UI 1.09(5 %) · regex 0.78(4 %) · Oracle 0.65 · SQL Server 0.31 · PG 0.25 · encoding_rs 0.20.
 

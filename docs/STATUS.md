@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-03 새벽 · 변형 측정 2 = 중간안 mid-s + full 수준**([journal 12-03 §7](journal/2026-12-03.md) · [129 §4-2-b](129-performance-size-build-roadmap.md)) = 전역 `opt-level=s` + 뜨거운 14개만 3 → GUI −3.95 MB(−14 %) · CLI −3.10 MB(−23 %) · 속도 = 대조군 두 번의 흔들림 안 · REGRESS 0 → **S2 채택 후보(cold-s 대체 · T-548 · 사용자 결정 대기)** · 전역 s는 full에서도 CPU +8~12 % → 보류 · mid-s 변형 판은 기호가 남아 strip 뒤 크기로 적음(정식 적용 때 확인) · **미push**
+>
 > ★ **12-03 새벽 · 문구(`Msg`) 추가 증분 빌드 실측**([journal 12-03 §6](journal/2026-12-03.md) · [129 §5-2](129-performance-size-build-roadmap.md)) = b74b799f perf.sh 지표 `build.edit.i18n_add_s` · 31.3 s = 주석 한 줄(9.1 s)의 3.4배 · 몸통 = 본체 bin 재컴파일(끼우는 자리 무관 · 번역 글만 고치면 싸다) → "본체 분할 근거 없음"은 본문 편집에 한정 · T-550 다시 꺼낼 조건 추가 · 대책 후보 [미측정] = 사용자 결정 대기 · **미push**
 >
 > ★ **12-03 새벽 · 크기 · 빌드 변형 실측**([journal 12-03 §5](journal/2026-12-03.md) · [129 §4-2-a](129-performance-size-build-roadmap.md)) = 차가운 의존 31개만 `opt-level=s` → GUI −1.60 · CLI −1.12 MB · 속도 손해 없음(S2 채택 후보 · T-548) · `wat` 끄기 GUI −605 KB · 전역 s −26 %지만 CPU 자리 ≈10 %p 느림 → 보류 · thin LTO +15 % → 배포 기각(빠른 로컬 프로필 후보 239 s) · Release 546 s 중 ≈77 % = 본체 codegen + LTO · 메모리 영향 없음 · **미push** · 사용자 결정 대기 = S1 · S2 채택 · thin 로컬 프로필
