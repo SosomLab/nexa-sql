@@ -3156,3 +3156,38 @@ fn mysql_generated_ddl_notes_missing_auto_increment() {
     );
     let _ = gen_exec(&mut s, "DROP TABLE nsqlt_ident");
 }
+
+/// T-536: 바인드 있는 조회(확장 질의 = 바이너리로 받아 드라이버가 푼다)의 글이 바인드 없는 조회(단순 질의 = 서버 글)와 같다 —
+/// interval · timetz · inet · cidr · macaddr · bit · 배열(글 · 정수 2차원 · NULL 원소) · 음수 interval.
+#[test]
+fn pg_bind_query_text_matches_simple_query() {
+    let Some(mut s) = gen_session("NSQL_PG_URL", Dialect::Postgres) else {
+        return;
+    };
+    let cols = "interval '1 year 2 mons 3 days 04:05:06.7' AS a, \
+        '10:11:12+05:30'::timetz AS b, '192.0.2.1/24'::inet AS c, '192.0.2.1'::inet AS d, \
+        '192.0.2.0/24'::cidr AS e, '2001:db8::1/64'::inet AS f, '08:00:2b:01:02:03'::macaddr AS g, \
+        B'10110' AS h, ARRAY['a','b c',NULL,'x\"y']::text[] AS i, ARRAY[[1,2],[3,4]] AS j, \
+        '-1 year -2 mons +3 days 01:00'::interval AS k, '{}'::int[] AS l, interval '0' AS m, \
+        ARRAY['1 day'::interval, '02:00'::interval] AS n";
+    let plain = gen_exec(&mut s, &format!("SELECT {cols}")).expect("simple");
+    let bound = s
+        .execute(&nsql_core::ExecRequest {
+            sql: format!("SELECT {cols} WHERE 1 = $1"),
+            params: vec![nsql_core::BindParam {
+                name: "1".into(),
+                value: Value::Int(1),
+                ty: nsql_core::VarType::Number,
+                direction: nsql_core::Direction::In,
+            }],
+        })
+        .unwrap_or_else(|e| panic!("bind: {}", e.message));
+    let (p, b) = (
+        &plain.result_sets.first().expect("simple rows").rows[0],
+        &bound.result_sets.first().expect("bind rows").rows[0],
+    );
+    assert_eq!(p.len(), b.len());
+    for (i, (pv, bv)) in p.iter().zip(b.iter()).enumerate() {
+        assert_eq!(pv, bv, "column {i}");
+    }
+}

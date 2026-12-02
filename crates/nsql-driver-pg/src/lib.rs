@@ -715,11 +715,16 @@ impl<'a> FromSql<'a> for Any {
             Type::XID if raw.len() == 4 => Value::Int(i64::from(u32::from_be_bytes([
                 raw[0], raw[1], raw[2], raw[3],
             ]))),
-            _ => Value::Str(format!(
-                "{}:{}",
-                ty.name(),
-                raw.iter().map(|b| format!("{b:02x}")).collect::<String>()
-            )),
+            // ★ T-536: 바인드 있는 조회(확장 질의 = 바이너리)에서도 단순 질의와 같은 글로 — interval · timetz · inet/cidr ·
+            //   macaddr · bit · 배열 · enum · 도메인. 그래도 모르는 타입 = 종전대로 `타입:16진`.
+            _ => match decode_other(ty, raw) {
+                Some(s) => Value::Str(s),
+                None => Value::Str(format!(
+                    "{}:{}",
+                    ty.name(),
+                    raw.iter().map(|b| format!("{b:02x}")).collect::<String>()
+                )),
+            },
         };
         Ok(Any(v))
     }
@@ -731,6 +736,267 @@ impl<'a> FromSql<'a> for Any {
     fn accepts(_ty: &Type) -> bool {
         true
     }
+}
+
+/// ★ T-536: 흔한 타입 밖의 바이너리 값 → 서버가 단순 질의에서 내는 것과 같은 글(기본 출력 꼴 = `IntervalStyle` postgres ·
+/// `DateStyle` ISO 기준). 풀 수 없으면 `None`(호출자가 `타입:16진`으로). 길이가 맞지 않는 값도 `None`.
+fn decode_other(ty: &Type, raw: &[u8]) -> Option<String> {
+    use postgres::types::Kind;
+    match *ty {
+        Type::INTERVAL => decode_interval(raw),
+        Type::TIMETZ => decode_timetz(raw),
+        Type::INET | Type::CIDR => decode_inet(raw),
+        Type::MACADDR | Type::MACADDR8 => (raw.len() == 6 || raw.len() == 8).then(|| {
+            raw.iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(":")
+        }),
+        Type::BIT | Type::VARBIT => decode_bits(raw),
+        Type::XML => Some(String::from_utf8_lossy(raw).into_owned()),
+        _ => match ty.kind() {
+            Kind::Array(elem) => decode_array(elem, raw),
+            Kind::Enum(_) => Some(String::from_utf8_lossy(raw).into_owned()),
+            Kind::Domain(base) => Any::from_sql(base, raw).ok().and_then(|a| value_text(&a.0)),
+            _ => None,
+        },
+    }
+}
+
+/// 값 → 서버 글 꼴(배열 원소 · 도메인용) — 불 = `t`/`f` · 이진 = `\x16진`. NULL · 커서 = `None`.
+fn value_text(v: &Value) -> Option<String> {
+    Some(match v {
+        Value::Null | Value::Cursor(_) => return None,
+        Value::Int(i) => i.to_string(),
+        Value::Float(f) => f.to_string(),
+        Value::Decimal(s) | Value::Str(s) => s.clone(),
+        Value::Bool(b) => if *b { "t" } else { "f" }.to_string(),
+        Value::Bytes(b) => format!(
+            "\\x{}",
+            b.iter().map(|x| format!("{x:02x}")).collect::<String>()
+        ),
+    })
+}
+
+/// INTERVAL(마이크로초 i64 · 일 i32 · 월 i32) → `1 year 2 mons 3 days 04:05:06.7`(서버 `IntervalStyle = postgres`와 같은 규칙:
+/// 단위는 값이 1이 아니면 복수 · 앞 부분이 음수였고 이 부분이 양수면 `+` · 시각 부분은 0이 아니거나 전부 0일 때).
+fn decode_interval(raw: &[u8]) -> Option<String> {
+    if raw.len() != 16 {
+        return None;
+    }
+    let (us, days, months) = (be_i64(raw, 0), be_i32(raw, 8), be_i32(raw, 12));
+    let mut out = String::new();
+    let mut before = false;
+    for (v, unit) in [(months / 12, "year"), (months % 12, "mon"), (days, "day")] {
+        if v == 0 {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        if before && v > 0 {
+            out.push('+');
+        }
+        out.push_str(&format!("{v} {unit}{}", if v == 1 { "" } else { "s" }));
+        before = v < 0;
+    }
+    if us != 0 || out.is_empty() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        if us < 0 {
+            out.push('-');
+        } else if before {
+            out.push('+');
+        }
+        out.push_str(&fmt_time_us(us.unsigned_abs().min(i64::MAX as u64) as i64));
+    }
+    Some(out)
+}
+
+/// TIMETZ(마이크로초 i64 · UTC 서쪽 초 i32) → `10:11:12+05:30`(분이 0이면 `+09` · 초가 있으면 `+05:30:15`).
+fn decode_timetz(raw: &[u8]) -> Option<String> {
+    if raw.len() != 12 {
+        return None;
+    }
+    let east = -i64::from(be_i32(raw, 8));
+    let a = east.abs();
+    let mut s = format!(
+        "{}{}{:02}",
+        fmt_time_us(be_i64(raw, 0)),
+        if east < 0 { '-' } else { '+' },
+        a / 3600
+    );
+    if a % 3600 != 0 {
+        s.push_str(&format!(":{:02}", (a / 60) % 60));
+        if a % 60 != 0 {
+            s.push_str(&format!(":{:02}", a % 60));
+        }
+    }
+    Some(s)
+}
+
+/// INET · CIDR(패밀리 · 비트 · cidr 여부 · 길이 · 주소) → `192.0.2.1/24` — inet은 호스트 전체 비트면 `/n`을 뗀다 · cidr은 늘 붙인다.
+fn decode_inet(raw: &[u8]) -> Option<String> {
+    let (family, bits, is_cidr, len) = (*raw.first()?, *raw.get(1)?, *raw.get(2)?, *raw.get(3)?);
+    let addr = raw.get(4..)?;
+    if addr.len() != usize::from(len) {
+        return None;
+    }
+    let (text, max) = match (family, addr.len()) {
+        (2, 4) => (
+            std::net::Ipv4Addr::new(addr[0], addr[1], addr[2], addr[3]).to_string(),
+            32,
+        ),
+        (3, 16) => {
+            let mut a = [0u8; 16];
+            a.copy_from_slice(addr);
+            (std::net::Ipv6Addr::from(a).to_string(), 128)
+        }
+        _ => return None,
+    };
+    Some(if is_cidr != 0 || bits != max {
+        format!("{text}/{bits}")
+    } else {
+        text
+    })
+}
+
+/// BIT · VARBIT(비트 수 i32 + 바이트) → `10110`.
+fn decode_bits(raw: &[u8]) -> Option<String> {
+    if raw.len() < 4 {
+        return None;
+    }
+    let n = usize::try_from(be_i32(raw, 0)).ok()?;
+    let data = &raw[4..];
+    if data.len() * 8 < n {
+        return None;
+    }
+    Some(
+        (0..n)
+            .map(|i| {
+                if data[i / 8] & (0x80 >> (i % 8)) != 0 {
+                    '1'
+                } else {
+                    '0'
+                }
+            })
+            .collect(),
+    )
+}
+
+/// 배열(차원 수 · NULL 유무 · 원소 타입 · 차원마다 (길이, 하한) · 원소마다 (길이 i32 = -1이면 NULL, 바이트)) → `{a,"b c",NULL}`.
+/// 다차원 = 중첩 중괄호 · 하한이 1이 아닌 배열의 `[2:3]=` 머리는 붙이지 않는다(드문 경우 · 값은 같다).
+/// 원소를 풀 수 없으면 `None`(통째로 16진).
+fn decode_array(elem: &Type, raw: &[u8]) -> Option<String> {
+    if raw.len() < 12 {
+        return None;
+    }
+    let ndim = usize::try_from(be_i32(raw, 0)).ok()?;
+    if ndim == 0 {
+        return Some("{}".into());
+    }
+    if ndim > 6 || raw.len() < 12 + ndim * 8 {
+        return None;
+    }
+    let dims: Vec<usize> = (0..ndim)
+        .map(|d| usize::try_from(be_i32(raw, 12 + d * 8)).ok())
+        .collect::<Option<_>>()?;
+    let total = dims.iter().try_fold(1usize, |a, d| a.checked_mul(*d))?;
+    let mut at = 12 + ndim * 8;
+    let mut items: Vec<String> = Vec::with_capacity(total.min(4096));
+    for _ in 0..total {
+        let len = be_i32(raw.get(at..at + 4)?, 0);
+        at += 4;
+        if len < 0 {
+            items.push("NULL".into());
+            continue;
+        }
+        let data = raw.get(at..at + len as usize)?;
+        at += len as usize;
+        let v = Any::from_sql(elem, data).ok()?.0;
+        // 풀지 못해 `타입:16진`이 된 원소가 섞이면 배열 글이 거짓이 된다 → 통째로 포기.
+        if matches!(&v, Value::Str(s) if !is_known(elem) && s.starts_with(&format!("{}:", elem.name())))
+        {
+            return None;
+        }
+        items.push(array_quote(&value_text(&v)?));
+    }
+    // 차원대로 중괄호를 친다(마지막 차원부터 묶어 올린다).
+    let mut level = items;
+    for d in dims.iter().rev() {
+        if *d == 0 {
+            return Some("{}".into());
+        }
+        level = level
+            .chunks(*d)
+            .map(|c| format!("{{{}}}", c.join(",")))
+            .collect();
+    }
+    level.into_iter().next()
+}
+
+/// 이 디코더가 글로 풀 줄 아는 원소 타입인가(배열 원소가 16진으로 떨어졌는지 가리는 데 쓴다).
+fn is_known(ty: &Type) -> bool {
+    use postgres::types::Kind;
+    !matches!(ty.kind(), Kind::Simple) || decode_other(ty, &[]).is_some() || {
+        matches!(
+            *ty,
+            Type::BOOL
+                | Type::INT2
+                | Type::INT4
+                | Type::INT8
+                | Type::OID
+                | Type::FLOAT4
+                | Type::FLOAT8
+                | Type::TEXT
+                | Type::VARCHAR
+                | Type::BPCHAR
+                | Type::NAME
+                | Type::CHAR
+                | Type::UNKNOWN
+                | Type::JSON
+                | Type::JSONB
+                | Type::BYTEA
+                | Type::NUMERIC
+                | Type::DATE
+                | Type::TIMESTAMP
+                | Type::TIMESTAMPTZ
+                | Type::TIME
+                | Type::UUID
+                | Type::INTERVAL
+                | Type::TIMETZ
+                | Type::INET
+                | Type::CIDR
+                | Type::MACADDR
+                | Type::MACADDR8
+                | Type::BIT
+                | Type::VARBIT
+                | Type::XML
+        )
+    }
+}
+
+/// 배열 원소 글의 따옴표 규칙(서버 `array_out`): 빈 글 · `NULL`(대소문자 무시) · 중괄호 · 쉼표 · 따옴표 · 역슬래시 · 공백이 있으면
+/// 큰따옴표로 싸고 `"` · `\`를 역슬래시로 막는다.
+fn array_quote(s: &str) -> String {
+    let need = s.is_empty()
+        || s.eq_ignore_ascii_case("null")
+        || s.chars()
+            .any(|c| matches!(c, '{' | '}' | ',' | '"' | '\\') || c.is_whitespace());
+    if !need {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        if c == '"' || c == '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
 }
 
 fn be_i16(b: &[u8], at: usize) -> i16 {
@@ -1702,3 +1968,141 @@ fn nsql_abi_open_from_spec(
     PgSession::connect(spec)
 }
 nsql_abi::export_driver!("pg", "postgres", nsql_abi_open_from_spec);
+
+#[cfg(test)]
+mod other_type_decode_tests {
+    use super::*;
+
+    fn interval(us: i64, days: i32, months: i32) -> Vec<u8> {
+        let mut b = us.to_be_bytes().to_vec();
+        b.extend_from_slice(&days.to_be_bytes());
+        b.extend_from_slice(&months.to_be_bytes());
+        b
+    }
+
+    /// T-536: interval = 서버 `IntervalStyle = postgres` 글과 같은 규칙(복수 · 부호 · 시각 부분 · 소수 끝 0 떼기).
+    #[test]
+    fn interval_matches_server_text() {
+        let t = |us, d, m| decode_interval(&interval(us, d, m)).expect("interval");
+        assert_eq!(t(93_784_000_000, 0, 0), "26:03:04");
+        assert_eq!(t(7_384_000_000, 1, 0), "1 day 02:03:04");
+        assert_eq!(t(14_706_700_000, 3, 14), "1 year 2 mons 3 days 04:05:06.7");
+        assert_eq!(t(0, 0, 0), "00:00:00");
+        assert_eq!(t(0, 2, 0), "2 days");
+        assert_eq!(t(0, 0, -12), "-1 years");
+        assert_eq!(
+            t(3_600_000_000, 3, -14),
+            "-1 years -2 mons +3 days 01:00:00"
+        );
+        assert_eq!(t(-3_600_000_000, 0, 0), "-01:00:00");
+        assert_eq!(t(1, -1, 0), "-1 days +00:00:00.000001");
+        assert!(decode_interval(&[0; 15]).is_none());
+    }
+
+    /// timetz = 시각 + 동쪽 오프셋(분 0이면 시만) · inet은 호스트 전체 비트면 `/n` 없음 · cidr은 늘 붙음 · IPv6 · bit.
+    #[test]
+    fn timetz_inet_bits_match_server_text() {
+        let tz = |us: i64, west: i32| {
+            let mut b = us.to_be_bytes().to_vec();
+            b.extend_from_slice(&west.to_be_bytes());
+            decode_timetz(&b).expect("timetz")
+        };
+        let at = (10 * 3600 + 11 * 60 + 12) * 1_000_000i64;
+        assert_eq!(tz(at, -19800), "10:11:12+05:30");
+        assert_eq!(tz(at, -32400), "10:11:12+09");
+        assert_eq!(tz(at + 500_000, 18000), "10:11:12.5-05");
+        assert_eq!(tz(at, 0), "10:11:12+00");
+        assert_eq!(
+            decode_inet(&[2, 24, 0, 4, 192, 0, 2, 1]).as_deref(),
+            Some("192.0.2.1/24")
+        );
+        assert_eq!(
+            decode_inet(&[2, 32, 0, 4, 192, 0, 2, 1]).as_deref(),
+            Some("192.0.2.1")
+        );
+        assert_eq!(
+            decode_inet(&[2, 32, 1, 4, 192, 0, 2, 1]).as_deref(),
+            Some("192.0.2.1/32")
+        );
+        let mut v6 = vec![3, 64, 0, 16, 0x20, 0x01, 0x0d, 0xb8];
+        v6.extend_from_slice(&[0; 11]);
+        v6.push(1);
+        assert_eq!(decode_inet(&v6).as_deref(), Some("2001:db8::1/64"));
+        assert!(decode_inet(&[2, 24, 0, 4, 192, 0]).is_none());
+        assert_eq!(
+            decode_bits(&[0, 0, 0, 5, 0b1011_0000]).as_deref(),
+            Some("10110")
+        );
+        assert_eq!(
+            decode_other(&Type::MACADDR, &[8, 0, 0x2b, 1, 2, 3]).as_deref(),
+            Some("08:00:2b:01:02:03")
+        );
+    }
+
+    fn array(elem_oid: u32, dims: &[i32], items: &[Option<&[u8]>]) -> Vec<u8> {
+        let mut b = (dims.len() as i32).to_be_bytes().to_vec();
+        b.extend_from_slice(&i32::from(items.iter().any(Option::is_none)).to_be_bytes());
+        b.extend_from_slice(&elem_oid.to_be_bytes());
+        for d in dims {
+            b.extend_from_slice(&d.to_be_bytes());
+            b.extend_from_slice(&1i32.to_be_bytes());
+        }
+        for it in items {
+            match it {
+                Some(v) => {
+                    b.extend_from_slice(&(v.len() as i32).to_be_bytes());
+                    b.extend_from_slice(v);
+                }
+                None => b.extend_from_slice(&(-1i32).to_be_bytes()),
+            }
+        }
+        b
+    }
+
+    /// 배열 = `{a,"b c",NULL}` — 따옴표가 필요한 원소만 싸고 `"` · `\`는 막는다 · 정수 · 2차원 · 빈 배열 · 불 원소 `t`/`f`.
+    #[test]
+    fn arrays_match_server_text() {
+        let text = array(
+            25,
+            &[4],
+            &[Some(b"a"), Some(b"b c"), None, Some(b"x\"y\\z")],
+        );
+        assert_eq!(
+            decode_array(&Type::TEXT, &text).as_deref(),
+            Some(r#"{a,"b c",NULL,"x\"y\\z"}"#)
+        );
+        let (one, two, three, four) = (
+            1i32.to_be_bytes(),
+            2i32.to_be_bytes(),
+            3i32.to_be_bytes(),
+            4i32.to_be_bytes(),
+        );
+        let ints = array(
+            23,
+            &[2, 2],
+            &[Some(&one), Some(&two), Some(&three), Some(&four)],
+        );
+        assert_eq!(
+            decode_array(&Type::INT4, &ints).as_deref(),
+            Some("{{1,2},{3,4}}")
+        );
+        assert_eq!(
+            decode_array(&Type::INT4, &array(23, &[], &[])).as_deref(),
+            Some("{}")
+        );
+        let bools = array(16, &[2], &[Some(&[1]), Some(&[0])]);
+        assert_eq!(decode_array(&Type::BOOL, &bools).as_deref(), Some("{t,f}"));
+        let quoted = array(25, &[3], &[Some(b""), Some(b"null"), Some(b"a,b")]);
+        assert_eq!(
+            decode_array(&Type::TEXT, &quoted).as_deref(),
+            Some(r#"{"","null","a,b"}"#)
+        );
+        // 잘린 바이트 = 풀지 않는다(호출자가 16진으로).
+        assert!(decode_array(&Type::TEXT, &text[..text.len() - 2]).is_none());
+        // `Any`를 거쳐도 같은 글 · 모르는 타입은 종전대로 `타입:16진`.
+        let any = Any::from_sql(&Type::TEXT_ARRAY, &text).expect("any").0;
+        assert_eq!(any, Value::Str(r#"{a,"b c",NULL,"x\"y\\z"}"#.into()));
+        let unknown = Any::from_sql(&Type::POINT, &[0, 1]).expect("any").0;
+        assert_eq!(unknown, Value::Str("point:0001".into()));
+    }
+}
