@@ -312,7 +312,7 @@ fn brack(s: &str) -> String {
 fn mssql_comment(
     schema: &str,
     table: &str,
-    col: Option<&str>,
+    level2: Option<(&str, &str)>,
     from: &str,
     to: &str,
 ) -> Option<String> {
@@ -331,10 +331,10 @@ fn mssql_comment(
         nlit(if schema.is_empty() { "dbo" } else { schema }),
         nlit(table)
     ));
-    if let Some(c) = col {
+    if let Some((kind, name)) = level2 {
         s.push_str(&format!(
-            ", @level2type = N'COLUMN', @level2name = {}",
-            nlit(c)
+            ", @level2type = N'{kind}', @level2name = {}",
+            nlit(name)
         ));
     }
     Some(s)
@@ -350,11 +350,62 @@ fn index_create(d: Dialect, t: &Table, tq: &str, i: &Index) -> String {
     } else {
         tq.to_string()
     };
-    format!(
+    let mut sql = format!(
         "CREATE {}INDEX {name} ON {on} ({})",
         if i.unique { "UNIQUE " } else { "" },
         index_cols(d, &i.cols)
-    )
+    );
+    // MySQL 계열 = 코멘트가 인덱스 정의의 일부(따로 바꾸는 문장이 없다).
+    if d == Dialect::Mysql && !i.comment.is_empty() {
+        sql.push_str(&format!(" COMMENT {}", lit(&i.comment)));
+    }
+    sql
+}
+
+/// 인덱스 코멘트 한 건(T-525 12-02) — `from` = 원래 코멘트(새 인덱스면 빈 값).
+/// PostgreSQL `COMMENT ON INDEX`(빈 값 = NULL) · SQL Server 확장 속성(level2 INDEX · 추가/수정/삭제) · MySQL 계열 = 코멘트만 바꾸는
+/// 문장이 없어 **한 `ALTER TABLE`에서 지우고 다시 만든다**(원자적) · Oracle · SQLite = 인덱스 코멘트가 없다(막힘).
+fn index_comment(d: Dialect, t: &Table, tq: &str, i: &Index, from: &str, o: &mut Out) {
+    match d {
+        Dialect::Postgres => o.push(
+            format!(
+                "COMMENT ON INDEX {} IS {}",
+                qualified(d, &t.schema, &i.name),
+                if i.comment.is_empty() {
+                    "NULL".to_string()
+                } else {
+                    lit(&i.comment)
+                }
+            ),
+            Risk::Safe,
+        ),
+        Dialect::Mssql => {
+            if let Some(s) = mssql_comment(
+                &t.schema,
+                &t.name,
+                Some(("INDEX", &i.name)),
+                from,
+                &i.comment,
+            ) {
+                o.push(s, Risk::Safe);
+            }
+        }
+        Dialect::Mysql => o.push(
+            format!(
+                "ALTER TABLE {tq} DROP INDEX {name}, ADD {}INDEX {name} ({}){}",
+                if i.unique { "UNIQUE " } else { "" },
+                index_cols(d, &i.cols),
+                if i.comment.is_empty() {
+                    String::new()
+                } else {
+                    format!(" COMMENT {}", lit(&i.comment))
+                },
+                name = ident(d, &i.name),
+            ),
+            Risk::Warn,
+        ),
+        Dialect::Oracle | Dialect::Sqlite => o.block(&i.name, Reason::NotSupported),
+    }
 }
 
 fn index_drop(d: Dialect, t: &Table, tq: &str, name: &str) -> String {
@@ -591,10 +642,16 @@ pub(crate) fn plan(d: Dialect, t: &Table, changes: &[Change]) -> Plan {
                     o.push(index_create(d, t, &tq, index), Risk::Safe);
                 }
             },
-            Change::AddIndex(i) => o.push(
-                index_create(d, t, &tq, i),
-                if i.unique { Risk::Warn } else { Risk::Safe },
-            ),
+            Change::AddIndex(i) => {
+                o.push(
+                    index_create(d, t, &tq, i),
+                    if i.unique { Risk::Warn } else { Risk::Safe },
+                );
+                // 새로(또는 다시) 만든 인덱스의 코멘트 — MySQL 계열은 위 문장에 이미 들어 있다.
+                if !i.comment.is_empty() && d != Dialect::Mysql {
+                    index_comment(d, t, &tq, i, "", &mut o);
+                }
+            }
             _ => {}
         }
     }
@@ -602,6 +659,7 @@ pub(crate) fn plan(d: Dialect, t: &Table, changes: &[Change]) -> Plan {
     for c in changes {
         match c {
             Change::ColumnComment { col, from } => comment_col(d, t, &tq, col, from, &mut o),
+            Change::IndexComment { index, from } => index_comment(d, t, &tq, index, from, &mut o),
             Change::AddColumn { col, .. } if !col.comment.is_empty() => {
                 comment_col(d, t, &tq, col, "", &mut o)
             }
@@ -683,8 +741,13 @@ fn comment_col(d: Dialect, t: &Table, tq: &str, col: &Column, from: &str, o: &mu
             Risk::Safe,
         ),
         Dialect::Mssql => {
-            if let Some(s) = mssql_comment(&t.schema, &t.name, Some(&col.name), from, &col.comment)
-            {
+            if let Some(s) = mssql_comment(
+                &t.schema,
+                &t.name,
+                Some(("COLUMN", &col.name)),
+                from,
+                &col.comment,
+            ) {
                 o.push(s, Risk::Safe);
             }
         }
@@ -891,6 +954,10 @@ pub fn create_table(d: Dialect, t: &Table) -> Vec<Stmt> {
     o.push(sql, Risk::Safe);
     for i in &t.indexes {
         o.push(index_create(d, t, &tq, i), Risk::Safe);
+        // 인덱스 코멘트(MySQL 계열은 위 문장 안 · Oracle · SQLite에는 없다 = 싣지 않는다).
+        if !i.comment.is_empty() && matches!(d, Dialect::Postgres | Dialect::Mssql) {
+            index_comment(d, t, &tq, i, "", &mut o);
+        }
     }
     if !t.comment.is_empty() {
         match d {

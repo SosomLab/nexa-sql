@@ -66,6 +66,8 @@ pub struct Index {
     pub unique: bool,
     pub cols: Vec<String>,
     pub origin: Option<String>,
+    /// 인덱스 코멘트(빈 값 = 없음 · PostgreSQL · SQL Server · MySQL 계열 — Oracle · SQLite에는 없다 · T-525 12-02).
+    pub comment: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -151,6 +153,11 @@ pub enum Change {
     AddIndex(Index),
     DropIndex(Index),
     RenameIndex {
+        index: Index,
+        from: String,
+    },
+    /// 인덱스 코멘트만 바뀜(`index` = 편집 뒤 · `from` = 원래 코멘트). 정의가 바뀌어 다시 만드는 인덱스는 `AddIndex`가 코멘트를 싣는다.
+    IndexComment {
         index: Index,
         from: String,
     },
@@ -444,11 +451,19 @@ pub fn diff(orig: &Table, edit: &Table) -> Vec<Change> {
                 if o.unique != i.unique || renamed(&o.cols, orig, edit) != i.cols {
                     out.push(Change::DropIndex(o.clone()));
                     out.push(Change::AddIndex(i.clone()));
-                } else if o.name != i.name {
-                    out.push(Change::RenameIndex {
-                        index: i.clone(),
-                        from: o.name.clone(),
-                    });
+                } else {
+                    if o.name != i.name {
+                        out.push(Change::RenameIndex {
+                            index: i.clone(),
+                            from: o.name.clone(),
+                        });
+                    }
+                    if o.comment != i.comment {
+                        out.push(Change::IndexComment {
+                            index: i.clone(),
+                            from: o.comment.clone(),
+                        });
+                    }
                 }
             }
         }

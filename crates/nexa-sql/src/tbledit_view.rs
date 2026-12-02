@@ -138,6 +138,11 @@ const COLS_INDEXES: &[ColSpec] = &[
         weight: 60,
         check: false,
     },
+    ColSpec {
+        title: Msg::TbeColComment,
+        weight: 30,
+        check: false,
+    },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,6 +376,8 @@ pub(crate) struct TableEditView {
     /// 표현하지 못하는 속성이 있는 인덱스는 지우고 다시 만들면 그 속성을 잃으므로 이름·삭제만 허용한다.
     indexes_complete: bool,
     locked_indexes: Vec<(String, String)>,
+    /// 인덱스 코멘트를 읽었는가(읽을 수 있는 방언이고 질의가 됐다) — 거짓이면 코멘트 칸을 잠근다(T-525 12-02).
+    index_comments_read: bool,
     /// 일부 칸이 잠긴 컬럼(이름 → `I` 자동 증가 · `G` 생성 컬럼 · `M` MySQL 정의 다시 쓰기) — 고치면 그 속성을 잃는 칸만 막는다.
     locked_cols: Vec<(String, String)>,
     /// 이 탭에서 적용한 스크립트(시각 · 결과 글 · 파일 경로) — 새 것이 위.
@@ -456,6 +463,7 @@ impl TableEditView {
             locked_keys: Vec::new(),
             key_reasons: Vec::new(),
             indexes_complete: true,
+            index_comments_read: false,
             locked_indexes: Vec::new(),
             locked_cols: Vec::new(),
             history: Vec::new(),
@@ -776,6 +784,34 @@ impl TableEditView {
     /// 잠긴 제약의 사유(이름, 글자 묶음)를 넣는다 — 안내 줄이 "무엇을 지키지 못하는지"를 속성별로 말한다.
     pub(crate) fn set_key_reasons(&mut self, reasons: Vec<(String, String)>) {
         self.key_reasons = reasons;
+    }
+
+    /// 인덱스 코멘트를 읽었는가 — 참일 때만 코멘트 칸을 고칠 수 있다.
+    pub(crate) fn set_index_comments(&mut self, read: bool) {
+        self.index_comments_read = read;
+    }
+
+    /// 인덱스 코멘트 칸을 고칠 수 있는가: 새 테이블이면 방언이 받는가만 · 기존 테이블이면 코멘트를 읽었고, 읽지 못한 인덱스(`U`)가
+    /// 아니고, MySQL 계열의 잠긴 인덱스가 아니다(거기서는 코멘트 변경 = 다시 만들기라 표현 못 하는 속성을 잃는다).
+    fn index_comment_editable(&self, row: usize) -> bool {
+        use nsql_ddl::Dialect as D;
+        let d = self.dialect();
+        if !matches!(d, D::Postgres | D::Mssql | D::Mysql) {
+            return false;
+        }
+        let is_new = self
+            .edit
+            .indexes
+            .get(row)
+            .is_some_and(|i| i.origin.is_none());
+        if is_new {
+            return true;
+        }
+        match self.index_lock(row) {
+            None => self.index_comments_read,
+            Some("U") => false,
+            Some(_) => self.index_comments_read && d != D::Mysql,
+        }
     }
 
     /// `complete` = 인덱스의 덧붙은 속성을 읽었다(또는 그 방언에는 읽을 것이 없다) · `locked` = 고치면 안 되는 인덱스와 사유.
@@ -1144,6 +1180,7 @@ impl TableEditView {
                     .map_or_else(String::new, |i| match col {
                         0 => i.name.clone(),
                         1 => String::new(),
+                        3 => i.comment.clone(),
                         _ => i.cols.join(", "),
                     })
             }
@@ -1167,7 +1204,11 @@ impl TableEditView {
         match self.section {
             Section::Columns => !self.col_cell_locked(row, col),
             // 잠긴 인덱스(표현 못 하는 속성) = 이름만.
-            Section::Indexes => col == 0 || self.index_lock(row).is_none(),
+            Section::Indexes => match col {
+                0 => true,
+                3 => self.index_comment_editable(row),
+                _ => self.index_lock(row).is_none(),
+            },
             Section::History => false,
             Section::Keys => {
                 let Some(k) = self.edit.keys.get(row) else {
@@ -1265,6 +1306,15 @@ impl TableEditView {
                     if !self.index_change(row, Some(cols), None) {
                         return false;
                     }
+                }
+                3 => {
+                    if !self.index_comment_editable(row) {
+                        return false;
+                    }
+                    let Some(i) = self.edit.indexes.get_mut(row) else {
+                        return false;
+                    };
+                    i.comment = text.trim().to_string();
                 }
                 _ => return false,
             },
@@ -2841,6 +2891,7 @@ mod tests {
                 unique: false,
                 cols: vec!["NAME".into()],
                 origin: None,
+                comment: String::new(),
             }],
         });
         v
@@ -3216,6 +3267,7 @@ mod tests {
             unique: false,
             cols: vec!["EXTRA".into()],
             origin: None,
+            comment: String::new(),
         });
         v.rebase(server);
         // 서버에 새로 생긴 컬럼·인덱스를 "지울 것"으로 잡지 않는다 · 남은 편집은 그대로.

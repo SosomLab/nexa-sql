@@ -1774,6 +1774,9 @@ pub struct TableEditData {
     /// ★ 인덱스의 덧붙은 속성(컬럼별 정렬 · 편집기가 표현하지 못하는 것의 사유) — `None` = 읽지 못했다(SQLite 등 · 질의 실패) →
     /// 편집기는 서버에서 읽은 인덱스를 이름·삭제만 허용한다(SQLite는 종전대로).
     pub index_extra: Option<Vec<IndexExtra>>,
+    /// ★ 인덱스 코멘트(이름, 코멘트 — 있는 것만 · T-525 12-02). `None` = 그 방언에 인덱스 코멘트가 없거나(Oracle · SQLite) 읽지
+    /// 못했다 → 편집기는 코멘트 칸을 잠근다(모르는 것을 덮어쓰지 않게).
+    pub index_comment: Option<Vec<(String, String)>>,
     /// ★ 컬럼의 덧붙은 속성(이름, 글자 묶음 — `I` 자동 증가(identity) · `G` 생성(계산) 컬럼 · `M` MySQL에서 정의를 통째로 다시
     /// 써야 지켜지는 속성이 있다) — 편집기가 그 컬럼의 일부 칸을 잠그는 데 쓴다. `None` = 읽지 못했다(종전대로 잠그지 않는다).
     pub col_extra: Option<Vec<(String, String)>>,
@@ -1852,6 +1855,43 @@ fn sqlite_plain_type(ty: &str) -> String {
         Some(i) => t[..i].trim().to_string(),
         None => t.to_string(),
     }
+}
+
+/// 테이블에 딸린 인덱스의 코멘트(T-525 12-02) — PostgreSQL `obj_description` · SQL Server 확장 속성 `MS_Description`(class 7 =
+/// 인덱스) · MySQL 계열 `statistics.index_comment`. 코멘트가 있는 인덱스만 돌려준다. 그 밖 방언 · 질의 실패 = `None`.
+pub(crate) fn index_comments(
+    s: &mut dyn Session,
+    schema: &str,
+    table: &str,
+) -> Option<Vec<(String, String)>> {
+    let dialect = s.dialect();
+    let sql = match dialect {
+        Dialect::Postgres => format!(
+            "SELECT ic.relname, obj_description(ix.indexrelid, 'pg_class') FROM pg_index ix JOIN pg_class t ON t.oid = ix.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace JOIN pg_class ic ON ic.oid = ix.indexrelid WHERE n.nspname = {} AND t.relname = {} AND obj_description(ix.indexrelid, 'pg_class') IS NOT NULL",
+            lit(schema),
+            lit(table)
+        ),
+        Dialect::Mssql => {
+            let obj = lit(&format!("{}.{}", quote_ident(dialect, schema), quote_ident(dialect, table)));
+            format!(
+                "SELECT i.name, CAST(ep.value AS nvarchar(4000)) FROM sys.indexes i JOIN sys.extended_properties ep ON ep.class = 7 AND ep.major_id = i.object_id AND ep.minor_id = i.index_id AND ep.name = N'MS_Description' WHERE i.object_id = OBJECT_ID({obj}) AND i.name IS NOT NULL"
+            )
+        }
+        Dialect::Mysql => format!(
+            "SELECT DISTINCT index_name, index_comment FROM information_schema.statistics WHERE table_schema = {} AND table_name = {} AND index_comment <> ''",
+            lit(schema),
+            lit(table)
+        ),
+        _ => return None,
+    };
+    let rs = query(s, &sql).ok()?;
+    Some(
+        rs.rows
+            .iter()
+            .map(|r| (col(r, 0), col(r, 1)))
+            .filter(|(n, c)| !n.is_empty() && !c.is_empty())
+            .collect(),
+    )
 }
 
 /// 인덱스 하나의 덧붙은 속성(구조 편집기용 · T-525 · 11-29).
@@ -2161,12 +2201,14 @@ pub fn table_edit_load(
     let key_extra = key_extras(s, schema, table);
     let index_extra = index_extras(s, schema, table);
     let col_extra = col_extras(s, schema, table);
+    let index_comment = index_comments(s, schema, table);
     Ok(TableEditData {
         cols,
         detail,
         counts,
         key_extra,
         index_extra,
+        index_comment,
         col_extra,
     })
 }

@@ -87,6 +87,16 @@ pub(crate) fn tb_dialect(d: Dialect) -> Option<nsql_ddl::Dialect> {
     }
 }
 
+/// 읽어 온 인덱스 코멘트(없으면 빈 글).
+fn index_comment_of(d: &TableEditData, name: &str) -> String {
+    d.index_comment
+        .iter()
+        .flatten()
+        .find(|(n, _)| n == name)
+        .map(|(_, c)| c.clone())
+        .unwrap_or_default()
+}
+
 /// 카탈로그가 읽은 것 → 편집 모델. 제약에 딸린 인덱스(기본 키·유니크와 같은 이름 · MySQL `PRIMARY`)는 인덱스 목록에서 뺀다
 /// (제약을 지우면 함께 사라지는 것을 따로 지우게 두지 않는다). 순수.
 pub(crate) fn to_model(schema: &str, table: &str, d: &TableEditData) -> nsql_ddl::Table {
@@ -182,6 +192,7 @@ pub(crate) fn to_model(schema: &str, table: &str, d: &TableEditData) -> nsql_ddl
                 .filter(|e| !e.cols.is_empty())
                 .map_or_else(|| i.cols.clone(), |e| e.cols.clone()),
             origin: None,
+            comment: index_comment_of(d, &i.name),
         })
         .collect();
     // ★ 인덱스 목록 질의가 못 본 인덱스(PostgreSQL의 식만으로 된 인덱스 등 · 11-29 실서버)도 보인다 — 속성 질의에는 있다.
@@ -199,6 +210,7 @@ pub(crate) fn to_model(schema: &str, table: &str, d: &TableEditData) -> nsql_ddl
                 unique: e.unique.unwrap_or(false),
                 cols: e.cols.clone(),
                 origin: None,
+                comment: index_comment_of(d, &e.name),
             });
         }
     }
@@ -713,6 +725,7 @@ impl App {
                 let ix_complete =
                     data.index_extra.is_some() || tab.view.dialect() == nsql_ddl::Dialect::Sqlite;
                 tab.view.set_index_lock(ix_complete, locked_indexes(&data));
+                tab.view.set_index_comments(data.index_comment.is_some());
                 tab.view.set_col_lock(data.col_extra.unwrap_or_default());
                 tab.view.load(model);
             }
@@ -723,6 +736,7 @@ impl App {
                 let ix_complete =
                     data.index_extra.is_some() || tab.view.dialect() == nsql_ddl::Dialect::Sqlite;
                 tab.view.set_index_lock(ix_complete, locked_indexes(&data));
+                tab.view.set_index_comments(data.index_comment.is_some());
                 tab.view.set_col_lock(data.col_extra.unwrap_or_default());
                 // 멈춘 뒤 남은 편집: 기본 = 남김(설정 `tbledit.on_failure = discard`면 서버에서 다시 읽은 것으로 덮는다).
                 if discard_on_failure {
@@ -1498,6 +1512,7 @@ mod tests {
             counts: vec![],
             key_extra: None,
             index_extra: None,
+            index_comment: None,
             col_extra: None,
         }
     }

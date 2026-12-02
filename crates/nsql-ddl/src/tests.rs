@@ -107,6 +107,7 @@ fn base() -> Table {
             unique: false,
             cols: vec!["NAME".into()],
             origin: None,
+            comment: String::new(),
         }],
     }
 }
@@ -355,6 +356,7 @@ fn keys_and_indexes() {
         unique: false,
         cols: vec!["QTY".into(), "NAME".into()],
         origin: None,
+        comment: String::new(),
     });
     let ch = diff(&o, &e);
     assert_eq!(
@@ -638,4 +640,133 @@ fn index_column_collation_survives_render_and_column_rename() {
             .any(|c| matches!(c, Change::AddIndex(_) | Change::DropIndex(_))),
         "{ch:?}"
     );
+}
+
+/// T-525(12-02) 인덱스 코멘트: 코멘트만 바뀌면 그것만(다시 만들지 않는다 · MySQL 계열은 한 ALTER에서 지우고 다시) · 정의가 바뀌어
+/// 다시 만드는 인덱스는 코멘트를 다시 싣는다(종전 = 조용히 잃음) · 이름 변경과 함께면 새 이름으로 · Oracle · SQLite = 막힘.
+#[test]
+fn index_comment_change_and_recreate_keep_the_comment() {
+    let col = |n: &str| Column {
+        name: n.into(),
+        data_type: "int".into(),
+        nullable: true,
+        ..Column::default()
+    };
+    let server = Table {
+        schema: "s".into(),
+        name: "t".into(),
+        columns: vec![col("a"), col("b")],
+        indexes: vec![Index {
+            name: "t_ix".into(),
+            cols: vec!["a".into()],
+            comment: "old".into(),
+            ..Index::default()
+        }],
+        ..Table::default()
+    };
+    let sqls = |d: Dialect, edit: &Table| -> Vec<String> {
+        plan(d, &server, &diff(&server, edit))
+            .stmts
+            .into_iter()
+            .map(|s| s.sql)
+            .collect()
+    };
+    // 코멘트만.
+    let mut e = server.editable();
+    e.indexes[0].comment = "it's new".into();
+    let ch = diff(&server, &e);
+    assert!(
+        matches!(ch.as_slice(), [Change::IndexComment { from, .. }] if from == "old"),
+        "{ch:?}"
+    );
+    assert_eq!(
+        sqls(Dialect::Postgres, &e),
+        vec!["COMMENT ON INDEX s.t_ix IS 'it''s new'".to_string()]
+    );
+    let ms = sqls(Dialect::Mssql, &e);
+    assert_eq!(ms.len(), 1);
+    assert!(
+        ms[0].starts_with("EXEC sys.sp_updateextendedproperty")
+            && ms[0].contains("@level1type = N'TABLE', @level1name = N't'")
+            && ms[0].ends_with("@level2type = N'INDEX', @level2name = N't_ix'"),
+        "{}",
+        ms[0]
+    );
+    assert_eq!(
+        sqls(Dialect::Mysql, &e),
+        vec!["ALTER TABLE s.t DROP INDEX t_ix, ADD INDEX t_ix (a) COMMENT 'it''s new'".to_string()]
+    );
+    // 지우기: PostgreSQL = NULL · SQL Server = drop · MySQL = 코멘트 없이 다시.
+    let mut e = server.editable();
+    e.indexes[0].comment.clear();
+    assert_eq!(
+        sqls(Dialect::Postgres, &e),
+        vec!["COMMENT ON INDEX s.t_ix IS NULL".to_string()]
+    );
+    assert!(sqls(Dialect::Mssql, &e)[0].starts_with("EXEC sys.sp_dropextendedproperty"));
+    assert_eq!(
+        sqls(Dialect::Mysql, &e),
+        vec!["ALTER TABLE s.t DROP INDEX t_ix, ADD INDEX t_ix (a)".to_string()]
+    );
+    // 정의를 바꿔 다시 만드는 인덱스 = 코멘트를 다시 싣는다(손대지 않은 코멘트도).
+    let mut e = server.editable();
+    e.indexes[0].cols = vec!["a".into(), "b".into()];
+    let pg = sqls(Dialect::Postgres, &e);
+    assert_eq!(pg.len(), 3, "{pg:?}");
+    assert!(pg[1].starts_with("CREATE INDEX t_ix"), "{pg:?}");
+    assert_eq!(pg[2], "COMMENT ON INDEX s.t_ix IS 'old'");
+    let ms = sqls(Dialect::Mssql, &e);
+    assert!(
+        ms.last()
+            .is_some_and(|s| s.starts_with("EXEC sys.sp_addextendedproperty")),
+        "{ms:?}"
+    );
+    let my = sqls(Dialect::Mysql, &e);
+    assert!(
+        my.last()
+            .is_some_and(|s| s.ends_with("(a, b) COMMENT 'old'")),
+        "{my:?}"
+    );
+    // 이름 변경 + 코멘트 = 이름 먼저 · 코멘트는 새 이름에.
+    let mut e = server.editable();
+    e.indexes[0].name = "t_ix2".into();
+    e.indexes[0].comment = "c".into();
+    let pg = sqls(Dialect::Postgres, &e);
+    assert_eq!(
+        pg,
+        vec![
+            "ALTER INDEX s.t_ix RENAME TO t_ix2".to_string(),
+            "COMMENT ON INDEX s.t_ix2 IS 'c'".to_string()
+        ]
+    );
+    // 인덱스 코멘트가 없는 방언 = 막힘(문장을 내지 않는다).
+    let mut e = server.editable();
+    e.indexes[0].comment = "x".into();
+    for d in [Dialect::Oracle, Dialect::Sqlite] {
+        let p = plan(d, &server, &diff(&server, &e));
+        assert!(p.stmts.is_empty() && !p.blocked.is_empty(), "{d:?} {p:?}");
+    }
+    // 새 테이블: 인덱스 뒤에 코멘트(MySQL 계열은 인덱스 문장 안).
+    let fresh = Table {
+        indexes: vec![Index {
+            name: "t_ix".into(),
+            cols: vec!["a".into()],
+            comment: "c".into(),
+            ..Index::default()
+        }],
+        ..server.clone()
+    };
+    let pg: Vec<String> = create_table(Dialect::Postgres, &fresh)
+        .into_iter()
+        .map(|s| s.sql)
+        .collect();
+    assert!(
+        pg.contains(&"COMMENT ON INDEX s.t_ix IS 'c'".to_string()),
+        "{pg:?}"
+    );
+    let my: Vec<String> = create_table(Dialect::Mysql, &fresh)
+        .into_iter()
+        .map(|s| s.sql)
+        .collect();
+    assert!(my.iter().any(|s| s.ends_with("(a) COMMENT 'c'")), "{my:?}");
 }
