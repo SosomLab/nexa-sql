@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-03 새벽 · 크기 · 빌드 변형 실측**([journal 12-03 §5](journal/2026-12-03.md) · [129 §4-2-a](129-performance-size-build-roadmap.md)) = 차가운 의존 31개만 `opt-level=s` → GUI −1.60 · CLI −1.12 MB · 속도 손해 없음(S2 채택 후보 · T-548) · `wat` 끄기 GUI −605 KB · 전역 s −26 %지만 CPU 자리 ≈10 %p 느림 → 보류 · thin LTO +15 % → 배포 기각(빠른 로컬 프로필 후보 239 s) · Release 546 s 중 ≈77 % = 본체 codegen + LTO · 메모리 영향 없음 · **미push** · 사용자 결정 대기 = S1 · S2 채택 · thin 로컬 프로필
+>
 > ★ **12-03 새벽 · 연구 결론 = [docs/129](129-performance-size-build-roadmap.md) · 정규 측정 흐름 `scripts/perf.sh` + 기준선 macOS(29a61545 · D-577)**([journal 12-03 §4](journal/2026-12-03.md)) = 편집 한 주기 ≈30 s(빌드 7~15 + 시험 ≈9 + clippy ≈11) → R5 lib 분리 보류 · 로드맵 T-545~T-556 · **미push** · 사용자 결정 대기 = mac 기동 예산 · S3~S6 · T-198 · T-102 · 다음 = 개발 크기·빌드 변형 측정
 >
 > ★ **12-03 새벽 · 연구 2단계 측정 끝 · T-525 14차 인덱스 방언 옵션**([journal 12-03 §2 · §3](journal/2026-12-03.md)) = 7ee16fa8(옵션 열 PG · SQL Server + SQL Server 사전 경고 · V1 `tbledit-ixopts` 30/0) · 연구 측정(macOS Release lite · HEAD 7ee16fa8) = 기동 `main` → 창 380 ms · 첫 페인트 끝 465 ms(누적 · 글꼴 −75 %) · 유휴 접속 35.9 MB(창 1400×900 고정 · 미고정 56.1 = 대부분 창 크기 차이) · 크기 GUI 28.3 / CLI 13.4 MB · 빌드 깨끗한 4:25 · 링크 2 % · **미push** · 실기 Debug PID 8783 · 다음 = 개발 `scripts/perf.sh` · 기준선 · docs/129 설계

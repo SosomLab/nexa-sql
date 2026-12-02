@@ -1,7 +1,7 @@
 # 129 — 성능 · 메모리 · 크기 · 빌드 구조 로드맵 + 정규 측정 흐름
 
 > 📐 **초안(12-03 · 협업 작성 · 개발 결론 초안이 뼈대)** — 사용자 12-03 지시 둘: ① "전체 실행 속도를 각 구간별로 측정하고 메모리 사용량 역시 구간별로 측정 · 속도 향상 및 메모리 사용량 절감이 가능한 기법/기술을 연구 · 실행 파일의 용량을 줄이고 필요하면 분리하는 방법을 연구 · 수정 시 컴파일되는 크레이트가 큰 경우를 고려해 소스 모듈화를 통해 빠른 빌드 및 배포가 가능하도록 전반적인 구조 변경에 대해 깊은 연구" ② "이번 측정/연구/설계는 향후에도 계속 사용할 내용이고 정규화된 검증 방법을 통해 지속적으로 시도/관리 · 결론이 정리되면 기존 문서 및 기법들과 함께 최신화하고 지속적으로 관리".
-> 근거 = 1단계 조사(협업 · 읽기 전용 · 하위 에이전트 3) · 2단계 실측(협업 · 12-03 01:13~02:05 · HEAD 7ee16fa8 · macOS Intel i9-9980HK · Retina 3072×1920 · Release lite x86_64 · 원 로그 `target/perf/stage2-20261203-0113/`) · `scripts/perf.sh` 첫 실행(개발 · 12-03 02시대) · 코드 읽기 · [journal 12-03 §3](journal/2026-12-03.md).
+> 근거 = 1단계 조사(협업 · 읽기 전용 · 하위 에이전트 3) · 2단계 실측(협업 · 12-03 01:13~02:05 · HEAD 7ee16fa8 · macOS Intel i9-9980HK · Retina 3072×1920 · Release lite x86_64 · 원 로그 `target/perf/stage2-20261203-0113/`) · `scripts/perf.sh` 첫 실행(개발 · 12-03 02시대) · 크기 · 빌드 변형 측정(개발 · 12-03 03:00~04:03 · HEAD a2321804 · `target/perf/variants.sh` 미커밋 · 변형마다 `perf.sh --level quick --runs 10 --lite-dir` · 원자료 `target/perf/variants-result.tsv` · `target/perf/var-<이름>/summary.txt`) · 코드 읽기 · [journal 12-03 §3 · §5](journal/2026-12-03.md).
 > 표기: **[실측]** = 이번에 잰 값 · **[기록]** = 앞선 문서의 값(날짜 · 판 · OS 함께) · **[추정]** = 재지 않은 판단(착수 전에 잰다).
 > 원칙: 조각마다 **지표 키 · 지금 값 · 목표 값**을 먼저 적고 `scripts/perf.sh`로 전후를 잰다. 재지 않은 "빨라질 것"은 계획에 넣지 않는다. 이 문서가 **수치의 원장**이다 — 다른 문서(26 · 39 · 45 · 71 · 80 · 93 · 120 · 30)는 자기 절에서 여기로 링크한다.
 
@@ -12,8 +12,8 @@
 | 기동(mac) | `main` → 창 보임 380 ms · 첫 페인트 끝 465 ms(누적 · 예산 S-14 300 ms) | 앱 조립 ≈160 ms(그중 글꼴 28~35 · 이벤트 루프 생성 ≈85) · **창 생성(`resumed` 안) ≈220 ms** · 첫 페인트 ≈85 ms | R1 `resumed` 구간 계측 + 빈 창 바닥 |
 | 프레임(2 MB 타이핑) | 평균 16.8~17.9 ms(게이트 20) · 편집기 몫 9.0~10.1 ms | Retina 화소 수 [추정] | R7 부분 다시 그리기(T-198) |
 | 메모리 | 접속 유휴 35.9 MB(창 1400×900 고정 · perf.sh) · 10만 행 정점 133 → 안정 75.5 MB(창 고정 전 값) | **창 표면**(정점 79.3 · 유휴 ≈19~20 MB) > 결과 데이터 21.3 MB | R4 표면 풀 상한 · 가려진 창 회수 |
-| 실행 파일 | GUI 28,270,632 B · CLI 13,376,224 B(mac x86_64 lite) | nexa_sql 6.4 MiB · std 3.2 · TLS ≈2.1 · 내보내기 형식 ≈2.1 · WASM ≈1.2 | R2 `wat` 끄기 · R3 차가운 크레이트 `opt-level=s` |
-| 빌드 | 편집 한 주기 ≈30 s = 증분 빌드 7~15 s + 시험 빌드 ≈9 s + clippy ≈11 s(perf.sh full · 예열 뒤) · 깨끗한 Debug 4분 25초 · 링크 2 % | bin 20.5만 줄의 분석 + 코드 생성 | 크레이트 분리 · 표 생성은 효과 근거 없음(R5 보류) · 남는 손잡이 = Release fat LTO 변형 · CI 소요 · 깨끗한 빌드 꼬리 |
+| 실행 파일 | GUI 28,270,632 B · CLI 13,376,224 B(mac x86_64 lite) | nexa_sql 6.4 MiB · std 3.2 · TLS ≈2.1 · 내보내기 형식 ≈2.1 · WASM ≈1.2 | R3 차가운 의존 31개 `opt-level=s`(**실측 GUI −1.60 · CLI −1.12 MB · 속도 손해 없음**) · R2 `wat` 끄기(실측 GUI −605 KB) · 전역 s(−26 %)는 보류 카드 · 크기 손잡이는 메모리 영향 없음(§4-2-a) |
+| 빌드 | 편집 한 주기 ≈30 s = 증분 빌드 7~15 s + 시험 빌드 ≈9 s + clippy ≈11 s(perf.sh full · 예열 뒤) · 깨끗한 Debug 4분 25초 · 링크 2 % | bin 20.5만 줄의 분석 + 코드 생성 | 크레이트 분리 · 표 생성은 효과 근거 없음(R5 보류) · Release = 깨끗한 fat 546 s 중 **본체 codegen + LTO ≈77 %**(재빌드 419 s) · thin LTO는 배포 기각 · 로컬 측정용 빠른 프로필 후보(239 s) · 남는 손잡이 = CI 소요 · 깨끗한 빌드 꼬리 |
 
 ## 1. 실행 속도 — 구간별
 
@@ -155,12 +155,12 @@ scripts/perf.sh --level full      # quick + 큰 파일(6 · 20 · 65 MB) · 누�
 - [기록] Linux unwind GUI 31.99 MB(11-28) > DR-17 "바이너리 ≤ 30 MB" — strip 여부 미확인 → 같은 HEAD로 Linux 재측(§6 남은 일).
 - mac에서 unwind 표 자체는 0.95 MB — Linux 증가분 2.64 MB와의 차이는 착지 패드 코드 몫으로 [추정].
 
-### 4-2. 손잡이(효과 큰 순 · 전부 [추정] → 변형 측정으로 확정)
+### 4-2. 손잡이(효과 큰 순 · S1 · S2 = [실측 12-03 변형 측정 · §4-2-a] · 나머지 [추정])
 
 | # | 손잡이 | 기대 | 위험 · 걸림돌 | 번복되는 결정 |
 |---|---|---|---|---|
-| S1 | wasmi `wat` 피처 끄기 | −0.5 MB | 낮음(.wat 글을 직접 읽는 길이 있는지 확인) | D-336a(보류 → 실행) |
-| S2 | 차가운 크레이트만 `opt-level="s"`(내보내기 형식 · wast · catalog · ddl · settings · i18n · AI 화면 …) · 뜨거운 길(nexa-gfx · nexa-ctl · nexa-grid · nsql-core · nsql-run · 드라이버)은 3 | −3~5 MB | 벤치 회귀 ≤ 5 %(perf.sh `--lite-dir` 변형 비교로 판정) | D-332 |
+| S1 | wasmi `wat` 피처 끄기(wasmi 기본 기능 끔 · std만) | **GUI −605 KB(−2.1 %) · CLI 0 [실측]**(추정 −0.5 MB) | 기능 영향 = .wat 글 형식 플러그인 로드 불가(바이너리 .wasm만) · 속도 BETTER 1 · PASS 19 | D-336a(보류 → 실행) |
+| S2 | 차가운 의존 31개만 `opt-level="s"`(목록 = §4-2-a cold-s) · 본체(nexa-sql · nsql-cli)와 뜨거운 길(nexa-gfx · nexa-ctl · nexa-grid · nsql-core · nsql-run · 드라이버)은 3 | **GUI −1.60 MB(−5.7 %) · CLI −1.12 MB(−8.4 %) [실측]**(추정 −3~5 MB보다 작음) | 기동 · 조회 · CLI 전부 같은 밤 대조군과 ±3 % 안 = **손해 없음** · REGRESS 0 | D-332 |
 | S3 | TLS 공급자 aws-lc-rs → ring | −1.2 MB [추정] · 깨끗한 빌드에서 aws-lc 빌드 스크립트 153 s 제거(ring도 C/asm 빌드가 있어 순감은 그보다 작음 [추정]) | 드라이버 확장과 같은 스택(D-348) · 알고리즘 범위 · lite에서 TLS를 실제로 쓰는 곳 확인이 먼저 | D-348 · D-331 |
 | S4 | 내보내기 형식을 확장으로 분리(드라이버와 같은 장치 = 서명 cdylib · 자동 설치 · 따로 버전) | GUI −2.1 · CLI −2.1 MB | 첫 내보내기 때 내려받기(오프라인 번들) · ABI 한 벌 추가 | DR-3 예외 원장(D-432) |
 | S5 | DBMS 아이콘(PNG 694장 1.6 MB · build.rs:35)을 묶음 파일로 · 기본은 대표 세트만 | −1.5 MB | 런타임 자원 경로 해석 함수 없음 · 설치 누락 폴백 | D-330 |
@@ -168,7 +168,32 @@ scripts/perf.sh --level full      # quick + 큰 파일(6 · 20 · 65 MB) · 누�
 | — | CLI/GUI 공용 동적 라이브러리 | 합계 −5~7 MB | Rust ABI · LTO 경계 상실 · 기동 지연 | DR-27 · 33:30 = **권하지 않음** |
 | — | UPX · encoding_rs 제거 · unwind 되돌리기 | — | 이미 기각 · unwind는 D-329 오류 경계 | — |
 
-S1~S5 합 = GUI 28.3 → ≈18~19 MB [추정 · −33 %].
+S1~S5 합 = GUI 28.3 → ≈19.5~20.5 MB [S1 · S2 실측 + S3~S5 추정 · −28~31 %](S2 실측이 추정보다 1.4~3.4 MB 작아 12-03 초안의 ≈18~19 MB를 고침).
+
+#### 4-2-a. 크기 · 빌드 변형 측정 [실측](12-03 03:00~04:03 · macOS Intel · Release lite · HEAD a2321804 · 개발)
+
+방법 = `target/perf/variants.sh`(미커밋 · `target/var`에 빌드) → 변형마다 `perf.sh --level quick --runs 10 --lite-dir`. 눈금 전부 ×0.96~1.01(NOISY 0).
+
+| 변형 | 설정 | 빌드 s | GUI B | CLI B | GUI 변화 | CLI 변화 | 판정(기준선 대조) |
+|---|---|---|---|---|---|---|---|
+| base | 현행(fat LTO · opt 3) · 깨끗한 폴더 | 546 | 28,270,640 | 13,376,232 | — | — | (대조군) |
+| base-relink | main.rs touch 뒤 재빌드 | 419 | 같음 | 같음 | 0 | 0 | PASS 20 |
+| wat-off | wasmi 기본 기능 끔(std만) | 444 | 27,665,896 | 13,376,232 | −2.1 %(−605 KB) | 0 | BETTER 1 · PASS 19 |
+| cold-s | 차가운 의존 31개만 opt-level "s" | 502 | 26,672,448 | 12,253,928 | −5.7 %(−1.60 MB) | −8.4 %(−1.12 MB) | REGRESS 0 |
+| bin-s | cold-s + nexa-sql · nsql-cli 본체 s | 343 | 27,312,832 | 13,144,224 | −3.4 % | −1.7 % | REGRESS 0 |
+| all-s | 전역 opt-level "s" | 411 | 21,001,232 | 9,425,512 | −25.7 %(−7.27 MB) | −29.5 %(−3.95 MB) | REGRESS 0(quick) |
+| thin | lto "thin" + codegen-units 16 | 239 | 32,552,176 | 15,485,184 | +15.1 % | +15.8 % | REGRESS 2(크기뿐) |
+
+cold-s 목록(31개 · `variants.sh` `COLD` 원문 — 개발 회신의 "32개"는 셈 착오) = parquet · rust_xlsxwriter · calamine · zip · wast · wasmparser · wasmi · wasmi_core · wasmi_ir · wasmi_collections · regex-automata · regex-syntax · fancy-regex · nsql-catalog · nsql-ddl · nsql-i18n · nsql-settings · nsql-format · nsql-io · nsql-license · rustls · rustls-webpki · quick-xml · brotli · flate2 · snap · lz4_flex · thrift · paste · num-bigint · chrono.
+
+해석:
+1. **속도 비교는 기준선이 아니라 같은 밤 대조군 base-relink와** 한다 — 이 시간대는 전 변형이 기준선보다 기동 min이 8~12 % 빨랐다(기준선을 뜬 때가 더 시끄러웠다는 뜻 · 기준선 다시 뜨기 = 사용자 확인 사항).
+2. **cold-s = 손해 없이 얻는 것** — 기동 · 조회 · CLI 전부 대조군과 ±3 % 안 → **S2 채택 후보**(T-548).
+3. **bin-s가 cold-s보다 큰 것은 역설이 아니다** — 본체를 s로 내리면 fat LTO의 인라인 판단이 바뀌어 다른 크레이트 코드가 불어난다 → **"본체만 s"는 버린다**.
+4. **all-s = 크기 −26 % · −30 %지만 CPU가 드는 자리에서 느려진다**: `start.*.cpu3s_min` +4.2 %(대조군 −6.2 % · ≈10 %p) · `query.100k.frame_max` +9.6 %(대조군 −1.1 % · ≈11 %p) · 첫 페인트 min ≈4 %p. 허용폭 ±15 % 안이라 REGRESS로 안 잡혔을 뿐이고 quick에는 스크롤 · 큰 파일 · 래스터 부하가 없다 → 채택 전 조건 = `perf.sh --level full` + docs/71 A~G. **현 결론 = 보류(크기가 급해질 때의 카드)**. 중간안(뜨거운 크레이트 nexa-gfx · nexa-ctl · nexa-grid · nsql-core · 드라이버만 3 · 나머지 s) = **미측정**.
+5. **thin = 크기 +15 % · 속도 이득 없음(±5 % 안) → 릴리스 프로필로는 기각**. 다만 전체 재빌드 239 s(fat 546 s의 44 %)라 **측정 · 실기용 로컬 Release를 빨리 만드는 프로필 후보**로 남긴다(배포 판은 fat 유지).
+6. **빌드 시간 칸 읽는 법** — 같은 `target/var`를 이어 쓴 값이라 변형끼리 직접 비교 금지. 확실한 것 = ① 깨끗한 fat 빌드 546 s ② 의존이 하나도 안 바뀐 재빌드(본체 + fat LTO 링크 두 실행 파일) 419 s = **Release 빌드 시간의 ≈77 %가 본체 codegen + LTO** ③ thin · all-s는 프로필이 전역으로 바뀌어 전체 재빌드(239 · 411 s) ④ wat-off · cold-s · bin-s는 부분 재빌드라 참고값.
+7. **메모리 = 전 변형 footprint ±3 % 안**(창 표면 · 결과 데이터는 바이트까지 같음) → **크기 손잡이는 메모리에 영향 없음**.
 
 ### 4-3. "분리"의 원칙
 
@@ -186,7 +211,9 @@ S1~S5 합 = GUI 28.3 → ≈18~19 MB [추정 · −33 %].
 | 시험 빌드 · clippy(잎 파일 touch 뒤 · 예열 뒤 둘째 값) | `build.test_norun_s` **8.5 s**(앞 실행 8.9) · `build.clippy_tests_s` **11.0 s**(앞 실행 11.9) [실측 · perf.sh full 12-03] | 2단계 값 45 · 62 s는 차가운 값(그 폴더 첫 구성 빌드 · clippy 의존 320 크레이트 검사)이었다 — 편집 한 주기 비용이 아니다 |
 | 증분(perf.sh full · touch · 3회 중앙값 · `target/perf-build`) | `build.incr.bin_leaf` 7.3(7.2~8.6) · `i18n` 9.2(9.2~9.4) · `settings` 8.9(8.7~9.0) · `core` 12.4(12.2~12.7) · `nexa_ctl` 15.1(13.6~15.6) s [실측] | 2단계 touch 값(6.9~13.6 s)과 같은 수준 |
 | 내용 변경 증분(맨 위 주석 한 줄 덧붙였다 되돌리기 = 줄 번호 전부 밀림) | `build.edit.bin_leaf` 7.0(6.9~11.9) · `build.edit.i18n` 8.3(7.9~16.3) s [실측] | touch와 같은 수준 · 단 3회 중 첫 회가 11.9 · 16.3 s로 튄다 · **공개 항목 추가(`Msg` 하나 더하기 = 하위 크레이트의 인터페이스 변경)는 아직 안 쟀다** |
-| Release lite | 9분 18초(fat LTO · codegen-units 1) [실측] | 배포 한 번의 몸통 |
+| Release lite | 9분 18초(fat LTO · codegen-units 1 · 2단계) · 깨끗한 폴더 546 s(변형 측정 base) [실측] | 배포 한 번의 몸통 |
+| Release 재빌드(의존 불변 · main.rs touch) | 419 s = 깨끗한 빌드의 ≈77 % [실측 · §4-2-a] | 본체 codegen + fat LTO 링크(두 실행 파일)가 몸통 · 의존 빌드는 ≈23 % |
+| Release thin LTO + codegen-units 16 | 전체 재빌드 239 s(fat의 44 %) · 크기 +15 % · 속도 ±5 % [실측] | 배포 기각 · 로컬 측정 · 실기용 빠른 프로필 후보 |
 | 전례 | 확장 4천 줄을 크레이트로 뗀 시범 = 증분 +0.5~1.2 s([기록] T-515 · D-528 버림) | 크레이트 분리는 증분 빌드를 빠르게 하지 않았다 |
 
 ### 5-2. 판단(12-03 perf.sh full 값으로 확정)
@@ -194,7 +221,7 @@ S1~S5 합 = GUI 28.3 → ≈18~19 MB [추정 · −33 %].
 1. **편집 한 주기 ≈30 s**(증분 빌드 7~15 s + 시험 빌드 ≈9 s + clippy ≈11 s) — 어느 크레이트를 고쳐도 차이는 수 초다. 그래서 **순수 로직 lib 분리(R5 · T-550)는 보류 — 근거 없음**: 시험 빌드가 이미 ≈9 s이고, 크레이트를 뗀 시범(T-515)은 증분을 늘렸다. 다시 꺼낼 조건 = 시험 · clippy 증분이 크게 늘었을 때(perf.sh `build.*` REGRESS).
 2. 깨끗한 빌드의 꼬리(aws-lc · odbc · sqlite C 빌드)는 CI 캐시가 받치고 로컬에서는 드물다 → S3가 되면 aws-lc 몫이 준다. 그 밖은 손대지 않는다.
 3. i18n · settings 허리 파일을 표 생성으로 바꾸는 안(93 §8) = **효과 작음 — 하지 않음**(i18n touch 9.2 · 내용 변경 8.3 s · bin 잎 7.0~7.3 s와 2 s 안팎 차이). 단 `Msg` 하나 추가(인터페이스 변경)는 아직 안 쟀다 → 그 값이 크게 나오면 다시 본다.
-4. 빌드 쪽에 남는 손잡이 = 깨끗한 빌드 꼬리(드묾) · Release 9분 18초 · CI 소요. 배포: Release 9분 18초 가운데 fat LTO 몫을 재야 한다(개발이 변형 측정 중 · 12-03) → 변형 = thin LTO · codegen-units 4(크기 · 시간 · 속도를 perf.sh `--lite-dir`로) · CI는 OS별 병렬이라 전체 릴리스 시간의 몸통인지부터. 부분 배포는 이미 있다(드라이버 확장) → S4 · S5가 범위를 넓힌다.
+4. 빌드 쪽에 남는 손잡이 = 깨끗한 빌드 꼬리(드묾) · CI 소요. Release는 **본체 codegen + fat LTO가 ≈77 %**(재빌드 419 / 546 s [실측 §4-2-a]) — thin LTO는 239 s로 줄지만 크기 +15 %에 속도 이득이 없어 **배포 판은 fat 유지** · thin은 측정 · 실기용 로컬 Release 프로필 후보로만(채택은 별도 조각 · 사용자 확인) · CI는 OS별 병렬이라 전체 릴리스 시간의 몸통인지부터. 부분 배포는 이미 있다(드라이버 확장) → S4 · S5가 범위를 넓힌다.
 
 ### 5-3. 하지 않을 것(근거 있음)
 
@@ -206,8 +233,8 @@ S1~S5 합 = GUI 28.3 → ≈18~19 MB [추정 · −33 %].
 |---|---|---|---|---|---|
 | R0 | T-545 | `scripts/perf.sh` + 기준선(mac) + 이 문서 · 허용 편차 조정(기준선 3회 뒤) · Linux · Windows 부품 연결 · CI size 대조 | 흐름이 3-OS에서 돈다 | 중 | 진행 중 |
 | R1 | T-546 | 기동 `resumed` 구간 계측 + 빈 창 바닥 측정 | `start.phase.*` 분해 · 바닥 대비 | 소 | R0 · mac 예산 S-14 재정의(사용자) |
-| R2 | T-547 | `wat` 끄기(S1) | `size.gui_bytes` −0.5 MB | 소 | D-336a |
-| R3 | T-548 | 차가운 크레이트 `opt-level=s`(S2) | `size.gui_bytes` −3 MB↑ · 속도 REGRESS 0 | 중 | D-332 |
+| R2 | T-547 | `wat` 끄기(S1) | `size.gui_bytes` −605 KB [실측 변형] · .wat 로드 불가 확인 | 소 | D-336a |
+| R3 | T-548 | 차가운 의존 31개 `opt-level=s`(S2 · 본체 제외) | `size.gui_bytes` −1.60 MB · `size.cli_bytes` −1.12 MB [실측 변형] · 대조군 대비 속도 ±3 % | 소 | D-332 |
 | R4 | T-549 | 창 표면 풀 상한 · 가려진 창 회수 | `mem.rows100k.peak_mb` 133 → 95 · `mem.login.idle_foot_mb` 66 → 45 | 중 | R1 |
 | R5 | T-550 | ⏸ 순수 로직 lib 분리 — **보류 · 근거 없음**(시험 빌드 8.5 s · clippy 11.0 s · T-515 전례) | 다시 꺼낼 조건 = `build.test_norun_s` · `build.clippy_tests_s` REGRESS | — | — |
 | R6 | T-551 | TLS 공급자(S3) — lite TLS 사용처 확인부터 | `size.cli_bytes` −1.2 MB | 중 | D-348 · D-331(사용자) |
@@ -217,6 +244,6 @@ S1~S5 합 = GUI 28.3 → ≈18~19 MB [추정 · −33 %].
 | R10 | T-555 | 긴 줄 폭 캐시 띠 단위 | 32 MB 한 줄 열기 7.1 s → 1 s | 중 | — |
 | R11 | T-556 | 아이콘 묶음(S5) · mac 아키텍처별 dmg(S6) | 크기 · 내려받기 | 중 | D-330 · 배포 형식(사용자) |
 
-**남은 측정(§3 흐름에 넣을 것)**: `Msg` 하나 추가 같은 인터페이스 변경 증분 · 큰 파일 "다 열릴 때까지" 시간(`open.*.fill_ms` = UI 스레드 몫 0.0 ms뿐 · 적재는 스레드) · CLI render 단계 · `resumed` 내부 · 입력 가능 시점 · 드라이버 확장 dlopen · Oracle 외 접속 · 종료 · Apple Silicon / Universal · Linux · Windows 같은 HEAD · 프로필 변형(S2 · LTO).
+**남은 측정(§3 흐름에 넣을 것)**: `Msg` 하나 추가 같은 인터페이스 변경 증분 · 큰 파일 "다 열릴 때까지" 시간(`open.*.fill_ms` = UI 스레드 몫 0.0 ms뿐 · 적재는 스레드) · CLI render 단계 · `resumed` 내부 · 입력 가능 시점 · 드라이버 확장 dlopen · Oracle 외 접속 · 종료 · Apple Silicon / Universal · Linux · Windows 같은 HEAD · 프로필 중간안(뜨거운 크레이트만 3 · 나머지 s · 미측정) · all-s의 full + 71 A~G(채택 검토 때만).
 
-**사용자 결정이 필요한 것(번복 포함)**: S3(D-348) · S4(DR-3 원장 D-432) · S5(D-330) · S6(배포 형식) · mac 기동 예산(S-14 · DR-17) · T-198 · T-102(D-486) 보류 해제 · 기준선 갱신(매번).
+**사용자 결정이 필요한 것(번복 포함)**: S2 채택(T-548 · D-332) · S1 채택(.wat 로드 불가 · D-336a) · thin 로컬 프로필 도입 · S3(D-348) · S4(DR-3 원장 D-432) · S5(D-330) · S6(배포 형식) · mac 기동 예산(S-14 · DR-17) · T-198 · T-102(D-486) 보류 해제 · 기준선 갱신(매번).
