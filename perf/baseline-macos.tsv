@@ -1,4 +1,4 @@
-# perf 기준선 · macos · Release lite · 75a2da29 · 2026-12-03(갱신 = scripts/perf.sh --update-baseline · 사유는 커밋 메시지에 · docs/129)
+# perf 기준선 · macos · Release lite · 745f0c37 · 2026-12-03(갱신 = scripts/perf.sh --update-baseline · 사유는 커밋 메시지에 · docs/129)
 # key	value	unit	tol_pct	dir	build	commit	date
 build.clippy_tests_s	11.0	s	25	lower	lite	75a2da29	2026-12-03
 build.edit.bin_leaf_s	7.0	s	25	lower	lite	75a2da29	2026-12-03
@@ -50,14 +50,14 @@ open.stall_count	0	count	0	lower	lite	75a2da29	2026-12-03
 query.100k.fetch_ms	91.0	ms	15	info	lite	75a2da29	2026-12-03
 query.100k.frame_max_ms	65.65	ms	15	lower	lite	75a2da29	2026-12-03
 query.100k.total_ms	91.1	ms	15	info	lite	75a2da29	2026-12-03
-size.cli_bytes	13376232	bytes	2	lower	lite	75a2da29	2026-12-03
-size.cli.const_bytes	2151387	bytes	2	info	lite	75a2da29	2026-12-03
-size.cli.text_bytes	10668945	bytes	2	info	lite	75a2da29	2026-12-03
-size.cli.unwind_bytes	463868	bytes	2	info	lite	75a2da29	2026-12-03
-size.gui_bytes	28270640	bytes	2	lower	lite	75a2da29	2026-12-03
-size.gui.const_bytes	4423444	bytes	2	info	lite	75a2da29	2026-12-03
-size.gui.text_bytes	22601441	bytes	2	info	lite	75a2da29	2026-12-03
-size.gui.unwind_bytes	1102900	bytes	2	info	lite	75a2da29	2026-12-03
+size.cli_bytes	10343736	bytes	2	lower	lite	745f0c37	2026-12-03
+size.cli.const_bytes	1901302	bytes	2	info	lite	745f0c37	2026-12-03
+size.cli.text_bytes	7888995	bytes	2	info	lite	745f0c37	2026-12-03
+size.cli.unwind_bytes	459080	bytes	2	info	lite	745f0c37	2026-12-03
+size.gui_bytes	24364936	bytes	2	lower	lite	745f0c37	2026-12-03
+size.gui.const_bytes	4172366	bytes	2	info	lite	745f0c37	2026-12-03
+size.gui.text_bytes	18953667	bytes	2	info	lite	745f0c37	2026-12-03
+size.gui.unwind_bytes	1097136	bytes	2	info	lite	745f0c37	2026-12-03
 start.conn.appwin_min_ms	392	ms	15	lower	lite	75a2da29	2026-12-03
 start.conn.appwin_ms	463	ms	15	info	lite	75a2da29	2026-12-03
 start.conn.cpu3s_min_ms	480	ms	15	lower	lite	75a2da29	2026-12-03

@@ -116,6 +116,11 @@ nexa-dlg = { path = "../nexa-ui/crates/nexa-dlg" }
 nexa-sys = { path = "../nexa-ui/crates/nexa-sys", default-features = false }
 
 [profile.release]
+# ★ 크기 중간안(사용자 12-03 "추천안대로" · T-548 · docs/129 §4-2-b): **뜨거운 길만 3, 나머지는 크기 우선 `s`** — 아래 package 표.
+#   실측(macOS Intel · Release lite · 12-03) = GUI −14 % · CLI −23 % 안팎 · 기동·조회·CLI 속도는 대조군의 흔들림 안(전역 s는 CPU 구간
+#   +8~12 %라 버렸다). 목록을 바꾸면 `scripts/perf.sh --level full`로 다시 잰다.
+#   ★ 꼴 주의: 본체(nexa-sql · nsql-cli)에는 package 설정을 **걸지 않는다** — 걸면 그 실행 파일에 `strip`이 적용되지 않는다(12-03 실측 =
+#   기호 3.4 MB가 남음). 그래서 "기본 s + 본체만 3"이 아니라 "기본 3 + 차가운 것만 s"로 적는다.
 opt-level = 3
 lto = "fat"
 codegen-units = 1
@@ -124,6 +129,50 @@ codegen-units = 1
 #   기동 차이 없음. 패닉을 잡는 자리 = `catch_unwind`(app/tbledit.rs · app/paint.rs · worker.rs · explorer.rs).
 panic = "unwind"
 strip = "symbols"
+
+# 의존 크레이트(작업공간 밖 전부 — 형제 저장소 nexa-ui · nexa-license 포함) = 크기 우선.
+[profile.release.package."*"]
+opt-level = "s"
+# 그중 뜨거운 길 = 그리기 · 컨트롤 · 글꼴 · SQLite 엔진 · 바이트 검색.
+[profile.release.package.nexa-gfx]
+opt-level = 3
+[profile.release.package.nexa-ctl]
+opt-level = 3
+[profile.release.package.nexa-font]
+opt-level = 3
+[profile.release.package.libsqlite3-sys]
+opt-level = 3
+[profile.release.package.memchr]
+opt-level = 3
+# 작업공간의 차가운 크레이트 = 크기 우선(본체 · 코어 · 실행 · 스크립트 · 검색 · 드라이버 어댑터는 기본 3 그대로).
+[profile.release.package.nsql-bookmarks]
+opt-level = "s"
+[profile.release.package.nsql-catalog]
+opt-level = "s"
+[profile.release.package.nsql-ddl]
+opt-level = "s"
+[profile.release.package.nsql-ext]
+opt-level = "s"
+[profile.release.package.nsql-format]
+opt-level = "s"
+[profile.release.package.nsql-i18n]
+opt-level = "s"
+[profile.release.package.nsql-io]
+opt-level = "s"
+[profile.release.package.nsql-json]
+opt-level = "s"
+[profile.release.package.nsql-license]
+opt-level = "s"
+[profile.release.package.nsql-log]
+opt-level = "s"
+[profile.release.package.nsql-net]
+opt-level = "s"
+[profile.release.package.nsql-seq]
+opt-level = "s"
+[profile.release.package.nsql-settings]
+opt-level = "s"
+[profile.release.package.nsql-vault]
+opt-level = "s"
 
 # ★ 개발 빌드 주기 단축(사용자 11-13 "빌드 및 디버그 실행에 너무 오래 걸려" · 실측 Windows = 파일 하나 고친 뒤 재빌드 1038초 → 19~47초 ·
 #   전체 1616초 → 618초 · exe+pdb 463 MB → 230 MB): 디버그 정보는 **줄 번호만**(역추적의 파일:줄은 그대로 · 디버거의 변수 값 보기는 안 됨).
