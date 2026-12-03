@@ -1,0 +1,117 @@
+//! 영역 문구(T-550 · D-581 · docs/130) — **새 문구는 여기 영역 파일에 한 줄로** 더한다.
+//!
+//! 큰 열거형 [`Msg`](crate::Msg)에 변이를 더하면 그것을 쓰는 본체 전체가 다시 컴파일된다(12-04 실측 = 32 s). 영역 열거형에
+//! 더하면 그 영역을 쓰는 함수만 다시 컴파일된다(≈10 s). 영역 문구는 `Msg::Area(영역, 번호)`로 바뀌어 `Msg`를 받는 자리
+//! (설정 라벨 · 메뉴 · `t` · `tf`)에 그대로 들어간다.
+//!
+//! 새 영역 = ① `area/<이름>.rs`에 [`area_msgs!`](crate::area_msgs) 한 벌 ② 아래 `mod` + `pub use` ③ [`AREAS`]에 한 줄.
+//! 영역 번호(`u8`)는 한 번 쓰면 바꾸지 않는다(로그 · 덤프에 찍힌다) · 255는 시험용.
+//! 영역 = 기능 하나(창 · 패널 · 명령 묶음) — 쓰는 파일이 열 개를 넘으면 더 쪼갠다.
+
+/// 등록된 영역 전부: (영역 번호, 이름, `[영어, 한국어]` 표). 번호 중복 · 빈 영어 칸은 시험이 잡는다.
+pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
+    #[cfg(test)]
+    (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
+];
+
+/// `Msg::Area(영역, 번호)`의 글 — 없는 영역 · 범위 밖 번호는 빈 글(전수 시험이 등록 누락을 잡는다).
+pub(crate) fn row(area: u8, i: u16) -> [&'static str; 2] {
+    AREAS
+        .iter()
+        .find(|a| a.0 == area)
+        .and_then(|a| a.2.get(usize::from(i)))
+        .copied()
+        .unwrap_or(["", ""])
+}
+
+/// 등록된 영역 문구 전부를 `Msg` 값으로(검색 · 전수 시험용).
+pub fn all() -> impl Iterator<Item = crate::Msg> {
+    AREAS
+        .iter()
+        .flat_map(|a| (0..a.2.len()).map(move |i| crate::Msg::Area(a.0, i as u16)))
+}
+
+/// 영역 열거형 한 벌을 만든다 — 열거형 · 글 표 `ROWS` · `From<영역> for Msg`. **문구 하나 = 한 줄**(열거형과 글이 한 번에 만들어져
+/// 순서가 어긋날 수 없다).
+///
+/// ```ignore
+/// nsql_i18n::area_msgs! { TbeMsg: 1 {
+///     ColComment => ["Comment", "코멘트"],
+/// } }
+/// ```
+#[macro_export]
+macro_rules! area_msgs {
+    ($(#[$meta:meta])* $name:ident : $area:literal { $($(#[$vmeta:meta])* $v:ident => [$en:literal, $ko:literal]),* $(,)? }) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[repr(u16)]
+        pub enum $name { $($(#[$vmeta])* $v),* }
+        impl $name {
+            /// 영역 번호.
+            pub const AREA: u8 = $area;
+            /// `[영어, 한국어]` — 열거형 선언 순서.
+            pub const ROWS: &'static [[&'static str; 2]] = &[$([$en, $ko]),*];
+        }
+        impl From<$name> for $crate::Msg {
+            fn from(m: $name) -> $crate::Msg {
+                $crate::Msg::Area($area, m as u16)
+            }
+        }
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{tf, tr, Lang, Msg};
+
+    crate::area_msgs! {
+        /// 시험용 영역(255).
+        TestMsg: 255 {
+            Hello => ["Hello {0}", "안녕 {0}"],
+            OnlyEn => ["Only English", ""],
+        }
+    }
+
+    #[test]
+    fn area_message_reads_like_a_plain_msg() {
+        let m: Msg = TestMsg::Hello.into();
+        assert_eq!(m, Msg::Area(255, 0));
+        assert_eq!(tr(Lang::En, m), "Hello {0}");
+        assert_eq!(tr(Lang::Ko, m), "안녕 {0}");
+        assert_eq!(tr(Lang::Ko, TestMsg::OnlyEn.into()), "Only English");
+        crate::set_lang(Lang::En);
+        assert_eq!(tf(TestMsg::Hello.into(), &["x"]), "Hello x");
+    }
+
+    #[test]
+    fn unknown_area_or_index_is_empty_not_a_panic() {
+        assert_eq!(tr(Lang::En, Msg::Area(254, 0)), "");
+        assert_eq!(tr(Lang::En, Msg::Area(255, 999)), "");
+    }
+
+    #[test]
+    fn every_area_is_unique_and_every_row_is_well_formed() {
+        let mut seen = std::collections::HashSet::new();
+        for (id, name, rows) in super::AREAS {
+            assert!(seen.insert(*id), "영역 번호 {id}({name})가 두 번 등록됐다");
+            assert!(!rows.is_empty(), "영역 {name}: 문구가 없다");
+            for (i, row) in rows.iter().enumerate() {
+                assert!(!row[0].is_empty(), "영역 {name} #{i}: 영어 칸이 비었다");
+                if !row[1].is_empty() {
+                    for k in 0..4 {
+                        let p = format!("{{{k}}}");
+                        assert_eq!(
+                            row[0].contains(&p),
+                            row[1].contains(&p),
+                            "영역 {name} #{i}: {p} 자리표시자 불일치"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            super::all().count(),
+            super::AREAS.iter().map(|a| a.2.len()).sum::<usize>()
+        );
+    }
+}

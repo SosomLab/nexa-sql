@@ -4,13 +4,15 @@
 //! `Lang`·`Msg`·`tr`·`set_lang`·`current_lang`·`tf`. 언어는 **영어(기본)·한국어** 2열(DR-19 한글 1급).
 //!
 //! 원칙
-//! - 전부 `&'static str` 컴파일 타임 표 — 파일 로드·힙 0 · 외부 crate 0. 새 문자열 = `Msg` 1줄 + `row` 1줄.
+//! - 전부 `&'static str` 컴파일 타임 표 — 파일 로드·힙 0 · 외부 crate 0. **새 문자열 = 영역 파일 한 줄**([`area`] · T-550 ·
+//!   12-04) — 큰 `Msg`에는 더하지 않는다(더하면 본체 전체가 다시 컴파일된다 · 시험 `msg_enum_is_frozen`이 막는다).
 //! - 한국어 칸이 비면 **영어로 폴백**(빈 칸이 화면에 나가지 않는다 · `all_rows_have_english` 테스트가 영어 칸은 강제).
 //! - 현재 언어는 프로세스 전역(`AtomicU8`) — UI·CLI·워커 어디서나 `t(Msg)`.
 //! - 자리표시자는 `{0}` `{1}` … — [`tf`]가 치환한다(`format!` 리터럴 제약 회피).
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
+pub mod area;
 mod syslang;
 pub use syslang::{lang_from_env, lang_from_langid, lang_from_locale, system_lang};
 
@@ -4333,6 +4335,9 @@ pub enum Msg {
     LicNoteTextCopied,
     /// ★ 동적 글(런타임 등록 · [`dyn_msg`]) — 확장 이름처럼 컴파일 때 모르는 라벨. 번호 = 등록 순.
     Dyn(u16),
+    /// ★ 영역 문구(T-550 · docs/130): (영역 번호, 그 영역 안 번호) — 영역 열거형([`area_msgs!`])이 `From`으로 만든다.
+    ///   **새 문구는 이 열거형이 아니라 `area/` 아래 영역 파일에 더한다.**
+    Area(u8, u16),
     CatExtManager,
     CatExtRainbowPairs,
     CatFormat,
@@ -10135,6 +10140,7 @@ impl Msg {
             Msg::DescExtNotify => ["Show a toast when a file open in a tab is changed outside and the change is applied to the tab (reloaded, auto-merged, or adopted because the tab had no edits). The status bar and log always record it", "탭에 열린 파일이 밖에서 바뀌어 탭에 반영될 때(다시 읽기 · 자동 병합 · 수정 없는 탭 채택) 토스트로 알립니다. 상태줄과 로그에는 늘 남습니다"],
             Msg::LicNoteTextCopied => ["Copied to the clipboard", "클립보드에 복사했습니다"],
             Msg::Dyn(i) => dyn_row(i),
+            Msg::Area(a, i) => area::row(a, i),
             Msg::CatExtManager => ["Manager", "관리자"],
             Msg::CatExtRainbowPairs => ["Rainbow Pairs", "Rainbow Pairs"],
             Msg::CatFormat => ["SQL Formatting", "SQL 포맷"],
@@ -16333,6 +16339,8 @@ pub fn tf(msg: Msg, args: &[&str]) -> String {
 mod tests {
     use super::*;
 
+    const MSG_FROZEN_LEN: usize = 5145;
+
     #[test]
     fn default_is_english() {
         assert_eq!(Lang::default(), Lang::En);
@@ -16357,6 +16365,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// ★ 큰 열거형은 얼렸다(T-550 · docs/130): 새 문구는 `area/` 영역 파일에 더한다 — 여기에 더하면 `Msg`를 쓰는 본체 전체가
+    ///   다시 컴파일된다(12-04 실측 32 s 대 영역 10 s). 정말 `Msg`에 더해야 하면(영역으로 안 되는 사유) 이 수를 사유와 함께 고친다.
+    #[test]
+    fn msg_enum_is_frozen() {
+        // 소스의 열거형 본문에서 변이 줄을 센다(`ALL`은 손으로 채우는 목록이라 빠진 변이가 있어 기준으로 못 쓴다).
+        let src = include_str!("lib.rs");
+        let head = src.find("pub enum Msg {").expect("Msg 열거형");
+        let body = &src[head..head + src[head..].find("\n}\n").expect("열거형 끝")];
+        let n = body
+            .lines()
+            .filter(|l| {
+                l.strip_prefix("    ").is_some_and(|r| {
+                    r.starts_with(|c: char| c.is_ascii_uppercase())
+                        && r.trim_end_matches(',')
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "(), ".contains(c))
+                })
+            })
+            .count();
+        assert_eq!(
+            n, MSG_FROZEN_LEN,
+            "Msg에 변이가 늘었다(또는 줄었다) — 새 문구는 crates/nsql-i18n/src/area/ 의 영역 파일에 더한다(docs/130)"
+        );
     }
 
     #[test]
