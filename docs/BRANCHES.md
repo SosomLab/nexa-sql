@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `perf-mid-s` | 2026-12-03(macOS · 745f0c37 위) | 2026-12-03 → main ff 병합·삭제 · check-3os --quick ✓ | 1 | c6caf36e perf(release) 크기 중간안 프로필(뜨거운 길만 3 · 나머지 s) + 기준선 크기 8개 갱신 · T-548 · D-578 · [journal 12-03 §9](journal/2026-12-03.md) |
 | `perf-i18n-add` | 2026-12-03(macOS · 0ce1f4b3 위) | 2026-12-03 → main ff 병합·삭제 · 미push | 1 | b74b799f feat(scripts) perf.sh 문구 추가 증분 지표 `build.edit.i18n_add_s`(31.3 s = 주석의 3.4배 · 기준선 NOBASE) · D-577 · [journal 12-03 §6](journal/2026-12-03.md) |
 | `t525-index-options` | 2026-12-03(macOS · ade011ca 위) | 2026-12-03 → main ff 병합·삭제 · 미push | 1 | 7ee16fa8 feat(tbledit) 인덱스 방언 옵션(옵션 열) + SQL Server 사전 경고 · T-525 14차 · [journal 12-03 §2](journal/2026-12-03.md) |
 | `t525-index-comment` | 2026-12-02(macOS · 845373ec 위 · 1c96b48d가 그 위에 함께 올라 ff로 들어감) | 2026-12-03 → main ff 병합·삭제 · 미push | 1 | 884c4045 feat(tbledit) 인덱스 코멘트 읽기·쓰기(PG · SQL Server · MySQL) · T-525 13차 · [journal 12-03 §1](journal/2026-12-03.md) |
