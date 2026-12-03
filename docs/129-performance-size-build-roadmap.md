@@ -239,7 +239,7 @@ mid-s 정의 = 전역 `opt-level="s"` + 다음 14개만 3: nexa-sql · nsql-cli 
 
 - ★ **함정 — 본체 패키지에 package 설정을 걸면 strip이 빠진다**: `[profile.release.package.nexa-sql]`(또는 nsql-cli)을 두면 그 실행 파일에 `strip="symbols"`가 적용되지 않는다 — 기호가 남은 변형은 본체를 건드린 bin-s · mid-s 둘뿐(cold-s · all-s · base는 정상). 그래서 "기본 s + 본체 3"이 아니라 **"기본 3 + 차가운 것만 s"** 꼴로 적었다. 첫 시도(본체에 설정을 건 꼴 · 참고) = GUI 27,743,240 B(기호 포함) · full PASS 32 · NOISY 2(눈금 ×1.19) · `build.edit.i18n_add_s` 36.2 s.
 - **기준선** = 크기 지표 8개(`size.*`)만 새 값으로 갱신(사용자 확인 = "추천안대로"). 시간 · 메모리 · 눈금 · `build.edit.i18n_add_s`는 **다시 뜨기로 결정됨 · 실행 대기**(조용하고 화면 상태가 고정된 때 · §3-3 규칙 7).
-- **남음** = docs/71 A~G(스크롤 · 래스터 부하) 점검 · Windows · Linux 크기(다음 릴리스 CI 산출물) · 드라이버 디코드(외부 의존 s) 실측 · 본체 s 재측정 후보. 다음 릴리스부터 3-OS 배포 판에 반영.
+- **남음** = docs/71 A~G(스크롤 · 래스터 부하) 점검 · Windows · Linux 크기(다음 릴리스 CI 산출물) · ~~드라이버 디코드(외부 의존 s) 실측~~(✓ 12-04 — 확장 드라이버 cdylib 새 프로필 대 이전 프로필(전부 3) · 로컬 컨테이너 20만 행 × 6열 `nsql run` wall min: PG 2172 · 2088 / 2187 · 2158 · MySQL 2010 · 2040 / 1957 · 2047 · MariaDB 1736 · 1784 / 1785 · 1748 · SQL Server 3562 · 3552 / 3563 · 3559 ms = ±3 % 안 · 드라이버 파일 pg −33.9 % · mysql −30.1 % · mssql −8.3 % · 한계 = wall에 서버 · 전송 · 출력 포함(디코드 단독 벤치 없음) · Oracle · ODBC · Db2 · ClickHouse · DuckDB 미측정 · journal 12-04 §1) · 본체 s 재측정 후보. 다음 릴리스부터 3-OS 배포 판에 반영.
 
 ### 4-3. "분리"의 원칙
 
@@ -282,7 +282,7 @@ mid-s 정의 = 전역 `opt-level="s"` + 다음 14개만 3: nexa-sql · nsql-cli 
 |---|---|---|---|---|---|
 | R0 | T-545 | `scripts/perf.sh` + 기준선(mac) + 이 문서 · 허용 편차 조정(기준선 3회 뒤) · Linux · Windows 부품 연결 · CI size 대조 | 흐름이 3-OS에서 돈다 | 중 | 진행 중 |
 | R1 | T-546 | 기동 `resumed` 구간 계측 + 빈 창 바닥 측정 | `start.phase.*` 분해 · 바닥 대비 | 소 | R0 · mac 예산 S-14 재정의(사용자) |
-| R2 | T-547 | `wat` 끄기(S1) | `size.gui_bytes` −605 KB [실측 변형] · .wat 로드 불가 확인 | 소 | D-336a |
+| R2 ✓ | T-547 | **적용됨(5b29d1a2 · D-579 ①)** · `wat` 끄기(S1) | `size.gui_bytes` −605 KB [실측 변형] · .wat 로드 불가 확인 | 소 | D-336a |
 | R3 ✓ | T-548 | **적용됨(c6caf36e · D-578 · §4-2-c)** — GUI −13.8 % · CLI −22.7 % · 시간 REGRESS 0 · 남음 = 71 A~G · Windows · Linux 크기 · 드라이버 디코드 · 중간안 mid-s(S2 · cold-s 대체) | `size.gui_bytes` −3.95 MB · `size.cli_bytes` −3.10 MB [실측 변형 · strip 뒤] · full 속도 REGRESS 0 · 71 A~G | 소 | D-332 · 사용자 |
 | R4 | T-549 | 창 표면 풀 상한 · 가려진 창 회수 | `mem.rows100k.peak_mb` 133 → 95 · `mem.login.idle_foot_mb` 66 → 45 | 중 | R1 |
 | R5 | T-550 | ⏸ 순수 로직 lib 분리 — **본문 편집 기준 보류 · 근거 없음**(시험 빌드 8.5 s · clippy 11.0 s · T-515 전례) · 문구 추가 31.3 s(3.4배) 대책 후보(본체 기능 lib 분할 · `Msg` 영역별 열거형)는 [미측정] | 다시 꺼낼 조건 = `build.test_norun_s` · `build.clippy_tests_s` REGRESS · `build.edit.i18n_add_s` 대책 채택(사용자) | — | 사용자 결정 |

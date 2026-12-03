@@ -4,6 +4,8 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `drv-0119` | 2026-12-04(macOS · 199a664f 위) | 2026-12-04 → main ff 병합·삭제 · check-3os --quick ✓ · push(ccbfe8b5..94610e50) + 태그 drivers-v0.1.19 | 1 | 94610e50 chore(drivers) `DRIVER_VERSION` 0.1.18 → 0.1.19(T-536 PG 바인드 조회 값 글 + 새 Release 프로필 첫 드라이버 판 · ABI v2 불변) · [journal 12-04 §1](journal/2026-12-04.md) |
+| `wat-off` | 2026-12-03(macOS · ccbfe8b5 위) | 2026-12-03 → main ff 병합·삭제 · check-3os --quick ✓ | 2 | 5b29d1a2 perf(release) wasmi `wat` 기능 끔(확장은 `.wasm`만 · T-547 · D-579 ①) · 199a664f(협업 문서 커밋이 이 브랜치 위에 얹힘) · [journal 12-04 §1](journal/2026-12-04.md) |
 | `perf-mid-s` | 2026-12-03(macOS · 745f0c37 위) | 2026-12-03 → main ff 병합·삭제 · check-3os --quick ✓ | 1 | c6caf36e perf(release) 크기 중간안 프로필(뜨거운 길만 3 · 나머지 s) + 기준선 크기 8개 갱신 · T-548 · D-578 · [journal 12-03 §9](journal/2026-12-03.md) |
 | `perf-i18n-add` | 2026-12-03(macOS · 0ce1f4b3 위) | 2026-12-03 → main ff 병합·삭제 · 미push | 1 | b74b799f feat(scripts) perf.sh 문구 추가 증분 지표 `build.edit.i18n_add_s`(31.3 s = 주석의 3.4배 · 기준선 NOBASE) · D-577 · [journal 12-03 §6](journal/2026-12-03.md) |
 | `t525-index-options` | 2026-12-03(macOS · ade011ca 위) | 2026-12-03 → main ff 병합·삭제 · 미push | 1 | 7ee16fa8 feat(tbledit) 인덱스 방언 옵션(옵션 열) + SQL Server 사전 경고 · T-525 14차 · [journal 12-03 §2](journal/2026-12-03.md) |
