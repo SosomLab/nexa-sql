@@ -19,10 +19,10 @@
 # 지표 키(metrics.tsv 첫 칸 · 기준선과 같은 이름): size.* · start.* · open.* · query.* · mem.* · cli.* · build.* — docs/129 §4 표가 원장.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
-LEVEL=quick; NOBUILD=0; ONLY=""; UPDATE=0; RUNS=""; OUT=""; FORCE=0; LITE_DIR=""
+LEVEL=quick; NOBUILD=0; ONLY=""; UPDATE=0; RUNS=""; OUT=""; FORCE=0; LITE_DIR=""; VISIBLE=0
 while [ $# -gt 0 ]; do case "$1" in
   --level) LEVEL=$2; shift 2;; --no-build) NOBUILD=1; shift;; --only) ONLY=$2; shift 2;; --update-baseline) UPDATE=1; shift;;
-  --runs) RUNS=$2; shift 2;; --out) OUT=$2; shift 2;; --force) FORCE=1; shift;; --lite-dir) LITE_DIR=$2; NOBUILD=1; shift 2;;
+  --runs) RUNS=$2; shift 2;; --out) OUT=$2; shift 2;; --force) FORCE=1; shift;; --visible) VISIBLE=1; shift;; --lite-dir) LITE_DIR=$2; NOBUILD=1; shift 2;;
   -h|--help) sed -n '2,22p' "$0"; exit 0;; *) echo "알 수 없는 인자: $1"; exit 2;; esac; done
 case "$LEVEL" in quick|full) ;; *) echo "--level quick|full"; exit 2;; esac
 case "$(uname -s 2>/dev/null)" in
@@ -36,7 +36,12 @@ fi
 [ -z "$RUNS" ] && { [ "$LEVEL" = full ] && RUNS=10 || RUNS=5; }
 STAMP=$(date +%Y%m%d-%H%M%S); OUT="${OUT:-$ROOT/target/perf/$STAMP}"; mkdir -p "$OUT"
 SUM="$OUT/summary.txt"; MET="$OUT/metrics.tsv"; : > "$MET"
-BASE="$ROOT/perf/baseline-$OS.tsv"
+# ★ 기본 = 헤드리스(사용자 12-04 "자꾸 포커스가 이동해서 다른 작업을 할 수가 없어"): 앱 자체 헤드리스(`NSQL_HEADLESS=1` · D-436 —
+#   창이 화면에 뜨지 않고 Dock · 활성화 · 포커스 · 입력과 분리 · 첫 프레임은 앱이 스스로 그린다)로 띄운다. 실제 창으로 재려면
+#   `--visible`(사용자가 자리를 비웠을 때만 — 창이 수십 번 뜨며 전경을 가져간다). 두 방식의 값은 서로 견줄 수 없으므로
+#   (화면 서버 합성 · 표면 수가 다르다) **기준선 파일을 따로** 둔다: 헤드리스 = baseline-<os>.tsv · 실제 창 = baseline-<os>-visible.tsv.
+if [ "$VISIBLE" = 1 ]; then MODE=visible; BASE="$ROOT/perf/baseline-$OS-visible.tsv"; unset NSQL_HEADLESS NSQL_NO_ACTIVATE
+else MODE=headless; BASE="$ROOT/perf/baseline-$OS.tsv"; export NSQL_HEADLESS=1 NSQL_NO_ACTIVATE=1; fi
 # `--lite-dir <폴더>` = 다른 폴더의 Release 판을 잰다(프로필 변형 비교용 · 빌드하지 않는다 · 기준선은 고치지 않는 것이 보통).
 LITE="${LITE_DIR:-$ROOT/target/lite/release}"; case "$LITE" in /*) ;; *) LITE="$ROOT/$LITE";; esac
 APP="$LITE/nexa-sql"; NSQL="$LITE/nsql"
@@ -74,6 +79,10 @@ s_release() {
   local t0=$SECONDS
   CARGO_TARGET_DIR="$ROOT/target/lite" cargo build --release -p nexa-sql -p nsql-cli -p nsql-driver-sqlite \
     --no-default-features --features nexa-sql/driver-oracle-oci,nsql-cli/driver-oracle-oci 2>&1 | grep -E '^(warning|error)|Finished|Compiling nexa-sql'
+  [ "${PIPESTATUS[0]}" = 0 ] || return 1
+  # 빈 창 바닥 측정용 예제(T-546) — 따로 부른다(`--example`을 위 명령에 함께 주면 cargo가 실행 파일을 빼고 예제만 만든다 · 12-04 실측).
+  CARGO_TARGET_DIR="$ROOT/target/lite" cargo build --release -p nexa-sql --example bare_window \
+    --no-default-features --features nexa-sql/driver-oracle-oci 2>&1 | grep -E '^(warning|error)|Finished'
   [ "${PIPESTATUS[0]}" = 0 ] || return 1
   echo "release lite build ${SECONDS}s(이번 호출 $((SECONDS - t0))s)"
 }
@@ -115,7 +124,19 @@ prep_home() {
   m env.load1_x100 "$(sysctl -n vm.loadavg 2>/dev/null | awk '{printf "%d", $2 * 100}')" count
   "$NSQL" conn add Local "sqlite:$HOME_DIR/local.sqlite" -d sqlite --no-prompt >/dev/null 2>&1 || { echo "프로필 Local 만들기 실패"; return 1; }
   # 빌드 직후 첫 실행은 버린다(디스크 캐시 · 서명 검사 · 26 §7-5).
-  "$APP" >/dev/null 2>&1 & local p=$!; sleep 4; kill $p 2>/dev/null; wait $p 2>/dev/null
+  #   ★ 이 실행으로 **모니터 목록도 읽어 창을 한 모니터에 고정한다**(12-04 실측): 모니터가 둘(배율 2 · 1)이면 새 창이 "그때 쓰고 있던"
+  #   모니터에 생겨 창 표면이 20.2 MB(2800×1800) ↔ 5.0 MB(1400×900)로 갈렸다 = 같은 판의 메모리가 실행마다 36 ↔ 84 ↔ 110 MB로
+  #   보이던 원인. 배율이 가장 큰 모니터 가운데 맨 왼쪽(앱의 `window.monitor` 번호 = 왼쪽부터 1)을 고른다.
+  NSQL_TRACE_WINDOW=1 "$APP" >/dev/null 2>"$OUT/monitors.txt" & local p=$!; sleep 4; kill $p 2>/dev/null; wait $p 2>/dev/null
+  local mon; mon=$(sed -n 's/^monitor \([0-9]*\):.* scale=\([0-9.]*\).*/\2 \1/p' "$OUT/monitors.txt" | sort -k1,1nr -k2,2n | head -1)
+  if [ -n "$mon" ]; then
+    printf 'window.monitor=%s\n' "${mon##* }" >> "$HOME_DIR/settings.conf"
+    m env.monitor_count "$(grep -c '^monitor ' "$OUT/monitors.txt")" count
+    m env.win_scale_x100 "$(awk -v s="${mon%% *}" 'BEGIN{printf "%d", s * 100}')" count
+    echo "창 고정: 모니터 ${mon##* }(배율 ${mon%% *}) · $(grep -c '^monitor ' "$OUT/monitors.txt")대"
+  else
+    echo "모니터 목록을 못 읽음 — 창 고정 없음(표면 크기가 실행마다 다를 수 있다)"
+  fi
   return 0
 }
 
@@ -189,6 +210,19 @@ s_startup() {
         printf "start.phase.assembled_total_ms\t%d\tms\t1\t\n", prev }' >> "$MET"
     fi
   done
+  # ★ 빈 창 바닥(T-546 · 12-04): 같은 판의 winit · softbuffer로 아무것도 없는 창을 띄워 첫 프레임까지 — 이 OS가 요구하는 최소 비용.
+  #   앱 값(start.login.*_min_ms)에서 이것을 뺀 것이 우리가 줄일 수 있는 몫이다. 판정하지 않는 참고 지표(가장 빠른 실행).
+  local fl="$LITE/examples/bare_window"
+  if [ -x "$fl" ]; then
+    local i k v; : > "$OUT/floor.txt"
+    for i in $(seq 1 "$RUNS"); do NSQL_FLOOR_SIZE=1400,900 "$fl" 2>&1 | grep '^\[floor\]' >> "$OUT/floor.txt"; sleep 0.3; done
+    for k in event_loop resumed created visible paint; do
+      v=$(sed -n "s/.*[ ]$k \([0-9]*\).*/\1/p" "$OUT/floor.txt" | sort -n | head -1)
+      num "${v:-}" && m "start.floor.${k}_min_ms" "$v" ms "$RUNS"
+    done
+  else
+    echo "빈 창 바닥 생략: $fl 없음"
+  fi
 }
 
 # ── 4. 시나리오(구간: 파일 열기 · 조회 Timeline · 프레임) + 메모리 4시점 ──────────────────────────────
@@ -353,7 +387,7 @@ PY
 # ── 단계 실행기(verify.sh와 같은 꼴: 실패해도 끝까지 · 단계 로그 · 작업판) ───────────────────────────
 PLAN=(release drivers prep); want size && PLAN+=(size); want startup && PLAN+=(startup); want scenario && PLAN+=(scenario)
 want memory && PLAN+=(memory); want cli && PLAN+=(cli); { [ "$LEVEL" = full ] && want build; } && PLAN+=(build)
-printf '# perf %s · level=%s · os=%s · %s%s ·%s\n\n| 단계 | 결과 | 초 |\n|---|---|---|\n' "$STAMP" "$LEVEL" "$OS" "$COMMIT" "$([ "$DIRTY" -gt 0 ] && echo "+dirty")" "${NOTE:- quiet}" > "$SUM"
+printf '# perf %s · level=%s · os=%s · %s · %s%s ·%s\n\n| 단계 | 결과 | 초 |\n|---|---|---|\n' "$STAMP" "$LEVEL" "$OS" "$MODE" "$COMMIT" "$([ "$DIRTY" -gt 0 ] && echo "+dirty")" "${NOTE:- quiet}" > "$SUM"
 STEPN=0; READY=1
 step() {
   local name=$1 fn=$2; STEPN=$((STEPN + 1)); local t0=$SECONDS rc
@@ -381,7 +415,7 @@ if [ "$UPDATE" = 1 ]; then
     # 이번에 재지 않은 키(--only · quick)는 종전 기준선 줄을 그대로 둔다.
     if [ -f "$BASE" ]; then awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen)' "$MET" "$BASE"; fi
     while IFS=$'\t' read -r k v u n sp; do
-      dir=lower; case "$k" in start.phase.*|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
+      dir=lower; case "$k" in start.phase.*|start.floor.*|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
       case "$k" in query.100k.frame_max_ms) dir=lower;; esac
       printf '%s\t%s\t%s\t%s\t%s\tlite\t%s\t%s\n' "$k" "$v" "$u" "$(tol_of "$u")" "$dir" "$COMMIT" "$(date +%F)"
     done < "$MET"; } | sort -t$'\t' -k1,1 -s | awk '/^#/ {print; next} {body[++n]=$0} END {for (i=1;i<=n;i++) print body[i]}' > "$BASE.new"
