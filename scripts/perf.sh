@@ -220,6 +220,15 @@ s_startup() {
       v=$(sed -n "s/.*[ ]$k \([0-9]*\).*/\1/p" "$OUT/floor.txt" | sort -n | head -1)
       num "${v:-}" && m "start.floor.${k}_min_ms" "$v" ms "$RUNS"
     done
+    # ★ 기동 예산 S-14(사용자 12-04 · 종전 고정 300 ms는 실제 창 빈 창 바닥 ≈293 ms와 같은 값이라 달성 불가였다) =
+    #   **앱의 첫 페인트 끝 ≤ 그 기계의 빈 창 바닥 + 150 ms**. 판정은 실제 창(`--visible`)에서만 — 헤드리스는 "창 보임" 비용이
+    #   양쪽에 없어 차이가 다르게 나온다(12-04 실측: 실제 창 +112~130 · 헤드리스 +157) → 헤드리스 값은 참고로만 적는다.
+    local ap fp; ap=$(awk -F'\t' '$1=="start.login.paint_min_ms" {print $2}' "$MET" | tail -1)
+    fp=$(awk -F'\t' '$1=="start.floor.paint_min_ms" {print $2}' "$MET" | tail -1)
+    if num "${ap:-}" && num "${fp:-}"; then
+      local over=$((ap - fp)); m start.login.over_floor_ms "$over" ms "$RUNS"
+      echo "기동 바닥 +$over ms"
+    fi
   else
     echo "빈 창 바닥 생략: $fl 없음"
   fi
@@ -415,7 +424,7 @@ if [ "$UPDATE" = 1 ]; then
     # 이번에 재지 않은 키(--only · quick)는 종전 기준선 줄을 그대로 둔다.
     if [ -f "$BASE" ]; then awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen)' "$MET" "$BASE"; fi
     while IFS=$'\t' read -r k v u n sp; do
-      dir=lower; case "$k" in start.phase.*|start.floor.*|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
+      dir=lower; case "$k" in start.phase.*|start.floor.*|start.login.over_floor_ms|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
       case "$k" in query.100k.frame_max_ms) dir=lower;; esac
       printf '%s\t%s\t%s\t%s\t%s\tlite\t%s\t%s\n' "$k" "$v" "$u" "$(tol_of "$u")" "$dir" "$COMMIT" "$(date +%F)"
     done < "$MET"; } | sort -t$'\t' -k1,1 -s | awk '/^#/ {print; next} {body[++n]=$0} END {for (i=1;i<=n;i++) print body[i]}' > "$BASE.new"
@@ -455,7 +464,14 @@ fi
   fi
 } > "$OUT/judge.md"
 MIS=$(grep -c '| MISSING |' "$OUT/judge.md" 2>/dev/null)
-HEAD="REGRESS $REG · BETTER $BET · PASS $PAS · NOISY $NOI · NOBASE $NOB · MISSING ${MIS:-0} · 실패 단계 $FAILN$CALNOTE"
+# 기동 예산(S-14 = 빈 창 바닥 + 150 ms · 실제 창에서만 판정 · 위 s_startup 주석).
+BUDGET=""; OVER=$(awk -F'\t' '$1=="start.login.over_floor_ms" {print $2}' "$MET" | tail -1)
+if num "${OVER:-}"; then
+  if [ "$MODE" != visible ]; then BUDGET=" · 기동 바닥 +$OVER ms(헤드리스 참고 · 예산 판정은 --visible)"
+  elif [ "$OVER" -le 150 ]; then BUDGET=" · 기동 예산 OK(바닥 +$OVER ≤ 150 ms)"
+  else BUDGET=" · ★ 기동 예산 초과(바닥 +$OVER > 150 ms)"; fi
+fi
+HEAD="REGRESS $REG · BETTER $BET · PASS $PAS · NOISY $NOI · NOBASE $NOB · MISSING ${MIS:-0} · 실패 단계 $FAILN$CALNOTE${BUDGET:-}"
 { echo "$HEAD"; echo; cat "$SUM"; cat "$OUT/judge.md"; printf '\n로그 = %s\n' "$OUT"; } > "$SUM.tmp" && mv "$SUM.tmp" "$SUM"
 # 이력(지표별 시계열 · verify history와 같은 꼴): 날짜 · 커밋 · 수준 · 키 · 값 · 단위.
 awk -F'\t' -v d="$(date +%F)" -v c="$COMMIT" -v l="$LEVEL" '{printf "%s\t%s\t%s\t%s\t%s\t%s\n", d, c, l, $1, $2, $3}' "$MET" >> "$ROOT/target/perf/history.tsv"
