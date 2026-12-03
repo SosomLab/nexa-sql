@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `i18n-all-fill` | 2026-12-04(macOS · eaa957ea 위) | 2026-12-04 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | a2529c7a fix(i18n) 전수 목록 `Msg::ALL`에 빠져 있던 문구 169개를 채움 + 다시 빠지지 않게 시험(`ALL.len() + 2 == 변이 수`) · T-558 ✅ · [journal 12-04 §8](journal/2026-12-04.md) |
 | `i18n-area` | 2026-12-04(macOS · 961a4d8f 위) | 2026-12-04 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 2dff7e5e feat(i18n) 영역 문구 틀 — `Msg::Area` + `area_msgs!` + 등록 표 · 큰 `Msg` 열거형 고정(`msg_enum_is_frozen`) · CLAUDE.md §3 문자열 규칙 · T-550 1단계 · D-582 · [130](130-i18n-area-enum-design.md) · [journal 12-04 §7](journal/2026-12-04.md) |
 | `startup-budget` | 2026-12-04(macOS · 4b29b918 위) | 2026-12-04 → main ff 병합·삭제 · 스크립트·기준선만이라 check-3os 생략 · 미push | 1 | 8382d44b feat(scripts) perf.sh 기동 예산 판정 — 첫 페인트 ≤ 빈 창 바닥 + 150 ms(`start.login.over_floor_ms` · S-14 · T-546 · D-580) · [journal 12-04 §3](journal/2026-12-04.md) |
 | `floor-probe` | 2026-12-04(macOS · 25246ab1 봇 색인 위로 rebase) | 2026-12-04 → main · check-3os --quick ✓ · 미push | 1 | f6545bd7 feat(scripts) perf.sh 기본 = 헤드리스 · 창을 한 모니터에 고정 · 빈 창 바닥 지표 `start.floor.*`(`examples/bare_window.rs`) · 기준선 두 파일 · CLAUDE.md §3 perf 줄 · T-545 · T-546 · [journal 12-04 §2](journal/2026-12-04.md) |
