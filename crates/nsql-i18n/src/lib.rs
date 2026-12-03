@@ -16542,7 +16542,8 @@ mod tests {
     #[test]
     fn msg_enum_is_frozen() {
         // 소스의 열거형 본문에서 변이 줄을 센다(`ALL`은 손으로 채우는 목록이라 빠진 변이가 있어 기준으로 못 쓴다).
-        let src = include_str!("lib.rs");
+        // Windows 체크아웃은 줄 끝이 CRLF일 수 있다(CI windows-latest에서 "열거형 끝"을 못 찾았다 · 12-04) → LF로 맞춘 뒤 찾는다.
+        let src = include_str!("lib.rs").replace("\r\n", "\n");
         let head = src.find("pub enum Msg {").expect("Msg 열거형");
         let body = &src[head..head + src[head..].find("\n}\n").expect("열거형 끝")];
         let n = body
