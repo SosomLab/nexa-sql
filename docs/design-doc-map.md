@@ -127,4 +127,5 @@
 | 라이선스 | 정품 인증·기능 게이트 [23](23-license-activation.md) · 라이선스 종류·인증 서버·저장소 분리 [25](25-license-tiers-and-server.md) | [13 라이선스(PolyForm NC 1.0.0)](13-licensing.md)(11-01 정합) · [91 라이선스 루트 키 운영 지침](91-license-root-key-operations.md)(11-01 정합) |
 | 자산 보호 | 📐 ★ **디지털 자산 보호(자산·공격자·보호 층 · 분석 지연 기법 효과 검토 = 하지 않음 · R1~R4 · D-227~D-230) [92](92-digital-asset-protection.md)** | — |
 | 빌드 속도 · 크레이트 분할 | 📐 **GUI 크레이트 시범 분할 설계안(확장 · AI · 의존 방향 · 끊을 참조 · 추정 이득 · D-490 ③) [128](128-gui-crate-split-pilot.md)**(11-23 초안 · 결정 전) | [93 코드 정리 절차](93-code-health-and-refactoring.md) |
+| 문구 추가 빌드 시간(i18n 영역 열거형) | 📐 **`Msg::Area` + 영역별 작은 열거형 · 문구 추가 32 s → ≈10 s(시제품 실측) · 새 문구부터 점진 도입 · 규칙 · 시험 · 단계 · D-581 ①** [130](130-i18n-area-enum-design.md)(12-04 초안 · 사용자 검토 대기 · T-550) |
 | 성능 · 메모리 · 크기 · 빌드 로드맵 | 📐 **구간별 실측 · 정규 측정 흐름 `scripts/perf.sh` · 기준선 · 크기 · 분리 손잡이 S1~S6 · 빌드 구조 · 로드맵 R0~R11(T-545~T-556) · D-577** [129](129-performance-size-build-roadmap.md)(12-03 초안) |
