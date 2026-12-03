@@ -104,7 +104,9 @@ fancy-regex = "0.14"
 regex = "1"
 # WASM 확장 런타임(DR-16 · D-87 ① · docs/75 · 09-23): 인터프리터(JIT 없음 · 순수 Rust · ~0.6 MB) · 연료/메모리 상한 내장 ·
 # nexa-dir2 미리보기 플러그인과 같은 판. 원장 docs/10 §3.
-wasmi = "1.1"
+# ★ `wat` 끔(사용자 12-03 · T-547): 기본 기능 중 글 꼴(.wat) 해석기(`wast`)를 뺀다 = GUI −605 KB(12-03 실측 · 129 §4-2-a) —
+#   확장은 바이너리 .wasm만 읽는다(글로 쓴 .wat은 외부 도구로 .wasm으로 바꿔서 넣는다).
+wasmi = { version = "1.1", default-features = false, features = ["std"] }
 # nexa-ui(공용 UI) — M1 UI 착수 시 사용. 경로 의존(DR-4 · nexa-ui DR-4).
 nexa-gfx = { path = "../nexa-ui/crates/nexa-gfx" }
 nexa-ctl = { path = "../nexa-ui/crates/nexa-ctl" }
