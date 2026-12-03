@@ -33,7 +33,7 @@
 
 ## 2. 기준(표준) — 도메인별 수치 · 최종 제품이 지켜야 하는 것
 
-> ★ **12-03 · 기준을 재는 길 = `scripts/perf.sh`**(129 §3 · D-577) — S-1(유휴) ↔ `mem.{login,conn}.idle_foot_mb` · S-14(기동) ↔ `start.{login,conn}.{appwin,paint}_min_ms` · 10만 행 ↔ `mem.rows100k.settled_mb` · 바이너리 ↔ `size.gui_bytes` · 기준선 `perf/baseline-<os>.tsv` · mac S-14 300 ms 재정의(창 생성 바닥 측정 T-546 뒤) = **사용자 결정 대기** · Linux unwind GUI 31.99 MB(11-28) > DR-17 30 MB = 같은 HEAD 재측 대기(129 §4-1).
+> ★ **12-03 · 기준을 재는 길 = `scripts/perf.sh`**(129 §3 · D-577) — S-1(유휴) ↔ `mem.{login,conn}.idle_foot_mb` · S-14(기동) ↔ `start.{login,conn}.{appwin,paint}_min_ms` · `start.login.over_floor_ms`(D-580) · 10만 행 ↔ `mem.rows100k.settled_mb` · 바이너리 ↔ `size.gui_bytes` · 기준선 `perf/baseline-<os>.tsv` · mac S-14 300 ms 재정의(창 생성 바닥 측정 T-546 뒤) = **사용자 결정 대기** · Linux unwind GUI 31.99 MB(11-28) > DR-17 30 MB = 같은 HEAD 재측 대기(129 §4-1).
 
 도메인은 여섯: **DB · NET · CPU · GFX(화면) · UI(반응) · MEM**. GPU는 우리 앱이 직접 쓰지 않는다(CPU 래스터 + softbuffer) — GPU 부하는 곧 **"다시 그리는 횟수 × 영역"**이므로 GFX 도메인으로 다룬다.
 
@@ -52,7 +52,7 @@
 | S-11 | GFX | 다시 그리기는 **변경이 있을 때만**(입력·이벤트·애니메이션 목표 변경) · 마우스 이동만으로 전체 창 재그리기 금지(hover는 `IntentFade` 70 ms 의도 판정 뒤) · 툴팁·페이드·깜빡임 각각 끌 수 있다 · **드래그 중 프레임 ≤ 2 ms**(1116×759 · 09-16 실측 1.3 ms) | `NSQL_TRACE_FRAMES=1`(✅ 09-16 · 60프레임 평균/최대 · 구간별 · ✅ 09-19 `input→present` 한 줄 = 입력→key→route→editor→request_redraw→RedrawRequested→paint→present 지점별 ms · `scripts/win-latency-probe.ps1`) | 규칙 ✅ · 계측 ✅(라운드 사각형 SDF 수정 뒤 6→1.3 ms) |
 | S-12 | GFX | 이미지·아이콘은 **크기별 사전 스케일 캐시**(매 프레임 리샘플 0) · 코드 도형은 마스크 1회 래스터 · OS 아이콘은 비동기 + 상한 512 | nexa-ui 테스트(글리프 캐시 재사용) | ✅ |
 | S-13 | UI | 입력 → 화면 반영 ≤ 1 프레임 · 팝업/메뉴는 동기 · 긴 작업은 진행 표시("Loading…")와 **취소/해제 가능** | 실기 · S-7 | ✅ |
-| S-14 | 전체 | 기동 ≤ 300 ms · 첫 창까지 네트워크 0 · 디스크 읽기 = 설정·프로필·폰트만 | `--timing` 기동 단계 | 미계측(T-90e) |
+| S-14 | 전체 | 기동: **macOS = 그 기계의 빈 창 바닥 + 150 ms**(D-580 · 12-04 사용자 · 고정 300 ms 폐기 = 실제 창 빈 창 바닥 ≈293 ms와 같은 값이라 달성 불가였다 · 이 맥 ≈445 ms) · Windows · Linux ≤ 300 ms(바닥 미측정 · 종전 그대로) · 첫 창까지 네트워크 0 · 디스크 읽기 = 설정·프로필·폰트만 | macOS = `scripts/perf.sh --visible`의 `start.login.over_floor_ms` ≤ 150(앱 첫 페인트 min − `examples/bare_window` 첫 프레임 min · 요약 머리 줄 판정 · 헤드리스는 참고값) · 그 밖 `--timing` 기동 단계 | macOS 12-04 실제 창 +112~130 ms = OK(헤드리스 +139~157 참고 · [129 §1-1-a](129-performance-size-build-roadmap.md)) · Windows · Linux 바닥 미계측 |
 | S-14b | 전체(참고 · Debug) | Linux 2코어 VM 실측(10-26 · `NSQL_TRACE_FRAMES`): **Release lite** prefs_win→act_bar 84 ms · toasts→app 66 ms · resumed 192 ms / **Debug** act_bar 1.19~1.35 s · app 1.20~1.50 s · resumed 2.4~3.1 s(10-24 판과 같음 = 회귀 아님) | 기능 점검 대기 산정 기준 | 기록 |
 
 **준수의 정의**: 릴리스 후보는 §6 게이트를 전부 통과하고, 위 표의 "지금" 열이 "✅"이거나 **미달 항목이 TODO에 있어야** 한다. 새 기능은 이 표의 어느 행에 걸리는지 PR/journal에 적는다.

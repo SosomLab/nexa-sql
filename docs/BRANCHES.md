@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `startup-budget` | 2026-12-04(macOS · 4b29b918 위) | 2026-12-04 → main ff 병합·삭제 · 스크립트·기준선만이라 check-3os 생략 · 미push | 1 | 8382d44b feat(scripts) perf.sh 기동 예산 판정 — 첫 페인트 ≤ 빈 창 바닥 + 150 ms(`start.login.over_floor_ms` · S-14 · T-546 · D-580) · [journal 12-04 §3](journal/2026-12-04.md) |
 | `floor-probe` | 2026-12-04(macOS · 25246ab1 봇 색인 위로 rebase) | 2026-12-04 → main · check-3os --quick ✓ · 미push | 1 | f6545bd7 feat(scripts) perf.sh 기본 = 헤드리스 · 창을 한 모니터에 고정 · 빈 창 바닥 지표 `start.floor.*`(`examples/bare_window.rs`) · 기준선 두 파일 · CLAUDE.md §3 perf 줄 · T-545 · T-546 · [journal 12-04 §2](journal/2026-12-04.md) |
 | `drv-0119` | 2026-12-04(macOS · 199a664f 위) | 2026-12-04 → main ff 병합·삭제 · check-3os --quick ✓ · push(ccbfe8b5..94610e50) + 태그 drivers-v0.1.19 | 1 | 94610e50 chore(drivers) `DRIVER_VERSION` 0.1.18 → 0.1.19(T-536 PG 바인드 조회 값 글 + 새 Release 프로필 첫 드라이버 판 · ABI v2 불변) · [journal 12-04 §1](journal/2026-12-04.md) |
 | `wat-off` | 2026-12-03(macOS · ccbfe8b5 위) | 2026-12-03 → main ff 병합·삭제 · check-3os --quick ✓ | 2 | 5b29d1a2 perf(release) wasmi `wat` 기능 끔(확장은 `.wasm`만 · T-547 · D-579 ①) · 199a664f(협업 문서 커밋이 이 브랜치 위에 얹힘) · [journal 12-04 §1](journal/2026-12-04.md) |
