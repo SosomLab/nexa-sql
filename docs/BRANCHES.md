@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `t528-mycheck-v1` | 2026-12-05(macOS · 296d8871 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | aa748dd7 test(v1) MySQL · MariaDB 체크 제약을 구조 편집기에서 고쳐 적용하는 실서버 왕복(`scripts/v1/tbledit-mycheck.sh` 14/0) · T-528 · [journal 12-05 §15](journal/2026-12-05.md) |
 | `t525-rename-note` | 2026-12-05(macOS · 96cd6daa 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 79b86fed fix(tbledit,catalog) SQL Server 계산 컬럼이 쓰는 컬럼 이름 변경 사전 경고(`[Msg 15336]` 실서버) · 탐색기 체크 제약 Detail `CHECK` · T-525 · T-528 · [journal 12-05 §14](journal/2026-12-05.md) |
 | `t528-mysql-check` | 2026-12-05(macOS · 2b43e968 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 75d33065 fix(catalog) MySQL · MariaDB의 체크 제약이 제약 목록 · 단일 제약 DDL · 구조 편집기에 나온다(삭제 = `DROP CONSTRAINT` · 실서버 MySQL 8.4 · MariaDB 11.4) · T-528 · [journal 12-05 §13](journal/2026-12-05.md) |
 | `t559-append-ime` | 2026-12-05(macOS · 8e6f377e 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 8d79d7e2 perf(goto) 열거 중 덧붙일 때 재채점 · 한글 질의 거르기 · T-559 (c)(d) · [journal 12-05 §12](journal/2026-12-05.md) |
