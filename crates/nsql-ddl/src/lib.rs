@@ -632,7 +632,7 @@ pub fn diff(orig: &Table, edit: &Table) -> Vec<Change> {
                     && o.ref_cols == k.ref_cols
                     && o.on_delete.eq_ignore_ascii_case(&k.on_delete)
                     && o.on_update.eq_ignore_ascii_case(&k.on_update)
-                    && o.check.trim() == k.check.trim();
+                    && renamed_check(&o.check, edit) == k.check.trim();
                 if !same {
                     out.push(Change::DropKey(o.clone()));
                     out.push(Change::AddKey(k.clone()));
@@ -717,6 +717,20 @@ fn renamed(cols: &[String], orig: &Table, edit: &Table) -> Vec<String> {
         .collect()
 }
 
+/// 원본 체크 제약의 식을 편집 뒤 컬럼 이름으로(이름만 바뀐 컬럼 = 제약 변경 아님 · T-525 12-05).
+fn renamed_check(check: &str, edit: &Table) -> String {
+    let check = check.trim();
+    if check.is_empty() {
+        return String::new();
+    }
+    rename_in_expr(check, &|old| {
+        edit.columns
+            .iter()
+            .find(|e| e.origin.as_deref() == Some(old) && e.name != old)
+            .map(|e| e.name.clone())
+    })
+}
+
 /// 원본 인덱스의 옵션 글을 편집 뒤 컬럼 이름으로(이름만 바뀐 컬럼 = 옵션 변경 아님 · T-525 12-04).
 fn renamed_options(options: &str, edit: &Table) -> String {
     if options.is_empty() {
@@ -780,16 +794,39 @@ pub fn index_col(name: &str, coll: Option<&str>, desc: bool) -> String {
 /// 마지막) → 인덱스 → 코멘트 → 테이블 이름. 이름 바꾸기 뒤의 문장은 새 컬럼 이름을 쓴다.
 #[must_use]
 pub fn plan(d: Dialect, orig: &Table, changes: &[Change]) -> Plan {
-    match recreate_filtered_indexes(d, orig, changes) {
+    plan_keeping(d, orig, changes, &[])
+}
+
+/// [`plan`] + **다시 만들면 안 되는 제약 이름들**(`keep` · 원본 이름): 편집기가 그 속성(비활성 · 신뢰 안 됨 · `NOT FOR REPLICATION` …)을
+/// 보존하지 못해 잠근 제약은, 컬럼 이름 변경 때문에라도 자동으로 지우고 다시 만들지 않는다(조용히 속성을 잃지 않게 — 그 경우
+/// 서버가 이름 변경을 거절하고 사용자가 원인을 본다).
+#[must_use]
+pub fn plan_keeping(d: Dialect, orig: &Table, changes: &[Change], keep: &[String]) -> Plan {
+    match recreate_around_rename(d, orig, changes, keep) {
         Some(fixed) => render::plan(d, orig, &fixed),
         None => render::plan(d, orig, changes),
     }
 }
 
+/// 식 글(체크 제약 · 필터 조건) 안의 컬럼 이름을 옮긴다 — [`rename_index_option_columns`]의 조건 몫과 같은 규칙(식별자 낱말만 ·
+/// 문자열 리터럴 · `::타입` · 함수 이름은 그대로). 편집기의 이름 변경과 [`diff`]가 같은 함수를 쓴다. 순수.
+#[must_use]
+pub fn rename_expr_columns(expr: &str, map: &dyn Fn(&str) -> Option<String>) -> String {
+    rename_in_expr(expr, map)
+}
+
 /// ★ SQL Server: 필터(부분) 인덱스의 **조건이 쓰는 컬럼**은 이름을 바꿀 수 없다(`sp_rename` → Msg 5074 "The index … is dependent on
 /// column …" · 12-04 실서버 확인 — 포함 컬럼은 된다) → 그런 인덱스를 이름 바꾸기 앞에서 지우고 뒤에서 새 이름으로 다시 만든다.
-/// 이미 다시 만드는 인덱스는 그대로 · 이름 · 코멘트만 바뀌던 인덱스는 그 변경을 다시 만들기에 싣는다. 해당 없으면 `None`. 순수.
-fn recreate_filtered_indexes(d: Dialect, orig: &Table, changes: &[Change]) -> Option<Vec<Change>> {
+/// 이미 다시 만드는 인덱스는 그대로 · 이름 · 코멘트만 바뀌던 인덱스는 그 변경을 다시 만들기에 싣는다.
+/// ★ **체크 제약**도 같다(12-05 실서버 확인 = 식이 쓰는 컬럼의 `sp_rename`이 거절돼 적용이 실패했다) → 식이 그 컬럼을 쓰는 체크 제약을
+/// 앞에서 지우고 뒤에서 새 이름의 식으로 다시 만든다 · `keep`에 든 제약(편집기가 속성을 보존하지 못해 잠근 것)은 건드리지 않는다.
+/// 해당 없으면 `None`. 순수.
+fn recreate_around_rename(
+    d: Dialect,
+    orig: &Table,
+    changes: &[Change],
+    keep: &[String],
+) -> Option<Vec<Change>> {
     if d != Dialect::Mssql {
         return None;
     }
@@ -852,6 +889,40 @@ fn recreate_filtered_indexes(d: Dialect, orig: &Table, changes: &[Change]) -> Op
         });
         out.push(Change::DropIndex(o.clone()));
         out.push(Change::AddIndex(now));
+        touched = true;
+    }
+    for o in &orig.keys {
+        if o.kind != KeyKind::Check
+            || keep.contains(&o.name)
+            || rename_in_expr(&o.check, &map) == o.check
+        {
+            continue;
+        }
+        let dropped = changes
+            .iter()
+            .any(|c| matches!(c, Change::DropKey(k) if k.name == o.name));
+        if dropped {
+            continue;
+        }
+        // 편집 뒤 제약 = 이름 변경에 실린 것이 있으면 그것, 없으면 원본에서 컬럼 이름만 옮긴 것.
+        let is_mine = |k: &Key| k.origin.as_deref() == Some(o.name.as_str());
+        let edited = changes.iter().find_map(|c| match c {
+            Change::RenameKey { key, .. } if is_mine(key) => Some(key.clone()),
+            _ => None,
+        });
+        let now = edited.unwrap_or_else(|| Key {
+            cols: o
+                .cols
+                .iter()
+                .map(|c| map(c).unwrap_or_else(|| c.clone()))
+                .collect(),
+            check: rename_in_expr(&o.check, &map),
+            origin: Some(o.name.clone()),
+            ..o.clone()
+        });
+        out.retain(|c| !matches!(c, Change::RenameKey { key, .. } if is_mine(key)));
+        out.push(Change::DropKey(o.clone()));
+        out.push(Change::AddKey(now));
         touched = true;
     }
     touched.then_some(out)

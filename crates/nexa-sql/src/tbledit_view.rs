@@ -1274,6 +1274,12 @@ impl TableEditView {
                                 for kc in k.cols.iter_mut().filter(|kc| **kc == old) {
                                     kc.clone_from(&new);
                                 }
+                                // 체크 제약의 식 안의 이름도 따라간다(12-05 · `diff`가 같은 함수로 견준다).
+                                if k.kind == KeyKind::Check && !k.check.is_empty() {
+                                    k.check = nsql_ddl::rename_expr_columns(&k.check, &|c| {
+                                        (c == old).then(|| new.clone())
+                                    });
+                                }
                             }
                             for i in &mut self.edit.indexes {
                                 // 항목은 `이름 [COLLATE 콜레이션] [DESC]`일 수 있다 — 이름만 옮기고 꼬리는 그대로(12-04).
@@ -1615,10 +1621,12 @@ impl TableEditView {
                 blocked: Vec::new(),
             }
         } else {
-            nsql_ddl::plan(
+            // 잠근 제약(편집기가 속성을 보존하지 못하는 것)은 이름 변경 때문에라도 자동으로 다시 만들지 않는다.
+            nsql_ddl::plan_keeping(
                 self.dialect,
                 &self.orig,
                 &nsql_ddl::diff(&self.orig, &self.edit),
+                &self.locked_keys,
             )
         };
         self.ddl.set_text(&self.script());

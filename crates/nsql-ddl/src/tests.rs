@@ -1042,3 +1042,76 @@ fn mssql_recreates_filtered_index_around_column_rename() {
     e.indexes[0].options = "INCLUDE (n2) WHERE ([amount]>(0))".into();
     assert_eq!(sqls(Dialect::Postgres, &orig, &e).len(), 1);
 }
+
+/// T-525(12-05) 체크 제약 식 안의 컬럼 이름도 이름 변경을 따라간다 — 이름만 바뀐 제약은 다시 만들지 않고(PostgreSQL = 이름 바꾸기
+/// 한 문장), SQL Server는 서버가 거절하므로(실서버 확인) 그 제약만 앞에서 지우고 뒤에서 새 이름의 식으로 다시 만든다 ·
+/// 잠근 제약(`keep`)은 건드리지 않는다.
+#[test]
+fn check_constraint_follows_column_rename() {
+    let orig = Table {
+        schema: "dbo".into(),
+        name: "t".into(),
+        columns: vec![col("id", "int", false), col("qty", "int", true)],
+        keys: vec![
+            Key {
+                name: "t_ck".into(),
+                kind: KeyKind::Check,
+                cols: vec!["qty".into()],
+                check: "([qty]>(0))".into(),
+                ..Key::default()
+            },
+            Key {
+                name: "t_ck2".into(),
+                kind: KeyKind::Check,
+                cols: vec!["id".into()],
+                check: "([id]>(0))".into(),
+                ..Key::default()
+            },
+        ],
+        ..Table::default()
+    };
+    // 편집기가 해 두는 것과 같게: 이름을 바꾸고 제약의 컬럼 · 식도 옮겨 둔다.
+    let mut e = orig.editable();
+    e.columns[1].name = "amount".into();
+    e.keys[0].cols = vec!["amount".into()];
+    e.keys[0].check = "([amount]>(0))".into();
+    let ch = diff(&orig, &e);
+    assert!(
+        !ch.iter()
+            .any(|c| matches!(c, Change::DropKey(_) | Change::AddKey(_))),
+        "{ch:?}"
+    );
+    // PostgreSQL: 이름 바꾸기 한 문장(서버가 식을 따라 고친다).
+    assert_eq!(sqls(Dialect::Postgres, &orig, &e).len(), 1);
+    // SQL Server: 그 제약만 지우기 → 이름 바꾸기 → 새 식으로 다시 만들기.
+    let ms = sqls(Dialect::Mssql, &orig, &e);
+    let pos = |needle: &str| {
+        ms.iter()
+            .position(|s| s.contains(needle))
+            .unwrap_or_else(|| panic!("{needle}: {ms:?}"))
+    };
+    let (drop, ren, add) = (
+        pos("DROP CONSTRAINT"),
+        pos("sp_rename"),
+        pos("ADD CONSTRAINT"),
+    );
+    assert!(drop < ren && ren < add, "{ms:?}");
+    assert!(
+        ms[drop].contains("t_ck") && ms[add].contains("([amount]>(0))"),
+        "{ms:?}"
+    );
+    assert!(
+        !ms.iter().any(|s| s.contains("t_ck2")),
+        "다른 제약은 그대로: {ms:?}"
+    );
+    // 잠근 제약은 자동으로 다시 만들지 않는다(이름 바꾸기만 = 서버가 거절하면 사용자가 본다).
+    let kept = plan_keeping(Dialect::Mssql, &orig, &ch, &["t_ck".to_string()]);
+    assert_eq!(kept.stmts.len(), 1, "{:?}", kept.stmts);
+    // 식을 옮기지 않은 채 두면(옛 이름) 달라진 것으로 본다 = 조용히 넘어가지 않는다.
+    let mut stale = orig.editable();
+    stale.columns[1].name = "amount".into();
+    stale.keys[0].cols = vec!["amount".into()];
+    assert!(diff(&orig, &stale)
+        .iter()
+        .any(|c| matches!(c, Change::DropKey(_))));
+}
