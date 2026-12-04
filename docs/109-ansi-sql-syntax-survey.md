@@ -536,7 +536,28 @@
 
 **예문 원천**: §1~§13 각 표의 문법 꼴 → `examples/ansi/<절>.sql`(만들 예정 · 예: `05-query.sql` = LATERAL · GROUPING SETS · WINDOW · FETCH WITH TIES) · 방언별 = 108 같은 T 번호 표의 예문.
 
-**결과(2026-10-10)**: **아직 수행하지 않음**. 이번 차수는 조사·문서화와 정적 대조(§15)까지만 했다. 첫 수행 = T-326(문법 빼기 연산·누락 절) 착수 때 ①②를 먼저 자동화하고, 결과 표를 이 절에 적는다(통과 · 실패 · 해당 없음 · 실행 커밋).
+**결과(2026-12-05 · 실행 커밋 ef051755 · T-326 · 개발 실행 · 협업 기록)** — 첫 수행.
+
+| 층 | 결과 | 범위 · 근거 |
+|---|---|---|
+| ① 분리 · 어휘 | **통과** | `examples/ansi/05-query.sql` 7문장 · `11-transaction-call.sql` 6문장 × 방언 9(ansi 포함) · 해석 실패 0 |
+| ② 완성 | **문법 표 수준만 통과** | 자리 10행 × 방언 8 + ansi(`crates/nsql-script/tests/ansi_examples.rs`) · GUI 팝업 후보(`intel.probe` · `intel.dump`)로는 보지 않음 = 미수행 |
+| ③ 강조 | 미수행 | — |
+| ④ 실서버 실행 | 미수행 | — |
+
+**방언별 유무(시험에 박은 것 · ⚠ 기억에 의한 판정 = 공식 문법 대조 전)**
+
+| 절 | 있다고 둔 방언 | 확인 필요 |
+|---|---|---|
+| `CALL` | Oracle · PostgreSQL · MySQL · Db2 | — |
+| `START TRANSACTION` | PostgreSQL · MySQL | — |
+| `LATERAL` | Oracle · PostgreSQL · MySQL · Db2 | **MariaDB**(MySQL 파일을 같이 씀 · 미지원으로 기억) |
+| `GROUP BY ROLLUP` · `CUBE` · `GROUPING SETS` | Oracle · SQL Server · PostgreSQL · ClickHouse · Db2 | — |
+| `WINDOW` 절 | PostgreSQL · SQLite · MySQL · ClickHouse(Oracle 21c+ · SQL Server 2022+는 구판에서 틀린 후보가 되므로 뺌 = 판단) | **Db2** |
+
+예문 원천은 위 `examples/ansi/<절>.sql` 가운데 둘(05 · 11)만 만들었다 — 나머지 절(§1~§13)은 남음(T-326).
+
+~~**결과(2026-10-10)**: **아직 수행하지 않음**.~~ 이번 차수는 조사·문서화와 정적 대조(§15)까지만 했다. 첫 수행 = T-326(문법 빼기 연산·누락 절) 착수 때 ①②를 먼저 자동화하고, 결과 표를 이 절에 적는다(통과 · 실패 · 해당 없음 · 실행 커밋). → 12-05 위 표로 채움.
 
 ## §17. 자동 완성 정확도 개선 후보(우선순위)
 
