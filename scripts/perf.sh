@@ -529,8 +529,13 @@ fi
     printf '| %s | %s %s | %s | %s | ±%s%% | %s |\n' "$k" "$v" "$u" "$bv" "${res%%$'\t'*}" "$tol" "$j"
   done < "$MET"
   # 기준선에는 있는데 이번에 재지 못한 지표(같은 수준에서 기대되는 것만 알 수 없으므로 전부 적는다).
-  if [ -f "$BASE" ] && [ -z "$ONLY" ]; then
+  #   ★ `--only`로 일부 단계만 돌려도 **그 단계에 속한 지표**는 본다(12-05 — 종전에는 `--only`면 이 검사가 통째로 꺼져,
+  #   `--only build`에서 탐침이 깨진 `build.edit.i18n_add_s`가 조용히 빠졌다). 지표 → 단계 = 열쇠의 머리(`stage_of_key`).
+  stage_of_key() { case "$1" in size.*) echo size;; start.*) echo startup;; palette.*) echo palette;; open.*|mem.open*) echo scenario;;
+    mem.*|query.*) echo memory;; cli.*) echo cli;; build.*) echo build;; *) echo "";; esac; }
+  if [ -f "$BASE" ]; then
     awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen) {print $1}' "$MET" "$BASE" | while read -r k; do
+      if [ -n "$ONLY" ]; then st=$(stage_of_key "$k"); { [ -n "$st" ] && want "$st"; } || continue; fi
       case "$LEVEL:$k" in quick:build.*|quick:open.6m*|quick:open.20m*|quick:open.65m*|quick:mem.open6m*|quick:mem.open20m*|quick:mem.open65m*|quick:mem.leak.*) continue;; esac
       printf '| %s | - | (기준선에 있음) | - | - | MISSING |\n' "$k"
     done
