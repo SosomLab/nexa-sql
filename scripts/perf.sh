@@ -489,7 +489,11 @@ CAL2=$(calib); CAL=$([ "$CAL2" -lt "$CAL1" ] && echo "$CAL2" || echo "$CAL1"); m
 # ── 판정: 기준선 대조 ───────────────────────────────────────────────────────────────────────────
 #   기준선 칸 = 키 · 값 · 단위 · 허용(%) · 방향(lower|higher|info) · 판 · 커밋 · 날짜. `info` = 판정하지 않는 참고 지표.
 # 누수 기울기는 값이 0 근처라 비율 허용을 넓게(±200 %) — 눈에 띄는 변화(몇 배)만 잡는다.
-tol_of() { case "$1" in bytes) echo 2;; MB) echo 10;; MB/cycle) echo 200;; s) echo 25;; count) echo 0;; *) echo 15;; esac; }
+# 키별 예외가 먼저다 — `nsql --version`은 10 ms 아래라 1 ms 흔들림이 15 %를 넘는다(사용자 12-05 = 30 %).
+tol_of() {
+  case "${2:-}" in cli.version_wall_min_ms) echo 30; return;; esac
+  case "$1" in bytes) echo 2;; MB) echo 10;; MB/cycle) echo 200;; s) echo 25;; count) echo 0;; *) echo 15;; esac
+}
 if [ "$UPDATE" = 1 ]; then
   mkdir -p "$ROOT/perf"
   { printf '# perf 기준선 · %s · Release lite · %s · %s(갱신 = scripts/perf.sh --update-baseline · 사유는 커밋 메시지에 · docs/129)\n' "$OS" "$COMMIT" "$(date +%F)"
@@ -499,7 +503,7 @@ if [ "$UPDATE" = 1 ]; then
     while IFS=$'\t' read -r k v u n sp; do
       dir=lower; case "$k" in palette.candidates|start.phase.*|start.floor.*|start.login.over_floor_ms|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
       case "$k" in query.100k.frame_max_ms) dir=lower;; esac
-      printf '%s\t%s\t%s\t%s\t%s\tlite\t%s\t%s\n' "$k" "$v" "$u" "$(tol_of "$u")" "$dir" "$COMMIT" "$(date +%F)"
+      printf '%s\t%s\t%s\t%s\t%s\tlite\t%s\t%s\n' "$k" "$v" "$u" "$(tol_of "$u" "$k")" "$dir" "$COMMIT" "$(date +%F)"
     done < "$MET"; } | sort -t$'\t' -k1,1 -s | awk '/^#/ {print; next} {body[++n]=$0} END {for (i=1;i<=n;i++) print body[i]}' > "$BASE.new"
   # 머리 주석 두 줄을 맨 위로.
   { grep '^# perf' "$BASE.new"; grep '^# key' "$BASE.new"; grep -v '^#' "$BASE.new"; } > "$BASE"; rm -f "$BASE.new"

@@ -13,7 +13,7 @@ cli.sqlite.100k_wall_min_ms	658.4	ms	15	lower	lite	75a2da29	2026-12-03
 cli.sqlite.100k_wall_ms	684.7	ms	15	info	lite	75a2da29	2026-12-03
 cli.sqlite.200_wall_min_ms	14.5	ms	15	lower	lite	75a2da29	2026-12-03
 cli.sqlite.200_wall_ms	16.8	ms	15	info	lite	75a2da29	2026-12-03
-cli.version_wall_min_ms	10.0	ms	15	lower	lite	75a2da29	2026-12-03
+cli.version_wall_min_ms	10.0	ms	30	lower	lite	75a2da29	2026-12-03
 cli.version_wall_ms	11.1	ms	15	info	lite	75a2da29	2026-12-03
 env.calib_cpu_us	61050	us	15	info	lite	75a2da29	2026-12-03
 env.display_retina	1	flag	15	info	lite	75a2da29	2026-12-03

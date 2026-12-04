@@ -3,6 +3,7 @@
 build.clippy_tests_s	10.2	s	25	lower	lite	0410143d	2026-12-04
 build.edit.bin_leaf_s	8.1	s	25	lower	lite	0410143d	2026-12-04
 build.edit.i18n_add_s	32.0	s	25	lower	lite	0410143d	2026-12-04
+build.edit.i18n_area_add_s	12.2	s	25	lower	lite	d545bdd7	2026-12-05
 build.edit.i18n_s	9.3	s	25	lower	lite	0410143d	2026-12-04
 build.incr.bin_leaf_s	6.8	s	25	lower	lite	0410143d	2026-12-04
 build.incr.core_s	13.1	s	25	lower	lite	0410143d	2026-12-04
@@ -14,7 +15,7 @@ cli.sqlite.100k_wall_min_ms	576.9	ms	15	lower	lite	0410143d	2026-12-04
 cli.sqlite.100k_wall_ms	617.4	ms	15	info	lite	0410143d	2026-12-04
 cli.sqlite.200_wall_min_ms	14.2	ms	15	lower	lite	0410143d	2026-12-04
 cli.sqlite.200_wall_ms	14.7	ms	15	info	lite	0410143d	2026-12-04
-cli.version_wall_min_ms	7.3	ms	15	lower	lite	0410143d	2026-12-04
+cli.version_wall_min_ms	7.3	ms	30	lower	lite	0410143d	2026-12-04
 cli.version_wall_ms	8.5	ms	15	info	lite	0410143d	2026-12-04
 env.calib_cpu_us	56638	us	15	info	lite	0410143d	2026-12-04
 env.display_retina	1	flag	15	info	lite	0410143d	2026-12-04
@@ -50,6 +51,11 @@ open.2m.fill_ms	4.0	ms	15	lower	lite	0410143d	2026-12-04
 open.65m.fill_ms	0.2	ms	15	lower	lite	0410143d	2026-12-04
 open.6m.fill_ms	0.0	ms	15	lower	lite	0410143d	2026-12-04
 open.stall_count	0	count	0	lower	lite	0410143d	2026-12-04
+palette.candidates	20003	count	0	info	lite	af9b1e83	2026-12-05
+palette.key_extend_ms	5.29	ms	15	lower	lite	af9b1e83	2026-12-05
+palette.key_fresh_ms	8.00	ms	15	lower	lite	af9b1e83	2026-12-05
+palette.open_build_ms	24.68	ms	15	lower	lite	af9b1e83	2026-12-05
+palette.reopen_ms	4.06	ms	15	lower	lite	af9b1e83	2026-12-05
 query.100k.fetch_ms	97.9	ms	15	info	lite	0410143d	2026-12-04
 query.100k.frame_max_ms	64.31	ms	15	lower	lite	0410143d	2026-12-04
 query.100k.total_ms	98.1	ms	15	info	lite	0410143d	2026-12-04
