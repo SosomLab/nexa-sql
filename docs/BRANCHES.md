@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `t357-profile-env-confirm` | 2026-12-04(macOS · cab71c29 위) | 2026-12-04 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 175f6a86 feat(conn) 저장된 운영 프로필의 유형 내리기에 2단 확인(`profile_env_step` · MC/DC 시험 · V1 `conn-env-confirm` 10/0) + AI 보호 목록에 `session.env` · `profile.` · T-357 G8 · [journal 12-04 §14](journal/2026-12-04.md) |
 | (main 직접 · 문서) | 2026-12-04 | 2026-12-04 push(005173a3..05318d14) · CI 실행 없음(문서만) | 3 | 534bfd77 · 50dd8a7e · 05318d14 = 두 번째 push · CI 기록 · 묵은 🚧 8건 정리 · 77 · 85 제외 표시 · [journal 12-04 §10 · §11 · §13](journal/2026-12-04.md) |
 | `i18n-frozen-crlf` | 2026-12-04(macOS · fa23a8de 위) | 2026-12-04 → main ff 병합·삭제 · check-3os --quick ✓ · push 12-04(fa23a8de..005173a3) · ci 47334375236 ✓ · integration 47334375507 ✓ | 1 | fc737d17 fix(i18n) `msg_enum_is_frozen` 시험이 CRLF 체크아웃에서도 열거형 끝을 찾게(시험 전용) — push fa23a8de의 ci 47208833345 ✗(`check (windows-latest)` 1건) 수정 · integration 47208833340 ✓ · [journal 12-04 §9](journal/2026-12-04.md) |
 | `i18n-all-fill` | 2026-12-04(macOS · eaa957ea 위) | 2026-12-04 → main ff 병합·삭제 · check-3os --quick ✓ · push 12-04(25246ab1..fa23a8de) | 1 | a2529c7a fix(i18n) 전수 목록 `Msg::ALL`에 빠져 있던 문구 169개를 채움 + 다시 빠지지 않게 시험(`ALL.len() + 2 == 변이 수`) · T-558 ✅ · [journal 12-04 §8](journal/2026-12-04.md) |
