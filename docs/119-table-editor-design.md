@@ -846,4 +846,5 @@ SQLite(9차 보완 = 20e7706b에 든 자동 인덱스 숨김) — `item`(`code T
 **한계** — 잠긴 체크 제약(비활성 등)이 걸린 컬럼의 이름 변경 = 여전히 서버 거절로 실패(의도 = 속성을 조용히 잃지 않게 · 안내 문구는 서버 원문) · **SQL Server 기본값 제약 · 계산 컬럼 식이 쓰는 컬럼의 이름 변경 = 미확인** · 큰 테이블에서 체크 제약 재생성은 전체 검증을 다시 한다(시간 · 미리보기에는 Warn 문장으로 보임) · Oracle · MySQL = 확인 안 함.
 
 - ★ **12-05(75d33065 · T-528) = MySQL · MariaDB 체크 제약이 편집기에 보이기 시작** — 종전에는 MySQL 계열에서 체크 제약 줄이 아예 없었다(카탈로그 목록이 비어 있음) → 헤드리스 덤프 MySQL `` row|0||nsqlt_ckm_ck|CHECK||(`qty` > 0) `` · `` row|1||nsqlt_ckm_ne|CHECK||(`id` < 1000) `` + `locked|1|E`(NOT ENFORCED = 잠금) · MariaDB `` row|0||nsqlt_ckm_ck|CHECK||`qty` > 0 `` · 둘 다 dirty=false · **삭제 문장 = `DROP CONSTRAINT 이름`**(MariaDB는 `DROP CHECK`가 구문 오류 · 61 §3) · 식을 고쳐 적용하는 왕복 = 미확인.
+- ★ **12-05(79b86fed · T-525) = SQL Server 컬럼 이름 변경의 나머지 의존 확인(실서버 · CLI 직접)** — 기본값 제약이 걸린 컬럼 = 이름 변경 OK · 사용자 통계가 걸린 컬럼 = OK · **계산 컬럼 식이 쓰는 컬럼 = `[Msg 15336] Object '[dbo].[nsqlt_rn].[b]' cannot be renamed because the object participates in enforced dependencies.`** → 편집기 사전 경고(`mssql_bound_notes`에 이름 변경 경우 · 의존 목록의 "computed column …"만) · **자동 재생성은 하지 않음**(판단 = 계산 컬럼에 걸린 인덱스 · 값에 영향) · 화면 · 실서버 편집기 왕복으로는 보지 않음(단위 시험 + CLI 직접).
 
