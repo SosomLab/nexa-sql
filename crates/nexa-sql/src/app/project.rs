@@ -413,8 +413,14 @@ impl App {
                     self.sess.status = t(Msg::StProjectClosed).into();
                 }
             }
+            // ★ 경로 변수 창(T-172 ①) — 프로젝트가 없어도 열린다(창이 "열린 프로젝트 없음"을 보인다).
+            "project.path_vars" => {
+                self.pathvars_asked.clear();
+                self.open_pathvars = true;
+            }
             "project.add_folder" => {
                 self.relocate_idx = None;
+                self.pathvar_pick = None;
                 if self.project.is_open() {
                     self.file_purpose = FilePurpose::Project;
                     self.folder_start = self
@@ -650,6 +656,106 @@ impl App {
         self.sess.status = msg;
         self.project_changed(true);
         true
+    }
+
+    // ───────── ★ T-172 ①(D-583 ①): 경로 변수 창 ─────────
+
+    /// 프로젝트를 연 직후: 자리 없는 경로 변수를 쓰고 있으면 경로 변수 창을 열어 달라고 깃발을 세운다(설정 `project.ask_path_vars` ·
+    /// 실제 열기는 다음 `about_to_wait`). 로그 한 줄(`StProjectVarsMissing`)은 설정과 무관하게 그대로 남는다.
+    pub(crate) fn pathvars_ask_on_open(&mut self) {
+        if !self.project.is_open() || !self.settings.flag("project.ask_path_vars") {
+            return;
+        }
+        let ask = self.project.vars_to_ask();
+        if ask.is_empty() {
+            return;
+        }
+        self.pathvars_asked = ask.join(", ");
+        self.open_pathvars = true;
+    }
+
+    /// 경로 변수 창의 줄(그릴 때마다 · `Project::var_rows`가 단일 원천).
+    pub(crate) fn pathvar_lines(&self) -> Vec<pathvars_win::PathVarLine> {
+        use nsql_i18n::area::PathVarsMsg as M;
+        if !self.project.is_open() {
+            return Vec::new();
+        }
+        self.project
+            .var_rows()
+            .into_iter()
+            .map(|r| {
+                let st: Msg = match (r.here, r.pc.is_some(), r.place.is_some()) {
+                    (true, true, _) => M::StOkPc.into(),
+                    (true, false, _) => M::StOk.into(),
+                    (false, _, true) => M::StNoFolder.into(),
+                    (false, _, false) => M::StUndefined.into(),
+                };
+                pathvars_win::PathVarLine {
+                    folder: r
+                        .place
+                        .as_deref()
+                        .map(nexa_fs::path::display)
+                        .unwrap_or_default(),
+                    status: tf(M::Uses.into(), &[t(st), &r.uses.to_string()]),
+                    ok: r.here,
+                    name: r.name,
+                }
+            })
+            .collect()
+    }
+
+    /// 경로 변수 창의 [값 넣기]: 적은 글을 검사해 `project_set_var_pc` 한 길로 — 실패는 창의 안내 줄에.
+    pub(crate) fn pathvars_set(&mut self, name: &str, text: &str) {
+        use nsql_i18n::area::PathVarsMsg as M;
+        let text = text.trim();
+        let dir = PathBuf::from(text);
+        let note = if text.contains('|') {
+            // 대응표(`project.pc_paths`)의 칸 구분자라 적을 수 없다(조용히 버려지지 않게 여기서 막는다).
+            t(M::ErrBadChar.into()).to_string()
+        } else if !dir.is_dir() {
+            tf(M::ErrNotDir.into(), &[text])
+        } else {
+            // 이미 그 자리면 바꿀 것이 없다(성공으로 본다).
+            let same = self
+                .project
+                .var_rows()
+                .iter()
+                .any(|r| r.name == name && r.place.as_deref() == Some(dir.as_path()));
+            if !same && !self.project_set_var_pc(name, &dir) {
+                tf(M::ErrNotDir.into(), &[text])
+            } else {
+                String::new()
+            }
+        };
+        self.pathvars_win.set_note(note);
+        self.redraw();
+    }
+
+    /// 경로 변수 창의 [찾아보기…]: 폴더 고르기 창을 그 창 위에 연다 — 시작 = 지금 자리에서 위로 올라가며 처음 있는 폴더.
+    pub(crate) fn pathvars_browse(&mut self, name: &str) {
+        if !self.project.is_open() {
+            return;
+        }
+        self.pathvar_pick = Some(name.to_string());
+        self.relocate_idx = None;
+        self.file_purpose = FilePurpose::Project;
+        let place = self
+            .project
+            .var_rows()
+            .into_iter()
+            .find(|r| r.name == name)
+            .and_then(|r| r.place);
+        self.folder_start = place
+            .as_deref()
+            .and_then(|p| p.ancestors().find(|a| a.is_dir()))
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                self.project
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.parent().map(Path::to_path_buf))
+            });
+        self.open_file_dlg = Some(PickerMode::Folder);
     }
 
     // ───────── ★ T-172 (C)(D-189 · D-496): 못 찾은 탭의 자리 탭 ─────────
@@ -1551,6 +1657,7 @@ impl App {
             .map(|i| self.editors.tab_id(i))
             .collect();
         if tabs.is_empty() {
+            self.pathvars_ask_on_open();
             self.project_restore_panels();
             return;
         }
@@ -1614,6 +1721,7 @@ impl App {
                 tf(Msg::StProjectVarsMissing, &[&names]),
             ));
         }
+        self.pathvars_ask_on_open();
         if let Some(Some(id)) = ids.get(self.project.active) {
             self.editors.switch_to_id(*id);
             self.sync_grid_tab();

@@ -94,6 +94,7 @@ mod order_win;
 mod outline_panel;
 mod palette;
 mod parwalk;
+mod pathvars_win;
 mod png;
 mod prefs_win;
 mod present;
@@ -417,6 +418,11 @@ struct App {
     /// ★ 프로필 변수 창(접속 폼 [프로필 변수 (n)…] · T-153 후속 10-27).
     profvars_win: profvars_win::ProfVarsWin,
     open_profvars: bool,
+    /// ★ 경로 변수 창(T-172 ①) · 열기 깃발 · 열 때 물은 이름들(안내 줄) · 폴더 고르기 창이 어느 변수의 것인지.
+    pathvars_win: pathvars_win::PathVarsWin,
+    open_pathvars: bool,
+    pathvars_asked: String,
+    pathvar_pick: Option<String>,
     /// ★ 드라이버 관리자 창(docs/22 §5-2 · T-29 2차) + 워커 상태.
     driver_win: driver_win::DriverWin,
     driver_task: app::drivers::DriverTask,
@@ -2151,6 +2157,10 @@ fn main() {
         ext_dev_changed: Vec::new(),
         profvars_win,
         open_profvars: false,
+        pathvars_win: pathvars_win::PathVarsWin::new(),
+        open_pathvars: false,
+        pathvars_asked: String::new(),
+        pathvar_pick: None,
         driver_win,
         driver_task: app::drivers::DriverTask::default(),
         open_drivers: false,

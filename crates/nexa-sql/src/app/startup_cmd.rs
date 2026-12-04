@@ -904,6 +904,29 @@ cells={n}
             let _ = std::fs::write(path, self.status_menu.item_ids().join("\n") + "\n");
             return;
         }
+        // ★ 경로 변수 창(T-172 ① · 자체 시험): `pathvars.set:이름=폴더` = 줄을 고르고 [값 넣기]와 같은 길 · `pathvars.dump:<파일>` ·
+        //   `pathvars.close`(여는 것은 명령 `project.path_vars` 또는 프로젝트를 열 때 저절로).
+        if let Some(rest) = id.strip_prefix("pathvars.set:") {
+            if let Some((name, dir)) = rest.split_once('=') {
+                self.pathvars_win.select_name(name.trim(), Some(dir.trim()));
+                self.pathvars_set(name.trim(), dir.trim());
+            }
+            return;
+        }
+        if let Some(path) = id.strip_prefix("pathvars.dump:") {
+            // 줄은 그릴 때 받으므로(헤드리스는 그리지 않을 수 있다) 덤프 직전에 지금 줄을 붙여 낸다.
+            let lines: String = self
+                .pathvar_lines()
+                .iter()
+                .map(|r| format!("row {}|{}|{}|ok={}\n", r.name, r.folder, r.status, r.ok))
+                .collect();
+            let _ = std::fs::write(path, format!("{}{lines}", self.pathvars_win.dump_text()));
+            return;
+        }
+        if id == "pathvars.close" {
+            self.pathvars_win.close();
+            return;
+        }
         // 순서/표시 편집 창(사용자 10-04 · 자체 시험): 열기 · 선택 · 이동 · 표시 전환 · 기본값 · 덤프.
         if let Some(key) = id.strip_prefix("order.open:") {
             self.open_order_editor(key);

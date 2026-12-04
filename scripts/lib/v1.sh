@@ -26,7 +26,8 @@ v1_home() {
   # 앞 홈은 지우고 새로(한 시나리오가 여러 번 부르면 v1_done은 마지막 것만 지운다 — 11-29 toolbar-side 3개 잔류)
   [ -n "${V1_HOME:-}" ] && [ -d "$V1_HOME" ] && rm -rf "${V1_HOME:?}"
   V1_HOME=$(mktemp -d "${TEMP:-/tmp}/nsql-v1-XXXX")
-  printf 'ui.lang=%s\ndemo.prompted=on\nexplorer.details=off\n' "${1:-en}" > "$V1_HOME/settings.conf"
+  # project.ask_path_vars=off — 프로젝트를 열 때 경로 변수 창이 저절로 뜨지 않게(T-172 ① · 그 창을 보는 시나리오만 켠다).
+  printf 'ui.lang=%s\ndemo.prompted=on\nexplorer.details=off\nproject.ask_path_vars=off\n' "${1:-en}" > "$V1_HOME/settings.conf"
   if [ "${2:-0}" = 1 ]; then
     # 실제 설정 폴더 = Windows %APPDATA% · macOS ~/Library/Application Support · 그 밖 ~/.config(11-30 맥: .config로 보면 프로필 사본이 빔)
     local base="${APPDATA:-$HOME/.config}"; [ -z "${APPDATA:-}" ] && [ "$(uname -s 2>/dev/null)" = Darwin ] && base="$HOME/Library/Application Support"

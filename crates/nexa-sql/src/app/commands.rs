@@ -218,6 +218,11 @@ pub(crate) const PALETTE: &[PalCmd] = &[
     p("project.save_as", Msg::MnProject, Msg::MnProjectSaveAs),
     p("project.close", Msg::MnProject, Msg::MnProjectClose),
     p(
+        "project.path_vars",
+        Msg::MnProject,
+        nsql_i18n::area::PathVarsMsg::MnPathVars.msg(),
+    ),
+    p(
         "project.add_folder",
         Msg::MnProject,
         Msg::MnProjectAddFolder,

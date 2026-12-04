@@ -388,6 +388,23 @@ impl App {
         );
     }
 
+    /// ★ 경로 변수 창(T-172 ①): 주 창 옆에 · 주 창이 소유 · 줄은 그릴 때 `pathvar_lines`에서 받는다.
+    pub(crate) fn open_pathvars_window(&mut self, el: &ActiveEventLoop) {
+        let near = self.window.as_ref().and_then(|w| {
+            let p = w.outer_position().ok()?;
+            Some((p.x, p.y, w.outer_size().width))
+        });
+        let owner = self.window.clone();
+        let asked = std::mem::take(&mut self.pathvars_asked);
+        self.pathvars_win.open(
+            el,
+            theme::window_theme(self.settings.theme_mode()),
+            near,
+            owner.as_deref(),
+            &asked,
+        );
+    }
+
     /// ★ 변수 창 **보이기**(툴바 [변수] · 사용자 10-23 · 객체 찾기와 같은 동작): 열려 있으면 앞으로 · 아니면 다음 `about_to_wait`에서 연다
     ///   (이벤트 루프 밖이라 깃발 `open_vars` · 토글 아님 — 토글은 메뉴 `view.variables`).
     pub(crate) fn show_vars_window(&mut self) {

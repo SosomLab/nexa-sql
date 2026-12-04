@@ -1470,9 +1470,15 @@ impl App {
                         }
                         (PickerMode::Folder, FilePurpose::Project) => {
                             // 다시 지정(T-172 (B))으로 연 창이면 그 폴더의 자리를 바꾼다 · 아니면 폴더 추가.
-                            match self.relocate_idx.take() {
-                                Some(i) => self.project_relocate_folder(i, &path),
-                                None => self.project_add_folder(&path),
+                            //   경로 변수 창의 [찾아보기…]로 연 창이면 그 변수의 입력란에 넣고 바로 적용한다(T-172 ①).
+                            match (self.pathvar_pick.take(), self.relocate_idx.take()) {
+                                (Some(name), _) => {
+                                    let text = nexa_fs::path::display(&path);
+                                    self.pathvars_win.select_name(&name, Some(&text));
+                                    self.pathvars_set(&name, &text);
+                                }
+                                (None, Some(i)) => self.project_relocate_folder(i, &path),
+                                (None, None) => self.project_add_folder(&path),
                             }
                         }
                         (PickerMode::Folder, _) => {}
@@ -1512,6 +1518,7 @@ impl App {
                     self.close_after_save = None;
                     self.missing_browse = None;
                     self.relocate_idx = None;
+                    self.pathvar_pick = None;
                     if self.save_all_pending {
                         self.save_all_pending = false;
                         self.exit_pending = false;
@@ -1573,6 +1580,31 @@ impl App {
             if self.profvars_win.take_close_requested() {
                 self.profvars_win.close();
                 if let Some(w) = self.conn_win.window() {
+                    winfocus::focus(w);
+                }
+            }
+            return true;
+        }
+        if self.pathvars_win.is(id) {
+            match self.pathvars_win.handle(event) {
+                pathvars_win::PathVarsAction::Paint => {
+                    let ui_px = self.settings.font_px("ui.font_size");
+                    let rows = self.pathvar_lines();
+                    self.pathvars_win.paint(
+                        &rows,
+                        self.project.is_open(),
+                        &self.ui_font,
+                        &self.theme,
+                        ui_px,
+                    );
+                }
+                pathvars_win::PathVarsAction::Set(name, text) => self.pathvars_set(&name, &text),
+                pathvars_win::PathVarsAction::Browse(name) => self.pathvars_browse(&name),
+                pathvars_win::PathVarsAction::None => {}
+            }
+            if self.pathvars_win.take_close_requested() {
+                self.pathvars_win.close();
+                if let Some(w) = &self.window {
                     winfocus::focus(w);
                 }
             }
@@ -2261,6 +2293,9 @@ impl App {
         if std::mem::take(&mut self.open_profvars) {
             self.open_profvars_window(el);
         }
+        if std::mem::take(&mut self.open_pathvars) {
+            self.open_pathvars_window(el);
+        }
         if std::mem::take(&mut self.open_drivers) {
             self.open_drivers_window(el);
         }
@@ -2534,6 +2569,9 @@ impl App {
         }
         if std::mem::take(&mut self.open_profvars) {
             self.open_profvars_window(el);
+        }
+        if std::mem::take(&mut self.open_pathvars) {
+            self.open_pathvars_window(el);
         }
         if std::mem::take(&mut self.open_drivers) {
             self.open_drivers_window(el);

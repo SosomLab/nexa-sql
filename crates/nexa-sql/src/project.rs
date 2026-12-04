@@ -59,6 +59,22 @@ pub(crate) struct Project {
     pub settings: Vec<(Option<String>, String, String)>,
 }
 
+/// 경로 변수 한 줄의 지금 상태([`Project::var_rows`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VarRow {
+    pub name: String,
+    /// 프로젝트 파일 `vars`에 적힌 글(공유 정의).
+    pub shared: Option<String>,
+    /// 이 PC만의 자리(설정 `project.pc_paths`에서 온 것).
+    pub pc: Option<PathBuf>,
+    /// 지금 가리키는 폴더(정의가 하나라도 있을 때).
+    pub place: Option<PathBuf>,
+    /// 그 폴더가 이 PC에 있다.
+    pub here: bool,
+    /// 이 변수 아래를 가리키는 탭 · 등록 폴더 수.
+    pub uses: usize,
+}
+
 /// 편집기 탭 하나의 저장 상태(docs/67 §2-4 · 사용자 09-23).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TabState {
@@ -690,6 +706,83 @@ impl Project {
             Some((valid_folder_name(name)?, it.as_path().to_path_buf()))
         })?;
         (!hit.1.as_os_str().is_empty()).then_some(hit)
+    }
+
+    /// ★ T-172 ①(D-583 ①): 이 프로젝트가 아는 **경로 변수 전부**의 지금 상태 — 공유 정의(`vars`) · 이 PC 자리(`var_pc`) ·
+    /// 정의 없이 탭 · 폴더 경로에만 나오는 이름(`${var:이름}/…`가 글자 그대로 남은 것)까지. 순서 = 공유 정의 → 이 PC → 나머지(이름순).
+    /// 묻는 창과 표가 같은 줄을 쓴다(단일 원천) · 디스크는 `is_dir`만 본다.
+    pub(crate) fn var_rows(&self) -> Vec<VarRow> {
+        let mut names: Vec<String> = self.path_vars.iter().map(|(n, _)| n.clone()).collect();
+        for (n, _) in &self.var_pc {
+            if !names.contains(n) {
+                names.push(n.clone());
+            }
+        }
+        let paths: Vec<&PathBuf> = self
+            .tabs
+            .iter()
+            .filter_map(|t| t.path.as_ref())
+            .chain(self.folders.iter())
+            .collect();
+        // 정의 없는 이름 = 프로젝트 폴더 바로 아래 첫 마디가 `${var:이름}`인 경로.
+        let mut loose: Vec<String> = Vec::new();
+        if let Some(base) = self.base() {
+            for p in &paths {
+                let first = p
+                    .strip_prefix(&base)
+                    .ok()
+                    .and_then(|r| r.components().next())
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned());
+                let name = first
+                    .as_deref()
+                    .and_then(|f| f.strip_prefix(ANCHOR_VAR)?.strip_suffix('}'))
+                    .and_then(valid_folder_name);
+                if let Some(n) = name {
+                    if !names.contains(&n) && !loose.contains(&n) {
+                        loose.push(n);
+                    }
+                }
+            }
+        }
+        loose.sort();
+        names.extend(loose);
+        names
+            .into_iter()
+            .map(|name| {
+                let place = self.var_place(&name);
+                let uses = place
+                    .as_ref()
+                    .map_or(0, |d| paths.iter().filter(|p| p.starts_with(d)).count());
+                let pc = self
+                    .var_pc
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, d)| d.clone());
+                let shared = self
+                    .path_vars
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, v)| v.clone());
+                VarRow {
+                    here: place.as_ref().is_some_and(|d| d.is_dir()),
+                    // 정의가 하나도 없으면 "지금 자리"는 글자 그대로의 앵커 경로라 보여 줄 것이 없다.
+                    place: place.filter(|_| pc.is_some() || shared.is_some()),
+                    name,
+                    shared,
+                    pc,
+                    uses,
+                }
+            })
+            .collect()
+    }
+
+    /// 열 때 **물어야 할** 변수 이름 — 이 PC에 자리가 없고 실제로 쓰이는(탭 · 등록 폴더가 그 아래) 것만.
+    pub(crate) fn vars_to_ask(&self) -> Vec<String> {
+        self.var_rows()
+            .into_iter()
+            .filter(|r| !r.here && r.uses > 0)
+            .map(|r| r.name)
+            .collect()
     }
 
     /// ★ T-172 P3 2단계: 변수 `name`의 **이 PC 자리**를 `dir`로 — 그 변수 아래를 가리키던 탭·펼침·선택·등록 폴더 경로를 새 자리로
@@ -1510,6 +1603,61 @@ mod tests {
 
     /// T-172 P3 2단계: 변수의 이 PC 자리 — 미정의 변수·이 PC에 없는 공유 자리를 대응표(`var:이름`)가 채운다 · 탭이 새 자리로
     /// 풀리고 · 저장하면 `${var:이름}/…` 그대로(이 PC의 경로는 파일에 새지 않는다) · 공유 `vars` 글은 보존.
+    /// 경로 변수 줄(T-172 ①): 공유 정의(있는 자리 · 없는 자리) · 정의 없는 이름 · 쓰임 수 · 물어야 할 것 = 자리가 없고 쓰이는 것만 ·
+    /// 이 PC 자리를 정하면 물을 것에서 빠진다.
+    #[test]
+    fn var_rows_collect_defined_and_loose_names() {
+        let root = std::env::temp_dir().join(format!("nsql-varrows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (proj, here, gone, fix) = (
+            root.join("p"),
+            root.join("here"),
+            root.join("gone"),
+            root.join("fix"),
+        );
+        for d in [&proj, &here, &fix] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let file = proj.join("my.nsql-project");
+        let txt = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        let doc = format!(
+            r#"{{"version":3,"id":"00aa11bb22cc33dd","vars":{{"OK":"{}","GONE":"{}","IDLE":"{}"}},"tabs":[{{"path":"${{var:OK}}/a.sql","title":"a"}},{{"path":"${{var:GONE}}/b.sql","title":"b"}},{{"path":"${{var:GONE}}/c.sql","title":"c"}},{{"path":"${{var:NOPE}}/sub/d.sql","title":"d"}},{{"path":"plain.sql","title":"p"}}]}}"#,
+            txt(&here),
+            txt(&gone),
+            txt(&root.join("idle"))
+        );
+        let mut p = Project::from_bytes(&file, doc.as_bytes()).unwrap();
+        let rows = p.var_rows();
+        let brief: Vec<(&str, bool, usize, bool)> = rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.here, r.uses, r.shared.is_some()))
+            .collect();
+        assert_eq!(
+            brief,
+            vec![
+                ("OK", true, 1, true),
+                ("GONE", false, 2, true),
+                ("IDLE", false, 0, true),
+                ("NOPE", false, 1, false),
+            ]
+        );
+        assert_eq!(rows[0].place.as_deref(), Some(here.as_path()));
+        assert_eq!(rows[3].place, None, "정의 없는 이름은 보여 줄 자리가 없다");
+        // 물을 것 = 자리가 없고 쓰이는 것(쓰이지 않는 IDLE은 묻지 않는다).
+        assert_eq!(
+            p.vars_to_ask(),
+            vec!["GONE".to_string(), "NOPE".to_string()]
+        );
+        assert!(p.set_var_pc("NOPE", &fix).is_some());
+        assert_eq!(p.vars_to_ask(), vec!["GONE".to_string()]);
+        let nope = p.var_rows().into_iter().find(|r| r.name == "NOPE").unwrap();
+        assert_eq!(
+            (nope.here, nope.uses, nope.pc.as_deref()),
+            (true, 1, Some(fix.as_path()))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn var_pc_override_fills_missing_and_keeps_shared_text() {
         let root = std::env::temp_dir().join(format!("nsql-varpc-{}", std::process::id()));
