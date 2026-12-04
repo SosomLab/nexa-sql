@@ -4,6 +4,8 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `t559-goto-reuse` | 2026-12-05(macOS · 50fcce5d 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | c277cac1 perf(goto) Go to Anything 프로젝트 파일 목록을 열기 사이에 다시 쓴다(공유 꼬리 · 세대 번호 · `project.goto_cache_secs` · V1 `goto-files` 20/0) · T-559 (a) · [journal 12-05 §6](journal/2026-12-05.md) |
+| `t274-desc` | 2026-12-05(macOS · 5d68c388 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 50fcce5d fix(intel) ORDER BY x DESC 뒤에 테이블 후보가 뜨던 오판 — DESC는 문장 첫 낱말일 때만 관계 자리 · T-274 ✅ · [journal 12-05 §5](journal/2026-12-05.md) |
 | `t528-generated-cols` | 2026-12-05(macOS · 4fff48fa 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 86670366 fix(catalog) 생성 DDL이 생성 · 계산 컬럼의 식을 싣고 PG 외래 키 참조 대상을 스키마까지 한정 · 실서버 PG 17 · SQL Server 2022 왕복 · T-528 · [journal 12-05 §4](journal/2026-12-05.md) |
 | `t166-index-sha` | 2026-12-05(macOS · 8eed5d1b 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 4fff48fa feat(ext) 확장 색인 행에 패키지 메타 지문(sha256) — 색인 → 메타 → 파일 사슬 검증 · `meta_digest` · `ext pack/check` · T-166 ① · [journal 12-05 §3](journal/2026-12-05.md) |
 | `goto-perf` | 2026-12-05(macOS · 4a5ef6da 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · push 12-05(bdce5928..8eed5d1b) | 1 | 232ec257 perf(goto) Go to Anything 열기 · 글자당 거르기 속도 — 아웃라인 줄 위치 제곱 → `fill_lines` · `PassCache` · 후보당 할당 제거 · ASCII 채점 · 문서 복사 제거 · 라벨 빠른 길 · T-559 · [journal 12-05 §2](journal/2026-12-05.md) · [129 §1-4](129-performance-size-build-roadmap.md) |
