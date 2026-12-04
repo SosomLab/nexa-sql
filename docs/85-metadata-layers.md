@@ -105,8 +105,8 @@
 
 ## 9. 남은 것(T-222)
 
-- ~~디스크 캐시~~ ✅ §201 = `metacache.rs`(`NSQL_HOME/meta/<cred_id 해시>.names` · 텍스트 · 저장 = L1 완성 때 별 스레드 · 심기 = 스키마 목록이 오면 지금 스키마만 Names + 스레드 사본 seed · 서버 L1이 곧 덮어씀 · `meta.disk_cache` on) · 남음 = (Oracle) `last_ddl_time` 증분 · 캐시 나이 표시.
-- 스키마 순서 학습(최근 일치·사용 많은 스키마 먼저) · 컬럼 이름 인덱스(옵션) · L2에 현재 스키마 외 "최근 쓴 스키마" 포함 · ~~메모리 창 세 줄~~ ✅ §201(`Cat::Meta/MetaCols/MetaDetail`).
+- ~~디스크 캐시~~ ✅ §201 = `metacache.rs`(`NSQL_HOME/meta/<cred_id 해시>.names` · 텍스트 · 저장 = L1 완성 때 별 스레드 · 심기 = 스키마 목록이 오면 지금 스키마만 Names + 스레드 사본 seed · 서버 L1이 곧 덮어씀 · `meta.disk_cache` on) · 남음 = (Oracle) `last_ddl_time` 증분 · 캐시 나이 표시. **✗ 12-04 제외(T-222 · 병목으로 측정되면 새 번호)**
+- 스키마 순서 학습(최근 일치·사용 많은 스키마 먼저) · 컬럼 이름 인덱스(옵션) · L2에 현재 스키마 외 "최근 쓴 스키마" 포함 · ~~메모리 창 세 줄~~ ✅ §201(`Cat::Meta/MetaCols/MetaDetail`). **✗ 12-04 제외(T-222 · 병목으로 측정되면 새 번호)**
 
 ## 10. 자체 점검(09-25 · 키 주입 0)
 
