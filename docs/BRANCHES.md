@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `t286-wsyms` | 2026-12-05(macOS · 2a629081 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 66c7e84b feat(goto) `#` = 열린 SQL 탭들의 심볼 검색(지연 로딩 `goto_wsyms_pump` · 상한 5만 · V1 `goto-wsyms` 12/0) · T-286 ✅ · [journal 12-05 §8](journal/2026-12-05.md) |
 | `t559-goto-reuse` | 2026-12-05(macOS · 50fcce5d 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | c277cac1 perf(goto) Go to Anything 프로젝트 파일 목록을 열기 사이에 다시 쓴다(공유 꼬리 · 세대 번호 · `project.goto_cache_secs` · V1 `goto-files` 20/0) · T-559 (a) · [journal 12-05 §6](journal/2026-12-05.md) |
 | `t274-desc` | 2026-12-05(macOS · 5d68c388 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 50fcce5d fix(intel) ORDER BY x DESC 뒤에 테이블 후보가 뜨던 오판 — DESC는 문장 첫 낱말일 때만 관계 자리 · T-274 ✅ · [journal 12-05 §5](journal/2026-12-05.md) |
 | `t528-generated-cols` | 2026-12-05(macOS · 4fff48fa 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 86670366 fix(catalog) 생성 DDL이 생성 · 계산 컬럼의 식을 싣고 PG 외래 키 참조 대상을 스키마까지 한정 · 실서버 PG 17 · SQL Server 2022 왕복 · T-528 · [journal 12-05 §4](journal/2026-12-05.md) |
