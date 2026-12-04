@@ -1104,6 +1104,19 @@ fn check_constraint_follows_column_rename() {
         !ms.iter().any(|s| s.contains("t_ck2")),
         "다른 제약은 그대로: {ms:?}"
     );
+    // MySQL 계열도 같다(MySQL 8.4가 #3959로 거절 · 실서버 확인): 지우기 → 이름 바꾸기 → 새 식으로 다시 만들기.
+    let my = sqls(Dialect::Mysql, &orig, &e);
+    let mpos = |needle: &str| {
+        my.iter()
+            .position(|s| s.contains(needle))
+            .unwrap_or_else(|| panic!("{needle}: {my:?}"))
+    };
+    let (md, mr, ma) = (
+        mpos("DROP CONSTRAINT"),
+        mpos("RENAME COLUMN"),
+        mpos("ADD CONSTRAINT"),
+    );
+    assert!(md < mr && mr < ma, "{my:?}");
     // 잠근 제약은 자동으로 다시 만들지 않는다(이름 바꾸기만 = 서버가 거절하면 사용자가 본다).
     let kept = plan_keeping(Dialect::Mssql, &orig, &ch, &["t_ck".to_string()]);
     assert_eq!(kept.stmts.len(), 1, "{:?}", kept.stmts);

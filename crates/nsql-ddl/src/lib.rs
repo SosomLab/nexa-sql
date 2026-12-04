@@ -827,7 +827,10 @@ fn recreate_around_rename(
     changes: &[Change],
     keep: &[String],
 ) -> Option<Vec<Change>> {
-    if d != Dialect::Mssql {
+    // ★ MySQL도 체크 제약이 쓰는 컬럼의 이름 변경을 거절한다(#3959 "Check constraint … uses column …, hence column cannot be dropped or
+    //   renamed" · MySQL 8.4 실서버 12-05) — MariaDB 11.4는 받아서 식까지 고치지만 두 서버를 가를 수 없어 같은 문장을 낸다(유효하다).
+    //   필터 인덱스 보정은 SQL Server만.
+    if !matches!(d, Dialect::Mssql | Dialect::Mysql) {
         return None;
     }
     let renames: Vec<(&str, &str)> = changes
@@ -848,7 +851,12 @@ fn recreate_around_rename(
     };
     let mut out = changes.to_vec();
     let mut touched = false;
-    for o in &orig.indexes {
+    let no_indexes: Vec<Index> = Vec::new();
+    for o in if d == Dialect::Mssql {
+        &orig.indexes
+    } else {
+        &no_indexes
+    } {
         let filter = parse_index_options(&o.options)
             .map(|p| p.filter)
             .unwrap_or_default();
