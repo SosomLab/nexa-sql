@@ -97,7 +97,7 @@
 | E5 | 로딩/해제 관리자 | 상태 기계(§3) · 활성화 이벤트 · 유휴 해제 · 패널 상태 열·메뉴 · 설정 4키 | 중 |
 | E6 | 매니저 | `kind: wasm` 설치 허용(파일 = `.wasm` + manifest) · 서명 인덱스(D-89 · `nexa-license`의 Ed25519 재사용) · 갱신(update) · 능력 승인 화면(D-90) | 중 |
 | E7 | SDK · 샘플 · 문서 | `../nexa-ext-sdk`(원안 = 형제 저장소 · `nexa-ext` 크레이트 + `wit/` + `cargo generate` 틀 · 실제 = `extensions/sdk/nexa-ext-sdk` · 버퍼+JSON ABI v1 (11-01 정합)) · `extensions/samples/hello-command` · Rainbow Pairs를 `extensions/rainbow-pairs/`에 **wasm 패키지**로 게시 · 개발 안내(50 §7 갱신) | 중 |
-| E8 | CLI | `nsql ext list/install/remove/pack/verify`(개발자가 패키지 sha256·서명을 만든다) | 소 |
+| E8 | CLI | `nsql ext list/install/remove/pack/verify`(개발자가 패키지 sha256·서명을 만든다 · ★ 12-05 `pack`이 색인 행에 메타 지문 `sha256`도 적고 `check`가 견준다 = 4fff48fa · [75 §9](75-extension-sdk-and-dynamic-loading.md) 4) | 소 |
 
 ---
 
