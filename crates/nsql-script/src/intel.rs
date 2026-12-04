@@ -173,6 +173,19 @@ const RELATION_AFTER: &[&str] = &[
     "FROM", "JOIN", "UPDATE", "INTO", "TABLE", "DESC", "DESCRIBE", "TRUNCATE",
 ];
 
+/// ★ 이 낱말들(끝 = 커서 바로 앞 낱말) 뒤가 **관계 자리**인가([`RELATION_AFTER`] 판정 · T-274 12-05): `DESC` · `DESCRIBE`는
+/// **문장의 첫 낱말일 때만**(`DESC 테이블` 명령) — `ORDER BY x DESC |`의 `DESC`는 정렬 방향이라 뒤에 테이블이 오지 않는다
+/// (종전 = 무조건 관계 자리 → `ORDER BY x DESC` 뒤에 테이블 후보가 떴다). 순수.
+fn relation_after_word(before: &[&Word<'_>]) -> bool {
+    let Some(last) = before.last() else {
+        return false;
+    };
+    if is_word(last, "DESC") || is_word(last, "DESCRIBE") {
+        return before.len() == 1;
+    }
+    RELATION_AFTER.iter().any(|kw| is_word(last, kw))
+}
+
 /// ★ 관계 자리에서 테이블 뒤 **별칭이 문법상 허용되는가**(사용자 10-09 · 순수 · MC/DC 시험 `alias_allowed_rules`).
 /// 허용 = `FROM`/`JOIN`(과 그 목록의 `,`) · `MERGE INTO`/`USING` · `UPDATE` 대상(SQL Server 제외 = `UPDATE t a SET`가 문법 오류 ·
 /// 별칭은 `FROM` 절에서) · `DELETE FROM` 대상(SQL Server 제외). 불허 = `INSERT INTO`(방언마다 다르고 뜻이 없다) · `ALTER/CREATE/DROP/
@@ -1696,10 +1709,10 @@ fn context_at_raw(
         // ★ 관계 자리의 두 단계 사슬(`FROM 스키마.테이블.|`)은 완성 없음 — FROM 자리는 테이블 수준까지(사용자 09-24 "Table 뒤에
         //   dot이 찍혀도 인텔리센스가 동작하지 않도록"). 사슬 앞 낱말(`before[k-1]`)이 FROM/JOIN/… 또는 관계 목록의 콤마일 때.
         let chain_head = &before[..k.saturating_sub(1)];
-        let rel_pos = chain_head.last().is_some_and(|w| {
-            RELATION_AFTER.iter().any(|kw| is_word(w, kw))
-                || (w.text == "," && in_from_list(chain_head))
-        });
+        let rel_pos = relation_after_word(chain_head)
+            || chain_head
+                .last()
+                .is_some_and(|w| w.text == "," && in_from_list(chain_head));
         let from_chain = rel_pos;
         // ★ 한정 이름의 관계 자리(`FROM 스키마.|` · `FROM DB.소유자.|`)도 자동 별칭 대상(사용자 10-21 "Schema.Table A · Database.owner.Table A"):
         //   별칭 허용 판정은 사슬 **앞** 낱말들(`chain_head` = FROM/JOIN/콤마로 끝남)로 — 관계 자리와 같은 규칙(`alias_allowed`).
@@ -1839,7 +1852,7 @@ fn context_at_raw(
         };
     }
     // 관계 자리: 바로 앞 낱말이 FROM/JOIN/… 이거나, 콤마 앞 관계 목록이 이어지는 중 · `ON`/`USING`은 문장에 따라.
-    let relation = RELATION_AFTER.iter().any(|k| is_word(last, k))
+    let relation = relation_after_word(&before)
         || relation_after_special(last, stmt_kind.as_deref())
         || (last.text == "," && in_from_list(&before));
     if relation {
@@ -4358,6 +4371,25 @@ mod tests {
             CtxKind::Relation
         );
         assert_eq!(k("MERGE INTO t USING ", Dialect::Oracle), CtxKind::Relation);
+        // ★ T-274(12-05): `DESC`는 문장 첫 낱말(`DESC 테이블` 명령)일 때만 관계 자리 — 정렬 방향 `DESC` 뒤는 아니다.
+        assert_eq!(k("DESC ", Dialect::Oracle), CtxKind::Relation);
+        assert_eq!(k("DESCRIBE ", Dialect::Mysql), CtxKind::Relation);
+        assert_ne!(
+            k("SELECT a FROM t ORDER BY a DESC ", Dialect::Oracle),
+            CtxKind::Relation,
+            "ORDER BY x DESC 뒤에 테이블 후보가 뜨면 안 된다"
+        );
+        assert_ne!(
+            k(
+                "SELECT a FROM t ORDER BY a DESC, b DESC ",
+                Dialect::Postgres
+            ),
+            CtxKind::Relation
+        );
+        assert_ne!(
+            k("SELECT ROW_NUMBER() OVER (ORDER BY a DESC ", Dialect::Mssql),
+            CtxKind::Relation
+        );
         let c = context_at("ALTER TABLE s.t ADD ", 20, Some(Dialect::Oracle));
         assert!(
             c.aliases
