@@ -19,4 +19,6 @@ pub mod procjob;
 pub mod sha256;
 pub mod sig;
 
-pub use meta::{parse_index, parse_meta, FileSpec, Index, Kind, Meta, Summary, FORMAT};
+pub use meta::{
+    meta_digest, parse_index, parse_meta, FileSpec, Index, Kind, Meta, Summary, FORMAT,
+};

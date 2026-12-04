@@ -522,6 +522,24 @@ pub(crate) fn stage_traced(src: &Source, sum: &Summary, tr: &mut Trace) -> Resul
     ));
     // 메타는 **한 번만** 받는다(그 바이트를 보관 사본으로도 쓴다 — 예전엔 추적 없이 한 번 더 받았다).
     let meta_raw = src.read_text(&format!("{}/extension.json", sum.dir), tr)?;
+    // ★ 색인이 패키지 메타의 지문을 말하면 받은 메타가 그것과 같아야 한다(T-166 12-05 · 색인 → 메타 → 파일 사슬 · 옛 색인 = 지문 없음 = 건너뜀).
+    if !sum.sha256.is_empty() {
+        let got = nsql_ext::meta_digest(&meta_raw);
+        if got != sum.sha256 {
+            tr.push(format!(
+                "verify extension.json - sha256 MISMATCH {got} ≠ {} (index)",
+                sum.sha256
+            ));
+            return Err(format!(
+                "{}: extension.json does not match the index (sha256 {} ≠ {})",
+                sum.id, got, sum.sha256
+            ));
+        }
+        tr.push(format!(
+            "verify extension.json - sha256 ok ({}…)",
+            &got[..12]
+        ));
+    }
     let meta = parse_meta(&meta_raw)?;
     if meta.id != sum.id {
         return Err(format!(
@@ -826,6 +844,29 @@ mod tests {
             Err(e) => assert!(e.contains("needs app"), "{e}"),
             Ok(_) => panic!("min_app보다 낮은 앱에 설치됨"),
         }
+        // ★ 색인의 메타 지문(T-166 12-05): 색인이 말한 지문과 받은 `extension.json`이 다르면 거부 · 같으면(줄 끝이 CRLF여도) 설치.
+        let good = format!(
+            r#"{{"format":1,"id":"demo-data","name":"Demo Data","version":"1.0.0","kind":"data",
+              "files":[{{"path":"a.txt","sha256":"{sha}","dest":"Packages/Demo/a.txt"}}]}}"#
+        );
+        std::fs::write(repo.join("demo-data/extension.json"), &good).expect("test");
+        let mut pinned = sum.clone();
+        pinned.sha256 = nsql_ext::meta_digest(&good);
+        std::fs::write(
+            repo.join("demo-data/extension.json"),
+            good.replace("Demo Data", "Evil Data"),
+        )
+        .expect("test");
+        match install_into(&src, &pinned, &root, &config) {
+            Err(e) => assert!(e.contains("does not match the index"), "{e}"),
+            Ok(_) => panic!("색인 지문과 다른 메타가 설치됨"),
+        }
+        std::fs::write(
+            repo.join("demo-data/extension.json"),
+            good.replace('\n', "\r\n"),
+        )
+        .expect("test");
+        assert!(install_into(&src, &pinned, &root, &config).is_ok());
         remove_from("demo-data", &root, &config).expect("test");
         assert!(!config.join("Packages/Demo/a.txt").exists());
         assert!(installed_in(&root).is_empty());

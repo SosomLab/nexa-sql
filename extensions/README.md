@@ -26,6 +26,7 @@
 | `packages[].version` | ✓ | 버전(semver 문자열) |
 | `packages[].kind` | ✓ | `builtin` · `data` · `wasm` · `process`(아래) |
 | `packages[].summary` | | 한 줄 설명(메뉴에 그대로) |
+| `packages[].sha256` | | 그 패키지 `extension.json`의 지문(줄 끝을 LF로 맞춘 SHA-256 · 소문자 16진 64자) — 있으면 설치 때 받은 메타가 이것과 다를 때 설치를 거부한다(색인 → 메타 → 파일 사슬 · `nsql ext pack`이 적고 `nsql ext check`가 견준다 · 없으면 검사 안 함 = 옛 색인 호환) |
 
 ## extension.json (패키지 메타)
 
@@ -106,7 +107,7 @@
 ## 도구 `nsql ext`
 
 - `nsql ext check <dir>` = 패키지 폴더 또는 저장소 루트 검사(extension.json · 파일 · sha256 · wasm 매직 · id/버전/플랫폼/`min_app` 꼴 · 색인 행 일치) · 문제가 하나라도 있으면 종료 코드 1.
-- `nsql ext pack <dir> [--index <root>]` = `files[].sha256` 재계산 + index.json 행(name · version · kind) 갱신 · 없으면 추가(원문 서식 보존 · 기본 = 부모 폴더에 index.json이 있으면 그것).
+- `nsql ext pack <dir> [--index <root>]` = `files[].sha256` 재계산 + index.json 행(name · version · kind · **sha256** = 메타 지문) 갱신 · 없으면 추가(원문 서식 보존 · 기본 = 부모 폴더에 index.json이 있으면 그것).
 - `nsql ext verify <dir|url> [--pub <a.pub>]...` = `--pub` 키로 `index.sig` 검증 뒤 모든 패키지 검사(`--pub`가 없으면 서명은 건너뛰고 패키지만).
 - `nsql ext list [<dir|url>]` = 저장소의 패키지 목록(기본 = `extensions.default_repository`).
 - **`index.sig`**(index.json 옆 사이드카 · 한 줄) = `ed25519 <key-id> <hex128>` · 만들기 = `nexa-license-tool sign-file index.json --key <봉투>`(서명 생성은 이 도구 밖 · `nsql ext`는 검증만).

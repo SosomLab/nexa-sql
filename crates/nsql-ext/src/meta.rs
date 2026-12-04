@@ -47,6 +47,20 @@ pub struct Summary {
     pub version: String,
     pub kind: Kind,
     pub summary: String,
+    /// ★ 그 패키지 `extension.json`의 지문([`meta_digest`] · 소문자 16진 64자 · 없으면 빈 글 = 검사 안 함 · T-166 12-05):
+    ///   색인(서명 대상) → 패키지 메타 → 파일(`files[].sha256`)로 이어지는 사슬의 가운데 고리. 설치 때 받은 메타가 이것과 다르면 거부한다.
+    pub sha256: String,
+}
+
+/// 패키지 메타 글의 지문 — **줄 끝을 LF로 맞춘 뒤** SHA-256(Windows 체크아웃의 CRLF로 값이 갈리지 않게 · 로컬 폴더 저장소와 원격이
+/// 같은 값). `nsql ext pack`이 색인 행 `sha256`에 적고 설치 · `nsql ext check`가 견준다. 순수.
+#[must_use]
+pub fn meta_digest(text: &str) -> String {
+    if text.contains('\r') {
+        crate::sha256::hex(text.replace("\r\n", "\n").as_bytes())
+    } else {
+        crate::sha256::hex(text.as_bytes())
+    }
 }
 
 /// 루트 메타.
@@ -156,6 +170,15 @@ pub fn parse_index(text_in: &str) -> Result<Index, String> {
                 return Err(format!("{id}: bad dir {dir:?}"));
             }
             let kind = Kind::parse(&text(o, "kind")).ok_or_else(|| format!("{id}: bad kind"))?;
+            let sha256 = text(o, "sha256");
+            if !sha256.is_empty()
+                && (sha256.len() != 64
+                    || !sha256
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+            {
+                return Err(format!("{id}: bad sha256 (64 lowercase hex digits)"));
+            }
             packages.push(Summary {
                 id,
                 dir,
@@ -163,6 +186,7 @@ pub fn parse_index(text_in: &str) -> Result<Index, String> {
                 version: text(o, "version"),
                 kind,
                 summary: text(o, "summary"),
+                sha256,
             });
         }
     }

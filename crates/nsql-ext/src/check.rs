@@ -156,6 +156,11 @@ pub fn check_dir(dir: &Path, index: Option<&crate::meta::Index>) -> Report {
         .unwrap_or_default();
     let mut issues = Vec::new();
     let meta_text = std::fs::read_to_string(dir.join("extension.json"));
+    // 색인 행의 지문과 견줄 값(T-166 · 읽지 못했으면 빈 글 = 아래에서 MetaParse로 끝난다).
+    let meta_sha = meta_text
+        .as_ref()
+        .map(|t| crate::meta::meta_digest(t))
+        .unwrap_or_default();
     let m = match meta_text
         .map_err(|e| e.to_string())
         .and_then(|t| parse_meta(&t))
@@ -212,6 +217,13 @@ pub fn check_dir(dir: &Path, index: Option<&crate::meta::Index>) -> Report {
     if let Some(idx) = index {
         let row = idx.packages.iter().find(|p| p.id == m.id);
         check_index_row(&m, &dir_name, row, &mut issues);
+        // ★ 색인 행에 지문이 있으면 지금 메타와 같아야 한다(다르면 `nsql ext pack`을 다시 — 설치가 거부된다).
+        if let Some(r) = row.filter(|r| !r.sha256.is_empty() && r.sha256 != meta_sha) {
+            issues.push(Issue {
+                code: IssueCode::IndexMismatch,
+                detail: format!("sha256 {} != extension.json {meta_sha}", r.sha256),
+            });
+        }
     }
     Report {
         dir_name,

@@ -11,7 +11,8 @@
       "name": "Rainbow Pairs",
       "version": "1.1.2",
       "kind": "wasm",
-      "summary": "Bracket and quote pairs in depth colors · jump to pair / sibling / parent / child (WASM)"
+      "summary": "Bracket and quote pairs in depth colors · jump to pair / sibling / parent / child (WASM)",
+      "sha256": "469cbd746df3cae253a65fe2a63bc05d0a97a9efa2c2a8d7991b584cd38a16c6"
     },
     {
       "id": "hello-ext",
@@ -19,7 +20,8 @@
       "name": "Hello Extension",
       "version": "0.3.0",
       "kind": "wasm",
-      "summary": "SDK sample — one command that writes a log line (extensions/sdk/samples/hello-ext)"
+      "summary": "SDK sample — one command that writes a log line (extensions/sdk/samples/hello-ext)",
+      "sha256": "40b6f9633518fb9a949989a5f2c45a3d1f8454c5fc59cf440df89fbfe0470061"
     },
     {
       "id": "sql-formatter-kiros33",
@@ -27,7 +29,8 @@
       "name": "SQL Formatter for kiros33",
       "version": "1.3.7",
       "kind": "wasm",
-      "summary": "SQL formatter following the ansi-sql-format skill — tab-aligned AS/operators · WHERE 1=1 · set-operator dash lines (WASM)"
+      "summary": "SQL formatter following the ansi-sql-format skill — tab-aligned AS/operators · WHERE 1=1 · set-operator dash lines (WASM)",
+      "sha256": "5e38ad63d0b428e1b65d0565042ba9773ba63c2a2757bdd4263074a6d8f6b3ee"
     },
     {
       "id": "project-explorer-menus",
@@ -35,7 +38,8 @@
       "name": "Project Explorer Menus",
       "version": "0.2.1",
       "kind": "wasm",
-      "summary": "Right-click menus for the open file and Project Explorer rows: open, reveal, copy path, show path (docs/97)"
+      "summary": "Right-click menus for the open file and Project Explorer rows: open, reveal, copy path, show path (docs/97)",
+      "sha256": "1da19e133eb0c859f939001a8a939a88d85484a216900479b3d3daee42787f93"
     },
     {
       "id": "insert-sequence",
@@ -43,7 +47,8 @@
       "name": "Insert Sequence",
       "version": "0.1.1",
       "kind": "wasm",
-      "summary": "Multi-caret sequence insertion (numbers · letters · dates · lists · templates) as a prompt extension — same engine as the built-in, replaces it when installed (WASM · ABI v1.2)"
+      "summary": "Multi-caret sequence insertion (numbers · letters · dates · lists · templates) as a prompt extension — same engine as the built-in, replaces it when installed (WASM · ABI v1.2)",
+      "sha256": "e0421236df3890629947421a06d2b7a5d259ad2c84b030b7f1000ba08bab9d1b"
     },
     {
       "id": "uppercase-selection",
@@ -51,7 +56,8 @@
       "name": "Uppercase Selection",
       "version": "0.1.0",
       "kind": "wasm",
-      "summary": "Stateful extension demo (ABI v1.3): uppercase the selection through the editor read/write API · counter kept between calls · total in state.json"
+      "summary": "Stateful extension demo (ABI v1.3): uppercase the selection through the editor read/write API · counter kept between calls · total in state.json",
+      "sha256": "f37f73e7fc3f5936dc286c87b2555c1f09ba3b995ec8421bfbed58c9a4fab9d9"
     }
   ]
 }

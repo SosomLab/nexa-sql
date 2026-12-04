@@ -100,6 +100,56 @@ pub fn update_meta_sha256(
     (out, changed)
 }
 
+/// 색인 텍스트에서 그 id 행 `{ … }`의 범위(없으면 `None`).
+fn row_span(text: &str, id: &str) -> Option<(usize, usize)> {
+    let id_lit = json_str(id);
+    let needle = "\"id\"";
+    let mut search = 0;
+    while let Some(p) = text[search..].find(needle) {
+        let at = search + p;
+        let after = &text[at + needle.len()..];
+        if let Some(colon) = after.find(':') {
+            if after[colon + 1..].trim_start().starts_with(&id_lit) {
+                let s = text[..at].rfind('{')?;
+                let e = at + text[at..].find('}')? + 1;
+                return Some((s, e));
+            }
+        }
+        search = at + needle.len();
+    }
+    None
+}
+
+/// ★ 색인 행의 `sha256`(패키지 메타 지문 · [`crate::meta::meta_digest`])을 맞춘다 — 있으면 값만 바꾸고 없으면 행 끝에 한 줄 더한다
+/// (원문 서식 보존). (새 텍스트, 바뀜). T-166 12-05.
+pub fn set_index_row_sha(text: &str, id: &str, sha: &str) -> Result<(String, bool), String> {
+    let (s, e) = row_span(text, id).ok_or("index row not found")?;
+    if let Some(n) = set_str_value(text, s, e, "sha256", sha) {
+        let changed = n != text;
+        return Ok((n, changed));
+    }
+    // 행의 마지막 값 뒤 · 닫는 `}` 앞에 `,\n<들여쓰기>"sha256": "…"`(한 줄짜리 행이면 `, "sha256": "…"`).
+    let row = &text[s..e];
+    let body_end = s + row[..row.len() - 1].trim_end().len();
+    let multiline = row.contains('\n');
+    let indent = row
+        .lines()
+        .skip(1)
+        .find(|l| l.trim_start().starts_with('"'))
+        .map(|l| l[..l.len() - l.trim_start().len()].to_string())
+        .unwrap_or_else(|| "      ".to_string());
+    let add = if multiline {
+        format!(",\n{indent}\"sha256\": {}", json_str(sha))
+    } else {
+        format!(", \"sha256\": {}", json_str(sha))
+    };
+    let mut out = String::with_capacity(text.len() + add.len());
+    out.push_str(&text[..body_end]);
+    out.push_str(&add);
+    out.push_str(&text[body_end..]);
+    Ok((out, true))
+}
+
 /// 색인 텍스트의 id 행을 메타와 맞춘다(없으면 `packages` 끝에 추가) — (새 텍스트, 고침, 추가).
 pub fn update_index_row(
     text: &str,
@@ -249,6 +299,10 @@ pub fn pack_dir(dir: &Path, root: Option<&Path>) -> Result<Packed, String> {
             .unwrap_or_default();
         let m = parse_meta(&new_text)?;
         let (ntext, changed, added) = update_index_row(&itext, &dir_name, &m)?;
+        // ★ 색인 행에 패키지 메타 지문을 적는다(T-166 · 설치 · check가 견준다).
+        let (ntext, sha_changed) =
+            set_index_row_sha(&ntext, &m.id, &crate::meta::meta_digest(&new_text))?;
+        let changed = changed || (sha_changed && !added);
         if changed || added {
             std::fs::write(&ipath, ntext.as_bytes()).map_err(|e| format!("index.json: {e}"))?;
         }
@@ -260,6 +314,45 @@ pub fn pack_dir(dir: &Path, root: Option<&Path>) -> Result<Packed, String> {
 
 #[cfg(test)]
 mod tests {
+    /// T-166(12-05): 색인 행의 메타 지문 — 없으면 행 끝에 더하고(여러 줄 · 한 줄 꼴 모두 JSON이 유지된다) 있으면 값만 바꾼다 ·
+    /// 지문은 줄 끝(CRLF/LF)에 무관하다.
+    #[test]
+    fn index_row_sha_is_added_then_replaced() {
+        use crate::meta::{meta_digest, parse_index};
+        let multi = "{\n  \"format\": 1,\n  \"packages\": [\n    {\n      \"id\": \"a\",\n      \"name\": \"A\",\n      \"version\": \"1.0\",\n      \"kind\": \"data\",\n      \"summary\": \"s\"\n    },\n    {\n      \"id\": \"b\",\n      \"name\": \"B\",\n      \"version\": \"1.0\",\n      \"kind\": \"data\",\n      \"summary\": \"s\"\n    }\n  ]\n}\n";
+        let h1 = meta_digest("{\"id\":\"a\"}\n");
+        let (t1, ch1) = super::set_index_row_sha(multi, "a", &h1).expect("add");
+        assert!(ch1);
+        let p = parse_index(&t1).expect("still json");
+        assert_eq!(p.packages[0].sha256, h1);
+        assert_eq!(p.packages[1].sha256, "", "다른 행은 그대로");
+        assert!(
+            t1.contains("\"summary\": \"s\",\n      \"sha256\": \""),
+            "{t1}"
+        );
+        // 같은 값 = 바뀜 없음 · 다른 값 = 값만 바뀜.
+        assert!(!super::set_index_row_sha(&t1, "a", &h1).expect("same").1);
+        let h2 = meta_digest("{\"id\":\"a\",\"x\":1}\n");
+        let (t2, ch2) = super::set_index_row_sha(&t1, "a", &h2).expect("replace");
+        assert!(ch2 && parse_index(&t2).expect("json").packages[0].sha256 == h2);
+        assert_eq!(t2.len(), t1.len());
+        // 한 줄짜리 행.
+        let one = "{\"format\": 1, \"packages\": [{\"id\": \"a\", \"name\": \"A\", \"version\": \"1.0\", \"kind\": \"data\", \"summary\": \"s\"}]}";
+        let (t3, _) = super::set_index_row_sha(one, "a", &h1).expect("one line");
+        assert_eq!(parse_index(&t3).expect("json").packages[0].sha256, h1);
+        assert!(super::set_index_row_sha(one, "zz", &h1).is_err());
+        // 줄 끝이 달라도 같은 지문 · 꼴이 틀린 지문은 색인 파싱이 거절한다.
+        assert_eq!(
+            meta_digest("{\r\n \"id\": \"a\"\r\n}\r\n"),
+            meta_digest("{\n \"id\": \"a\"\n}\n")
+        );
+        assert!(parse_index(&one.replace(
+            "\"summary\": \"s\"",
+            "\"summary\": \"s\", \"sha256\": \"XYZ\""
+        ))
+        .is_err());
+    }
+
     use super::*;
 
     #[test]
