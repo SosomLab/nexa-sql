@@ -11,7 +11,7 @@
 | DBMS | 드라이버 | 실행에 **따로 필요한 것** | 선택 사항(있으면 쓰는 것) | 상태 |
 |---|---|---|---|---|
 | **Oracle** | `oracle` 크레이트 = ODPI-C → **OCI 네이티브 라이브러리** | ★ **Oracle Instant Client**(Windows `oci.dll` · Linux `libclntsh.so` · macOS `libclntsh.dylib` — 이 PC의 23.9 Basic = 407 MB · 핵심 `oraociei.dll` 307 MB) — 없으면 접속 자체가 안 된다(DPI-1047) | `TNS_ADMIN`의 `tnsnames.ora`(별칭 접속) · `sqlnet.ora`(암호화·지갑) · Windows는 VC++ 재배포 패키지 | ✅ 내장 + **설정 ▸ DBMS ▸ Oracle**(§2) |
-| SQL Server | `tiberius`(순수 Rust TDS) | 없음 | 서버가 TLS를 강제하면 인증서 신뢰(지금 = `mssql.encrypt` full/login) · Windows 통합 인증(SSPI)·Kerberos는 **미지원**(쓰려면 OS 구성 요소가 필요해진다) | ✅ 내장 |
+| SQL Server | `tiberius`(순수 Rust TDS) | 없음 | 서버가 TLS를 강제하면 인증서 신뢰(지금 = `mssql.encrypt` full/login) · ★ 12-05 T-157 = 서버 인증서 검증 `mssql.tls` trust(기본 = 종전) / verify(사슬 + 호스트 이름 + 항상 전 구간 암호화 · 세션 설명 `cert=verified`) · `mssql.tls_ca` = 시스템 저장소에 더할 CA 하나(.pem · .crt · .der) · 접속 문자열 `?tls=verify_identity`(verify · verify_ca · verify-full) · `?tls_ca=` 우선 · `?tls=trust` = 한 접속만 풀기 · verify_ca도 호스트 이름까지 봄(tiberius 제약) · SSH 터널이면 호스트가 127.0.0.1이라 이름 검증에 걸림 · Windows 통합 인증(SSPI)·Kerberos는 **미지원**(쓰려면 OS 구성 요소가 필요해진다) | ✅ 내장 |
 | PostgreSQL | `postgres`(순수 Rust) | 없음 | `~/.pgpass` · `pg_service.conf` · `sslrootcert`는 **읽지 않는다**(libpq의 기능 — 비밀번호는 볼트가 맡는다) · ★ TLS(10-28 · T-70) = rustls 0.23 + aws-lc-rs(`tokio-postgres-rustls` · MySQL과 같은 스택) · 접속 문자열 `?tls=`/`?sslmode=`(libpq 이름도) · CA = `?tls_ca=`/`sslrootcert=`(PEM · 비면 Mozilla 루트) 또는 설정 ▸ DBMS ▸ PostgreSQL(`pg.tls` 기본 preferred · `pg.tls_ca`) · preferred = 접속 때 `pg_stat_ssl`로 설명 끝 "(TLS on/off)" · 클라이언트 인증서(`sslcert`/`sslkey`)는 미구현 | ✅ 내장 |
 | SQLite | `rusqlite` `bundled`(SQLite C 소스를 앱에 컴파일) | 없음 | 확장 모듈 로드(`load_extension`)는 꺼 둠 | ✅ 내장 |
 | MySQL · MariaDB | `mysql` 28(순수 Rust · 동기 · `rustls-tls`) | 없음 | TLS = 접속 문자열 `?tls=` 또는 설정 ▸ DBMS ▸ MySQL / MariaDB(`mysql.tls` 기본 preferred · `mysql.tls_ca` = CA PEM · 비우면 시스템 루트 · T-388) · `LOAD DATA LOCAL` 미사용 | ✅ 내장(10-22 · 135차 · D-344) |
@@ -30,7 +30,7 @@ DBMS
  │             oracle.info_tnsnames · info_sqlnet                                          ← 읽기 전용
  │             (09-21: info_client_dir · info_tns_admin 제거 — 자동 방식에서 위의 입력 칸이 같은 경로를 보여 준다 · 설명은 "목적: …")
  │             oracle.live.*(실행 중 로그 — 접속 분류에서 옮김)
- ├ SQL Server  mssql.encrypt · mssql.cancel(옮김) · mssql.info_driver(읽기 전용 안내)
+ ├ SQL Server  mssql.encrypt · mssql.tls · mssql.tls_ca(12-05 · T-157) · mssql.cancel(옮김) · mssql.info_driver(읽기 전용 안내)
  ├ PostgreSQL  pg.refcursor_expand(옮김) · pg.info_driver
  └ SQLite      sqlite.info_driver
 ```

@@ -95,7 +95,7 @@
 | 단계 | 내용 | 크기 | 검증 |
 |---|---|---|---|
 | 1 ✅ 12-04 | `Msg::Area` · `area_msgs!` · `area_row` · 전수 시험 · 빈 영역 등록 표 — **구현 2dff7e5e**: `Msg::Area(u8, u16)` 한 변이 · 새 모듈 `crates/nsql-i18n/src/area/mod.rs`(`area_msgs!` · 등록 표 `AREAS` · `area::row` · `area::all()`) · 시험 3(영역 문구가 평범한 `Msg`처럼 읽힘 · 없는 영역/번호 = 빈 글 · 번호 중복 · 영어 칸 · 자리표시자) · 시험 `msg_enum_is_frozen`(소스의 `Msg` 변이 수 5,145 고정 = 2단계의 고정 시험을 앞당김 · `ALL` 길이가 아니라 변이 수인 까닭 = 아래 발견) · CLAUDE.md §3 문자열 규칙 | 소(+152줄) | nsql-i18n 시험 13 ✓ · clippy `-D warnings` ✓ · check-3os --quick ✓ |
-| 2 ☐ | 첫 영역 하나(다음에 문구를 더할 기능) + 규칙 문구(CLAUDE.md §3 ✓ · 61 ✓ · 94) + ~~`Msg::ALL` 길이 고정 시험~~(✓ 1단계에서 변이 수 고정으로) | 소 | 그 기능의 V1 |
+| 2 ✅ 12-05 | **5e25b556** = 첫 영역 `area/set_mssql.rs`(`SetMssqlMsg` · 영역 1 · 문구 6 · T-157 SQL Server 인증서 검증 설정의 라벨 · 설명) · `area_msgs!`에 `const fn msg()` 추가(설정 레지스트리 = const 표라 `.into()`를 못 씀) — 계획: 첫 영역 하나(다음에 문구를 더할 기능) + 규칙 문구(CLAUDE.md §3 ✓ · 61 ✓ · 94) + ~~`Msg::ALL` 길이 고정 시험~~(✓ 1단계에서 변이 수 고정으로) | 소 | 그 기능의 V1 |
 | 3 ☐ | `perf.sh` 지표 `build.edit.i18n_area_add_s` · 기준선(첫 영역이 생긴 뒤) | 소 | perf.sh full(헤드리스) |
 | ~~4(선택)~~ ✗ 하지 않음(D-582) | `t` · `tf`를 `impl Into<Msg>`로(`.into()` 제거) | 소 | 전체 시험 |
 | 5(선택 · 나중) | 자주 고치는 기존 영역을 옮김(예: `Tbe*` 73개) | 중(기계적) | 문구 대조 시험(옮기기 전후 영 · 한 글이 같은가) |
