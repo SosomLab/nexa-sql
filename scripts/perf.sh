@@ -6,7 +6,7 @@
 # 사용:
 #   scripts/perf.sh --level quick          # 크기 · 기동 · 2 MB 열기 · 10만 행(조회 구간 + 메모리 4시점) · CLI wall  (≈ 10분 + 첫 Release 빌드)
 #   scripts/perf.sh --level full           # quick + 큰 파일(6 · 20 · 65 MB) · 누수 주기 · 빌드 시간(증분 · 전체 --timings)
-#   옵션: --no-build(있는 Release lite를 그대로 쓴다) · --only <단계,…>(size,startup,scenario,memory,cli,build) ·
+#   옵션: --no-build(있는 Release lite를 그대로 쓴다) · --only <단계,…>(size,startup,scenario,palette,memory,cli,build) ·
 #         --update-baseline(이번 값으로 기준선을 쓴다) · --runs <N>(기동 반복 · 기본 quick 5 / full 10) · --out <폴더> ·
 #         --lite-dir <폴더>(그 폴더의 nexa-sql · nsql · SQLite 확장을 잰다 = 프로필 변형 비교 · 빌드 안 함)
 # 원칙:
@@ -265,6 +265,50 @@ s_scenario() {
   fi
   grep -hc '\[stall\]' "$OUT"/open*.stderr 2>/dev/null | awk '{s+=$1} END{printf "open.stall_count\t%d\tcount\t1\t\n", s}' >> "$MET"
 }
+# ── 팔레트(Go to Anything · T-560 · docs/129 §1-4): 파일 2만 개 프로젝트 + 2 MB 문서를 연 채 — 여는 시간(첫 열거 중 · 목록을 처음
+#    만드는 열기 · 다시 열기) · 글자당 거르기(이어 치기 · 새 질의). 계측 = 앱의 `NSQL_TRACE_PALETTE=1`(stderr `[palette] …` µs).
+s_palette() {
+  local P="$DATA/goto20k"
+  if [ ! -f "$P/p.nsql-project" ]; then
+    python3 - "$P" 20000 <<'PY'
+import os, sys, random
+root, n = sys.argv[1], int(sys.argv[2]); random.seed(7)
+words = ["order","customer","invoice","report","cache","file","index","util","service","model","view","ctrl","batch","daily","month","load","merge","stage","dim","fact"]
+made = 0; d = 0
+while made < n:
+    sub = os.path.join(root, "mod%03d" % (d % 200), random.choice(words), "sub%02d" % (d % 37)); os.makedirs(sub, exist_ok=True)
+    for k in range(25):
+        if made >= n: break
+        open(os.path.join(sub, "%s_%s_%05d.sql" % (random.choice(words), random.choice(words), made)), "w").close(); made += 1
+    d += 1
+open(os.path.join(root, "p.nsql-project"), "w").write('{"version": 1, "folders": [{"path": "."}]}\n')
+PY
+  fi
+  # 열기 네 번(첫 열거 시작 → 열거 끝난 뒤 = 목록을 처음 만듦 → 다시 열기 둘) 뒤 글자를 하나씩.
+  local q T=11200 CMD="@after:2500:view.goto_anything,@after:9000:view.goto_anything,@after:9800:view.goto_anything,@after:10500:view.goto_anything"
+  for q in o or ord orde order zzzz cf35; do CMD="$CMD,@after:$T:palette.query:$q"; T=$((T + 400)); done
+  NSQL_TRACE_PALETTE=1 run_app palette $((T / 1000 + 3)) "$CMD" "$P/p.nsql-project $DATA/mid2m.sql"
+  local E="$OUT/palette.stderr" v
+  # `[palette] open files=… · … · open <µs> (us cumulative)` — 줄 순서 = 열기 순서.
+  local opens; opens=$(sed -n 's/^\[palette\] open .* open \([0-9]*\) (us cumulative).*/\1/p' "$E")
+  local n; n=$(printf '%s\n' "$opens" | grep -c .)
+  if [ "$n" -ge 4 ]; then
+    ms() { awk -v u="$1" 'BEGIN{printf "%.2f", u/1000}'; }
+    m palette.open_build_ms "$(ms "$(printf '%s\n' "$opens" | sed -n 2p)")" ms
+    m palette.reopen_ms "$(ms "$(printf '%s\n' "$opens" | sed -n '3,4p' | sort -n | head -1)")" ms 2
+  else
+    echo "palette: 열기 계측 줄이 $n개(4 이상이어야 한다)"; return 1
+  fi
+  # `[palette] refilter n=… q="<질의>" matches=… us=<µs>` — 이어 치기(o → order) 다섯의 중앙값 · 새 질의(zzzz · cf35)의 큰 쪽.
+  rf() { sed -n "s/^\\[palette\\] refilter n=[0-9]* q=\"$1\" .* us=\\([0-9]*\\).*/\\1/p" "$E" | tail -1; }
+  local a=() x
+  for q in o or ord orde order; do x=$(rf "$q"); num "${x:-}" && a+=("$x"); done
+  [ ${#a[@]} -eq 5 ] && m palette.key_extend_ms "$(awk -v u="$(med "${a[@]}")" 'BEGIN{printf "%.2f", u/1000}')" ms 5
+  local z c; z=$(rf zzzz); c=$(rf cf35)
+  if num "${z:-}" && num "${c:-}"; then m palette.key_fresh_ms "$(awk -v a="$z" -v b="$c" 'BEGIN{printf "%.2f", (a>b?a:b)/1000}')" ms 2; fi
+  v=$(sed -n 's/^\[palette\] refilter n=\([0-9]*\) q="o" .*/\1/p' "$E" | tail -1); num "${v:-}" && m palette.candidates "$v" count
+  [ ${#a[@]} -eq 5 ] || { echo "palette: 거르기 계측 줄이 모자란다(${#a[@]}/5)"; return 1; }
+}
 #   10만 행: 상태줄 Timeline(구간별) + 메모리 = 조회 뒤 → 결과 탭 닫은 뒤 → 줄인 뒤(앱 안 `mem.dump` = footprint · 범주별).
 s_memory() {
   "$NSQL" config set grid.max_rows 100000 >/dev/null 2>&1
@@ -358,10 +402,13 @@ s_build() {
 import sys
 i, src, dst = sys.argv[1:4]
 s = open(src, encoding="utf-8").read()
-h = s.rindex("\n}\n", 0, s.index("\nimpl Msg {"))           # 열거형 끝
-last = s[s.rindex("\n", 0, h) + 1:h].strip().rstrip(",")    # 마지막 문구 이름
+import re
+end = s.rindex("\n}\n", 0, s.index("\nimpl Msg {"))         # 열거형 끝
+# 마지막 **이름만 있는** 문구(끝의 `Dyn(u16)` · `Area(u8, u16)` 같은 자료 변이는 건너뛴다 · 12-04 영역 틀 뒤로 맨 끝이 자료 변이다).
+mm = [x for x in re.finditer(r"\n    ([A-Z][A-Za-z0-9]*),(?=\n)", s[:end])][-1]
+last, h = mm.group(1), mm.end()                              # 그 줄의 끝(다음 줄 앞)
 arm = s.index("\n", s.index(f"Msg::{last} => [")) + 1        # 대응표의 그 줄 다음
-lst = s.index("\n", s.index(f"        Msg::{last},\n    ];")) + 1
+lst = s.index("\n", s.index(f"        Msg::{last},\n", s.index("pub const ALL"))) + 1  # 전수 목록의 그 줄 다음
 assert h < arm < lst
 s = (s[:h] + f"\n    PerfProbe{i}," + s[h:arm] + f'            Msg::PerfProbe{i} => ["probe {i}", "probe {i}"],\n'
      + s[arm:lst] + f"        Msg::PerfProbe{i},\n" + s[lst:])
@@ -377,6 +424,32 @@ PY
   if [ ${#ia[@]} -gt 0 ]; then
     m "build.edit.i18n_add_s" "$(med "${ia[@]}")" s 3 "$(printf '%s\n' "${ia[@]}" | sort -n | awk 'NR==1{x=$1} {y=$1} END{print x"~"y}')"
     echo "build.edit.i18n_add = ${ia[*]}"
+  fi
+  # ★ 영역 문구 하나 추가(T-550 3단계 · docs/130): 큰 `Msg`가 아니라 영역 파일(`area/set_mssql.rs`)에 한 줄 — 그 영역을 쓰는 함수만
+  #   다시 컴파일된다(12-04 시제품 = 10.3 s 대 큰 Msg 32 s). 위 `i18n_add`와 짝으로 감시한다(영역이 커져 이득이 주는지).
+  local ap=crates/nsql-i18n/src/area/set_mssql.rs aa=() ai as
+  if [ -f "$ap" ]; then
+    cp -p "$ap" "$OUT/edit-backup.rs"; EDIT_RESTORE="$ap"
+    for ai in 1 2 3; do
+      if ! python3 - "$ai" "$OUT/edit-backup.rs" "$ap" <<'PY'
+import sys
+i, src, dst = sys.argv[1:4]
+s = open(src, encoding="utf-8").read()
+end = s.rindex("\n    }\n}")                                   # 영역 열거형의 끝(마지막 문구 뒤)
+s = s[:end] + f'\n        PerfProbe{i} => ["probe {i}", "probe {i}"],' + s[end:]
+open(dst, "w", encoding="utf-8").write(s)
+PY
+      then echo "build.edit.i18n_area_add: 영역 끝을 못 찾음"; aa=(); break; fi
+      as=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
+      CARGO_TARGET_DIR="$T" cargo build -q -p nexa-sql 2>&1 | tail -2
+      aa+=("$(perl -MTime::HiRes=time -e "printf '%.1f', time - $as")")
+    done
+    cat "$OUT/edit-backup.rs" > "$ap"; EDIT_RESTORE=""
+    CARGO_TARGET_DIR="$T" cargo build -q -p nexa-sql 2>&1 | tail -2
+    if [ ${#aa[@]} -gt 0 ]; then
+      m "build.edit.i18n_area_add_s" "$(med "${aa[@]}")" s 3 "$(printf '%s\n' "${aa[@]}" | sort -n | awk 'NR==1{x=$1} {y=$1} END{print x"~"y}')"
+      echo "build.edit.i18n_area_add = ${aa[*]}"
+    fi
   fi
   # ★ 편집 뒤 시험 · 검사(잎 파일 하나를 건드린 뒤 시험 실행 파일 만들기 · 시험 포함 clippy). 첫 호출은 그 구성의 전체 빌드
   #   (차가운 값 = 12-03 2단계의 45 s · 62 s가 이것이었다)라 버리고 둘째 값을 적는다 — 12-03 실측 = 8.9 s · 11.9 s.
@@ -395,7 +468,7 @@ PY
 
 # ── 단계 실행기(verify.sh와 같은 꼴: 실패해도 끝까지 · 단계 로그 · 작업판) ───────────────────────────
 PLAN=(release drivers prep); want size && PLAN+=(size); want startup && PLAN+=(startup); want scenario && PLAN+=(scenario)
-want memory && PLAN+=(memory); want cli && PLAN+=(cli); { [ "$LEVEL" = full ] && want build; } && PLAN+=(build)
+want palette && PLAN+=(palette); want memory && PLAN+=(memory); want cli && PLAN+=(cli); { [ "$LEVEL" = full ] && want build; } && PLAN+=(build)
 printf '# perf %s · level=%s · os=%s · %s · %s%s ·%s\n\n| 단계 | 결과 | 초 |\n|---|---|---|\n' "$STAMP" "$LEVEL" "$OS" "$MODE" "$COMMIT" "$([ "$DIRTY" -gt 0 ] && echo "+dirty")" "${NOTE:- quiet}" > "$SUM"
 STEPN=0; READY=1
 step() {
@@ -424,7 +497,7 @@ if [ "$UPDATE" = 1 ]; then
     # 이번에 재지 않은 키(--only · quick)는 종전 기준선 줄을 그대로 둔다.
     if [ -f "$BASE" ]; then awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen)' "$MET" "$BASE"; fi
     while IFS=$'\t' read -r k v u n sp; do
-      dir=lower; case "$k" in start.phase.*|start.floor.*|start.login.over_floor_ms|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
+      dir=lower; case "$k" in palette.candidates|start.phase.*|start.floor.*|start.login.over_floor_ms|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
       case "$k" in query.100k.frame_max_ms) dir=lower;; esac
       printf '%s\t%s\t%s\t%s\t%s\tlite\t%s\t%s\n' "$k" "$v" "$u" "$(tol_of "$u")" "$dir" "$COMMIT" "$(date +%F)"
     done < "$MET"; } | sort -t$'\t' -k1,1 -s | awk '/^#/ {print; next} {body[++n]=$0} END {for (i=1;i<=n;i++) print body[i]}' > "$BASE.new"
