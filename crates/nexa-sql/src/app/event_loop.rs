@@ -453,6 +453,8 @@ impl ApplicationHandler<Wake> for App {
         self.goto_lines_pump();
         // `#` 심볼 검색이 열린 탭들의 심볼을 기다리면 지금 채운다(T-286).
         self.goto_wsyms_pump();
+        // `@` 심볼 검색이 현재 파일 심볼을 기다리면 지금 채운다(T-559 b).
+        self.goto_syms_pump();
         // 준비해 둔 Go to Anything 파일 목록을 오래 안 쓰면 놓는다(T-559 · `project.goto_cache_secs`).
         self.goto_proj_cache_pump();
         self.project_sync_active();

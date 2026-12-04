@@ -128,7 +128,8 @@ impl App {
         self.goto_last_push = Instant::now();
         let cmds = self.palette_commands();
         mark("cmds");
-        let syms = self.goto_symbol_items();
+        // ★ `@` 심볼은 그 모드에 들어갈 때 채운다(T-559 b · 큰 문서의 아웃라인 첫 계산 ≈250 ms가 여는 순간을 잡지 않게 · `goto_syms_pump`).
+        let syms: Vec<(String, String)> = Vec::new();
         mark("syms");
         // ★ `%` 빠른 검색의 문서 줄은 그 모드에 들어갈 때 채운다(지연 로딩 · `goto_lines_pump`).
         let lines: Vec<String> = Vec::new();
@@ -137,6 +138,7 @@ impl App {
         self.palette
             .open_goto(files, cmds, syms, lines, goto_help_items(), prefill);
         self.palette.defer_doc_lines();
+        self.palette.defer_syms();
         if shared {
             self.goto_files_to_palette();
         }
@@ -716,6 +718,15 @@ impl App {
                 )
             })
             .collect()
+    }
+
+    /// `@` 모드가 현재 파일 심볼을 기다리면 채운다(T-559 b · 호스트 틱 · 평소 = 깃발 하나 읽기).
+    pub(crate) fn goto_syms_pump(&mut self) {
+        if self.palette.take_want_syms() {
+            let items = self.goto_symbol_items();
+            self.palette.set_syms(items);
+            self.redraw();
+        }
     }
 
     /// ★ `#` 모드가 심볼을 기다리면 채운다(T-286 · 호스트 틱 · 평소 = 깃발 하나 읽기).

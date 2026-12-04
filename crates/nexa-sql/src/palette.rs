@@ -71,6 +71,10 @@ pub(crate) struct Palette {
     src_wsyms: Src,
     wsyms_loaded: bool,
     want_wsyms: bool,
+    /// ★ `@` 현재 파일 심볼도 그 모드에 들어갈 때 받는다(T-559 b · 12-05 — 큰 문서는 아웃라인 첫 계산이 ≈250 ms라 여는 순간을
+    ///   잡았다). `syms_loaded` = 받았다(호스트가 미루지 않고 넘겼으면 처음부터 참) · `want_syms` = 부탁했다.
+    syms_loaded: bool,
+    want_syms: bool,
     doc_lines: Vec<String>,
     /// ★ `%` 빠른 검색의 문서 줄은 **그 모드에 들어갈 때** 받는다(12-05 지연 로딩 — 종전 = 열 때마다 문서 통째 복사 + 줄마다 `String`).
     ///   `lines_loaded` = 받았다 · `want_lines` = 호스트에 부탁했다(호스트 틱이 [`Palette::take_want_lines`]로 읽어 채운다).
@@ -308,6 +312,8 @@ impl Palette {
             src_wsyms: Src::default(),
             wsyms_loaded: false,
             want_wsyms: false,
+            syms_loaded: true,
+            want_syms: false,
             doc_lines: Vec::new(),
             lines_loaded: false,
             want_lines: false,
@@ -368,6 +374,8 @@ impl Palette {
         self.src_files = Src::from_items(files, false);
         self.src_cmds = Src::from_keyed(cmds);
         self.src_syms = Src::from_items(syms, false);
+        self.syms_loaded = true;
+        self.want_syms = false;
         // `#` 심볼은 그 모드에 들어갈 때 받는다(열 때마다 비운다 = 탭 · 본문이 바뀌었을 수 있다).
         self.src_wsyms = Src::default();
         self.wsyms_loaded = false;
@@ -389,6 +397,29 @@ impl Palette {
     /// `%` 모드가 문서 줄을 기다리는가(한 번 읽으면 꺼진다) — 호스트 틱이 읽어 [`Self::set_doc_lines`]로 채운다.
     pub(crate) fn take_want_lines(&mut self) -> bool {
         self.open && std::mem::take(&mut self.want_lines)
+    }
+
+    /// 현재 파일 심볼을 나중에 받겠다고 표시한다(호스트가 [`Self::open_goto`]에 빈 목록을 넘긴 직후).
+    pub(crate) fn defer_syms(&mut self) {
+        self.syms_loaded = false;
+        // 접두 `@`로 바로 열렸으면(Goto Symbol) 이미 그 모드다 → 지금 부탁한다.
+        self.want_syms = self.active == Active::Syms;
+    }
+
+    /// `@` 모드가 현재 파일 심볼을 기다리는가(한 번 읽으면 꺼진다) — 호스트 틱이 읽어 [`Self::set_syms`]로 채운다.
+    pub(crate) fn take_want_syms(&mut self) -> bool {
+        self.open && std::mem::take(&mut self.want_syms)
+    }
+
+    /// 현재 파일 심볼 도착 → 다시 거른다.
+    pub(crate) fn set_syms(&mut self, items: Vec<(String, String)>) {
+        self.src_syms = Src::from_items(items, false);
+        self.syms_loaded = true;
+        self.want_syms = false;
+        self.pass = None;
+        if self.open && self.goto_mode {
+            self.refilter(true);
+        }
     }
 
     /// `#` 모드가 열린 탭들의 심볼을 기다리는가(한 번 읽으면 꺼진다) — 호스트 틱이 읽어 [`Self::set_wsyms`]로 채운다.
@@ -920,10 +951,18 @@ impl Palette {
                     self.active = Active::Files;
                 }
                 GotoMode::Commands => self.active = Active::Cmds,
-                GotoMode::Symbols => self.active = Active::Syms,
+                GotoMode::Symbols => {
+                    self.active = Active::Syms;
+                    if !self.syms_loaded {
+                        self.want_syms = true;
+                    }
+                }
                 GotoMode::SymbolsByKind => {
                     self.active = Active::Syms;
                     by_kind = true;
+                    if !self.syms_loaded {
+                        self.want_syms = true;
+                    }
                 }
                 GotoMode::WorkspaceSymbols => {
                     // ★ T-286: 열린 SQL 탭들의 심볼 — 아직 없으면 호스트에 부탁한다(다음 틱에 채워져 다시 거른다).
