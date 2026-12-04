@@ -59,3 +59,16 @@ next -= DEFAULT VALUES
 next -= AND, THEN DELETE
 [clause WHEN NOT MATCHED]
 next -= AND
+
+# ★ T-326(12-05): ansi에 더한 표준 절 가운데 이 방언에 없는 것을 뺀다(기억에 의한 판정 · 공식 문법 대조는 아직 = docs/109 §16 결과 표).
+#   START TRANSACTION 없음(SET TRANSACTION) · WINDOW 절은 21c부터라 뺀다(19c에서 틀린 후보).
+[start]
+next -= START TRANSACTION
+[clause FROM]
+next -= WINDOW
+[clause WHERE]
+next -= WINDOW
+[clause GROUP BY]
+next -= WINDOW
+[clause HAVING]
+next -= WINDOW

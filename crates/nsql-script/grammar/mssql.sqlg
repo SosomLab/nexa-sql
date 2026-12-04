@@ -75,3 +75,18 @@ next -= DISTINCT
 next -= OR REPLACE
 [clause ALTER TABLE]
 next -= RENAME TO, RENAME COLUMN
+
+# ★ T-326(12-05): ansi에 더한 표준 절 가운데 이 방언에 없는 것을 뺀다(기억에 의한 판정 · 공식 문법 대조는 아직 = docs/109 §16 결과 표).
+#   CALL(EXEC) · START TRANSACTION(BEGIN TRANSACTION) · LATERAL(APPLY) 없음 · WINDOW 절은 2022부터라 뺀다.
+[start]
+next -= CALL, START TRANSACTION
+[clause JOIN]
+next -= LATERAL
+[clause FROM]
+next -= WINDOW, LATERAL
+[clause WHERE]
+next -= WINDOW
+[clause GROUP BY]
+next -= WINDOW
+[clause HAVING]
+next -= WINDOW

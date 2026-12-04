@@ -66,3 +66,16 @@ next -= RETURNING
 next -= DEFAULT VALUES
 [clause WITH]
 next -= RECURSIVE
+
+# ★ T-326(12-05): ansi에 더한 표준 절 가운데 이 방언에 없는 것을 뺀다(기억에 의한 판정 · 공식 문법 대조는 아직 = docs/109 §16 결과 표).
+#   START TRANSACTION 없음 · WINDOW 절 없음(창 정의는 OVER 안에만).
+[start]
+next -= START TRANSACTION
+[clause FROM]
+next -= WINDOW
+[clause WHERE]
+next -= WINDOW
+[clause GROUP BY]
+next -= WINDOW
+[clause HAVING]
+next -= WINDOW

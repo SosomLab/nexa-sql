@@ -68,3 +68,14 @@ next -= OR REPLACE, SEQUENCE, PROCEDURE, FUNCTION, SCHEMA, TYPE
 next -= SEQUENCE, PROCEDURE, FUNCTION, SCHEMA, TYPE
 [clause ALTER]
 next -= VIEW, INDEX, SEQUENCE, TRIGGER, PROCEDURE, FUNCTION, SCHEMA
+
+# ★ T-326(12-05): ansi에 더한 표준 절 가운데 이 방언에 없는 것을 뺀다(기억에 의한 판정 · 공식 문법 대조는 아직 = docs/109 §16 결과 표).
+#   CALL · START TRANSACTION(BEGIN) · LATERAL · ROLLUP/CUBE/GROUPING SETS 없음.
+[start]
+next -= CALL, START TRANSACTION
+[clause FROM]
+next -= LATERAL
+[clause JOIN]
+next -= LATERAL
+[clause GROUP BY]
+next -= ROLLUP, CUBE, GROUPING SETS
