@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `t525-check-rename` | 2026-12-05(macOS · 32c1034b 위 · 첫 생성은 기록 회신 전이라 커밋 없이 삭제 후 다시) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 07bf9166 fix(tbledit) 컬럼 이름을 바꾸면 체크 제약 식도 따라가고 SQL Server는 그 제약을 이름 변경 앞뒤로 다시 만든다(`rename_expr_columns` · `recreate_around_rename` · `plan_keeping` · V1 `tbledit-ckrename`) · T-525 · [journal 12-05 §11](journal/2026-12-05.md) |
 | `t560-perf-palette` | 2026-12-05(macOS · d545bdd7 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 50d0d5c3 perf(scripts) perf.sh에 팔레트 단계 + 영역 문구 추가 증분 지표 · 큰 Msg 추가 탐침 복구 · T-560 ✅ · T-550 3단계 · [journal 12-05 §10](journal/2026-12-05.md) |
 | `t326-ansi-clauses` | 2026-12-05(macOS · 99088876 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | ef051755 feat(grammar) ANSI 문법에 빠져 있던 절 다섯 + docs/109 §16 점검 자동화 ①②(`examples/ansi/05` · `11` · `tests/ansi_examples.rs`) · T-326 · [journal 12-05 §9](journal/2026-12-05.md) |
 | `t286-wsyms` | 2026-12-05(macOS · 2a629081 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 66c7e84b feat(goto) `#` = 열린 SQL 탭들의 심볼 검색(지연 로딩 `goto_wsyms_pump` · 상한 5만 · V1 `goto-wsyms` 12/0) · T-286 ✅ · [journal 12-05 §8](journal/2026-12-05.md) |

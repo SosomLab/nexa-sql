@@ -828,4 +828,20 @@ SQLite(9차 보완 = 20e7706b에 든 자동 인덱스 숨김) — `item`(`code T
 
 **검증(개발 회신)** — nsql-ddl 19/0(`index_options_follow_column_rename` · `mssql_recreates_filtered_index_around_column_rename`) · nexa-sql 749/0/6 ignored(`column_rename_carries_index_order_and_options`) · clippy ✓ · check-3os --quick ✓ · V1 새 `scripts/v1/tbledit-ixrename.sh`(실서버 PG 17 + SQL Server 2022 로컬 컨테이너 · 헤드리스) = 28 통과 + 1 실패(`ms-c-no-old-name` = **기대값 오류**: `sp_rename` 문장의 옛 이름에 걸림 → 기대 글을 `WHERE ([amount]`로 고침 · 다시 돌리지 않고 앞 실행 산출물로 판정 = 커밋된 스크립트 그대로의 전체 재실행은 안 함) · 기존 `tbledit-ixopts` 30/0(회귀) · 두 V1 끝에 `WARN [stall] 2줄`(원인 미확인 · journal 12-04 §15).
 
-**한계** — 조건 글의 맨 이름은 정확히 같은 표기만 옮긴다(대소문자만 다른 표기는 그대로) · **CHECK 제약 식 안의 이름은 범위 밖**(같은 종류의 구멍일 수 있음 = 미확인 · T-525 다음 조각) · SQL Server 큰 테이블의 필터 인덱스 재생성은 시간이 걸리나 별도 경고 없음(미리보기 문장에는 보인다) · Oracle · MySQL · SQLite = 해당 없음(옵션 글 = PG · SQL Server만).
+**한계** — 조건 글의 맨 이름은 정확히 같은 표기만 옮긴다(대소문자만 다른 표기는 그대로) · ~~**CHECK 제약 식 안의 이름은 범위 밖**(같은 종류의 구멍일 수 있음 = 미확인 · T-525 다음 조각)~~(✅ 12-05 · §10-19 · 07bf9166) · SQL Server 큰 테이블의 필터 인덱스 재생성은 시간이 걸리나 별도 경고 없음(미리보기 문장에는 보인다) · Oracle · MySQL · SQLite = 해당 없음(옵션 글 = PG · SQL Server만).
+
+### 10-19. 16차(12-05 · 컬럼 이름 변경이 체크 제약 식을 따라간다 + SQL Server 체크 제약 재생성 · 커밋 07bf9166 · journal 12-05 §11)
+
+§10-18 한계의 둘째 줄(CHECK 제약 식 안의 이름 = 미확인) · 밤사이 진행(사용자 12-05 "잔여 기능 순서대로 진행해주고 아침까지 자동으로 개발").
+
+| 조각 | 내용 |
+|---|---|
+| 실서버 재현(로컬 컨테이너) | **SQL Server 2022** = `CHECK (qty > 0)`가 걸린 컬럼 `qty → amount` 이름만 바꾸면 종전 = `sp_rename` 거절로 **적용 실패**(다시 읽어도 dirty=true · 서버 정의 그대로 `[qty]>(0)`) / **PostgreSQL 17** = 정상(서버가 식을 `(amount > 0)`으로 고친다) |
+| 모델(순수) | `nsql_ddl::rename_expr_columns`(공개) · diff의 체크 식 비교 = `renamed_check`(이름만 바뀐 체크 제약은 다시 만들지 않음) |
+| SQL Server | `recreate_filtered_indexes` → **`recreate_around_rename`**(필터 인덱스 + 체크 제약) = 이름 바꾸기 앞에서 `DROP CONSTRAINT` · 뒤에서 새 이름으로 `ADD CONSTRAINT` · `plan_keeping(d, orig, changes, keep)` = **잠근 제약(편집기 `locked_keys`)은 자동 재생성하지 않음** · 실측 문장 = `ALTER TABLE … DROP CONSTRAINT nsqlt_ckr_ck`(Warn) → `EXEC sp_rename … qty → amount`(Safe) → `ALTER TABLE … ADD CONSTRAINT nsqlt_ckr_ck CHECK (([amount]>(0)))`(Warn) · 적용 뒤 dirty=false · 서버 정의 `[amount]>(0)` |
+| 편집기 | `set_cell`의 컬럼 이름 변경이 체크 식의 이름도 옮긴다 |
+
+**검증(개발 회신)** — nsql-ddl 20/0 · nexa-sql 752/0/6 · clippy ✓ · check-3os --quick ✓ · V1 새 `scripts/v1/tbledit-ckrename.sh` = 9 통과 + 1(기대 글의 괄호 수 오류 → 고치고 앞 실행 산출물로 판정 · 커밋된 스크립트 그대로의 재실행은 안 함) · 회귀 `tbledit-ixrename` 29/0 · `tbledit-ixopts` 30/0 · 컨테이너 다시 stop.
+
+**한계** — 잠긴 체크 제약(비활성 등)이 걸린 컬럼의 이름 변경 = 여전히 서버 거절로 실패(의도 = 속성을 조용히 잃지 않게 · 안내 문구는 서버 원문) · **SQL Server 기본값 제약 · 계산 컬럼 식이 쓰는 컬럼의 이름 변경 = 미확인** · 큰 테이블에서 체크 제약 재생성은 전체 검증을 다시 한다(시간 · 미리보기에는 Warn 문장으로 보임) · Oracle · MySQL = 확인 안 함.
+
