@@ -354,4 +354,21 @@ mod tests {
         assert!(all[0].ok());
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// 이 저장소가 실제로 내보내는 `extensions/`(공식 저장소 루트) 전체가 검사를 통과한다 — 색인 행의 지문이
+    /// `extension.json`과 어긋난 채 올라가면 그 패키지의 설치 · 갱신이 거부되므로(T-166) CI에서 먼저 막는다.
+    /// 고치는 법 = `nsql ext pack extensions/<패키지> --index extensions`.
+    #[test]
+    fn shipped_repository_passes_the_check() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions");
+        let all = check_root(&root).expect("extensions/index.json");
+        assert!(!all.is_empty());
+        for r in &all {
+            assert!(r.ok(), "{}: {:?}", r.dir_name, r.issues);
+        }
+        let text = std::fs::read_to_string(root.join("index.json")).expect("index.json");
+        for p in parse_index(&text).expect("index").packages {
+            assert_eq!(p.sha256.len(), 64, "{}: index row has no sha256", p.id);
+        }
+    }
 }
