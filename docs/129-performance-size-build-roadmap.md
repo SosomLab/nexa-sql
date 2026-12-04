@@ -89,6 +89,7 @@
 - **조사(협업 · 코드 판독) 대조** = ① 글자마다 전체 재채점 ② 후보당 할당 ④ 열 때 재구성 = 확인 · ③ 창 전체 다시 그리기 = 수치만 확보 · 미조치 · ⑤ 열거 중 100 ms마다 전량 재채점 = 미측정 · 미조치. 조사가 놓친 것 = 아웃라인 첫 계산의 제곱("rev 캐시"까지만 봄).
 - **예산(12-05 · 협업 제안 · 사용자 확인 전)** = 팔레트 반응도 71 §13 완성 팝업 기준을 쓴다 = 글자당 ≤ 10 ms(Release) · ≤ 15 ms(Debug) — 2만 파일은 이어 칠 때 통과 · 10만 파일 · 새 질의는 넘음 → T-559.
 - **미확인** = 실제 창 체감 · 한글 조합 입력 · Windows · Linux · 사용자가 느리다고 본 실제 조건.
+- ★ **12-05 정규 흐름 첫 값(perf.sh `--only palette` · 50d0d5c3 스크립트 · 코드 ef051755 · Release lite · 헤드리스 · 눈금 ×1.05 · `target/perf/palette-1`)** = `palette.open_build_ms` 21.64 · `palette.reopen_ms` 2.31 · `palette.key_extend_ms` 5.88 · `palette.key_fresh_ms` 9.31 · `palette.candidates` 20003 · 기준선 = NOBASE(등록 = 사용자 확인 뒤) · 예산 대조(협업 제안값 · 사용자 확인 전) = 글자당 ≤ 10 ms ✓ · 열기 2만 파일 ≤ 30 ms ✓.
 - ★ **12-05 2차 = T-559 (a) 목록 재사용(c277cac1)** [실측 · 같은 조건] = 다시 열기 2만 파일 28~29 → **4.8 ms**(목록을 처음 만드는 한 번 = 24 ms) · 10만 파일 109~114 → **14.1 ms**(처음 한 번 = 111 ms) · 글자당 = 변화 없음(2만 4.5~9.8 · 10만 17.7~33 ms) · 설정 `project.goto_cache_secs`(기본 300 · 0 = 끔 = 팔레트가 닫힌 채 이 시간이 지나면 준비한 목록을 놓는다).
 
 ## 2. 메모리 — 구간별(footprint MB · 판정은 footprint · RSS는 참고)
@@ -116,7 +117,7 @@
 ### 3-1. 사용
 
 ```
-scripts/perf.sh --level quick     # 크기 · 기동 · 2 MB 열기 · 10만 행(조회 구간 + 메모리) · CLI wall
+scripts/perf.sh --level quick     # 크기 · 기동 · 2 MB 열기 · 10만 행(조회 구간 + 메모리) · CLI wall · palette(12-05)
 scripts/perf.sh --level full      # quick + 큰 파일(6 · 20 · 65 MB) · 누수 주기 · 빌드 시간(증분 · 시험 · clippy)
 옵션: --no-build · --only <단계,…> · --update-baseline · --runs <N> · --out <폴더> · --lite-dir <폴더>(프로필 변형 비교) · --force · --visible(실제 창 · 12-04)
 ```
@@ -159,9 +160,10 @@ scripts/perf.sh --level full      # quick + 큰 파일(6 · 20 · 65 MB) · 누�
 | 메모리 파일 | `mem.open{2m,6m,20m,65m}_foot_mb` | MB · lower |
 | 열기 | `open.*.fill_ms` · `open.stall_count` | ms · count |
 | 조회 | `query.100k.{fetch,total,frame_max}_ms` | ms · lower |
+| 팔레트(12-05 · T-560 · quick · full) | `palette.{open_build,reopen,key_extend,key_fresh}_ms`(파일 2만 개 프로젝트 + 2 MB 문서 · Go to Anything 네 번 열고 한 글자씩 · 앱의 `NSQL_TRACE_PALETTE=1` 계측) · `palette.candidates`(info) | ms · lower |
 | CLI | `cli.sqlite.{100k,200}_wall_min_ms` · `cli.version_wall_min_ms` | ms · lower |
 | 누수 | `mem.leak.open6m_mb_per_cycle` | MB/cycle · lower |
-| 빌드(full) | `build.incr.{bin_leaf,i18n,settings,core,nexa_ctl}_s` · `build.edit.{bin_leaf,i18n,i18n_add}_s` · `build.{test_norun,clippy_tests}_s` | s · lower · `i18n_add` = b74b799f 추가 · 기준선 없음(NOBASE · 갱신 = 사용자 확인 뒤) |
+| 빌드(full) | `build.incr.{bin_leaf,i18n,settings,core,nexa_ctl}_s` · `build.edit.{bin_leaf,i18n,i18n_add,i18n_area_add}_s` · `build.{test_norun,clippy_tests}_s` | s · lower · `i18n_add` = b74b799f 추가 · 기준선 없음(NOBASE · 갱신 = 사용자 확인 뒤) |
 | 환경 | `env.display_retina` · `env.load1_x100` · `env.calib_cpu_us` | info |
 
 ### 3-5. 언제 다시 재는가
@@ -333,7 +335,7 @@ mid-s 정의 = 전역 `opt-level="s"` + 다음 14개만 3: nexa-sql · nsql-cli 
 3. i18n · settings 허리 파일을 표 생성으로 바꾸는 안(93 §8) = **본문 · 번역 글 편집에는 효과 작음 — 하지 않음**(i18n touch 9.2 · 내용 변경 8.3 s · 번역 글만 고치기 = 주석과 같음 · bin 잎 7.0~7.3 s와 2 s 안팎 차이). 문구 추가는 판단 5.
 4. 빌드 쪽에 남는 손잡이 = 깨끗한 빌드 꼬리(드묾) · CI 소요. Release는 **본체 codegen + fat LTO가 ≈77 %**(재빌드 419 / 546 s [실측 §4-2-a]) — thin LTO는 239 s로 줄지만 크기 +15 %에 속도 이득이 없어 **배포 판은 fat 유지** · thin은 측정 · 실기용 로컬 Release 프로필 후보로만(채택은 별도 조각 · 사용자 확인) · CI는 OS별 병렬이라 전체 릴리스 시간의 몸통인지부터. 부분 배포는 이미 있다(드라이버 확장) → S4 · S5가 범위를 넓힌다.
 5. **문구(`Msg`) 추가 · 삭제 = 31.3 s(주석 9.1 s의 3.4배 · 한 주기 ≈+22 s)** — 이 저장소는 기능 조각마다 문구를 더하므로 빈도가 높다. 비싼 까닭 = 열거형 꼴이 바뀌면 `Msg`를 쓰는 본체 함수 전부가 증분 캐시에서 무효(다시 도는 단위 수는 같고 bin 한 덩어리만 커진다). **끼우는 자리(끝 · 중간)는 무관 → "문구는 맨 끝에 더하라" 같은 규칙은 효과 없음(쓰지 않는다)**. 후보 대책(전부 **[미측정]** · 채택 = 사용자 결정 대기): ① 본체 bin을 기능 lib 여러 개로 나눠 병렬 · 부분 재컴파일(R5 · T-550 확대) ② `Msg`를 영역별 열거형으로 쪼개기 ③ 문구 열쇠를 열거형이 아닌 꼴로(큰 변경 · 비권장).
-6. **대책 ① 영역별 열거형 = 효과 있음(12-04 [실측] · 축소 실험 · Debug 증분 · `target/perf-build` · 측정용 브랜치 · main 반영 없음)**: 큰 `Msg`에 변이 하나 추가(끝) = `cargo build` 32.9 · 32.4 s · `cargo check` 13.9 · 13.8 s / **작은 영역 열거형 `AreaMsg`(nsql-i18n 안 · 본체 한 곳에서 사용)에 변이 하나 추가 = build 12.0 · 10.4 · 10.3 · 9.5 s · check 6.7 s** / 주석 한 줄(같은 밤) 9.3 s. → 새 문구를 작은 영역 열거형에 두면 추가 비용이 주석 수준(≈10 s)으로 내려간다. 기존 `Msg`를 쪼갤 필요 없이 **새 문구부터** 영역 열거형으로 가는 점진 도입이 가능 — 필요한 설계 = `t()`가 두 종류를 받게 하는 API · 설정 레지스트리 · 전수 시험(`ALL`)과의 정합. 큰 열거형 추가 32 s = 앞단(check) ≈14 s + 코드 생성 · 링크 ≈19 s → **대책 ②(본체 lib 분할)는 직접 재지 않음** · 이 구성으로는 이득 불확실 + 변경 범위 큼 → ①이 먼저. 한계 = 실험의 영역 열거형은 한 함수에서만 쓰였다(실제 영역은 여러 파일 → 조금 더 걸릴 수 있음). **채택 = 사용자 결정 대기.** → **시제품 [실측 12-04 02:3x · macOS Intel · Debug 증분 · `target/perf-build` · 측정용 브랜치 `exp-area`(삭제) · main 반영 없음]** = `Msg::Area(u8,u16)` + `area_msgs!` 매크로 + 테이블 편집기 문구를 쓰는 실제 세 파일: 영역에 문구 추가 build 10.4 · 10.3 · 10.3 s · check 7.1 s · 글만 수정 10.1 s · 도입 직후 전체 재빌드 79.2 s(한 번) — 쓰는 파일이 셋으로 늘어도 값 유지(위 한계 일부 해소 · 수십 파일이 쓰는 영역은 미측정). **설계안 = [130](130-i18n-area-enum-design.md) → ✅ 채택(사용자 12-04 · D-582 = 1~3단계) · 1단계 구현 ✓ 2dff7e5e(실제 영역 0 · 지표 `build.edit.i18n_area_add_s`는 첫 영역 뒤).**
+6. **대책 ① 영역별 열거형 = 효과 있음(12-04 [실측] · 축소 실험 · Debug 증분 · `target/perf-build` · 측정용 브랜치 · main 반영 없음)**: 큰 `Msg`에 변이 하나 추가(끝) = `cargo build` 32.9 · 32.4 s · `cargo check` 13.9 · 13.8 s / **작은 영역 열거형 `AreaMsg`(nsql-i18n 안 · 본체 한 곳에서 사용)에 변이 하나 추가 = build 12.0 · 10.4 · 10.3 · 9.5 s · check 6.7 s** / 주석 한 줄(같은 밤) 9.3 s. → 새 문구를 작은 영역 열거형에 두면 추가 비용이 주석 수준(≈10 s)으로 내려간다. 기존 `Msg`를 쪼갤 필요 없이 **새 문구부터** 영역 열거형으로 가는 점진 도입이 가능 — 필요한 설계 = `t()`가 두 종류를 받게 하는 API · 설정 레지스트리 · 전수 시험(`ALL`)과의 정합. 큰 열거형 추가 32 s = 앞단(check) ≈14 s + 코드 생성 · 링크 ≈19 s → **대책 ②(본체 lib 분할)는 직접 재지 않음** · 이 구성으로는 이득 불확실 + 변경 범위 큼 → ①이 먼저. 한계 = 실험의 영역 열거형은 한 함수에서만 쓰였다(실제 영역은 여러 파일 → 조금 더 걸릴 수 있음). **채택 = 사용자 결정 대기.** → **시제품 [실측 12-04 02:3x · macOS Intel · Debug 증분 · `target/perf-build` · 측정용 브랜치 `exp-area`(삭제) · main 반영 없음]** = `Msg::Area(u8,u16)` + `area_msgs!` 매크로 + 테이블 편집기 문구를 쓰는 실제 세 파일: 영역에 문구 추가 build 10.4 · 10.3 · 10.3 s · check 7.1 s · 글만 수정 10.1 s · 도입 직후 전체 재빌드 79.2 s(한 번) — 쓰는 파일이 셋으로 늘어도 값 유지(위 한계 일부 해소 · 수십 파일이 쓰는 영역은 미측정). **설계안 = [130](130-i18n-area-enum-design.md) → ✅ 채택(사용자 12-04 · D-582 = 1~3단계) · 1단계 구현 ✓ 2dff7e5e(실제 영역 0 · 지표 `build.edit.i18n_area_add_s`는 첫 영역 뒤).** → **12-05 정규 흐름 실측(perf.sh `--level full --only build --no-build` 두 번 · 50d0d5c3)** = `build.edit.i18n_area_add_s` 11.4 s(11.8 · 11.4 · 10.5) · 12.2 s(12.2 · 11.8 · 12.4) 대 `build.edit.i18n_add_s` 32.1 s(기준선 32.0 · 둘째 실행만 · 첫 실행은 탐침 실패) → **영역 추가 ≈ 큰 `Msg` 추가의 36~38 %** · 12-04 시제품 10.3 s보다 +1~2 s(영역을 쓰는 곳 = nsql-settings 레지스트리 → 그 크레이트와 의존자가 다시 돈다 = 추정).
 
 ### 5-3. 하지 않을 것(근거 있음)
 
