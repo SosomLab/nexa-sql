@@ -490,8 +490,33 @@ impl Palette {
         if self.src_files.tail.is_some() {
             return;
         }
+        let old_n = self.src_files.len();
         self.src_files.extend(files, false);
-        self.pass = None;
+        // ★ T-559 (c): 지금 질의의 통과 후보가 살아 있으면 **새로 온 파일만** 채점해 더한다(종전 = 덧붙일 때마다 버려 전체 N을
+        //   다시 채점 → 열거 중 100 ms마다 전량 재채점). 그 뒤의 `refilter`는 통과 후보만 다시 본다(같은 질의 = 좁히기).
+        let src = &self.src_files;
+        let kept = self.pass.as_mut().filter(|p| {
+            p.active == Active::Files && p.n == old_n && u32::try_from(src.len()).is_ok()
+        });
+        match kept {
+            Some(p) => {
+                let tokens = prep_tokens(&p.tokens.join(" "));
+                for i in old_n..src.len() {
+                    let name_end = if p.files_mode {
+                        Some(src.name_end_at(i))
+                            .filter(|e| *e != u32::MAX)
+                            .map(|e| e as usize)
+                    } else {
+                        None
+                    };
+                    if query_score_tok(&tokens, src.lower_at(i), name_end).is_some() {
+                        p.idx.push(i as u32);
+                    }
+                }
+                p.n = src.len();
+            }
+            None => self.pass = None,
+        }
         if self.active == Active::Files {
             self.refilter(true);
         }
@@ -1529,10 +1554,12 @@ pub(crate) fn prep_tokens(q: &str) -> Vec<Tok> {
 }
 
 fn score_tok(t: &Tok, lower: &str) -> Option<i32> {
-    if t.ascii && lower.is_ascii() {
-        fuzzy_ascii(t.text.as_bytes(), &t.text, lower)
-    } else {
-        fuzzy_core(&t.chars, &t.text, lower)
+    match (t.ascii, lower.is_ascii()) {
+        (true, true) => fuzzy_ascii(t.text.as_bytes(), &t.text, lower),
+        // ★ T-559 (d): ASCII뿐인 라벨에는 비ASCII 글자가 든 낱말이 맞을 수 없다 → 훑지 않고 건너뛴다(한글 조합 중에는 자모가
+        //   바뀔 때마다 새 질의라 전체를 다시 보는데, 파일 이름은 대개 ASCII다). 점수는 종전과 같다(맞지 않음 = 없음).
+        (false, true) => None,
+        _ => fuzzy_core(&t.chars, &t.text, lower),
     }
 }
 
@@ -1754,6 +1781,31 @@ mod tests {
                 w.set_query(q);
                 assert_eq!(ids(&shared), ids(&w), "q={q:?}");
                 assert_eq!(shared.more_hidden, w.more_hidden, "q={q:?}");
+            }
+        }
+        // ★ T-559 (c): 질의를 친 채 파일이 여러 번에 나눠 도착해도(열거 중) 결과 = 전부 받은 뒤 처음부터 거른 것.
+        {
+            let mut grow = open(&files[..500]);
+            grow.set_query("order c");
+            let mut have = files[..500].to_vec();
+            for chunk in files[500..].chunks(700) {
+                grow.append_files(chunk.to_vec());
+                have.extend_from_slice(chunk);
+                assert_eq!(
+                    (grow.matches.clone(), grow.more_hidden),
+                    fresh(&have, "order c"),
+                    "after {} files",
+                    have.len()
+                );
+            }
+            // 덧붙인 뒤 이어 쳐도 · 한글(비ASCII) 질의도 같다.
+            for q in ["order cu", "주문", "order 주"] {
+                grow.set_query(q);
+                assert_eq!(
+                    (grow.matches.clone(), grow.more_hidden),
+                    fresh(&have, q),
+                    "q={q:?}"
+                );
             }
         }
         // 명령 모드로 갔다가 돌아와도 다른 원천의 후보를 쓰지 않는다.
