@@ -114,7 +114,13 @@ impl App {
         };
         self.goto_refresh_files();
         mark("refresh");
-        let files = self.goto_file_items();
+        // ★ T-559: 열거가 끝난 목록이면 프로젝트 파일은 준비해 둔 공유 목록을 쓴다 → 여기서는 머리(열린 탭 · 최근)만 만든다.
+        let shared = self.goto_shared_ok();
+        let files = if shared {
+            self.goto_fixed_items().0
+        } else {
+            self.goto_file_items()
+        };
         mark("files");
         self.goto_sent = self.goto_files.len();
         self.goto_last_push = Instant::now();
@@ -129,6 +135,9 @@ impl App {
         self.palette
             .open_goto(files, cmds, syms, lines, goto_help_items(), prefill);
         self.palette.defer_doc_lines();
+        if shared {
+            self.goto_files_to_palette();
+        }
         mark("open");
         if trace {
             let line: Vec<String> = marks.iter().map(|(k, v)| format!("{k} {v}")).collect();
@@ -153,6 +162,66 @@ impl App {
         let (mut cmds, seen) = self.goto_fixed_items();
         cmds.extend(self.goto_project_items(0, &seen));
         cmds
+    }
+
+    /// 준비해 둔 공유 목록을 쓸 수 있는가(T-559): 설정이 켜져 있고 열거 중이 아니다(열거 중에는 목록이 자라므로 종전 길 = 덧붙이기).
+    fn goto_shared_ok(&self) -> bool {
+        self.goto_walk.is_none() && self.settings.int("project.goto_cache_secs") > 0
+    }
+
+    /// ★ 팔레트의 파일 목록을 지금 상태로(T-559) — 공유할 수 있으면 머리 + 공유 꼬리 + 감춤 번호, 아니면 통째로(종전).
+    fn goto_files_to_palette(&mut self) {
+        if !self.goto_shared_ok() {
+            let files = self.goto_file_items();
+            self.palette.set_files(files);
+            return;
+        }
+        let (fixed, seen) = self.goto_fixed_items();
+        let tail = self.goto_proj_src();
+        // 머리와 겹치는 프로젝트 파일은 감춘다(같은 파일은 한 번만). 판정 = 종전과 같은 **경로 비교**(`PathBuf` 같음 — 글자 그대로는
+        //   다를 수 있다: 폴더 감시가 다시 읽은 경로의 표기 · V1 goto-files c4) · 파일 이름이 같은 후보만 비교해 파일 수만큼의
+        //   경로 해시를 피한다(겹칠 수 있는 것은 열린 탭 · 최근 몇 개뿐).
+        let hidden: Vec<u32> = if seen.is_empty() {
+            Vec::new()
+        } else {
+            let names: std::collections::HashSet<&std::ffi::OsStr> =
+                seen.iter().filter_map(|p| p.file_name()).collect();
+            self.goto_files
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| {
+                    p.file_name().is_some_and(|n| names.contains(n)) && seen.contains(*p)
+                })
+                .filter_map(|(i, _)| u32::try_from(i).ok())
+                .collect()
+        };
+        self.palette.set_files_shared(fixed, tail, hidden);
+    }
+
+    /// 팔레트용 프로젝트 파일 목록(전 파일 · 번호 = `goto_files` 위치) — 세대와 길이가 같으면 준비해 둔 것을 그대로.
+    fn goto_proj_src(&mut self) -> std::rc::Rc<crate::palette::Src> {
+        let key = (self.goto_gen, self.goto_files.len());
+        if let Some((g, n, src, used)) = self.goto_proj_cache.as_mut() {
+            if (*g, *n) == key {
+                *used = Instant::now();
+                return src.clone();
+            }
+        }
+        let items = self.goto_project_items(0, &std::collections::HashSet::new());
+        let src = std::rc::Rc::new(crate::palette::Src::from_items(items, false));
+        self.goto_proj_cache = Some((key.0, key.1, src.clone(), Instant::now()));
+        src
+    }
+
+    /// 준비해 둔 목록을 놓는다(틱 · 평소 = 비교 하나): 설정이 꺼졌거나, 팔레트가 닫힌 채 `project.goto_cache_secs`가 지났다.
+    pub(crate) fn goto_proj_cache_pump(&mut self) {
+        let Some((_, _, _, used)) = self.goto_proj_cache.as_ref() else {
+            return;
+        };
+        let secs = self.settings.int("project.goto_cache_secs").max(0) as u64;
+        if secs == 0 || (!self.palette.is_open() && used.elapsed().as_secs() >= secs) {
+            self.goto_proj_cache = None;
+        }
     }
 
     /// 열린 탭·최근 파일 항목 + 그 경로 집합(프로젝트 파일 중복 제거용).
@@ -245,6 +314,7 @@ impl App {
             self.goto_files.clear();
             self.goto_lower.clear();
             self.goto_files_key.clear();
+            self.goto_gen = self.goto_gen.wrapping_add(1);
             self.goto_files_at = None;
             self.goto_walk = None;
             return;
@@ -290,6 +360,8 @@ impl App {
         self.goto_lower_new.clear();
         self.goto_capped = false;
         self.goto_files_key = folders.clone();
+        // 라벨은 폴더 구성에 달렸다(상대 경로의 기준) → 준비해 둔 목록은 낡았다.
+        self.goto_gen = self.goto_gen.wrapping_add(1);
         let opts = parwalk::ListOpts {
             show_hidden: self.settings.flag("file.show_hidden"),
             show_dot: self.settings.flag("file.show_dot"),
@@ -394,8 +466,7 @@ impl App {
                 }
             }
             if !noted.is_empty() && self.palette.is_open() && self.palette.goto_mode() {
-                let files = self.goto_file_items();
-                self.palette.set_files(files);
+                self.goto_files_to_palette();
                 self.goto_sent = self.goto_files.len();
             }
         }
@@ -445,6 +516,7 @@ impl App {
                 .map(|p| !p.starts_with(dir))
                 .collect();
             let removed = keep.iter().any(|k| !k);
+            self.goto_gen = self.goto_gen.wrapping_add(1);
             let mut k = keep.iter();
             self.goto_files.retain(|_| *k.next().unwrap_or(&true));
             let mut k2 = keep.iter();
@@ -470,6 +542,7 @@ impl App {
             .iter()
             .map(|p| p.parent() != Some(dir))
             .collect();
+        self.goto_gen = self.goto_gen.wrapping_add(1);
         let mut k = keep.iter();
         self.goto_files.retain(|_| *k.next().unwrap_or(&true));
         let mut k2 = keep.iter();
@@ -560,12 +633,12 @@ impl App {
                 // 재열거 끝 = 새 목록으로 **교체**하고 팔레트 목록을 통째로 다시(인덱스가 바뀌므로 덧붙이기 아님).
                 self.goto_files = std::mem::take(&mut self.goto_files_new);
                 self.goto_lower = std::mem::take(&mut self.goto_lower_new);
+                self.goto_gen = self.goto_gen.wrapping_add(1);
                 self.goto_into_new = false;
                 self.goto_sent = self.goto_files.len();
                 self.goto_last_push = Instant::now();
                 if self.palette.is_open() && self.palette.goto_mode() {
-                    let files = self.goto_file_items();
-                    self.palette.set_files(files);
+                    self.goto_files_to_palette();
                     self.palette.set_files_note(&self.goto_files_note());
                     return true;
                 }

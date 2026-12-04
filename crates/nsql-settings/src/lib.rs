@@ -4578,6 +4578,16 @@ pub const REGISTRY: &[Entry] = &[
         kind: SettingKind::Int { min: 0, max: 3600 },
         default: "60",
     },
+    // ★ Go to Anything 파일 목록 재사용(T-559 · 12-05 · 39 §3 부하원 = 메모리): 준비한 목록(라벨 · 소문자)을 열기 사이에 다시 쓴다 ·
+    //   이 시간 동안 안 쓰면 놓는다 · 0 = 끔(열 때마다 새로).
+    Entry {
+        key: "project.goto_cache_secs",
+        cat: Msg::CatProject,
+        label: nsql_i18n::area::SetProjectMsg::LblGotoCacheSecs.msg(),
+        desc: nsql_i18n::area::SetProjectMsg::DescGotoCacheSecs.msg(),
+        kind: SettingKind::Int { min: 0, max: 3600 },
+        default: "300",
+    },
     // ★ 폴더 변경 감시(T-293 · D-263 · 10-07): 켬 · 묶음 시간 · 성능 프로필 low = 끔(39 §3 부하원 = 스레드 루트+1 · 유휴 CPU 0).
     // ★ 다중 인스턴스 동기화(docs/67 §9 · 사용자 11-19): 다른 인스턴스가 프로젝트 파일을 바꿨을 때 — 파일의 `file.external_change`와 같은 꼴.
     Entry {

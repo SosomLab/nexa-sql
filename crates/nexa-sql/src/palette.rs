@@ -89,6 +89,11 @@ pub(crate) struct Src {
     lower: Vec<String>,
     /// 파일 라벨 `이름  -  경로`의 이름 끝(소문자 라벨의 바이트 · 없으면 `u32::MAX`) — 키 입력마다 후보마다 찾지 않게 만들 때 한 번(12-05).
     name_end: Vec<u32>,
+    /// ★ 공유 꼬리(T-559 · 12-05): 프로젝트 파일 부분은 호스트가 한 번 만들어 열기 사이에 다시 쓴다(종전 = 열 때마다 파일 수만 개의
+    ///   라벨 · 소문자를 다시 만듦 = 10만 파일 ≈110 ms). 번호 = 자기 항목 뒤에 이어진다(`items.len() + k`).
+    tail: Option<std::rc::Rc<Src>>,
+    /// 꼬리에서 감출 항목(꼬리 안 번호 · 오름차순) — 열린 탭 · 최근 파일과 겹치는 프로젝트 파일.
+    hidden: Vec<u32>,
 }
 
 /// 소문자 라벨에서 이름 끝(`  -  ` 앞)을 찾는다.
@@ -100,7 +105,7 @@ fn name_end_of(lower: &str) -> u32 {
 }
 
 impl Src {
-    fn from_items(items: Vec<(String, String)>, with_id: bool) -> Self {
+    pub(crate) fn from_items(items: Vec<(String, String)>, with_id: bool) -> Self {
         let mut s = Src::default();
         s.extend(items, with_id);
         s
@@ -139,7 +144,33 @@ impl Src {
         s
     }
     fn len(&self) -> usize {
-        self.items.len()
+        self.items.len() + self.tail.as_ref().map_or(0, |t| t.items.len())
+    }
+    /// i번째 (id, 라벨) — 자기 항목 다음에 공유 꼬리.
+    fn item(&self, i: usize) -> &(String, String) {
+        match (i.checked_sub(self.items.len()), &self.tail) {
+            (Some(k), Some(t)) => &t.items[k],
+            _ => &self.items[i],
+        }
+    }
+    fn lower_at(&self, i: usize) -> &str {
+        match (i.checked_sub(self.items.len()), &self.tail) {
+            (Some(k), Some(t)) => &t.lower[k],
+            _ => &self.lower[i],
+        }
+    }
+    fn name_end_at(&self, i: usize) -> u32 {
+        match (i.checked_sub(self.items.len()), &self.tail) {
+            (Some(k), Some(t)) => t.name_end[k],
+            _ => self.name_end[i],
+        }
+    }
+    /// 감춘 꼬리 항목인가(겹침 제거).
+    fn is_hidden(&self, i: usize) -> bool {
+        !self.hidden.is_empty()
+            && i.checked_sub(self.items.len()).is_some_and(|k| {
+                u32::try_from(k).is_ok_and(|k| self.hidden.binary_search(&k).is_ok())
+            })
     }
 }
 
@@ -307,7 +338,7 @@ impl Palette {
             return None;
         }
         let m = *self.matches.get(i)?;
-        Some(self.items().items[m].0.clone())
+        Some(self.items().item(m).0.clone())
     }
 
     /// 파일 목록 안내 글(빈 글 = 없음) — 파일 모드 결과 끝에 흐리게.
@@ -387,9 +418,9 @@ impl Palette {
         }
         for &i in self.matches.iter().skip(self.top).take(MAX_ROWS) {
             out.push('\n');
-            out.push_str(&self.items().items[i].0);
+            out.push_str(&self.items().item(i).0);
             out.push('\t');
-            out.push_str(&self.items().items[i].1);
+            out.push_str(&self.items().item(i).1);
         }
         out
     }
@@ -403,9 +434,31 @@ impl Palette {
         }
     }
 
+    /// ★ 파일 원천 교체 — 머리(열린 탭 · 최근 파일)만 새로 받고 프로젝트 파일은 **공유 꼬리**로(T-559 · 호스트가 한 번 만들어 다시 쓴다).
+    /// `hidden` = 꼬리에서 감출 번호(오름차순 · 머리와 겹치는 파일).
+    pub(crate) fn set_files_shared(
+        &mut self,
+        fixed: Vec<(String, String)>,
+        tail: std::rc::Rc<Src>,
+        hidden: Vec<u32>,
+    ) {
+        if self.goto_mode {
+            let mut src = Src::from_items(fixed, false);
+            src.tail = Some(tail);
+            src.hidden = hidden;
+            self.src_files = src;
+            self.pass = None;
+            self.refilter(true);
+        }
+    }
+
     /// 파일 원천 **덧붙이기**(프로젝트 폴더 열거가 도착할 때 · 새 파일만 · 재생성 0) — 파일 모드면 다시 거른다.
     pub(crate) fn append_files(&mut self, files: Vec<(String, String)>) {
         if !self.goto_mode || files.is_empty() {
+            return;
+        }
+        // 공유 꼬리를 쓰는 중이면(호스트는 열거 중에 꼬리를 쓰지 않는다) 안전하게 무시한다 — 번호가 어긋난 목록을 만들지 않는다.
+        if self.src_files.tail.is_some() {
             return;
         }
         self.src_files.extend(files, false);
@@ -882,13 +935,16 @@ impl Palette {
         let mut passed: Option<Vec<u32>> = None;
         // 빈 질의 = 점수 없이 원천 순서 그대로(열린 탭 → 최근 → 프로젝트 = 이미 그 순서 · 10k 정렬 안 함).
         let mut matches: Vec<usize> = if tokens.is_empty() {
-            (0..src.len()).collect()
+            (0..src.len()).filter(|&i| !src.is_hidden(i)).collect()
         } else {
             let score_of = |i: usize| -> Option<(i32, usize)> {
-                let l = &src.lower[i];
+                if src.is_hidden(i) {
+                    return None;
+                }
+                let l = src.lower_at(i);
                 // 파일 모드 라벨 = `이름  -  경로` → 이름 경계(바이트) · 그 안 일치 우선.
                 let name_end = if files_mode {
-                    Some(src.name_end[i])
+                    Some(src.name_end_at(i))
                         .filter(|e| *e != u32::MAX)
                         .map(|e| e as usize)
                 } else {
@@ -897,7 +953,7 @@ impl Palette {
                 query_score_tok(&tokens, l, name_end).map(|s| {
                     (
                         s + if files_mode {
-                            tier_bonus(&src.items[i].0)
+                            tier_bonus(&src.item(i).0)
                         } else {
                             0
                         },
@@ -919,9 +975,8 @@ impl Palette {
                 scored.truncate(TOP_K);
             }
             scored.sort_by(|a, b| {
-                b.0.cmp(&a.0).then_with(|| {
-                    nexa_ctl::natural::cmp_names(&src.items[a.1].1, &src.items[b.1].1)
-                })
+                b.0.cmp(&a.0)
+                    .then_with(|| nexa_ctl::natural::cmp_names(&src.item(a.1).1, &src.item(b.1).1))
             });
             scored.into_iter().map(|(_, i)| i).collect()
         };
@@ -929,7 +984,7 @@ impl Palette {
         if by_kind {
             // 종류별 = 라벨의 `—  종류` 뒤를 1차 키로(안정 정렬 · 원래 순서 보존).
             matches.sort_by_cached_key(|&i| {
-                src.items[i]
+                src.item(i)
                     .1
                     .split("  -  ")
                     .nth(1)
@@ -1002,7 +1057,7 @@ impl Palette {
                 }
                 return match self.matches.get(self.sel) {
                     Some(&i) => {
-                        let id = self.items().items[i].0.clone();
+                        let id = self.items().item(i).0.clone();
                         // `이름:줄` = 파일 항목이면 열고 그 줄로(`#L` 꼬리 · 호스트 `goto_pick`).
                         match self.tail_line {
                             Some(n) if id.starts_with("tab:") || id.starts_with("file.") => {
@@ -1107,7 +1162,7 @@ impl Palette {
                 //   으로 먹혀 입력란에 닿지 않았다(오른쪽 탭·왼쪽 가장자리만 됐던 이유).
                 if self.prompt.is_none() && self.rows_rect().contains(p) {
                     if let Some(i) = self.row_at(p) {
-                        return PaletteAction::Pick(self.items().items[self.matches[i]].0.clone());
+                        return PaletteAction::Pick(self.items().item(self.matches[i]).0.clone());
                     }
                     return PaletteAction::None;
                 }
@@ -1282,7 +1337,7 @@ impl Palette {
                 r.x + pad,
                 y + (self.row_h - th_px) / 2,
                 r,
-                &self.items().items[i].1,
+                &self.items().item(i).1,
                 th.text,
             );
         }
@@ -1625,6 +1680,48 @@ mod tests {
         let mut all = files.clone();
         all.extend(extra);
         assert_eq!((p.matches.clone(), p.more_hidden), fresh(&all, "orde"));
+        // ★ T-559: 프로젝트 파일을 공유 꼬리로 준 팔레트 = 통째로 준 팔레트와 같은 결과(감춘 항목 = 처음부터 뺀 것).
+        {
+            let fixed = vec![
+                (
+                    "tab:1".to_string(),
+                    "order_x.sql  -  mod1/order_x.sql".to_string(),
+                ),
+                (
+                    "file.recent:0".to_string(),
+                    "Recent: cache_y.sql  -  mod2".to_string(),
+                ),
+            ];
+            let hide = [3usize, 10, 2999];
+            let tail = std::rc::Rc::new(super::Src::from_items(files.clone(), false));
+            let mut shared = open(&fixed);
+            shared.set_files_shared(
+                fixed.clone(),
+                tail,
+                hide.iter().map(|&i| i as u32).collect(),
+            );
+            let mut whole = fixed;
+            whole.extend(
+                files
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !hide.contains(i))
+                    .map(|(_, f)| f.clone()),
+            );
+            let ids = |p: &Palette| -> Vec<String> {
+                p.matches
+                    .iter()
+                    .map(|&m| p.items().item(m).0.clone())
+                    .collect()
+            };
+            for q in ["", "o", "ord", "order c", "cf1", "zzzz", "0003", "2999"] {
+                shared.set_query(q);
+                let mut w = open(&whole);
+                w.set_query(q);
+                assert_eq!(ids(&shared), ids(&w), "q={q:?}");
+                assert_eq!(shared.more_hidden, w.more_hidden, "q={q:?}");
+            }
+        }
         // 명령 모드로 갔다가 돌아와도 다른 원천의 후보를 쓰지 않는다.
         p.set_query(">or");
         p.set_query("orde");

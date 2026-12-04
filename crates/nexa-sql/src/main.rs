@@ -298,6 +298,11 @@ struct App {
     mono_face: String,
     /// ★ Goto Anything(10-07): 프로젝트 폴더 파일 캐시(열거 중 = `goto_walk` · 열쇠 = 폴더 목록 · 시각 = 완료 때).
     goto_files: Vec<PathBuf>,
+    /// ★ 파일 캐시의 세대(T-559): `goto_files`의 내용이나 폴더 구성(`goto_files_key`)이 **덧붙이기 말고** 바뀔 때마다 오른다 —
+    ///   준비해 둔 팔레트 목록(`goto_proj_cache`)이 아직 맞는지의 열쇠(세대 + 길이).
+    goto_gen: u64,
+    /// 팔레트용으로 준비한 프로젝트 파일 목록(세대 · 길이 · 목록 · 마지막 쓴 시각) — 설정 `project.goto_cache_secs` 동안 다시 쓴다.
+    goto_proj_cache: Option<(u64, usize, std::rc::Rc<palette::Src>, Instant)>,
     goto_files_key: Vec<PathBuf>,
     goto_files_at: Option<Instant>,
     /// 팔레트에 이미 보낸 파일 수 · 마지막 보낸 시각(100ms 스로틀).
@@ -2078,6 +2083,8 @@ fn main() {
         zoom_hud: nexa_ctl::TextHud::default(),
         zoom_hud_area: Rect::default(),
         goto_files: Vec::new(),
+        goto_gen: 0,
+        goto_proj_cache: None,
         goto_files_key: Vec::new(),
         goto_files_at: None,
         goto_sent: 0,

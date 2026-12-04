@@ -9,11 +9,14 @@
 //! 영역 = 기능 하나(창 · 패널 · 명령 묶음) — 쓰는 파일이 열 개를 넘으면 더 쪼갠다.
 
 mod set_mssql;
+mod set_project;
 pub use set_mssql::SetMssqlMsg;
+pub use set_project::SetProjectMsg;
 
 /// 등록된 영역 전부: (영역 번호, 이름, `[영어, 한국어]` 표). 번호 중복 · 빈 영어 칸은 시험이 잡는다.
 pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
     (SetMssqlMsg::AREA, "set_mssql", SetMssqlMsg::ROWS),
+    (SetProjectMsg::AREA, "set_project", SetProjectMsg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

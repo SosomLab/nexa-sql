@@ -451,6 +451,8 @@ impl ApplicationHandler<Wake> for App {
         }
         // `%` 빠른 검색이 문서 줄을 기다리면 지금 채운다(지연 로딩 · 12-05).
         self.goto_lines_pump();
+        // 준비해 둔 Go to Anything 파일 목록을 오래 안 쓰면 놓는다(T-559 · `project.goto_cache_secs`).
+        self.goto_proj_cache_pump();
         self.project_sync_active();
         self.project_index_pump();
         // ★ 활성 뷰 탭의 상세 데이터가 없으면(메모리뿐이라 끊길 수 있다) 다시 채운다 · 확장이 없어졌으면 그 뷰 탭을 닫는다 — 종전엔 빈 일반
