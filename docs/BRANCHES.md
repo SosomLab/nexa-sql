@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `t545-missing-only` | 2026-12-05(macOS · e47c2bcc 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | d7d7a10e fix(scripts) perf.sh `--only`에서도 요청한 단계의 빠진 지표를 MISSING으로 잡는다(`stage_of_key`) · T-545 · [journal 12-05 §17](journal/2026-12-05.md) |
 | `t559-syms-lazy` | 2026-12-05(macOS · af9b1e83 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | a597ebbd perf(goto) 첫 열기에서 @ 심볼용 아웃라인을 구하지 않음(@ · # 진입 때로 · 첫 열기 232~270 → 1.69 ms) · T-559 (b) · [journal 12-05 §16](journal/2026-12-05.md) |
 | `t528-mycheck-v1` | 2026-12-05(macOS · 296d8871 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | aa748dd7 test(v1) MySQL · MariaDB 체크 제약을 구조 편집기에서 고쳐 적용하는 실서버 왕복(`scripts/v1/tbledit-mycheck.sh` 14/0) · T-528 · [journal 12-05 §15](journal/2026-12-05.md) |
 | `t525-rename-note` | 2026-12-05(macOS · 96cd6daa 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 79b86fed fix(tbledit,catalog) SQL Server 계산 컬럼이 쓰는 컬럼 이름 변경 사전 경고(`[Msg 15336]` 실서버) · 탐색기 체크 제약 Detail `CHECK` · T-525 · T-528 · [journal 12-05 §14](journal/2026-12-05.md) |

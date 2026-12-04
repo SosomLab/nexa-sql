@@ -551,9 +551,9 @@
 |---|---|---|
 | `CALL` | Oracle · PostgreSQL · MySQL · Db2 | — |
 | `START TRANSACTION` | PostgreSQL · MySQL | — |
-| `LATERAL` | Oracle · PostgreSQL · MySQL · Db2 | **MariaDB**(MySQL 파일을 같이 씀 · 미지원으로 기억) |
+| `LATERAL` | Oracle · PostgreSQL · MySQL · Db2 | **MariaDB = 미지원 확인(12-05 · 웹)** — 지원 요청 [MDEV-19078](https://jira.mariadb.org/browse/MDEV-19078) · [MDEV-33018](https://jira.mariadb.org/browse/MDEV-33018) 열려 있음 · 11.2.2에서 구문 오류 · MySQL은 8.0.14부터(MySQL 8.4 매뉴얼 lateral-derived-tables) → `mysql.sqlg`를 두 서버가 같이 써서 **MariaDB에서 LATERAL이 틀린 후보가 된다 = 알려진 한계**(두 서버를 가르는 방언이 없음 · 고치지 않음) |
 | `GROUP BY ROLLUP` · `CUBE` · `GROUPING SETS` | Oracle · SQL Server · PostgreSQL · ClickHouse · Db2 | — |
-| `WINDOW` 절 | PostgreSQL · SQLite · MySQL · ClickHouse(Oracle 21c+ · SQL Server 2022+는 구판에서 틀린 후보가 되므로 뺌 = 판단) | **Db2** |
+| `WINDOW` 절 | PostgreSQL · SQLite · MySQL · ClickHouse(Oracle 21c+ · SQL Server 2022+는 구판에서 틀린 후보가 되므로 뺌 = 판단) | **Db2 = 미확인 그대로**(12-05 · IBM 공식 문서를 찾지 못함) |
 
 예문 원천은 위 `examples/ansi/<절>.sql` 가운데 둘(05 · 11)만 만들었다 — 나머지 절(§1~§13)은 남음(T-326).
 
