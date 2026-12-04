@@ -3127,7 +3127,7 @@ fn mysql_check_constraints_are_listed_and_regenerated() {
         let spec = nsql_catalog::GenSpec {
             owner: nsql_catalog::ObjectInfo {
                 db: String::new(),
-                schema: schema.clone(),
+                schema,
                 name: "nsqlt_ckg".to_string(),
                 kind: nsql_catalog::ObjectKind::Table,
                 status: String::new(),
