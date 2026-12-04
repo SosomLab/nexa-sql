@@ -347,6 +347,25 @@ pub(crate) fn mssql_bound_notes(
         else {
             continue;
         };
+        // ★ 이름 바꾸기(12-05 실서버): 계산 컬럼의 식이 쓰는 컬럼은 `sp_rename`이 거절된다(Msg 15336 "participates in enforced
+        //   dependencies") — 필터 인덱스 · 체크 제약과 달리 자동으로 지우고 다시 만들지 않는다(계산 컬럼에 걸린 인덱스 · 값에
+        //   영향) → 미리 알린다. 기본값 제약 · 통계가 걸린 컬럼은 이름을 바꿀 수 있다(같은 날 확인).
+        if c.name != was.name {
+            let computed: Vec<&str> = deps
+                .iter()
+                .filter(|(col, what)| {
+                    col.eq_ignore_ascii_case(&was.name) && what.starts_with("computed column ")
+                })
+                .map(|(_, w)| w.as_str())
+                .collect();
+            if !computed.is_empty() {
+                out.push_str(&format!(
+                    "-- NOTE: column {} is used by {} - SQL Server refuses to rename a column that a computed column depends on (Msg 15336). Drop the computed column first and add it back afterwards, or keep the name.\n",
+                    was.name,
+                    computed.join(", ")
+                ));
+            }
+        }
         if was.nullable == c.nullable
             && nsql_ddl::norm_type(&was.data_type) == nsql_ddl::norm_type(&c.data_type)
         {
@@ -1641,6 +1660,20 @@ mod tests {
         assert!(!n.contains("column A "), "{n}"); // A는 바꾸지 않았다
         assert_eq!(n.lines().count(), 3, "{n}");
         assert!(mentions_column("([qty]>(0))", "QTY") && !mentions_column("([qty2]>(0))", "qty"));
+        // ★ 12-05: 계산 컬럼이 쓰는 컬럼의 이름을 바꾸면 미리 알린다 · 통계만 걸린 컬럼의 이름 변경은 알리지 않는다(서버가 받는다).
+        let mut e3 = orig2.editable();
+        e3.columns[0].name = "A2".into(); // A = 계산 컬럼 C가 쓴다
+        e3.columns[3].name = "QTY3".into(); // QTY2 = 통계만
+        let deps3 = vec![
+            ("A".to_string(), "computed column C".to_string()),
+            ("QTY2".to_string(), "statistics ST_Q2".to_string()),
+        ];
+        let n3 = mssql_bound_notes(D::Mssql, &orig2, &e3, &deps3);
+        assert!(
+            n3.contains("column A is used by computed column C - SQL Server refuses to rename"),
+            "{n3}"
+        );
+        assert_eq!(n3.lines().count(), 1, "{n3}");
     }
 
     #[test]

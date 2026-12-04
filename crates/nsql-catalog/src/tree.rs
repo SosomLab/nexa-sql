@@ -469,14 +469,12 @@ pub fn sub_items(
                 .into_iter()
                 .filter(|k| keep.contains(&k.kind))
                 .map(|k| {
-                    let mut detail = format!("{} ({})", kind_char_label(k.kind), k.cols.join(", "));
-                    if let Some(r) = &k.ref_table {
-                        detail.push_str(" → ");
-                        detail.push_str(r);
-                        if !k.ref_cols.is_empty() {
-                            detail.push_str(&format!(" ({})", k.ref_cols.join(", ")));
-                        }
-                    }
+                    let detail = key_detail(
+                        kind_char_label(k.kind),
+                        &k.cols,
+                        k.ref_table.as_deref(),
+                        &k.ref_cols,
+                    );
                     item(k.name, detail, key_icon(k.kind))
                 })
                 .collect())
@@ -1125,5 +1123,44 @@ END calc;
             assert_eq!(SubKind::parse(k.code()), Some(k));
             assert_eq!(SubKind::parse(k.label()), Some(k));
         }
+    }
+}
+
+/// 제약 목록의 Detail 칸(순수): `종류 (컬럼, …)`[` → 대상 (컬럼, …)`] — 컬럼을 모르는 제약(MySQL 계열 체크 제약은 사전에 컬럼 행이
+/// 없다 · T-528 12-05)은 빈 괄호 없이 종류만.
+fn key_detail(
+    label: &str,
+    cols: &[String],
+    ref_table: Option<&str>,
+    ref_cols: &[String],
+) -> String {
+    let mut detail = if cols.is_empty() {
+        label.to_string()
+    } else {
+        format!("{label} ({})", cols.join(", "))
+    };
+    if let Some(r) = ref_table {
+        detail.push_str(" → ");
+        detail.push_str(r);
+        if !ref_cols.is_empty() {
+            detail.push_str(&format!(" ({})", ref_cols.join(", ")));
+        }
+    }
+    detail
+}
+
+#[cfg(test)]
+mod key_detail_tests {
+    use super::key_detail;
+
+    #[test]
+    fn detail_omits_empty_column_list() {
+        let v = |x: &[&str]| x.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        assert_eq!(key_detail("CHECK", &[], None, &[]), "CHECK");
+        assert_eq!(key_detail("CHECK", &v(&["qty"]), None, &[]), "CHECK (qty)");
+        assert_eq!(
+            key_detail("FOREIGN KEY", &v(&["pid"]), Some("parent"), &v(&["id"])),
+            "FOREIGN KEY (pid) → parent (id)"
+        );
     }
 }
