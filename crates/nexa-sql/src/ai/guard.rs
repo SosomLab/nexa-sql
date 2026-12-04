@@ -191,6 +191,9 @@ pub(crate) fn is_protection_command(id: &str) -> bool {
         || k.starts_with("hold.")
         || k.starts_with("conn.")
         || k.starts_with("sess.")
+        // ★ 유형(운영 표식) 변경 = 보호를 푸는 길(T-357 G8 · 12-04): 세션 메뉴 `session.env:` · 저장 프로필 `profile.`(되돌리기 · 유형 강제).
+        || k.starts_with("session.env")
+        || k.starts_with("profile.")
         || k.starts_with("grid.apply")
         || k.starts_with("import.")
 }
@@ -1030,6 +1033,16 @@ mod tests {
         assert_eq!(c("run_command", true, "conn.disconnect"), Risk::AppWrite);
         assert_eq!(c("run_command", true, "conn.connect"), Risk::Protection);
         assert_eq!(c("run_command", true, "run.all"), Risk::Protection);
+        // ★ 유형(운영 표식) 변경 길(T-357 G8): 세션 메뉴 · 저장 프로필의 유형 강제 · 삭제 되돌리기.
+        assert_eq!(c("run_command", true, "session.env:dev"), Risk::Protection);
+        assert_eq!(
+            c("run_command", true, "profile.env_force:dev:APPDB_PRD"),
+            Risk::Protection
+        );
+        assert_eq!(
+            c("run_command", true, "profile.undo:APPDB_PRD"),
+            Risk::Protection
+        );
         assert_eq!(c("run_command", true, "view.log"), Risk::Read);
         assert_eq!(c("run_command", true, "bookmark.toggle"), Risk::AppWrite);
         assert_eq!(c("edit_editor", true, "select"), Risk::Read);

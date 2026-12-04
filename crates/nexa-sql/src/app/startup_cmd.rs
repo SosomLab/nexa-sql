@@ -2031,6 +2031,14 @@ tab={}
             }
             return;
         }
+        // ★ T-357 G8 자체 시험(12-04): `conn.env:<프로필>:<유형>` = 접속 창 목록 우클릭 메뉴의 유형 선택과 같은 길(운영을 내릴 때 2단) —
+        //   결과는 프로필 파일의 `env=` 줄로 확인(V1 `conn-env-confirm`).
+        if let Some(rest) = id.strip_prefix("conn.env:") {
+            if let Some((name, env)) = rest.split_once(':') {
+                self.set_profile_env_step(name, nsql_script::ConnEnv::from_name(env), false);
+            }
+            return;
+        }
         // ★ T-153 후속 자체 시험(10-27): `conn.var:<프로필>:<이름>=<값>` = 프로필을 폼에 불러와 변수를 넣고(빈 값 = 삭제) [저장]과 같은 길 —
         //   결과는 CLI `nsql conn var <프로필>` 또는 프로필 파일의 `var.` 줄로 확인. `conn.vars:<프로필>` = 불러오기 + 프로필 변수 창 열기(캡처).
         if let Some(rest) = id.strip_prefix("conn.var:") {

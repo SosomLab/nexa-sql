@@ -424,6 +424,8 @@ struct App {
     open_txlog: bool,
     /// 우측 하단 토스트(오류 분류 · docs/42).
     toasts: toast::Toasts,
+    /// ★ 저장된 운영 프로필의 유형 내리기 무장(T-357 G8 · 키 = 프로필 이름 + 새 유형 · 3초) — `app/connwin.rs::set_profile_env_step`.
+    profile_env_arm: Option<(u64, Instant)>,
     /// ★ 서버 건강 레지스트리(docs/107 · T-313 ② · 끝점 단위 · `app/health.rs`).
     health: app::health::ServerHealth,
     /// ★ L0 네트워크 신호 감시(⑤ · `net.watch` · Windows iphlpapi · macOS SystemConfiguration · Linux = 없음) — 깃발은 `about_to_wait`에서 읽는다 · 없음 = 미지원 OS/끔.
@@ -2150,6 +2152,7 @@ fn main() {
         open_mem: false,
         open_vars: false,
         open_txlog: false,
+        profile_env_arm: None,
         toasts,
         tx_warn: txwarn::TxWarn::default(),
         tx_guard_next: Instant::now(),

@@ -1443,6 +1443,36 @@ pub(crate) fn env_change_needs_confirm(
     setting_on && cur == Some(nsql_script::ConnEnv::Prod) && new != Some(nsql_script::ConnEnv::Prod)
 }
 
+/// 저장된 프로필의 유형을 바꾸려 할 때의 다음 걸음(T-357 G8 · 12-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProfileEnvStep {
+    /// 값이 같다 — 아무것도 쓰지 않는다.
+    Noop,
+    /// 운영을 내리는 첫 시도 — 무장만 하고 저장하지 않는다.
+    Arm,
+    /// 저장한다.
+    Apply,
+}
+
+/// ★ 프로필 영속 유형 변경의 2단 확인(T-357 G8 · docs/114 E4와 같은 길): **저장된 운영 프로필을 다른 유형으로 내릴 때**만
+/// 첫 시도는 무장(`Arm`) · 확인 창 안의 같은 선택(`armed_same`)이나 토스트 [실행](`forced`)이면 저장(`Apply`). 운영으로 올리기 ·
+/// 운영이 아닌 유형 간 이동 · 설정 `run.prod_confirm` 끔 = 바로 저장. 순수 판정(MC/DC = `profile_env_step_mcdc`).
+pub(crate) fn profile_env_step(
+    cur: Option<nsql_script::ConnEnv>,
+    new: Option<nsql_script::ConnEnv>,
+    setting_on: bool,
+    armed_same: bool,
+    forced: bool,
+) -> ProfileEnvStep {
+    if cur == new {
+        ProfileEnvStep::Noop
+    } else if env_change_needs_confirm(cur, new, setting_on) && !armed_same && !forced {
+        ProfileEnvStep::Arm
+    } else {
+        ProfileEnvStep::Apply
+    }
+}
+
 /// 실행할 항목만 남긴다(변경 없는 항목 제외) — 운영 확인·실행은 이 결과로 판단한다.
 pub(crate) fn run_needed_items(
     items: &[String],
@@ -1882,6 +1912,49 @@ mod tests {
             !f(Some(E::Prod), Some(E::Prod), true),
             "같은 값(앞 단계에서 변경 없음)"
         );
+    }
+
+    /// ★ 프로필 유형 변경 걸음 MC/DC(T-357 G8): 무장 = "운영을 내림 · 설정 켬 · 무장 안 됨 · 강제 아님" 넷이 모두 참일 때만.
+    #[test]
+    fn profile_env_step_mcdc() {
+        use super::{profile_env_step as f, ProfileEnvStep as S};
+        use nsql_script::ConnEnv as E;
+        // 기준: 넷 모두 참 → 무장.
+        assert_eq!(f(Some(E::Prod), Some(E::Dev), true, false, false), S::Arm);
+        assert_eq!(
+            f(Some(E::Prod), None, true, false, false),
+            S::Arm,
+            "운영 → 없음"
+        );
+        // 조건을 하나씩 뒤집으면 저장.
+        assert_eq!(
+            f(Some(E::Test), Some(E::Dev), true, false, false),
+            S::Apply,
+            "운영 아님"
+        );
+        assert_eq!(
+            f(Some(E::Prod), Some(E::Dev), false, false, false),
+            S::Apply,
+            "설정 끔"
+        );
+        assert_eq!(
+            f(Some(E::Prod), Some(E::Dev), true, true, false),
+            S::Apply,
+            "확인 창 안의 같은 선택"
+        );
+        assert_eq!(
+            f(Some(E::Prod), Some(E::Dev), true, false, true),
+            S::Apply,
+            "토스트 [실행]"
+        );
+        // 올리기 = 바로 · 같은 값 = 쓰지 않음(무장 · 강제여도).
+        assert_eq!(
+            f(None, Some(E::Prod), true, false, false),
+            S::Apply,
+            "올리기"
+        );
+        assert_eq!(f(Some(E::Prod), Some(E::Prod), true, false, false), S::Noop);
+        assert_eq!(f(Some(E::Prod), Some(E::Prod), true, true, true), S::Noop);
     }
 
     /// ★ 실행 필요 판단(10-01): 지금 유형과 같은 `CONNTYPE`만 변경 없음 · 다른 값·모르는 값·SQL은 실행 대상.

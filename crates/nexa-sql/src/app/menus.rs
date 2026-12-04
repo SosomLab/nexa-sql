@@ -1305,6 +1305,13 @@ impl App {
                 let name = x["profile.undo:".len()..].to_string();
                 self.undo_delete_profile(&name);
             }
+            // ★ 저장된 운영 프로필 유형 내리기 토스트의 [실행](T-357 G8) = `profile.env_force:<유형>:<이름>`(유형에는 `:`이 없다).
+            x if x.starts_with("profile.env_force:") => {
+                if let Some((env, name)) = x["profile.env_force:".len()..].split_once(':') {
+                    let (env, name) = (nsql_script::ConnEnv::from_name(env), name.to_string());
+                    self.set_profile_env_step(&name, env, true);
+                }
+            }
             "conn.export" => self.profiles_export_dialog(),
             "conn.import" => self.profiles_import_dialog(),
             "run.commit" | "run.rollback" => {
