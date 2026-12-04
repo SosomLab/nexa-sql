@@ -880,3 +880,165 @@ fn index_options_parse_normalize_and_render() {
         "{my:?}"
     );
 }
+
+/// T-525(12-04) 컬럼 이름을 바꾸면 인덱스 옵션 글(포함 컬럼 · 조건)의 이름도 따라간다 — 이름만 바뀐 인덱스는 다시 만들지 않고,
+/// 다시 만들 때는 새 이름으로 만든다. 문자열 리터럴 · `::타입` · 함수 이름 · 첨자는 건드리지 않는다.
+#[test]
+fn index_options_follow_column_rename() {
+    let one =
+        |from: &'static str, to: &'static str| move |c: &str| (c == from).then(|| to.to_string());
+    let r = |text: &str, from: &'static str, to: &'static str| {
+        rename_index_option_columns(text, &one(from, to))
+    };
+    // 포함 컬럼 = 정확히 같은 항목만 · 조건 = 식별자 낱말만.
+    assert_eq!(
+        r(
+            "USING btree INCLUDE (qty, qty2) WHERE (qty > 0) AND note = 'qty'",
+            "qty",
+            "amount"
+        ),
+        "USING btree INCLUDE (amount, qty2) WHERE (amount > 0) AND note = 'qty'"
+    );
+    // PostgreSQL 꼴: 형 변환의 타입 이름 · 함수 이름 · 배열 첨자는 그대로 · 인용된 이름은 같은 인용으로.
+    assert_eq!(
+        r(
+            "WHERE ((text)::text = 'a'::text) AND text(x) IS NOT NULL",
+            "text",
+            "body"
+        ),
+        "WHERE ((body)::text = 'a'::text) AND text(x) IS NOT NULL"
+    );
+    assert_eq!(
+        r("WHERE (\"Qty\" > 0) AND tags[1] = 'x'", "Qty", "Amount"),
+        "WHERE (\"Amount\" > 0) AND tags[1] = 'x'"
+    );
+    // 맨 이름 자리에 단순 소문자가 아닌 새 이름이 오면 인용한다(대문자가 접히지 않게).
+    assert_eq!(
+        r("WHERE qty > 0", "qty", "Order Qty"),
+        "WHERE \"Order Qty\" > 0"
+    );
+    // SQL Server 꼴: 대괄호 이름(안의 `]`는 겹친다).
+    assert_eq!(
+        r("CLUSTERED INCLUDE (b) WHERE ([b]>(0))", "b", "b]2"),
+        "CLUSTERED INCLUDE (b]2) WHERE ([b]]2]>(0))"
+    );
+    // 서로 맞바꾼 이름도 한 번에(차례로 바꾸면 섞인다).
+    let swap = |c: &str| match c {
+        "a" => Some("b".to_string()),
+        "b" => Some("a".to_string()),
+        _ => None,
+    };
+    assert_eq!(
+        rename_index_option_columns("INCLUDE (a, b) WHERE a > b", &swap),
+        "INCLUDE (b, a) WHERE b > a"
+    );
+    // 풀 수 없는 글 · 해당 없는 글은 그대로.
+    assert_eq!(r("INCLUDE (qty", "qty", "x"), "INCLUDE (qty");
+    assert_eq!(r("WHERE other > 0", "qty", "x"), "WHERE other > 0");
+
+    let orig = Table {
+        schema: "s".into(),
+        name: "t".into(),
+        columns: vec![
+            col("id", "int", false),
+            col("qty", "int", true),
+            col("note", "text", true),
+        ],
+        indexes: vec![Index {
+            name: "t_ix".into(),
+            cols: vec!["id".into()],
+            options: "INCLUDE (qty) WHERE qty > 0".into(),
+            ..Index::default()
+        }],
+        ..Table::default()
+    };
+    // ① 이름만 바꿈(편집기가 옵션 글을 옮겨 둔 상태) = 인덱스는 다시 만들지 않는다 · 문장은 컬럼 이름 바꾸기 하나.
+    let mut e = orig.editable();
+    e.columns[1].name = "amount".into();
+    e.indexes[0].options = "INCLUDE (amount) WHERE amount > 0".into();
+    let ch = diff(&orig, &e);
+    assert!(
+        !ch.iter()
+            .any(|c| matches!(c, Change::DropIndex(_) | Change::AddIndex(_))),
+        "{ch:?}"
+    );
+    assert_eq!(sqls(Dialect::Postgres, &orig, &e).len(), 1);
+    // ② 이름도 바꾸고 인덱스 컬럼도 고침 = 다시 만들되 새 이름으로(옛 이름이 문장에 남지 않는다).
+    e.indexes[0].cols = vec!["id".into(), "note".into()];
+    let all = sqls(Dialect::Postgres, &orig, &e).join("\n");
+    assert!(all.contains("INCLUDE (amount) WHERE amount > 0"), "{all}");
+    assert!(!all.contains("(qty)") && !all.contains("qty > 0"), "{all}");
+    // ③ 옵션 글을 옮기지 않은 채 두면(옛 이름) 달라진 것으로 본다 = 조용히 넘어가지 않는다.
+    let mut stale = orig.editable();
+    stale.columns[1].name = "amount".into();
+    assert!(diff(&orig, &stale)
+        .iter()
+        .any(|c| matches!(c, Change::DropIndex(_))));
+}
+
+/// T-525(12-04) SQL Server: 필터 인덱스의 조건이 쓰는 컬럼은 `sp_rename`이 거절한다(Msg 5074) → 이름 바꾸기 앞에서 지우고 뒤에서
+/// 새 이름으로 다시 만든다. 포함 컬럼만 걸린 인덱스 · 다른 방언은 그대로(이름 바꾸기 한 문장).
+#[test]
+fn mssql_recreates_filtered_index_around_column_rename() {
+    let orig = Table {
+        schema: "dbo".into(),
+        name: "t".into(),
+        columns: vec![
+            col("id", "int", false),
+            col("qty", "int", true),
+            col("n2", "int", true),
+        ],
+        indexes: vec![
+            Index {
+                name: "t_flt".into(),
+                cols: vec!["id".into()],
+                comment: "keep me".into(),
+                options: "INCLUDE (n2) WHERE ([qty]>(0))".into(),
+                ..Index::default()
+            },
+            Index {
+                name: "t_inc".into(),
+                cols: vec!["id".into()],
+                options: "INCLUDE (qty)".into(),
+                ..Index::default()
+            },
+        ],
+        ..Table::default()
+    };
+    // 편집기가 해 두는 것과 같게: 이름을 바꾸고 옵션 글도 옮겨 둔다.
+    let mut e = orig.editable();
+    e.columns[1].name = "amount".into();
+    e.indexes[0].options = "INCLUDE (n2) WHERE ([amount]>(0))".into();
+    e.indexes[1].options = "INCLUDE (amount)".into();
+    let ms = sqls(Dialect::Mssql, &orig, &e);
+    let pos = |needle: &str| {
+        ms.iter()
+            .position(|s| s.contains(needle))
+            .unwrap_or_else(|| panic!("{needle}: {ms:?}"))
+    };
+    let (drop, ren, add) = (pos("DROP INDEX"), pos("sp_rename"), pos("CREATE INDEX"));
+    assert!(drop < ren && ren < add, "{ms:?}");
+    assert!(
+        ms[drop].contains("t_flt") && ms[add].contains("WHERE ([amount]>(0))"),
+        "{ms:?}"
+    );
+    // 포함 컬럼만 걸린 인덱스는 건드리지 않는다 · 코멘트는 다시 만들 때 실린다.
+    assert!(!ms.iter().any(|s| s.contains("t_inc")), "{ms:?}");
+    assert!(ms.iter().any(|s| s.contains("keep me")), "{ms:?}");
+    // 그 인덱스의 이름도 함께 바꿨으면: 따로 이름 바꾸는 문장 없이 새 이름으로 다시 만든다.
+    e.indexes[0].name = "t_flt2".into();
+    let ms2 = sqls(Dialect::Mssql, &orig, &e);
+    assert!(
+        ms2.iter().any(|s| s.contains("CREATE INDEX t_flt2")),
+        "{ms2:?}"
+    );
+    assert_eq!(
+        ms2.iter().filter(|s| s.contains("sp_rename")).count(),
+        1,
+        "{ms2:?}"
+    );
+    // PostgreSQL은 서버가 조건 글을 따라 고친다 = 이름 바꾸기 한 문장.
+    e.indexes[0].name = "t_flt".into();
+    e.indexes[0].options = "INCLUDE (n2) WHERE ([amount]>(0))".into();
+    assert_eq!(sqls(Dialect::Postgres, &orig, &e).len(), 1);
+}

@@ -174,6 +174,117 @@ pub fn normalize_index_options(d: Dialect, text: &str) -> Option<String> {
     ok.then(|| o.text())
 }
 
+/// ★ 옵션 글 안의 컬럼 이름을 옮긴다(T-525 · 12-04 — 컬럼 이름을 바꾸면 포함 컬럼 · 조건 글도 따라간다). `map(옛 이름)` = 새 이름
+/// (`None` = 그대로). 포함 컬럼 = 항목이 이름과 정확히 같을 때 · 조건 = 식별자 낱말만(문자열 리터럴 · `::타입` · 함수 이름 `f(`는
+/// 건드리지 않는다 · 인용된 이름은 같은 인용으로 · 맨 이름은 소문자 단순 이름이면 그대로, 아니면 `"…"`로). 풀 수 없는 글은 그대로
+/// 돌려준다. 편집기의 이름 변경과 [`diff`]가 **같은 함수**를 쓴다(이름만 바뀐 인덱스를 다시 만들지 않게). 순수.
+#[must_use]
+pub fn rename_index_option_columns(text: &str, map: &dyn Fn(&str) -> Option<String>) -> String {
+    let Some(mut o) = parse_index_options(text) else {
+        return text.to_string();
+    };
+    for c in &mut o.include {
+        if let Some(n) = map(c) {
+            *c = n;
+        }
+    }
+    o.filter = rename_in_expr(&o.filter, map);
+    o.text()
+}
+
+/// 조건 식 글의 식별자 낱말을 옮긴다([`rename_index_option_columns`]의 조건 몫). 순수.
+fn rename_in_expr(expr: &str, map: &dyn Fn(&str) -> Option<String>) -> String {
+    fn bare_ok(n: &str) -> bool {
+        let mut cs = n.chars();
+        cs.next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+            && cs.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    }
+    let cs: Vec<char> = expr.chars().collect();
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    // 식별자 뒤가 `(`면 함수 이름이다(빈칸 건너).
+    let call_follows = |mut j: usize| {
+        while cs.get(j).is_some_and(|c| c.is_whitespace()) {
+            j += 1;
+        }
+        cs.get(j) == Some(&'(')
+    };
+    let mut out = String::with_capacity(expr.len());
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        // `::타입`(PostgreSQL 형 변환) 바로 뒤의 낱말은 타입 이름이다.
+        let after_cast = i >= 2 && cs[i - 1] == ':' && cs[i - 2] == ':';
+        // `[`가 인용 이름의 시작인가(SQL Server) — 식 뒤에 붙은 `a[1]` · `ARRAY[…]` · `text[]`는 첨자다.
+        let bracket_ident =
+            c == '[' && !(i > 0 && (word(cs[i - 1]) || matches!(cs[i - 1], ']' | ')' | '"')));
+        if c == '\'' {
+            // 문자열 리터럴(`''` = 따옴표 하나) — 그대로.
+            let st = i;
+            i += 1;
+            while i < cs.len() {
+                if cs[i] == '\'' {
+                    if cs.get(i + 1) == Some(&'\'') {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.extend(&cs[st..i.min(cs.len())]);
+        } else if c == '"' || c == '`' || bracket_ident {
+            let close = if c == '[' { ']' } else { c };
+            let st = i;
+            let mut name = String::new();
+            let mut closed = false;
+            i += 1;
+            while i < cs.len() {
+                if cs[i] == close {
+                    if cs.get(i + 1) == Some(&close) {
+                        name.push(close);
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                name.push(cs[i]);
+                i += 1;
+            }
+            match map(&name).filter(|_| closed && !after_cast && !call_follows(i)) {
+                Some(n) => {
+                    out.push(c);
+                    out.push_str(&n.replace(close, &format!("{close}{close}")));
+                    out.push(close);
+                }
+                None => out.extend(&cs[st..i]),
+            }
+        } else if c.is_alphabetic() || c == '_' {
+            let st = i;
+            while i < cs.len() && word(cs[i]) {
+                i += 1;
+            }
+            let name: String = cs[st..i].iter().collect();
+            match map(&name).filter(|_| !after_cast && !call_follows(i)) {
+                Some(n) if bare_ok(&n) => out.push_str(&n),
+                Some(n) => {
+                    out.push('"');
+                    out.push_str(&n.replace('"', "\"\""));
+                    out.push('"');
+                }
+                None => out.push_str(&name),
+            }
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Table {
     pub schema: String,
@@ -554,7 +665,7 @@ pub fn diff(orig: &Table, edit: &Table) -> Vec<Change> {
             Some(o) => {
                 if o.unique != i.unique
                     || renamed(&o.cols, orig, edit) != i.cols
-                    || o.options != i.options
+                    || renamed_options(&o.options, edit) != i.options
                 {
                     out.push(Change::DropIndex(o.clone()));
                     out.push(Change::AddIndex(i.clone()));
@@ -604,6 +715,19 @@ fn renamed(cols: &[String], orig: &Table, edit: &Table) -> Vec<String> {
             index_col(now, coll, desc)
         })
         .collect()
+}
+
+/// 원본 인덱스의 옵션 글을 편집 뒤 컬럼 이름으로(이름만 바뀐 컬럼 = 옵션 변경 아님 · T-525 12-04).
+fn renamed_options(options: &str, edit: &Table) -> String {
+    if options.is_empty() {
+        return String::new();
+    }
+    rename_index_option_columns(options, &|old| {
+        edit.columns
+            .iter()
+            .find(|e| e.origin.as_deref() == Some(old) && e.name != old)
+            .map(|e| e.name.clone())
+    })
 }
 
 /// ★ 인덱스 컬럼 항목의 정렬 꼬리(T-525 · 11-29): 모델의 `Index.cols` 한 항목은 `이름`(오름차순) 또는 `이름 DESC`(내림차순 ·
@@ -656,7 +780,81 @@ pub fn index_col(name: &str, coll: Option<&str>, desc: bool) -> String {
 /// 마지막) → 인덱스 → 코멘트 → 테이블 이름. 이름 바꾸기 뒤의 문장은 새 컬럼 이름을 쓴다.
 #[must_use]
 pub fn plan(d: Dialect, orig: &Table, changes: &[Change]) -> Plan {
-    render::plan(d, orig, changes)
+    match recreate_filtered_indexes(d, orig, changes) {
+        Some(fixed) => render::plan(d, orig, &fixed),
+        None => render::plan(d, orig, changes),
+    }
+}
+
+/// ★ SQL Server: 필터(부분) 인덱스의 **조건이 쓰는 컬럼**은 이름을 바꿀 수 없다(`sp_rename` → Msg 5074 "The index … is dependent on
+/// column …" · 12-04 실서버 확인 — 포함 컬럼은 된다) → 그런 인덱스를 이름 바꾸기 앞에서 지우고 뒤에서 새 이름으로 다시 만든다.
+/// 이미 다시 만드는 인덱스는 그대로 · 이름 · 코멘트만 바뀌던 인덱스는 그 변경을 다시 만들기에 싣는다. 해당 없으면 `None`. 순수.
+fn recreate_filtered_indexes(d: Dialect, orig: &Table, changes: &[Change]) -> Option<Vec<Change>> {
+    if d != Dialect::Mssql {
+        return None;
+    }
+    let renames: Vec<(&str, &str)> = changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::RenameColumn { from, to } => Some((from.as_str(), to.as_str())),
+            _ => None,
+        })
+        .collect();
+    if renames.is_empty() {
+        return None;
+    }
+    let map = |old: &str| {
+        renames
+            .iter()
+            .find(|(f, _)| *f == old)
+            .map(|(_, t)| (*t).to_string())
+    };
+    let mut out = changes.to_vec();
+    let mut touched = false;
+    for o in &orig.indexes {
+        let filter = parse_index_options(&o.options)
+            .map(|p| p.filter)
+            .unwrap_or_default();
+        if filter.is_empty() || rename_in_expr(&filter, &map) == filter {
+            continue;
+        }
+        let dropped = changes
+            .iter()
+            .any(|c| matches!(c, Change::DropIndex(i) if i.name == o.name));
+        if dropped {
+            continue;
+        }
+        // 편집 뒤 인덱스 = 이름 · 코멘트 변경에 실린 것이 있으면 그것, 없으면 원본에서 컬럼 이름만 옮긴 것.
+        let is_mine = |i: &Index| i.origin.as_deref() == Some(o.name.as_str());
+        let edited = changes.iter().find_map(|c| match c {
+            Change::RenameIndex { index, .. } | Change::IndexComment { index, .. }
+                if is_mine(index) =>
+            {
+                Some(index.clone())
+            }
+            _ => None,
+        });
+        let now = edited.unwrap_or_else(|| Index {
+            cols: o
+                .cols
+                .iter()
+                .map(|c| {
+                    let (n, coll, desc) = split_index_col(c);
+                    index_col(&map(n).unwrap_or_else(|| n.to_string()), coll, desc)
+                })
+                .collect(),
+            options: rename_index_option_columns(&o.options, &map),
+            origin: Some(o.name.clone()),
+            ..o.clone()
+        });
+        out.retain(|c| {
+            !matches!(c, Change::RenameIndex { index, .. } | Change::IndexComment { index, .. } if is_mine(index))
+        });
+        out.push(Change::DropIndex(o.clone()));
+        out.push(Change::AddIndex(now));
+        touched = true;
+    }
+    touched.then_some(out)
 }
 
 /// 적용 전에 물어볼 위험 검사 질의(전부 `SELECT COUNT(*)` 한 행 · 적용 전 이름 기준).

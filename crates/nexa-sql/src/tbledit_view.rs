@@ -1276,8 +1276,19 @@ impl TableEditView {
                                 }
                             }
                             for i in &mut self.edit.indexes {
-                                for ic in i.cols.iter_mut().filter(|ic| **ic == old) {
-                                    ic.clone_from(&new);
+                                // 항목은 `이름 [COLLATE 콜레이션] [DESC]`일 수 있다 — 이름만 옮기고 꼬리는 그대로(12-04).
+                                for ic in &mut i.cols {
+                                    let (n, coll, desc) = nsql_ddl::split_index_col(ic);
+                                    if n == old {
+                                        *ic = nsql_ddl::index_col(&new, coll, desc);
+                                    }
+                                }
+                                // 옵션 글(포함 컬럼 · 조건) 안의 이름도 따라간다(12-04 · `diff`가 같은 함수로 견준다).
+                                if !i.options.is_empty() {
+                                    i.options =
+                                        nsql_ddl::rename_index_option_columns(&i.options, &|c| {
+                                            (c == old).then(|| new.clone())
+                                        });
                                 }
                             }
                         }
@@ -3173,6 +3184,40 @@ mod tests {
         assert!(v.dump().contains("ilocked|0|U\n"));
         assert!(v.cell_editable(row, 2));
         assert!(v.remove_row(0));
+    }
+
+    /// T-525(12-04): 컬럼 이름을 바꾸면 인덱스의 `이름 DESC` 항목과 옵션 글(포함 컬럼 · 조건)도 따라가고, 이름만 바뀐 인덱스는
+    /// 다시 만들지 않는다(문장 = 컬럼 이름 바꾸기 하나).
+    #[test]
+    fn column_rename_carries_index_order_and_options() {
+        let mut v = TableEditView::new(Dialect::Postgres, "app", "item", false);
+        let c = |n: &str| Column {
+            name: n.into(),
+            data_type: "integer".into(),
+            nullable: true,
+            ..Column::default()
+        };
+        v.load(Table {
+            schema: "app".into(),
+            name: "item".into(),
+            columns: vec![c("id"), c("qty")],
+            indexes: vec![nsql_ddl::Index {
+                name: "item_ix".into(),
+                cols: vec!["qty DESC".into()],
+                options: "INCLUDE (qty) WHERE qty > 0".into(),
+                ..nsql_ddl::Index::default()
+            }],
+            ..Table::default()
+        });
+        v.set_index_lock(true, Vec::new());
+        v.set_section(Section::Columns);
+        assert!(v.set_cell(1, 0, "amount"));
+        let ix = &v.edited().indexes[0];
+        assert_eq!(ix.cols, ["amount DESC"]);
+        assert_eq!(ix.options, "INCLUDE (amount) WHERE amount > 0");
+        let stmts = &v.plan().stmts;
+        assert_eq!(stmts.len(), 1, "{stmts:?}");
+        assert!(stmts[0].sql.contains("RENAME COLUMN"), "{stmts:?}");
     }
 
     #[test]
