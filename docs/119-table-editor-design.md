@@ -811,6 +811,21 @@ SQLite(9차 보완 = 20e7706b에 든 자동 인덱스 숨김) — `item`(`code T
 
 **검증** — nsql-ddl 17/0(`index_options_parse_normalize_and_render` 등) · nsql-catalog 44/0 · 편집기 28/0 · V1 새 `tbledit-ixopts`(실서버 PG 17 13 + SQL Server 2022 17 = 30/0 · 로컬 Docker) · 통합 53/0/1.
 
-**제약** — 조건 글 · 포함 컬럼 글 안의 컬럼 이름은 컬럼 이름 변경을 따라가지 않는다 · MySQL · Oracle · SQLite 인덱스 옵션은 종전처럼 읽어서 잠근다.
+**제약** — ~~조건 글 · 포함 컬럼 글 안의 컬럼 이름은 컬럼 이름 변경을 따라가지 않는다~~(✅ 12-04 · §10-18 · 1891ee83) · MySQL · Oracle · SQLite 인덱스 옵션은 종전처럼 읽어서 잠근다.
 
 **남은 것(§10-3 11)** — 없음(방언 옵션 쓰기 = PG · SQL Server로 끝) · 그 밖 = 테이블 저장 옵션 · 2단계(E-5).
+
+### 10-18. 15차(12-04 · 컬럼 이름 변경이 인덱스 옵션 글 · 정렬 꼬리 항목을 따라간다 + SQL Server 필터 인덱스 재생성 · 커밋 1891ee83 · journal 12-04 §15)
+
+사용자 12-04 "T-525 진행해줘" · §10-17 "제약"의 첫 줄(옵션 글이 이름 변경을 따라가지 않음 = 그 인덱스를 다시 만들면 옛 이름이 남아 `CREATE INDEX` 실패).
+
+| 조각 | 내용 |
+|---|---|
+| 모델(순수) | `nsql_ddl::rename_index_option_columns` — 포함 컬럼 = **같은 항목만** · 조건 = **식별자 낱말만**(문자열 리터럴 · `::타입` · 함수 이름 `f(` · 배열 첨자는 그대로) · 인용 이름은 같은 인용으로 · 맨 이름 자리에 단순 소문자가 아닌 새 이름이면 `"…"`로 인용 |
+| 편집기 | `set_cell`의 컬럼 이름 변경이 옵션 글을 함께 옮긴다 · **발견 1(함께 고침)** = 인덱스 컬럼 항목이 `이름 DESC` · `이름 COLLATE …` 꼴이면 이름 변경 전파가 따라가지 않았다(종전 = 항목 글 전체가 옛 이름과 같을 때만 · `tbledit_view.rs`) → `split_index_col`로 이름만 옮긴다 |
+| 차이 | diff가 같은 함수(`renamed_options`)로 견준다 = 이름만 바뀐 인덱스는 다시 만들지 않는다 |
+| SQL Server(**발견 2 · 실서버 확인**) | 필터 인덱스의 조건이 쓰는 컬럼의 `sp_rename`을 서버가 거절한다 = `[Msg 5074] The index '…' is dependent on column '…'`(SQL Server 2022 로컬 컨테이너 · 포함 컬럼만 걸린 경우는 된다) → `plan()`이 SQL Server일 때 **그런 인덱스만** 이름 바꾸기 앞에서 `DROP` · 뒤에서 새 이름으로 `CREATE`(`recreate_filtered_indexes` · 순수 · 이름 · 코멘트만 바뀌던 변경은 다시 만들기에 실음 · 이미 다시 만드는 인덱스는 그대로) · 종전 = 적용 실패(변경 없음) · 실측 문장 순서 = `DROP INDEX nsqlt_ixr_i1` → `sp_rename amount → cnt` → `CREATE INDEX … (name, id) INCLUDE (cnt) WHERE ([cnt]>(0))` |
+
+**검증(개발 회신)** — nsql-ddl 19/0(`index_options_follow_column_rename` · `mssql_recreates_filtered_index_around_column_rename`) · nexa-sql 749/0/6 ignored(`column_rename_carries_index_order_and_options`) · clippy ✓ · check-3os --quick ✓ · V1 새 `scripts/v1/tbledit-ixrename.sh`(실서버 PG 17 + SQL Server 2022 로컬 컨테이너 · 헤드리스) = 28 통과 + 1 실패(`ms-c-no-old-name` = **기대값 오류**: `sp_rename` 문장의 옛 이름에 걸림 → 기대 글을 `WHERE ([amount]`로 고침 · 다시 돌리지 않고 앞 실행 산출물로 판정 = 커밋된 스크립트 그대로의 전체 재실행은 안 함) · 기존 `tbledit-ixopts` 30/0(회귀) · 두 V1 끝에 `WARN [stall] 2줄`(원인 미확인 · journal 12-04 §15).
+
+**한계** — 조건 글의 맨 이름은 정확히 같은 표기만 옮긴다(대소문자만 다른 표기는 그대로) · **CHECK 제약 식 안의 이름은 범위 밖**(같은 종류의 구멍일 수 있음 = 미확인 · T-525 다음 조각) · SQL Server 큰 테이블의 필터 인덱스 재생성은 시간이 걸리나 별도 경고 없음(미리보기 문장에는 보인다) · Oracle · MySQL · SQLite = 해당 없음(옵션 글 = PG · SQL Server만).
