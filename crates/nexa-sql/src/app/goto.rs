@@ -103,15 +103,44 @@ pub(crate) fn goto_help_items() -> Vec<(String, String)> {
 impl App {
     /// Ctrl+P — 원천을 모아 팔레트를 Goto 모드로 연다 · 프로젝트 폴더 파일은 캐시(없거나 묵으면 뒤에서 열거해 도착하는 대로 보탬).
     pub(crate) fn open_goto_anything(&mut self, prefill: &str) {
+        // 계측(`NSQL_TRACE_PALETTE=1`): 여는 순간의 단계별 µs 한 줄.
+        let trace = crate::palette::trace_palette();
+        let t0 = Instant::now();
+        let mut marks: Vec<(&str, u128)> = Vec::new();
+        let mut mark = |what: &'static str| {
+            if trace {
+                marks.push((what, t0.elapsed().as_micros()));
+            }
+        };
         self.goto_refresh_files();
+        mark("refresh");
         let files = self.goto_file_items();
+        mark("files");
         self.goto_sent = self.goto_files.len();
         self.goto_last_push = Instant::now();
         let cmds = self.palette_commands();
+        mark("cmds");
         let syms = self.goto_symbol_items();
-        let lines = self.goto_doc_lines();
+        mark("syms");
+        // ★ `%` 빠른 검색의 문서 줄은 그 모드에 들어갈 때 채운다(지연 로딩 · `goto_lines_pump`).
+        let lines: Vec<String> = Vec::new();
+        mark("lines");
+        let n = (files.len(), cmds.len(), syms.len(), lines.len());
         self.palette
             .open_goto(files, cmds, syms, lines, goto_help_items(), prefill);
+        self.palette.defer_doc_lines();
+        mark("open");
+        if trace {
+            let line: Vec<String> = marks.iter().map(|(k, v)| format!("{k} {v}")).collect();
+            eprintln!(
+                "[palette] open files={} cmds={} syms={} lines={} · {} (us cumulative)",
+                n.0,
+                n.1,
+                n.2,
+                n.3,
+                line.join(" · ")
+            );
+        }
         self.palette.set_scanning(self.goto_walk.is_some());
         self.palette.set_files_note(&self.goto_files_note());
         self.ime_refresh();
@@ -181,34 +210,30 @@ impl App {
         from: usize,
         seen: &std::collections::HashSet<PathBuf>,
     ) -> Vec<(String, String)> {
-        let mut cmds: Vec<(String, String)> = Vec::new();
         let roots = &self.goto_files_key;
+        let n = self.goto_files.len().saturating_sub(from);
+        let mut cmds: Vec<(String, String)> = Vec::with_capacity(n);
+        // ★ 빠른 길(12-05 — 열 때마다 파일 수만 개의 라벨을 만든다): 폴더 · 경로가 UTF-8이면 글자 비교로 상대 경로를 자르고 라벨을
+        //   한 번에 조립한다(경로 구성 요소 순회 · 중간 `String` 여럿 없음). 꼴은 느린 길과 같다(시험 `project_labels_fast_equals_slow`).
+        let root_strs: Vec<Option<(&str, &str)>> = roots
+            .iter()
+            .map(|r| {
+                let s = r.to_str()?;
+                let leaf = r.file_name()?.to_str()?;
+                Some((s.trim_end_matches(['/', '\\']), leaf))
+            })
+            .collect();
+        let multi = roots.len() > 1;
+        let check_seen = !seen.is_empty();
         for (i, p) in self.goto_files.iter().enumerate().skip(from) {
-            if seen.contains(p) {
+            if check_seen && seen.contains(p) {
                 continue;
             }
-            let name = p
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            // 상대 경로 = 그 파일이 속한 프로젝트 폴더 기준(여러 폴더면 폴더 이름부터).
-            let rel = roots
-                .iter()
-                .find_map(|r| p.strip_prefix(r).ok().map(|rel| (r, rel)))
-                .map(|(r, rel)| {
-                    let root = r
-                        .file_name()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let rel = rel.to_string_lossy().replace('\\', "/");
-                    if roots.len() > 1 {
-                        format!("{root}/{rel}")
-                    } else {
-                        rel
-                    }
-                })
-                .unwrap_or_else(|| nexa_fs::path::display(p));
-            cmds.push((format!("file.path:{i}"), format!("{name}  -  {rel}")));
+            let label = p
+                .to_str()
+                .and_then(|ps| fast_project_label(ps, &root_strs, multi))
+                .unwrap_or_else(|| slow_project_label(p, roots));
+            cmds.push((format!("file.path:{i}"), label));
         }
         cmds
     }
@@ -590,18 +615,16 @@ impl App {
             return Vec::new();
         }
         let tab = self.editors.tab_id(i);
-        let (rev, text) = {
-            let ed = self.editors.cur();
-            (ed.rev(), ed.text())
-        };
+        let rev = self.editors.cur().rev();
         let dialect = Some(self.sess.dialect);
+        // ★ 문서 글은 아웃라인 캐시가 묵었을 때만 읽는다(12-05 — 종전 = 열 때마다 문서 통째 복사 + 아웃라인 복제).
+        let editors = &self.editors;
         let ol = self
             .intel
-            .outline_for(tab, rev, &|| text.clone(), dialect)
-            .clone();
+            .outline_for(tab, rev, &|| editors.cur().text(), dialect);
         // ★ 아웃라인 패널과 같은 종류 토글(T-422 · `outline.show_*`) — 문장은 켰을 때만 · 숨은 조상은 건너뛴 유효 깊이로 들여쓴다.
         let cfg = self.outline_panel.cfg();
-        crate::outline_panel::visible_tree(&cfg, &ol)
+        crate::outline_panel::visible_tree(&cfg, ol)
             .into_iter()
             .map(|v| {
                 let s = &ol.symbols[v.idx];
@@ -618,6 +641,15 @@ impl App {
                 )
             })
             .collect()
+    }
+
+    /// `%` 모드가 문서 줄을 기다리면 채운다(호스트 틱 · 평소 = 깃발 하나 읽기).
+    pub(crate) fn goto_lines_pump(&mut self) {
+        if self.palette.take_want_lines() {
+            let lines = self.goto_doc_lines();
+            self.palette.set_doc_lines(lines);
+            self.redraw();
+        }
     }
 
     /// `%` 빠른 검색의 원천 = 현재 파일 줄(상한 · 큰 파일 모드는 비움).
@@ -669,5 +701,116 @@ impl App {
             return true;
         }
         false
+    }
+}
+
+/// 프로젝트 파일 라벨 `이름  -  상대 경로`(폴더가 여럿이면 폴더 이름부터) — 종전 꼴 그대로(느린 길 · UTF-8이 아닌 경로 등).
+fn slow_project_label(p: &Path, roots: &[PathBuf]) -> String {
+    let name = p
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // 상대 경로 = 그 파일이 속한 프로젝트 폴더 기준(여러 폴더면 폴더 이름부터).
+    let rel = roots
+        .iter()
+        .find_map(|r| p.strip_prefix(r).ok().map(|rel| (r, rel)))
+        .map(|(r, rel)| {
+            let root = r
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            if roots.len() > 1 {
+                format!("{root}/{rel}")
+            } else {
+                rel
+            }
+        })
+        .unwrap_or_else(|| nexa_fs::path::display(p));
+    format!("{name}  -  {rel}")
+}
+
+/// [`slow_project_label`]과 같은 글을 글자 비교로(해당 폴더를 못 찾거나 애매한 꼴이면 `None` → 느린 길). `roots` = (폴더 글 · 폴더 이름).
+fn fast_project_label(ps: &str, roots: &[Option<(&str, &str)>], multi: bool) -> Option<String> {
+    let sep = |c: char| c == '/' || c == '\\';
+    for r in roots {
+        // UTF-8이 아닌 폴더가 하나라도 앞에 있으면 순서를 보장할 수 없다 → 느린 길.
+        let (root, leaf) = (*r)?;
+        if root.is_empty() {
+            return None;
+        }
+        let Some(rest) = ps.strip_prefix(root) else {
+            continue;
+        };
+        // 폴더 이름의 경계에서 끊겨야 한다(`/a/bc`는 `/a/b` 아래가 아니다).
+        let rel = rest.strip_prefix(sep)?;
+        // 겹친 구분자 · `.`/`..` 구성 요소가 있으면 경로 정규화가 달라질 수 있다 → 느린 길.
+        if rel.is_empty()
+            || rel
+                .split(sep)
+                .any(|c| c.is_empty() || c == "." || c == "..")
+        {
+            return None;
+        }
+        let name = rel.rsplit(sep).next()?;
+        let mut out = String::with_capacity(name.len() + 5 + leaf.len() + 1 + rel.len());
+        out.push_str(name);
+        out.push_str("  -  ");
+        if multi {
+            out.push_str(leaf);
+            out.push('/');
+        }
+        if rel.contains('\\') {
+            out.extend(rel.chars().map(|c| if c == '\\' { '/' } else { c }));
+        } else {
+            out.push_str(rel);
+        }
+        return Some(out);
+    }
+    None
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::{fast_project_label, slow_project_label};
+    use std::path::PathBuf;
+
+    /// ★ 12-05 성능 수정의 회귀 방지: 빠른 길이 내는 라벨 = 느린 길의 라벨(빠른 길이 `None`이면 느린 길을 쓰므로 그 경우는 통과).
+    #[test]
+    fn project_labels_fast_equals_slow() {
+        let root_sets: [&[&str]; 3] = [&["/w/proj"], &["/w/proj", "/w/lib"], &["/w/a", "/w/a/b"]];
+        let files = [
+            "/w/proj/a.sql",
+            "/w/proj/sql/deep/x_1.sql",
+            "/w/lib/b.sql",
+            "/w/projx/a.sql",
+            "/w/a/b/c.sql",
+            "/w/a/c.sql",
+            "/w/proj/한글/주문.sql",
+            "/w/proj//dup.sql",
+            "/w/proj/./dot.sql",
+            "/elsewhere/z.sql",
+            "/w/proj",
+        ];
+        for roots in root_sets {
+            let rp: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
+            let rs: Vec<Option<(&str, &str)>> = rp
+                .iter()
+                .map(|r| Some((r.to_str()?, r.file_name()?.to_str()?)))
+                .collect();
+            for f in files {
+                if let Some(fast) = fast_project_label(f, &rs, rp.len() > 1) {
+                    assert_eq!(
+                        fast,
+                        slow_project_label(&PathBuf::from(f), &rp),
+                        "{f} in {roots:?}"
+                    );
+                }
+            }
+            // 흔한 꼴은 실제로 빠른 길을 탄다(늘 `None`이면 시험이 빈 껍데기다).
+            assert!(
+                fast_project_label(&format!("{}/x/y.sql", roots[0]), &rs, rp.len() > 1).is_some()
+            );
+        }
     }
 }

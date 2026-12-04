@@ -31,6 +31,9 @@ pub(crate) struct Palette {
     active: Active,
     /// 필터 결과 — cmds index (점수순).
     matches: Vec<usize>,
+    /// ★ 직전 질의를 통과한 후보(자르기 전 · 원천 순서) — 다음 질의가 그것을 **좁히기만** 하면(글자를 덧붙임 · 낱말을 더함) 이 후보만
+    ///   다시 채점한다(12-05 · 종전 = 글자마다 전체 N). 원천이 바뀌면 버린다.
+    pass: Option<PassCache>,
     sel: usize,
     /// 보이는 첫 행(전체 결과 기준) — 결과가 `MAX_ROWS`보다 많으면 ↑/↓·휠로 굴린다(사용자 09-19 마우스 보완).
     top: usize,
@@ -64,6 +67,10 @@ pub(crate) struct Palette {
     src_cmds: Src,
     src_syms: Src,
     doc_lines: Vec<String>,
+    /// ★ `%` 빠른 검색의 문서 줄은 **그 모드에 들어갈 때** 받는다(12-05 지연 로딩 — 종전 = 열 때마다 문서 통째 복사 + 줄마다 `String`).
+    ///   `lines_loaded` = 받았다 · `want_lines` = 호스트에 부탁했다(호스트 틱이 [`Palette::take_want_lines`]로 읽어 채운다).
+    lines_loaded: bool,
+    want_lines: bool,
     help: Vec<(String, String)>,
     /// 파일 모드 `이름:줄`의 줄 — Pick id에 `#L<n>` 꼬리로 붙인다.
     tail_line: Option<usize>,
@@ -80,6 +87,16 @@ pub(crate) struct Palette {
 pub(crate) struct Src {
     items: Vec<(String, String)>,
     lower: Vec<String>,
+    /// 파일 라벨 `이름  -  경로`의 이름 끝(소문자 라벨의 바이트 · 없으면 `u32::MAX`) — 키 입력마다 후보마다 찾지 않게 만들 때 한 번(12-05).
+    name_end: Vec<u32>,
+}
+
+/// 소문자 라벨에서 이름 끝(`  -  ` 앞)을 찾는다.
+fn name_end_of(lower: &str) -> u32 {
+    lower
+        .find("  -  ")
+        .and_then(|i| u32::try_from(i).ok())
+        .unwrap_or(u32::MAX)
 }
 
 impl Src {
@@ -90,9 +107,12 @@ impl Src {
     }
     fn extend(&mut self, items: Vec<(String, String)>, with_id: bool) {
         self.lower.reserve(items.len());
+        self.name_end.reserve(items.len());
         for (id, label) in &items {
             // 경로 구분자 정규화(사용자 10-07 "`/`로 되는 것은 `\`도"): 최근 파일 라벨은 OS 구분자(`~\Downloads\many`)라 질의와 같이 `/`로.
-            let mut l = norm_seps(&label.to_lowercase());
+            let mut l = lower_norm(label);
+            // 이름 경계는 id를 덧붙이기 전의 라벨에서.
+            self.name_end.push(name_end_of(&l));
             if with_id {
                 l.push(' ');
                 l.push_str(&id.to_lowercase());
@@ -113,6 +133,7 @@ impl Src {
             l.push(' ');
             l.push_str(&id.to_lowercase());
             s.lower.push(l);
+            s.name_end.push(u32::MAX);
             s.items.push((id, label));
         }
         s
@@ -129,6 +150,28 @@ enum Active {
     Files,
     Cmds,
     Syms,
+}
+
+/// 직전 질의의 통과 후보([`Palette::pass`]).
+#[derive(Debug)]
+struct PassCache {
+    active: Active,
+    files_mode: bool,
+    /// 그때의 원천 크기(달라졌으면 못 쓴다).
+    n: usize,
+    tokens: Vec<String>,
+    idx: Vec<u32>,
+}
+
+/// 새 토큰들이 옛 토큰들을 **좁히기만** 하는가: 옛 토큰마다 같은 자리의 새 토큰이 그것으로 시작한다(뒤에 낱말이 더 붙는 것은 AND라
+/// 좁히기). 부분열 일치는 질의에 글자를 덧붙이면 통과 집합이 줄기만 하므로, 이때는 옛 통과 후보만 다시 보면 된다. 순수.
+fn narrows(old: &[String], new: &[Tok]) -> bool {
+    !old.is_empty()
+        && new.len() >= old.len()
+        && old
+            .iter()
+            .zip(new)
+            .all(|(o, n)| n.text.starts_with(o.as_str()))
 }
 
 /// 퍼지 결과 상한 — 화면 12행에 넉넉히 · 그 이상은 부분 정렬(`select_nth`)로 끊는다(10k 전부 정렬 안 함).
@@ -204,6 +247,7 @@ impl Palette {
             cmds: Src::default(),
             active: Active::Own,
             matches: Vec::new(),
+            pass: None,
             sel: 0,
             top: 0,
             last_mouse: (i32::MIN, i32::MIN),
@@ -225,6 +269,8 @@ impl Palette {
             src_cmds: Src::default(),
             src_syms: Src::default(),
             doc_lines: Vec::new(),
+            lines_loaded: false,
+            want_lines: false,
             help: Vec::new(),
             tail_line: None,
             mode_hint: String::new(),
@@ -283,9 +329,32 @@ impl Palette {
         self.src_cmds = Src::from_keyed(cmds);
         self.src_syms = Src::from_items(syms, false);
         self.doc_lines = doc_lines;
+        self.lines_loaded = true;
+        self.want_lines = false;
         self.help = help;
         self.goto_mode = true;
         self.open_with(prefill, t(Msg::PhGoto));
+    }
+
+    /// 문서 줄을 나중에 받겠다고 표시한다(호스트가 [`Self::open_goto`]에 빈 줄을 넘긴 직후).
+    pub(crate) fn defer_doc_lines(&mut self) {
+        self.lines_loaded = false;
+        self.want_lines = false;
+    }
+
+    /// `%` 모드가 문서 줄을 기다리는가(한 번 읽으면 꺼진다) — 호스트 틱이 읽어 [`Self::set_doc_lines`]로 채운다.
+    pub(crate) fn take_want_lines(&mut self) -> bool {
+        self.open && std::mem::take(&mut self.want_lines)
+    }
+
+    /// 문서 줄 도착 → 다시 거른다.
+    pub(crate) fn set_doc_lines(&mut self, lines: Vec<String>) {
+        self.doc_lines = lines;
+        self.lines_loaded = true;
+        self.want_lines = false;
+        if self.open && self.goto_mode {
+            self.refilter(true);
+        }
     }
 
     /// 자체 시험 덤프: `mode=goto|cmd query=… rows=N sel=i` + 보이는 행 라벨.
@@ -329,6 +398,7 @@ impl Palette {
     pub(crate) fn set_files(&mut self, files: Vec<(String, String)>) {
         if self.goto_mode {
             self.src_files = Src::from_items(files, false);
+            self.pass = None;
             self.refilter(true);
         }
     }
@@ -339,6 +409,7 @@ impl Palette {
             return;
         }
         self.src_files.extend(files, false);
+        self.pass = None;
         if self.active == Active::Files {
             self.refilter(true);
         }
@@ -549,6 +620,7 @@ impl Palette {
         let mut inv = Invalidations::default();
         self.layout(&mut inv);
         self.last_query.clear();
+        self.pass = None;
         self.refilter(true);
     }
 
@@ -684,7 +756,24 @@ impl Palette {
         }
     }
 
+    /// 거르기 + 계측(`NSQL_TRACE_PALETTE=1`일 때만 stderr 한 줄 — 후보 수 · 질의 · 결과 수 · µs · `scripts/perf.sh` palette 단계가 읽는다).
     fn refilter(&mut self, force: bool) {
+        if !trace_palette() {
+            self.refilter_inner(force);
+            return;
+        }
+        let t0 = std::time::Instant::now();
+        self.refilter_inner(force);
+        eprintln!(
+            "[palette] refilter n={} q={:?} matches={} us={}",
+            self.items().len(),
+            self.last_query,
+            self.matches.len(),
+            t0.elapsed().as_micros()
+        );
+    }
+
+    fn refilter_inner(&mut self, force: bool) {
         if self.prompt.is_some() {
             self.matches.clear();
             return;
@@ -734,6 +823,10 @@ impl Palette {
                     self.mode_hint = t(Msg::PalHintWorkspaceSym).to_string();
                 }
                 GotoMode::QuickSearch => {
+                    // 문서 줄이 아직 없으면 호스트에 부탁한다(다음 틱에 채워져 다시 거른다).
+                    if !self.lines_loaded {
+                        self.want_lines = true;
+                    }
                     let needle = rest.trim().to_lowercase();
                     let items: Vec<(String, String)> = self
                         .doc_lines
@@ -770,32 +863,55 @@ impl Palette {
             q
         };
         // 띄어쓰기 = 낱말 토큰(각각 퍼지 · AND) · `\` = `/`(라벨 캐시와 같은 정규화).
-        let tokens: Vec<Vec<char>> = query_tokens(&q);
+        let tokens: Vec<Tok> = prep_tokens(&q);
         let mut hidden = 0usize;
+        let active = self.active;
         let src = self.items();
+        // 직전 통과 후보를 다시 쓸 수 있는가(같은 원천 · 같은 크기 · 좁히기만 하는 질의) — 임시 원천(`Own`)은 매번 바뀌므로 쓰지 않는다.
+        let reuse: Option<&[u32]> = self
+            .pass
+            .as_ref()
+            .filter(|p| {
+                active != Active::Own
+                    && p.active == active
+                    && p.files_mode == files_mode
+                    && p.n == src.len()
+                    && narrows(&p.tokens, &tokens)
+            })
+            .map(|p| p.idx.as_slice());
+        let mut passed: Option<Vec<u32>> = None;
         // 빈 질의 = 점수 없이 원천 순서 그대로(열린 탭 → 최근 → 프로젝트 = 이미 그 순서 · 10k 정렬 안 함).
         let mut matches: Vec<usize> = if tokens.is_empty() {
             (0..src.len()).collect()
         } else {
-            let mut scored: Vec<(i32, usize)> = src
-                .lower
-                .iter()
-                .enumerate()
-                .filter_map(|(i, l)| {
-                    // 파일 모드 라벨 = `이름  -  경로` → 이름 경계(바이트) · 그 안 일치 우선.
-                    let name_end = if files_mode { l.find("  -  ") } else { None };
-                    query_score(&tokens, l, name_end).map(|s| {
-                        (
-                            s + if files_mode {
-                                tier_bonus(&src.items[i].0)
-                            } else {
-                                0
-                            },
-                            i,
-                        )
-                    })
+            let score_of = |i: usize| -> Option<(i32, usize)> {
+                let l = &src.lower[i];
+                // 파일 모드 라벨 = `이름  -  경로` → 이름 경계(바이트) · 그 안 일치 우선.
+                let name_end = if files_mode {
+                    Some(src.name_end[i])
+                        .filter(|e| *e != u32::MAX)
+                        .map(|e| e as usize)
+                } else {
+                    None
+                };
+                query_score_tok(&tokens, l, name_end).map(|s| {
+                    (
+                        s + if files_mode {
+                            tier_bonus(&src.items[i].0)
+                        } else {
+                            0
+                        },
+                        i,
+                    )
                 })
-                .collect();
+            };
+            let mut scored: Vec<(i32, usize)> = match reuse {
+                Some(idx) => idx.iter().filter_map(|&i| score_of(i as usize)).collect(),
+                None => (0..src.len()).filter_map(score_of).collect(),
+            };
+            if active != Active::Own && u32::try_from(src.len()).is_ok() {
+                passed = Some(scored.iter().map(|(_, i)| *i as u32).collect());
+            }
             // 상위 K만 — 넘치면 부분 정렬로 K개를 뽑은 뒤 그 안에서만 정렬(10k 전부 정렬 안 함).
             if scored.len() > TOP_K {
                 hidden = scored.len() - TOP_K;
@@ -809,6 +925,7 @@ impl Palette {
             });
             scored.into_iter().map(|(_, i)| i).collect()
         };
+        let n = src.len();
         if by_kind {
             // 종류별 = 라벨의 `—  종류` 뒤를 1차 키로(안정 정렬 · 원래 순서 보존).
             matches.sort_by_cached_key(|&i| {
@@ -822,6 +939,13 @@ impl Palette {
             });
         }
         self.matches = matches;
+        self.pass = passed.map(|idx| PassCache {
+            active,
+            files_mode,
+            n,
+            tokens: tokens.into_iter().map(|t| t.text).collect(),
+            idx,
+        });
         self.more_hidden = hidden;
         self.sel = 0;
         self.top = 0;
@@ -1173,6 +1297,20 @@ pub(crate) fn fuzzy_score(query: &str, label: &str) -> Option<i32> {
 }
 
 /// 경로 구분자 정규화 — `\`를 `/`로(라벨 캐시·질의 양쪽 · Windows 최근 파일 라벨과 프로젝트 상대 경로가 한 어휘가 된다 · 사용자 10-07).
+/// 라벨 → 채점용 글(소문자 + 경로 구분자 `/`) — `norm_seps(&label.to_lowercase())`와 같은 값을 **할당 한 번**으로(12-05 · 종전 = 두 번 ·
+/// 파일 수만 개를 열 때마다). ASCII면 바이트 소문자화.
+fn lower_norm(label: &str) -> String {
+    let mut l = if label.is_ascii() {
+        label.to_ascii_lowercase()
+    } else {
+        label.to_lowercase()
+    };
+    if l.contains('\\') {
+        l = l.replace('\\', "/");
+    }
+    l
+}
+
 fn norm_seps(s: &str) -> String {
     if s.contains('\\') {
         s.replace('\\', "/")
@@ -1189,6 +1327,12 @@ pub(crate) fn query_tokens(q: &str) -> Vec<Vec<char>> {
         .collect()
 }
 
+/// 팔레트 계측 스위치(`NSQL_TRACE_PALETTE=1` · 한 번만 읽는다).
+pub(crate) fn trace_palette() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("NSQL_TRACE_PALETTE").is_some_and(|v| v != "0"))
+}
+
 /// 퍼지 점수 코어 — 질의(소문자 글자들)·라벨(소문자) 모두 준비된 것으로 **할당 없이** 한 번 훑는다(키 입력마다 10k 라벨).
 /// 가점 = 글자 +1 · 연속 +3 · **낱말 머리**(앞 글자가 영숫자 아님 = `_` `/` `.` `-` 공백 · 또는 첫 글자) +6 · 연속 부분 문자열 +40 ·
 /// 감점 = 첫 일치~끝 일치 사이의 **빈 글자 수**(촘촘할수록 위 · 상한 30 · `cf35`가 `cflz0d…` 잡음보다 `cache_file_35`에 가게).
@@ -1197,7 +1341,12 @@ pub(crate) fn fuzzy_score_lower(q: &[char], lower: &str) -> Option<i32> {
         return Some(0);
     }
     let qs: String = q.iter().collect();
-    let mut score = if lower.contains(&qs) { 40 } else { 0 };
+    fuzzy_core(q, &qs, lower)
+}
+
+/// [`fuzzy_score_lower`]의 몸통 — 질의 글(`qs`)을 받아 후보마다 다시 만들지 않는다.
+fn fuzzy_core(q: &[char], qs: &str, lower: &str) -> Option<i32> {
+    let mut score = if lower.contains(qs) { 40 } else { 0 };
     let mut qi = 0usize;
     let mut prev_hit = false;
     let mut prev: Option<char> = None;
@@ -1231,8 +1380,92 @@ pub(crate) fn fuzzy_score_lower(q: &[char], lower: &str) -> Option<i32> {
     Some(score - gaps)
 }
 
+/// [`fuzzy_core`]와 **같은 점수**를 내는 ASCII 전용 길(질의 · 라벨이 모두 ASCII일 때 · 바이트 = 글자라 디코딩이 없다 · 12-05).
+/// 두 길이 같은지는 시험 `ascii_scoring_matches_the_general_core`가 난수로 대조한다.
+fn fuzzy_ascii(q: &[u8], qs: &str, lower: &str) -> Option<i32> {
+    let mut score = if lower.contains(qs) { 40 } else { 0 };
+    let mut qi = 0usize;
+    let mut prev_hit = false;
+    let mut prev_alnum = false;
+    let mut first: Option<usize> = None;
+    let mut last = 0usize;
+    for (i, &c) in lower.as_bytes().iter().enumerate() {
+        if qi < q.len() && c == q[qi] {
+            score += 1;
+            if prev_hit {
+                score += 3;
+            }
+            if !prev_alnum {
+                score += 6;
+            }
+            prev_hit = true;
+            qi += 1;
+            if first.is_none() {
+                first = Some(i);
+            }
+            last = i;
+        } else {
+            prev_hit = false;
+        }
+        prev_alnum = c.is_ascii_alphanumeric();
+    }
+    if qi != q.len() {
+        return None;
+    }
+    let span = last + 1 - first.unwrap_or(0);
+    let gaps = (span.saturating_sub(q.len())).min(30) as i32;
+    Some(score - gaps)
+}
+
+/// 채점용으로 준비한 질의 낱말 하나(키 입력마다 한 번 만들고 후보 전체에 쓴다).
+pub(crate) struct Tok {
+    chars: Vec<char>,
+    text: String,
+    ascii: bool,
+}
+
+/// 질의 → 준비된 낱말들([`query_tokens`]와 같은 규칙).
+pub(crate) fn prep_tokens(q: &str) -> Vec<Tok> {
+    query_tokens(q)
+        .into_iter()
+        .map(|chars| {
+            let text: String = chars.iter().collect();
+            Tok {
+                ascii: text.is_ascii(),
+                chars,
+                text,
+            }
+        })
+        .collect()
+}
+
+fn score_tok(t: &Tok, lower: &str) -> Option<i32> {
+    if t.ascii && lower.is_ascii() {
+        fuzzy_ascii(t.text.as_bytes(), &t.text, lower)
+    } else {
+        fuzzy_core(&t.chars, &t.text, lower)
+    }
+}
+
+/// [`query_score`]와 같은 점수 — 준비된 낱말로(후보마다 할당 0).
+fn query_score_tok(tokens: &[Tok], lower: &str, name_end: Option<usize>) -> Option<i32> {
+    let mut total = 0i32;
+    for t in tokens {
+        let s = match name_end {
+            Some(end) => match score_tok(t, &lower[..end]) {
+                Some(s) => s + 30,
+                None => score_tok(t, lower)?,
+            },
+            None => score_tok(t, lower)?,
+        };
+        total += s;
+    }
+    Some(total)
+}
+
 /// 질의 전체 점수 — **띄어쓰기 = 낱말 AND**(토큰마다 퍼지 · 하나라도 안 맞으면 없음 · 점수 합) · `name_end`가 있으면(파일 모드 라벨
 /// `이름  -  경로`) **이름 안에서 맞으면 +30**(경로 글자만 맞는 것보다 위 · 사용자 10-07 `cache file 35` · `cf35`).
+#[cfg(test)]
 pub(crate) fn query_score(
     tokens: &[Vec<char>],
     lower: &str,
@@ -1277,6 +1510,126 @@ mod tests {
     }
 
     use super::{fuzzy_score, parse_goto, GotoMode};
+
+    /// 간단한 선형 합동 난수(외부 크레이트 0).
+    fn lcg(seed: &mut u64, n: u64) -> u64 {
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (*seed >> 33) % n
+    }
+
+    /// ★ 12-05 성능 수정의 회귀 방지 ①: ASCII 전용 길 · 준비된 낱말 길이 종전 코어(`query_score`)와 **같은 점수**를 낸다(난수 대조).
+    #[test]
+    fn ascii_scoring_matches_the_general_core() {
+        use super::{prep_tokens, query_score, query_score_tok, query_tokens};
+        let alpha: Vec<char> = "abcdeo_/.- 35한".chars().collect();
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for _ in 0..4000 {
+            let mut label = String::new();
+            for _ in 0..(3 + lcg(&mut seed, 24)) {
+                label.push(alpha[lcg(&mut seed, alpha.len() as u64) as usize]);
+            }
+            let label = label.to_lowercase();
+            let mut q = String::new();
+            for _ in 0..(1 + lcg(&mut seed, 5)) {
+                q.push(alpha[lcg(&mut seed, alpha.len() as u64) as usize]);
+            }
+            let ne = label.find("  -  ").or_else(|| {
+                // 이름 경계가 있는 꼴도 섞는다(글자 경계에서만).
+                let cut = lcg(&mut seed, label.chars().count() as u64 + 1) as usize;
+                (lcg(&mut seed, 2) == 0).then(|| {
+                    label
+                        .char_indices()
+                        .nth(cut)
+                        .map_or(label.len(), |(i, _)| i)
+                })
+            });
+            assert_eq!(
+                query_score_tok(&prep_tokens(&q), &label, ne),
+                query_score(&query_tokens(&q), &label, ne),
+                "q={q:?} label={label:?} ne={ne:?}"
+            );
+        }
+    }
+
+    /// ★ 12-05 성능 수정의 회귀 방지 ②: 글자를 덧붙여 가며 거른 결과(직전 통과 후보만 다시 채점)가 처음부터 거른 결과와 같다 ·
+    /// 원천이 바뀌면(덧붙이기) 묵은 후보를 쓰지 않는다 · 좁히지 않는 질의(글자를 지움 · 다른 낱말)는 처음부터.
+    #[test]
+    fn incremental_filter_equals_a_fresh_filter() {
+        let words = [
+            "order", "customer", "cache", "file", "report", "index", "util",
+        ];
+        let mut seed = 7u64;
+        let mut files: Vec<(String, String)> = Vec::new();
+        for i in 0..3000u64 {
+            let a = words[lcg(&mut seed, 7) as usize];
+            let b = words[lcg(&mut seed, 7) as usize];
+            files.push((
+                format!("file.path:{i}"),
+                format!(
+                    "{a}_{b}_{i:04}.sql  -  mod{}/{b}/{a}_{b}_{i:04}.sql",
+                    i % 40
+                ),
+            ));
+        }
+        let open = |fs: &[(String, String)]| {
+            let mut p = Palette::new();
+            p.open_goto(
+                fs.to_vec(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                "",
+            );
+            p
+        };
+        let fresh = |fs: &[(String, String)], q: &str| {
+            let mut p = open(fs);
+            p.set_query(q);
+            (p.matches.clone(), p.more_hidden)
+        };
+        let mut p = open(&files);
+        for q in [
+            "o",
+            "or",
+            "ord",
+            "orde",
+            "order",
+            "order c",
+            "order cu",
+            "order cu 12",
+            "order",
+            "cf",
+            "cf1",
+            "zzzz",
+            "z",
+            "",
+        ] {
+            p.set_query(q);
+            assert_eq!(
+                (p.matches.clone(), p.more_hidden),
+                fresh(&files, q),
+                "q={q:?}"
+            );
+        }
+        // 덧붙이기(열거 도착) 뒤 = 새 파일도 후보에 든다.
+        p.set_query("ord");
+        let extra = vec![(
+            "file.path:9000".to_string(),
+            "order_zz_9000.sql  -  x/order_zz_9000.sql".to_string(),
+        )];
+        p.append_files(extra.clone());
+        p.set_query("orde");
+        let mut all = files.clone();
+        all.extend(extra);
+        assert_eq!((p.matches.clone(), p.more_hidden), fresh(&all, "orde"));
+        // 명령 모드로 갔다가 돌아와도 다른 원천의 후보를 쓰지 않는다.
+        p.set_query(">or");
+        p.set_query("orde");
+        assert_eq!((p.matches.clone(), p.more_hidden), fresh(&all, "orde"));
+    }
 
     /// 점수 규칙(사용자 10-07): 띄어쓰기 = 낱말 AND · 이름 안 일치 우선 · 촘촘한 일치가 흩어진 일치보다 위 · 오타(빠진 글자)는 부분열로 허용.
     #[test]

@@ -330,12 +330,31 @@ const CLAUSE_STOP: &[&str] = &[
     "OFFSET",
 ];
 
+/// 줄 번호의 단순 모델(문서 처음부터 줄바꿈을 센다) — 시험에서 [`fill_lines`]와 대조하는 기준. 심볼마다 이것을 부르면 큰 문서에서
+/// 심볼 수 × 문서 크기가 된다(12-05 실측: 4만 문장 문서에서 Go to Anything 열기가 분 단위로 멈춤).
+#[cfg(test)]
 fn line_of(src: &str, byte: usize) -> usize {
     src.as_bytes()[..byte.min(src.len())]
         .iter()
         .filter(|&&c| c == b'\n')
         .count()
         + 1
+}
+
+/// ★ 심볼의 줄 번호를 한 번에 채운다(12-05): 줄바꿈 위치를 한 번 모으고 심볼마다 이분 탐색 = O(문서 + 심볼·log 줄).
+/// 줄 = 그 바이트 앞의 줄바꿈 수 + 1(1부터 · `line_of`와 같은 뜻).
+fn fill_lines(src: &str, symbols: &mut [Symbol]) {
+    if symbols.is_empty() {
+        return;
+    }
+    let nl: Vec<usize> = src
+        .bytes()
+        .enumerate()
+        .filter_map(|(i, c)| (c == b'\n').then_some(i))
+        .collect();
+    for s in symbols {
+        s.line = nl.partition_point(|&p| p < s.byte.min(src.len())) + 1;
+    }
 }
 
 /// 문장 머리 요약(첫 60자 · 공백 접기).
@@ -380,6 +399,7 @@ pub fn outline(src: &str, dialect: Option<Dialect>) -> Outline {
     for item in split_script_in(src, dialect) {
         scan_item(src, &item, &mut out);
     }
+    fill_lines(src, &mut out.symbols);
     out
 }
 
@@ -396,7 +416,8 @@ fn scan_item(src: &str, item: &Item, out: &mut Outline) {
             kind,
             name: name.to_string(),
             detail: detail.to_string(),
-            line: line_of(src, base + byte),
+            // 줄 번호는 끝에 한 번에 채운다([`fill_lines`]).
+            line: 0,
             byte: base + byte,
             depth: 0,
             parent: None,
@@ -457,7 +478,7 @@ fn scan_item(src: &str, item: &Item, out: &mut Outline) {
                 );
                 Some(out.symbols.len() - 1)
             };
-            scan_sql(text, &ws, *kind, base, src, out, root);
+            scan_sql(text, &ws, *kind, base, out, root);
         }
     }
 }
@@ -485,7 +506,6 @@ fn scan_sql(
     ws: &[Word<'_>],
     kind: SqlKind,
     base: usize,
-    src: &str,
     out: &mut Outline,
     root: Option<usize>,
 ) {
@@ -507,7 +527,8 @@ fn scan_sql(
             kind,
             name: name.to_string(),
             detail: detail.to_string(),
-            line: line_of(src, base + byte),
+            // 줄 번호는 끝에 한 번에 채운다([`fill_lines`]).
+            line: 0,
             byte: base + byte,
             depth,
             parent,
@@ -792,6 +813,60 @@ fn at_line_start(text: &str, byte: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// ★ 줄 번호 채우기 = 단순 모델(처음부터 세기)과 같다(난수 대조 · 12-05 성능 수정의 회귀 방지) + 큰 문서가 제곱으로 늘지 않는다.
+    #[test]
+    fn symbol_lines_match_the_simple_model_and_scale() {
+        // 간단한 선형 합동 난수(외부 크레이트 0).
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move |n: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let stmts = [
+            "SELECT a\n  FROM t{}\n WHERE x = 1;\n",
+            "\n\n-- note\nCREATE TABLE t{} (id int);\n",
+            "UPDATE t{} SET a = 'x\ny';\r\n",
+            "CREATE OR REPLACE PROCEDURE p{} IS\n  v NUMBER;\nBEGIN\n  NULL;\nEND p{};\n/\n",
+            "DEFINE v{} = 1\n",
+            "INSERT INTO t{} VALUES (1); DELETE FROM t{};\n",
+        ];
+        for round in 0..20 {
+            let mut src = String::new();
+            for k in 0..(5 + next(40)) {
+                let s = stmts[next(stmts.len() as u64) as usize];
+                src.push_str(&s.replace("{}", &format!("{round}_{k}")));
+            }
+            let o = super::outline(&src, None);
+            assert!(!o.symbols.is_empty(), "{src}");
+            for s in &o.symbols {
+                assert_eq!(
+                    s.line,
+                    super::line_of(&src, s.byte),
+                    "{:?} in\n{src}",
+                    s.name
+                );
+            }
+        }
+        // 4만 문장(Go to Anything이 멈추던 크기): 제곱이면 Debug에서 분 단위 · 선형이면 몇 초 안.
+        let mut big = String::new();
+        for i in 0..40_000 {
+            big.push_str(&format!(
+                "SELECT col_{i}, name FROM orders_{} WHERE id = {i};\n",
+                i % 97
+            ));
+        }
+        let t0 = std::time::Instant::now();
+        let o = super::outline(&big, None);
+        assert_eq!(o.symbols.last().map(|s| s.line), Some(40_000));
+        assert!(
+            t0.elapsed().as_secs() < 20,
+            "outline of 40k statements took {:?}",
+            t0.elapsed()
+        );
+    }
+
     use super::*;
 
     fn names(o: &Outline, k: SymKind) -> Vec<String> {
