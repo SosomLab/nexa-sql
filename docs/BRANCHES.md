@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `t528-mysql-check` | 2026-12-05(macOS · 2b43e968 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 75d33065 fix(catalog) MySQL · MariaDB의 체크 제약이 제약 목록 · 단일 제약 DDL · 구조 편집기에 나온다(삭제 = `DROP CONSTRAINT` · 실서버 MySQL 8.4 · MariaDB 11.4) · T-528 · [journal 12-05 §13](journal/2026-12-05.md) |
 | `t559-append-ime` | 2026-12-05(macOS · 8e6f377e 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 8d79d7e2 perf(goto) 열거 중 덧붙일 때 재채점 · 한글 질의 거르기 · T-559 (c)(d) · [journal 12-05 §12](journal/2026-12-05.md) |
 | `t525-check-rename` | 2026-12-05(macOS · 32c1034b 위 · 첫 생성은 기록 회신 전이라 커밋 없이 삭제 후 다시) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 07bf9166 fix(tbledit) 컬럼 이름을 바꾸면 체크 제약 식도 따라가고 SQL Server는 그 제약을 이름 변경 앞뒤로 다시 만든다(`rename_expr_columns` · `recreate_around_rename` · `plan_keeping` · V1 `tbledit-ckrename`) · T-525 · [journal 12-05 §11](journal/2026-12-05.md) |
 | `t560-perf-palette` | 2026-12-05(macOS · d545bdd7 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 50d0d5c3 perf(scripts) perf.sh에 팔레트 단계 + 영역 문구 추가 증분 지표 · 큰 Msg 추가 탐침 복구 · T-560 ✅ · T-550 3단계 · [journal 12-05 §10](journal/2026-12-05.md) |

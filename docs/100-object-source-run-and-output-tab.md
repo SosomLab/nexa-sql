@@ -156,6 +156,7 @@ FK 규칙(T-526 · 11-28 · [journal 11-28 §3](journal/2026-11-28.md)): 종전�
 - 소스 열기 탭 F5 직전 "객체 스키마 ≠ 세션 현재 스키마" Output 경고(T-267).
 - ✅ **12-05 생성 · 계산 컬럼의 식(86670366 · T-528)** — 테이블 생성 DDL(객체 소스 · 객체 백업 공통)이 생성 컬럼을 일반 컬럼으로 냈다(실서버 재현 = PG `b integer NULL` · SQL Server `b int NULL` · `c int NOT NULL` = 되살리면 계산하지 않음) → PG 12+ `GENERATED ALWAYS AS (식) STORED|VIRTUAL [NOT NULL]`(`pg_attribute.attgenerated` + `pg_get_expr`) · SQL Server `이름 AS 식 [PERSISTED [NOT NULL]]`(`sys.computed_columns`) · 사전 질의 실패(옛 서버 · 권한) = 종전 출력 그대로 · 왕복(지우고 생성 DDL로 되살린 뒤 a=3 → b=6 · c=4) ✓ · 미확인 = Oracle 가상 컬럼 · PG 18 VIRTUAL(코드만) · 객체 백업 경로의 실제 출력(같은 함수 = 코드 주석 기준).
 - ✅ **12-05 PG 외래 키 참조 대상의 스키마 한정(86670366 · T-528)** — `pg_get_constraintdef`는 검색 경로에 있는 테이블을 스키마 없이 준다 → 다른 검색 경로에서 실행하면 같은 이름의 다른 테이블에 걸릴 수 있다 → `REFERENCES <스키마>.<표>(…)`로 한정(테이블 DDL · 단일 제약 DDL 두 길 공통 `pg_constraint_def`).
+- ✅ **12-05 MySQL · MariaDB 체크 제약(75d33065 · T-528)** — 제약 목록(`nsql cat sub <테이블> check_constraints`)이 비어 있었다(안쪽 조인) → 목록 · 단일 제약 DDL(`ALTER TABLE … ADD CONSTRAINT … CHECK (…)` · MySQL `NOT ENFORCED` 보존)이 나온다 · 실서버 MySQL 8.4.13 · MariaDB 11.4.14 두 서버 왕복 ✓ · 사전 모양 차이 = MySQL `check_clause` 괄호 포함 · `check_constraints`에 `table_name` 없음 / MariaDB 괄호 없음 · `table_name` · `LEVEL` 있음 · `table_constraints.enforced` 없음 · 남음 = 탐색기 Detail 칸 `CHECK ()`.
 
 ## 6. 구현 범위 현황(11-03 · 소스 기준 · 협업 분석 · 사용자 "객체 편집기 구현 범위 검토 · 어떤 기능을 사용할 수 있는지 안내")
 
