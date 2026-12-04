@@ -447,6 +447,12 @@ const MSSQL_ENCRYPT_OPTS: &[(&str, Msg)] = &[
 ];
 
 // ★ MySQL/MariaDB TLS 모드(T-388 · `mysql` crate SslOpts · 접속 문자열 `?tls=`가 이긴다).
+/// SQL Server 인증서 검증(T-157 · `mssql.tls`): 신뢰(종전 동작) · 검증.
+const MSSQL_TLS_OPTS: &[(&str, Msg)] = &[
+    ("trust", nsql_i18n::area::SetMssqlMsg::ValTlsTrust.msg()),
+    ("verify", nsql_i18n::area::SetMssqlMsg::ValTlsVerify.msg()),
+];
+
 const MYSQL_TLS_OPTS: &[(&str, Msg)] = &[
     ("preferred", Msg::ValMysqlTlsPreferred),
     ("disabled", Msg::ValMysqlTlsDisabled),
@@ -5844,6 +5850,23 @@ pub const REGISTRY: &[Entry] = &[
         desc: Msg::DescMssqlEncrypt,
         kind: SettingKind::Choice(MSSQL_ENCRYPT_OPTS),
         default: "required",
+    },
+    // ★ SQL Server 서버 인증서 검증(T-157 · 12-05): 기본 = 종전처럼 신뢰(자체 서명 서버 접속을 깨지 않는다) · 접속 문자열 `?tls=`/`?tls_ca=`가 우선 · 다음 접속부터.
+    Entry {
+        key: "mssql.tls",
+        cat: Msg::CatDbmsMssql,
+        label: nsql_i18n::area::SetMssqlMsg::LblTls.msg(),
+        desc: nsql_i18n::area::SetMssqlMsg::DescTls.msg(),
+        kind: SettingKind::Choice(MSSQL_TLS_OPTS),
+        default: "trust",
+    },
+    Entry {
+        key: "mssql.tls_ca",
+        cat: Msg::CatDbmsMssql,
+        label: nsql_i18n::area::SetMssqlMsg::LblTlsCa.msg(),
+        desc: nsql_i18n::area::SetMssqlMsg::DescTlsCa.msg(),
+        kind: SettingKind::Text,
+        default: "",
     },
     Entry {
         key: "mssql.cancel",

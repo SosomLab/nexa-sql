@@ -121,6 +121,22 @@ fn cancel_socket_mode() -> bool {
     CANCEL_MODE.load(std::sync::atomic::Ordering::Relaxed) == 1
 }
 
+/// ★ 이 TLS 모드 글이 **서버 인증서 검증**을 요구하는가(T-157 · `?tls=` · 설정 `mssql.tls`): `verify` · `verify_ca` · `verify_identity` ·
+/// libpq 이름 `verify-ca` · `verify-full`(대소문자 · `-`/`_` 무시). 그 밖(없음 · `trust` · `preferred` · `required` · `disabled` · 모르는 값) = 신뢰
+/// (종전 동작). tiberius는 호스트 이름 검증만 끌 수 없어 `verify_ca`도 호스트 이름까지 본다(더 엄격한 쪽). 순수.
+#[must_use]
+pub fn verify_requested(tls: Option<&str>) -> bool {
+    let m = tls
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+        .replace('-', "_");
+    matches!(
+        m.as_str(),
+        "verify" | "verify_ca" | "verify_identity" | "verify_full"
+    )
+}
+
 fn login_only_encryption() -> bool {
     ENCRYPTION.load(std::sync::atomic::Ordering::Relaxed) == 1
 }
@@ -989,7 +1005,8 @@ fn rows_to_result_set(rows: &[Row]) -> ResultSet {
 }
 
 impl MssqlSession {
-    /// `mssql://user:pass@host:1433/db` · `?trust=0`(기본 = 서버 인증서 신뢰 — 사내망 자체서명 관용).
+    /// `mssql://user:pass@host:1433/db` · 서버 인증서 = 기본 신뢰(사내망 자체 서명 관용) · `?tls=verify_identity`(설정 `mssql.tls=verify`)면
+    /// 사슬 + 호스트 이름 검증(`?tls_ca=` = 시스템 저장소에 더할 CA 하나) + 항상 전 구간 암호화(T-157).
     pub fn connect(spec: &ConnectSpec) -> Result<Self, DbError> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1009,13 +1026,25 @@ impl MssqlSession {
                 config.authentication(AuthMethod::Integrated);
             }
         }
-        config.trust_cert();
+        // ★ 서버 인증서(T-157): 검증을 요구하지 않으면 종전처럼 그대로 믿는다 · 요구하면 시스템 저장소(+ CA 파일)로 사슬과 호스트 이름을 본다.
+        let verify = verify_requested(spec.tls.as_deref());
+        let ca = spec
+            .tls_ca
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty());
+        match (verify, ca) {
+            (false, _) => config.trust_cert(),
+            (true, Some(path)) => config.trust_cert_ca(path),
+            (true, None) => {}
+        }
         // 로그인만 암호화(`Off`)면 로그인 뒤 평문 → 소켓 복제본으로 Attention을 보낼 수 있다(T-108 · docs/44 §4).
         config.application_name("nexa-sql");
         let addr = config.get_addr();
         // 설정이 `login`이면 먼저 PRELOGIN 탐침으로 서버 정책을 본다: 서버가 전 구간을 강제(REQ)하면 tiberius가 조용히
         // 전 구간으로 올리므로(negotiated_encryption) Attention을 보내면 TLS 스트림이 깨진다 → 이 접속만 `required`로(임시 적용).
-        let want_login = login_only_encryption();
+        // 검증을 요구한 접속은 로그인 뒤 평문으로 내려가지 않는다(검증한 뜻이 사라진다) → 전 구간 암호화.
+        let want_login = login_only_encryption() && !verify;
         let policy = if want_login {
             probe_server_encryption(&addr, std::time::Duration::from_secs(3))
         } else {
@@ -1031,6 +1060,7 @@ impl MssqlSession {
         } else {
             EncryptionLevel::Required
         });
+        let cert_note = if verify { " · cert=verified" } else { "" };
         let encrypt_note = match (want_login, policy) {
             (false, _) => "encrypt=required",
             (true, Some(ServerEncrypt::Off | ServerEncrypt::NotSupported)) => {
@@ -1067,7 +1097,7 @@ impl MssqlSession {
             client,
             cancel_sock,
             attention_ok: login_only,
-            description: format!("{} · {encrypt_note}", spec.redacted()),
+            description: format!("{} · {encrypt_note}{cert_note}", spec.redacted()),
             sink: None,
             bulk_table: String::new(),
             call_timeout: Some(CALL_TIMEOUT_SECS.load(std::sync::atomic::Ordering::Relaxed))
@@ -1510,6 +1540,33 @@ impl MssqlSession {
 
 #[cfg(test)]
 mod tests {
+    /// T-157: 인증서 검증을 요구하는 모드 글만 참 — 없음 · 신뢰 · 종전 모드 이름 · 모르는 값은 종전 동작(신뢰).
+    #[test]
+    fn verify_requested_only_for_verify_modes() {
+        use super::verify_requested as v;
+        for m in [
+            "verify",
+            "verify_ca",
+            "verify_identity",
+            "VERIFY-FULL",
+            " verify-ca ",
+        ] {
+            assert!(v(Some(m)), "{m}");
+        }
+        for m in [
+            "",
+            "trust",
+            "preferred",
+            "required",
+            "disabled",
+            "on",
+            "verify_x",
+        ] {
+            assert!(!v(Some(m)), "{m}");
+        }
+        assert!(!v(None));
+    }
+
     /// ★ 10-11: 행 0개 결과 보충 — 데이터 집합이 없을 때만 · 컬럼이 있을 때만 · OUT 트레일러 컬럼과 같으면 안 넣는다(조건 3 독립 영향).
     #[test]
     fn ensure_empty_set_rules() {

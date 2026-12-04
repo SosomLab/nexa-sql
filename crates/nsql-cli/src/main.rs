@@ -573,6 +573,11 @@ pub(crate) fn apply_driver_switches() {
             s.get("mysql.tls").unwrap_or("preferred"),
             s.get("mysql.tls_ca").unwrap_or(""),
         );
+        // SQL Server 인증서 검증(T-157) — GUI와 같은 값.
+        nsql_drivers::set_mssql_tls(
+            s.get("mssql.tls").unwrap_or("trust"),
+            s.get("mssql.tls_ca").unwrap_or(""),
+        );
         // PostgreSQL TLS(T-70 · 155차) — GUI와 같은 값.
         nsql_drivers::set_pg_tls(
             s.get("pg.tls").unwrap_or("preferred"),

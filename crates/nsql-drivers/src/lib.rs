@@ -86,6 +86,29 @@ fn with_pg_tls(spec: &ConnectSpec) -> ConnectSpec {
     s
 }
 
+/// ★ SQL Server 인증서 검증(T-157 · 설정 `mssql.tls` + `mssql.tls_ca`): 접속 문자열 `?tls=`/`?tls_ca=`가 있으면 그쪽이 이긴다 · 다음 접속부터 ·
+///   PG와 같이 허브가 스펙에 넣는다(내장 · 확장 어느 경로든 같다 · 값의 뜻은 드라이버 `nsql_driver_mssql::verify_requested`).
+static MSSQL_TLS: std::sync::Mutex<(String, String)> =
+    std::sync::Mutex::new((String::new(), String::new()));
+
+pub fn set_mssql_tls(mode: &str, ca_path: &str) {
+    *MSSQL_TLS.lock().unwrap_or_else(|e| e.into_inner()) =
+        (mode.trim().to_string(), ca_path.trim().to_string());
+}
+
+/// 스펙에 SQL Server TLS 기본값을 채운다(명시된 값은 그대로).
+fn with_mssql_tls(spec: &ConnectSpec) -> ConnectSpec {
+    let (mode, ca) = MSSQL_TLS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut s = spec.clone();
+    if s.tls.is_none() && !mode.is_empty() {
+        s.tls = Some(mode);
+    }
+    if s.tls_ca.is_none() && !ca.is_empty() {
+        s.tls_ca = Some(ca);
+    }
+    s
+}
+
 /// 스펙으로 세션을 연다 — `?ssh=`가 있으면 먼저 **SSH 터널**(T-3 · [`tunnel`])을 띄우고 `127.0.0.1:<로컬 포트>`로 바꾼 스펙으로 연다
 /// (터널 프로세스는 세션과 함께 끝난다 · 설명은 원래 호스트 + " via ssh …").
 pub fn open(spec: &ConnectSpec, default_dialect: Dialect) -> Result<Box<dyn Session>, DbError> {
@@ -275,6 +298,10 @@ fn open_direct_raw(
     let filled;
     let spec = if dialect == Dialect::Postgres {
         filled = with_pg_tls(spec);
+        &filled
+    } else if dialect == Dialect::Mssql {
+        // ★ T-157: SQL Server도 설정의 인증서 검증 · CA를 스펙에 넣는다.
+        filled = with_mssql_tls(spec);
         &filled
     } else {
         spec

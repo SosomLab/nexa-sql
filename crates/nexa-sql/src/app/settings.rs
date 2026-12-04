@@ -574,6 +574,10 @@ impl App {
                 nsql_drivers::set_mssql_encryption(self.settings.get(key) == Some("login"))
             }
             // ★ TLS 설정은 재시작 없이 다음 접속부터(155차 · 종전 MySQL은 기동 때만 읽혀 설정 창 변경이 재시작 전엔 안 먹었다).
+            "mssql.tls" | "mssql.tls_ca" => nsql_drivers::set_mssql_tls(
+                self.settings.get("mssql.tls").unwrap_or("trust"),
+                self.settings.get("mssql.tls_ca").unwrap_or(""),
+            ),
             "pg.tls" | "pg.tls_ca" => nsql_drivers::set_pg_tls(
                 self.settings.get("pg.tls").unwrap_or("preferred"),
                 self.settings.get("pg.tls_ca").unwrap_or(""),

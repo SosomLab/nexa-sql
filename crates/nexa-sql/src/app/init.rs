@@ -171,6 +171,11 @@ impl App {
             .set_git_gutter(self.settings.flag("editor.git_gutter"));
         self.sync_run_stmt_button();
         nsql_drivers::set_mssql_encryption(self.settings.get("mssql.encrypt") == Some("login"));
+        // SQL Server 인증서 검증(T-157 · `mssql.tls` · `mssql.tls_ca`).
+        nsql_drivers::set_mssql_tls(
+            self.settings.get("mssql.tls").unwrap_or("trust"),
+            self.settings.get("mssql.tls_ca").unwrap_or(""),
+        );
         nsql_drivers::set_mysql_tls(
             self.settings.get("mysql.tls").unwrap_or("preferred"),
             self.settings.get("mysql.tls_ca").unwrap_or(""),
