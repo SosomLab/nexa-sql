@@ -3101,6 +3101,118 @@ fn pg_generated_ddl_keeps_identity() {
     let _ = s.commit();
 }
 
+/// T-528(12-05): 생성 컬럼(`GENERATED ALWAYS AS (식) STORED`)이 생성 DDL에 식과 함께 실린다 — 일반 컬럼으로 나가면 되살린 테이블이
+/// 값을 계산하지 않는다(100 §5 보수적 생성 원칙). 왕복 = 지우고 생성 DDL로 되살린 뒤 `a = 3` → `b = 6`.
+#[test]
+fn pg_generated_ddl_keeps_generated_columns() {
+    let Some(mut s) = gen_session("NSQL_PG_URL", Dialect::Postgres) else {
+        return;
+    };
+    let schema = nsql_catalog::current_schema(&mut *s).expect("schema");
+    let _ = gen_exec(&mut s, "DROP TABLE IF EXISTS nsqlt_gencol");
+    gen_exec(
+        &mut s,
+        "CREATE TABLE nsqlt_gencol (a integer, b integer GENERATED ALWAYS AS (a * 2) STORED, c varchar(10) DEFAULT 'x')",
+    )
+    .expect("create");
+    let _ = s.commit();
+    let ddl = gen_table_ddl(&mut s, &schema, "nsqlt_gencol");
+    assert!(
+        ddl.contains("GENERATED ALWAYS AS ((a * 2)) STORED")
+            || ddl.contains("GENERATED ALWAYS AS (a * 2) STORED"),
+        "{ddl}"
+    );
+    gen_exec(&mut s, "DROP TABLE nsqlt_gencol").expect("drop");
+    gen_exec(&mut s, &gen_create_stmt(&ddl))
+        .unwrap_or_else(|e| panic!("recreate: {} · {ddl}", e.message));
+    gen_exec(&mut s, "INSERT INTO nsqlt_gencol (a) VALUES (3)").expect("insert");
+    let r = gen_exec(&mut s, "SELECT b::text, c FROM nsqlt_gencol").expect("select");
+    let rs = r.result_sets.first().expect("rows");
+    assert!(
+        format!("{:?}", rs.rows[0][0]).contains('6'),
+        "{:?}",
+        rs.rows
+    );
+    assert!(
+        format!("{:?}", rs.rows[0][1]).contains('x'),
+        "{:?}",
+        rs.rows
+    );
+    let _ = gen_exec(&mut s, "DROP TABLE nsqlt_gencol");
+    let _ = s.commit();
+}
+
+/// T-528 ④(12-05): PostgreSQL 생성 DDL의 외래 키 줄이 참조 대상을 스키마까지 한정한다(검색 경로에 있어도) — 왕복도 된다.
+#[test]
+fn pg_generated_ddl_qualifies_fk_target() {
+    let Some(mut s) = gen_session("NSQL_PG_URL", Dialect::Postgres) else {
+        return;
+    };
+    let schema = nsql_catalog::current_schema(&mut *s).expect("schema");
+    let _ = gen_exec(&mut s, "DROP TABLE IF EXISTS nsqlt_fkc");
+    let _ = gen_exec(&mut s, "DROP TABLE IF EXISTS nsqlt_fkp");
+    gen_exec(&mut s, "CREATE TABLE nsqlt_fkp (id integer PRIMARY KEY)").expect("parent");
+    gen_exec(
+        &mut s,
+        "CREATE TABLE nsqlt_fkc (id integer, pid integer, CONSTRAINT nsqlt_fkc_fk FOREIGN KEY (pid) REFERENCES nsqlt_fkp(id) ON DELETE CASCADE)",
+    )
+    .expect("child");
+    let _ = s.commit();
+    let ddl = gen_table_ddl(&mut s, &schema, "nsqlt_fkc");
+    assert!(
+        ddl.contains(&format!(
+            "REFERENCES {schema}.nsqlt_fkp(id) ON DELETE CASCADE"
+        )),
+        "{ddl}"
+    );
+    let _ = gen_exec(&mut s, "DROP TABLE nsqlt_fkc");
+    let _ = gen_exec(&mut s, "DROP TABLE nsqlt_fkp");
+    let _ = s.commit();
+}
+
+/// T-528(12-05): SQL Server 계산 컬럼(`AS (식)` · `PERSISTED`)이 생성 DDL에 식과 함께 실린다. 왕복 = `a = 3` → `b = 6` · `c = 4`.
+#[test]
+fn mssql_generated_ddl_keeps_computed_columns() {
+    let Some(mut s) = gen_session("NSQL_MSSQL_URL", Dialect::Mssql) else {
+        return;
+    };
+    let _ = gen_exec(
+        &mut s,
+        "IF OBJECT_ID('dbo.nsqlt_gencol') IS NOT NULL DROP TABLE dbo.nsqlt_gencol",
+    );
+    gen_exec(
+        &mut s,
+        "CREATE TABLE dbo.nsqlt_gencol (a int, b AS (a * 2), c AS (a + 1) PERSISTED NOT NULL, d varchar(10) DEFAULT 'x')",
+    )
+    .expect("create");
+    let _ = s.commit();
+    let ddl = gen_table_ddl(&mut s, "dbo", "nsqlt_gencol");
+    assert!(ddl.contains("AS ([a]*(2))"), "{ddl}");
+    assert!(ddl.contains("AS ([a]+(1)) PERSISTED"), "{ddl}");
+    gen_exec(&mut s, "DROP TABLE dbo.nsqlt_gencol").expect("drop");
+    gen_exec(&mut s, &gen_create_stmt(&ddl))
+        .unwrap_or_else(|e| panic!("recreate: {} · {ddl}", e.message));
+    gen_exec(&mut s, "INSERT INTO dbo.nsqlt_gencol (a) VALUES (3)").expect("insert");
+    let r = gen_exec(
+        &mut s,
+        "SELECT CAST(b AS varchar(10)), CAST(c AS varchar(10)) FROM dbo.nsqlt_gencol",
+    )
+    .expect("select");
+    let rs = r.result_sets.first().expect("rows");
+    assert!(
+        format!("{:?}", rs.rows[0][0]).contains('6'),
+        "{:?}",
+        rs.rows
+    );
+    assert!(
+        format!("{:?}", rs.rows[0][1]).contains('4'),
+        "{:?}",
+        rs.rows
+    );
+    let _ = gen_exec(&mut s, "DROP TABLE dbo.nsqlt_gencol");
+    let _ = s.commit();
+}
+
 #[test]
 fn mssql_generated_ddl_keeps_identity() {
     let Some(mut s) = gen_session("NSQL_MSSQL_URL", Dialect::Mssql) else {

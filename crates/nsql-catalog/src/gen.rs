@@ -1334,6 +1334,69 @@ fn identity_clause(d: Dialect, kind: &str, start: &str, incr: &str) -> Option<St
     }
 }
 
+/// ★ 생성(계산) 컬럼의 식(T-528 · 12-05 실서버 재현): 컬럼 이름 → (식 글, 종류). 종전에는 생성 DDL(객체 백업 포함)이 이런 컬럼을
+///   **일반 컬럼으로** 냈다(`b integer NULL`) — 그 DDL로 되살리면 값을 계산하지 않는다(100 §5 보수적 생성 원칙 위반).
+///   - PostgreSQL 12+: `pg_attribute.attgenerated`(`s` STORED · `v` VIRTUAL = 18+) + `pg_get_expr`.
+///   - SQL Server: `sys.computed_columns`(`definition` · `is_persisted` · `is_nullable`).
+///
+/// 사전 질의가 실패하면(옛 서버 · 권한) 빈 표 = 종전 출력 그대로(생성 자체를 막지 않는다).
+fn computed_clauses(
+    s: &mut dyn Session,
+    d: Dialect,
+    o: &ObjectInfo,
+) -> std::collections::HashMap<String, (String, String)> {
+    let sql = match d {
+        Dialect::Postgres => format!(
+            "SELECT a.attname, pg_get_expr(ad.adbin, ad.adrelid), a.attgenerated::text FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid JOIN pg_namespace n ON n.oid = t.relnamespace JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum WHERE n.nspname = {} AND t.relname = {} AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated <> ''",
+            lit(&o.schema),
+            lit(&o.name)
+        ),
+        Dialect::Mssql => format!(
+            "SELECT name, definition, CASE WHEN is_persisted = 1 THEN CASE WHEN is_nullable = 0 THEN 'pn' ELSE 'p' END ELSE '' END FROM sys.computed_columns WHERE object_id = OBJECT_ID({})",
+            lit(&qfull(d, o))
+        ),
+        _ => return Default::default(),
+    };
+    query(s, &sql)
+        .map(|rs| {
+            rs.rows
+                .iter()
+                .filter(|r| !col(r, 1).trim().is_empty())
+                .map(|r| (col(r, 0), (col(r, 1), col(r, 2))))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 생성(계산) 컬럼의 컬럼 줄 꼬리(순수 · 컬럼 이름 뒤에 붙는다): `expr` = 사전의 식 글 · `kind` = PostgreSQL `attgenerated`
+/// (`s` · `v`) / SQL Server `p`(PERSISTED) · `pn`(PERSISTED NOT NULL) · 빈 글(계산만). `data_type` · `nullable`은 PostgreSQL만 쓴다
+/// (SQL Server 계산 컬럼은 타입 · 기본값 · NULL 여부를 적지 않는다 — 식이 정한다).
+fn computed_column_tail(
+    d: Dialect,
+    data_type: &str,
+    nullable: bool,
+    expr: &str,
+    kind: &str,
+) -> String {
+    match d {
+        Dialect::Mssql => {
+            let mut t = format!("AS {}", expr.trim());
+            match kind {
+                "pn" => t.push_str(" PERSISTED NOT NULL"),
+                "p" => t.push_str(" PERSISTED"),
+                _ => {}
+            }
+            t
+        }
+        _ => format!(
+            "{data_type} GENERATED ALWAYS AS ({}) {}{}",
+            expr.trim(),
+            if kind == "v" { "VIRTUAL" } else { "STORED" },
+            if nullable { "" } else { " NOT NULL" }
+        ),
+    }
+}
+
 /// ★ MySQL 계열의 자동 증가 컬럼 이름(T-528 ⑤): 이 방언의 생성 DDL은 키를 `ALTER`로 따로 붙이는데, `AUTO_INCREMENT`는
 ///   `CREATE TABLE` 안에서 키와 함께 있어야 해 지금 구조로는 실을 수 없다 → 빠졌다는 사실을 DDL 머리에 주석으로 남긴다
 ///   (조용히 빠지지 않게 · 실제로 싣는 것은 MySQL 환경에서 확인하며 = T-528 ①~④와 함께).
@@ -1379,12 +1442,22 @@ fn mssql_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbErro
     .map(|rs| rs.rows.iter().map(|r| (col(r, 0), col(r, 1))).collect())
     .unwrap_or_default();
     let idents = identity_clauses(s, d, o);
+    let computed = computed_clauses(s, d, o);
     let qn = q(d, o);
     let mut out = header(d, o);
     out.push_str(&format!("-- Drop table\n\n-- DROP TABLE {qn};\n\n"));
     out.push_str(&format!("CREATE TABLE {qn} (\n"));
     let mut lines: Vec<String> = Vec::new();
     for cdef in &cols {
+        // ★ 계산 컬럼(T-528): `이름 AS 식 [PERSISTED [NOT NULL]]` — 타입 · 콜레이션 · 기본값 · NULL 여부를 적지 않는다.
+        if let Some((expr, kind)) = computed.get(&cdef.name) {
+            lines.push(format!(
+                "\t{} {}",
+                ident(d, &cdef.name),
+                computed_column_tail(d, &cdef.data_type, cdef.nullable, expr, kind)
+            ));
+            continue;
+        }
         let mut l = format!("\t{} {}", ident(d, &cdef.name), cdef.data_type);
         if let Some(cl) = coll.get(&cdef.name).filter(|v| !v.is_empty()) {
             l.push_str(&format!(" COLLATE {cl}"));
@@ -1571,12 +1644,22 @@ fn pg_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbError> 
     }
     let det = table_detail(s, &o.schema, &o.name)?;
     let idents = identity_clauses(s, d, o);
+    let computed = computed_clauses(s, d, o);
     let qn = q(d, o);
     let mut out = header(d, o);
     out.push_str(&format!("-- Drop table\n\n-- DROP TABLE {qn};\n\n"));
     out.push_str(&format!("CREATE TABLE {qn} (\n"));
     let mut lines: Vec<String> = Vec::new();
     for cdef in &cols {
+        // ★ 생성 컬럼(T-528): `이름 타입 GENERATED ALWAYS AS (식) STORED [NOT NULL]` — 식을 기본값(`DEFAULT`)으로 내지 않는다.
+        if let Some((expr, kind)) = computed.get(&cdef.name) {
+            lines.push(format!(
+                "\t{} {}",
+                ident(d, &cdef.name),
+                computed_column_tail(d, &cdef.data_type, cdef.nullable, expr, kind)
+            ));
+            continue;
+        }
         let mut l = format!("\t{} {}", ident(d, &cdef.name), cdef.data_type);
         if let Some(ic) = idents.get(&cdef.name) {
             l.push_str(&format!(" {ic}"));
@@ -1760,6 +1843,78 @@ fn fk_rules(d: Dialect, on_delete: &str, on_update: &str) -> String {
     s
 }
 
+/// PostgreSQL 제약 정의(`pg_get_constraintdef`) — 외래 키면 **참조 대상을 스키마까지 한정**한다(T-528 ④ · 12-05). 서버는 검색 경로에
+/// 있는 테이블을 스키마 없이 돌려주는데(`REFERENCES parent(id)`), 그 DDL을 다른 검색 경로에서 실행하면 다른 스키마의 같은 이름
+/// 테이블에 걸릴 수 있다(100 §5 보수적 생성 원칙). 없는 제약 = 빈 글.
+fn pg_constraint_def(
+    s: &mut dyn Session,
+    d: Dialect,
+    o: &ObjectInfo,
+    name: &str,
+) -> Result<String, DbError> {
+    let sql = format!(
+        "SELECT pg_get_constraintdef(c.oid, true), COALESCE(quote_ident(rn.nspname) || '.' || quote_ident(rc.relname), '') FROM pg_constraint c LEFT JOIN pg_class rc ON rc.oid = c.confrelid LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace WHERE c.conname = {} AND c.conrelid = {}::regclass",
+        lit(name),
+        lit(&qfull(d, o))
+    );
+    let rs = query(s, &sql)?;
+    Ok(rs
+        .rows
+        .first()
+        .map(|r| qualify_fk_target(&col(r, 0), &col(r, 1)))
+        .unwrap_or_default())
+}
+
+/// 외래 키 정의 글의 `REFERENCES <대상>(`에서 대상 이름을 `qualified`(`스키마.테이블` · 이미 인용된 글)로 바꾼다. 대상을 가려낼 수
+/// 없거나 `qualified`가 비면 그대로. 순수.
+fn qualify_fk_target(def: &str, qualified: &str) -> String {
+    const KW: &str = " REFERENCES ";
+    let Some(at) = def.find(KW).filter(|_| !qualified.is_empty()) else {
+        return def.to_string();
+    };
+    let start = at + KW.len();
+    let bytes = def.as_bytes();
+    // 대상 = 이름[.이름] — 이름은 맨 글자 또는 `"…"`(안의 `""` = 따옴표 하나).
+    let mut i = start;
+    loop {
+        if bytes.get(i) == Some(&b'"') {
+            i += 1;
+            loop {
+                match bytes.get(i) {
+                    Some(b'"') if bytes.get(i + 1) == Some(&b'"') => i += 2,
+                    Some(b'"') => {
+                        i += 1;
+                        break;
+                    }
+                    Some(_) => i += 1,
+                    None => return def.to_string(),
+                }
+            }
+        } else {
+            let from = i;
+            while bytes
+                .get(i)
+                .is_some_and(|b| !matches!(b, b'.' | b'(' | b' ' | b'"'))
+            {
+                i += 1;
+            }
+            if i == from {
+                return def.to_string();
+            }
+        }
+        if bytes.get(i) == Some(&b'.') {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    // 대상 뒤는 `(`(빈칸이 낄 수 있다)여야 한다.
+    if !def[i..].trim_start().starts_with('(') {
+        return def.to_string();
+    }
+    format!("{}{qualified}{}", &def[..start], &def[i..])
+}
+
 /// 제약 본문(`PRIMARY KEY (a, b)` · `UNIQUE (…)` · `FOREIGN KEY (…) REFERENCES t (…)` · `CHECK (…)`) — 방언 사전에서 정확한 것을 우선.
 fn constraint_line(
     s: &mut dyn Session,
@@ -1772,13 +1927,7 @@ fn constraint_line(
     // SQL Server `NOT FOR REPLICATION`(T-527): 외래 키 = 맨 끝 · 체크 = `CHECK` 낱말과 식 사이.
     let nfr = d == Dialect::Mssql && extra.is_some_and(|e| e.state.contains('R'));
     if d == Dialect::Postgres {
-        let sql = format!(
-            "SELECT pg_get_constraintdef(oid, true) FROM pg_constraint WHERE conname = {} AND conrelid = {}::regclass",
-            lit(&k.name),
-            lit(&qfull(d, o))
-        );
-        let rs = query(s, &sql)?;
-        return Ok(rs.rows.first().map(|r| col(r, 0)).filter(|t| !t.is_empty()));
+        return Ok(Some(pg_constraint_def(s, d, o, &k.name)?).filter(|t| !t.is_empty()));
     }
     let cols: Vec<String> = k.cols.iter().map(|c| ident(d, c)).collect();
     Ok(Some(match k.kind {
@@ -1942,13 +2091,7 @@ fn sub_ddl(
             if is_trigger {
                 return source(s, &o.schema, ObjectKind::Trigger, name);
             }
-            let sql = format!(
-                "SELECT pg_get_constraintdef(oid, true) FROM pg_constraint WHERE conname = {} AND conrelid = {}::regclass",
-                lit(name),
-                lit(&qfull(d, o))
-            );
-            let rs = query(s, &sql)?;
-            let def = rs.rows.first().map(|r| col(r, 0)).unwrap_or_default();
+            let def = pg_constraint_def(s, d, o, name)?;
             if def.is_empty() {
                 return Err(no_ddl(o));
             }
@@ -2385,6 +2528,74 @@ mod tests {
             "CREATE INDEX T_IX ON T (A)"
         ));
         assert!(!index_already_in(body, "garbage"));
+    }
+
+    /// T-528 ④(12-05): PostgreSQL 외래 키 정의의 참조 대상을 스키마까지 한정한다 — 맨 이름 · 인용 이름 · 이미 한정된 이름 ·
+    /// 외래 키가 아닌 정의 · 가려낼 수 없는 꼴은 그대로.
+    #[test]
+    fn pg_fk_target_is_schema_qualified() {
+        use super::qualify_fk_target as q;
+        assert_eq!(
+            q(
+                "FOREIGN KEY (pid) REFERENCES parent(id) ON DELETE CASCADE",
+                "public.parent"
+            ),
+            "FOREIGN KEY (pid) REFERENCES public.parent(id) ON DELETE CASCADE"
+        );
+        assert_eq!(
+            q(
+                "FOREIGN KEY (a) REFERENCES \"My \"\"T\"(id)",
+                "s1.\"My \"\"T\""
+            ),
+            "FOREIGN KEY (a) REFERENCES s1.\"My \"\"T\"(id)"
+        );
+        assert_eq!(
+            q(
+                "FOREIGN KEY (a) REFERENCES other.parent(id)",
+                "other.parent"
+            ),
+            "FOREIGN KEY (a) REFERENCES other.parent(id)"
+        );
+        assert_eq!(
+            q("FOREIGN KEY (a) REFERENCES p (id)", "public.p"),
+            "FOREIGN KEY (a) REFERENCES public.p (id)"
+        );
+        assert_eq!(q("CHECK (a > 0)", ""), "CHECK (a > 0)");
+        assert_eq!(
+            q("CHECK (note <> ' REFERENCES x(')", ""),
+            "CHECK (note <> ' REFERENCES x(')"
+        );
+        assert_eq!(
+            q("FOREIGN KEY (a) REFERENCES \"broken", "s.t"),
+            "FOREIGN KEY (a) REFERENCES \"broken"
+        );
+    }
+
+    /// T-528(12-05): 생성(계산) 컬럼의 컬럼 줄 꼬리 — PostgreSQL은 타입 + `GENERATED ALWAYS AS (식) STORED|VIRTUAL`(+ NOT NULL) ·
+    /// SQL Server는 타입 없이 `AS 식`(+ PERSISTED · PERSISTED NOT NULL).
+    #[test]
+    fn computed_column_tail_per_dialect() {
+        use super::{computed_column_tail as t, Dialect};
+        assert_eq!(
+            t(Dialect::Postgres, "integer", true, "(a * 2)", "s"),
+            "integer GENERATED ALWAYS AS ((a * 2)) STORED"
+        );
+        assert_eq!(
+            t(Dialect::Postgres, "numeric(10,2)", false, " a + 1 ", "v"),
+            "numeric(10,2) GENERATED ALWAYS AS (a + 1) VIRTUAL NOT NULL"
+        );
+        assert_eq!(
+            t(Dialect::Mssql, "int", true, "([a]*(2))", ""),
+            "AS ([a]*(2))"
+        );
+        assert_eq!(
+            t(Dialect::Mssql, "int", true, "([a]+(1))", "p"),
+            "AS ([a]+(1)) PERSISTED"
+        );
+        assert_eq!(
+            t(Dialect::Mssql, "int", false, "([a]+(1))", "pn"),
+            "AS ([a]+(1)) PERSISTED NOT NULL"
+        );
     }
 
     /// T-528 ⑤: 자동 증가 절 — PostgreSQL은 ALWAYS/BY DEFAULT · 시작·증분이 1·1이면 괄호 없음 · SQL Server는 `IDENTITY(seed,incr)`.
