@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `goto-perf` | 2026-12-05(macOS · 4a5ef6da 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 232ec257 perf(goto) Go to Anything 열기 · 글자당 거르기 속도 — 아웃라인 줄 위치 제곱 → `fill_lines` · `PassCache` · 후보당 할당 제거 · ASCII 채점 · 문서 복사 제거 · 라벨 빠른 길 · T-559 · [journal 12-05 §2](journal/2026-12-05.md) · [129 §1-4](129-performance-size-build-roadmap.md) |
 | `t157-mssql-tls` | 2026-12-05(macOS · ad9ac9fc 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 5e25b556 feat(mssql) 서버 인증서 검증 옵션 — 설정 `mssql.tls` · `mssql.tls_ca` · 접속 문자열 `?tls=` · 첫 실제 문구 영역 `set_mssql`(T-550 2단계) · T-157 · [journal 12-05 §1](journal/2026-12-05.md) |
 | `t525-ixopts-rename` | 2026-12-04(macOS · e70a9d4e 위) | 2026-12-04 → main ff 병합·삭제 · check-3os --quick ✓ · push 12-04(e70a9d4e..bdce5928) · ci 47355668537 ✓ · integration 47355668435 ✓ | 1 | 1891ee83 fix(tbledit) 컬럼 이름을 바꾸면 인덱스 옵션 글과 정렬 꼬리 항목도 따라간다 + SQL Server 필터 인덱스 재생성(`rename_index_option_columns` · `recreate_filtered_indexes` · V1 `tbledit-ixrename`) · T-525 ① · [journal 12-04 §15](journal/2026-12-04.md) |
 | `t357-profile-env-confirm` | 2026-12-04(macOS · cab71c29 위) | 2026-12-04 → main ff 병합·삭제 · check-3os --quick ✓ · push 12-04(cab71c29..e70a9d4e) · ci 47345597529 ✓ · integration 47345597913 ✓ | 1 | 175f6a86 feat(conn) 저장된 운영 프로필의 유형 내리기에 2단 확인(`profile_env_step` · MC/DC 시험 · V1 `conn-env-confirm` 10/0) + AI 보호 목록에 `session.env` · `profile.` · T-357 G8 · [journal 12-04 §14](journal/2026-12-04.md) |
