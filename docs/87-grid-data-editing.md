@@ -297,7 +297,7 @@
 2. **적용 파이프라인**(지금과 같음 · 보강) = 검증 → `SqlGen`(변경 열만 SET · 키 WHERE) → 미리보기 → `gate_open` → 한 트랜잭션(수동 커밋 = 열린 트랜잭션에 참여 · **SAVEPOINT**로 부분 실패 격리 = pgAdmin) → affected≠1 = 롤백 + 실패 행 마커 → 커밋 → **재조회 전략 §12-4**.
 3. **행 단위 재조회(P1)** — 아래.
 4. **낙관적 동시성 옵션** `grid.edit_concurrency = key | key_old | all_old`: `key`(기본 · DBeaver/DataGrip) · `key_old` = 변경한 열의 **옛 값만** WHERE에 추가(충돌 감지 ↔ LOB 회피의 균형 · 권장 기본 후보) · `all_old` = SSMS식(LOB/float/text 제외 규칙 필수). affected=0 = "다른 사용자가 수정/삭제" 충돌.
-5. **충돌 UX** = 행 단위 3택(SSMS): 덮어쓰기 / 서버값 다시 읽기(내 변경은 diff로 유지) / 계속 편집 — 전체 취소가 아니라 그 행만.
+5. **충돌 UX** = 행 단위 3택(SSMS): 덮어쓰기 / 서버값 다시 읽기(내 변경은 diff로 유지) / 계속 편집 — 전체 취소가 아니라 그 행만. **✗ 12-04 제외(T-230 · 충돌 3택 · `Caps.returning` · 편집 중 정렬 보존 · 데이터 보호는 61 §1-7 세 겹 · 요청이 오면 새 번호)**
 6. **되돌리기 층** = L1 셀 편집기(Esc = 원값) · L2 ChangeSet 연산 로그(셀·붙여넣기 묶음·행 삽입/삭제 = 1단계 · 지금 있음) · L3 적용 뒤 = "역 ChangeSet 만들기" 제안만(자동 실행 금지) · **선택 범위 Revert**(DataGrip).
 7. **키보드 표준** = Enter/F2/더블클릭 편집 · Enter 확정+↓ · Tab 확정+→ · **Ctrl+Enter 제자리 확정** · Esc 취소 · Ctrl+0/Delete = NULL · Ctrl+D 복제(그리드 포커스 한정) · Ctrl+S 적용 · Ctrl+Shift+P 미리보기.
 8. **키 없음 3안** `grid.edit_no_key = readonly | all_columns | rowid`(Oracle ROWID · PG ctid(VACUUM 뒤 무효 → 재조회 시 재확인) · SQLite rowid · MSSQL %%physloc%%) + **전 열 키 경고 배지 + 사전 `SELECT COUNT(*)` 검사 옵션**(DBeaver 경고 · SSMS 다중 행 방지).

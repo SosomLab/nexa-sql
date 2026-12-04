@@ -60,4 +60,4 @@
 
 ## 5. 후속
 
-`bracketIndentNextLinePattern`/`unIndentedLinePattern`(주석 줄) · 문자열/주석 안 괄호 무시(강조 토큰 재사용) · 붙여넣기 재정렬(`reindent` 명령 · 포매터) · 문법 패키지의 `.tmPreferences` 읽기(DR-5 Sublime 패키지 호환) · 다중 캐럿 증가 규칙.
+`bracketIndentNextLinePattern`/`unIndentedLinePattern`(주석 줄) · 문자열/주석 안 괄호 무시(강조 토큰 재사용) · 붙여넣기 재정렬(`reindent` 명령 · 포매터) · 문법 패키지의 `.tmPreferences` 읽기(DR-5 Sublime 패키지 호환) · 다중 캐럿 증가 규칙. **✗ 12-04 제외(T-115 · 문자열/주석 안 괄호 무시는 구현됨 · 나머지는 요청이 오면 새 번호)**
