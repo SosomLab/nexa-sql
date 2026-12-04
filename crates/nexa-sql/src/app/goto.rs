@@ -9,6 +9,8 @@ use std::sync::atomic::Ordering;
 
 /// `%` 빠른 검색이 보는 최대 줄 수(큰 파일 모드는 아예 비움).
 const GOTO_DOC_LINES_MAX: usize = 50_000;
+/// `#` 심볼 목록 상한(열린 탭 전부의 합 · 넘으면 뒤 탭은 빠진다).
+const GOTO_WSYMS_MAX: usize = 50_000;
 
 /// 제외 폴더 설정 키.
 pub(crate) const EXCLUDE_KEY: &str = "project.exclude";
@@ -714,6 +716,76 @@ impl App {
                 )
             })
             .collect()
+    }
+
+    /// ★ `#` 모드가 심볼을 기다리면 채운다(T-286 · 호스트 틱 · 평소 = 깃발 하나 읽기).
+    pub(crate) fn goto_wsyms_pump(&mut self) {
+        if self.palette.take_want_wsyms() {
+            let items = self.goto_workspace_symbol_items();
+            self.palette.set_wsyms(items);
+            self.redraw();
+        }
+    }
+
+    /// 열린 SQL 탭 전부의 심볼(팔레트 항목 `wsym:<탭 id>:<byte>` · 라벨 = `이름  -  종류 · 탭 제목:줄`). 아웃라인은 탭별 캐시
+    /// (`Intel::outline_for` · 세대가 같으면 재계산 0)라 본문은 캐시가 묵은 탭만 읽는다. 뷰 탭 · 큰 파일 · SQL이 아닌 탭은 건너뛴다 ·
+    /// **열지 않은 파일은 읽지 않는다**(디스크 I/O 0 · 61 §1-8 지연 로딩). 종류 토글은 `@`와 같다(`outline.show_*`).
+    fn goto_workspace_symbol_items(&mut self) -> Vec<(String, String)> {
+        let dialect = Some(self.sess.dialect);
+        let cfg = self.outline_panel.cfg();
+        let mut out: Vec<(String, String)> = Vec::new();
+        for i in 0..self.editors.tab_count() {
+            if out.len() >= GOTO_WSYMS_MAX {
+                break;
+            }
+            if self.editors.is_view_tab(i)
+                || self.editors.is_large(i)
+                || self.editors.syntax_name_of(i) != "SQL"
+            {
+                continue;
+            }
+            let Some(tb) = self.editors.tab_box(i) else {
+                continue;
+            };
+            let tab = self.editors.tab_id(i);
+            let title = self.editors.title_of(i);
+            let ol = self
+                .intel
+                .outline_for(tab, tb.rev(), &|| tb.text(), dialect);
+            for v in crate::outline_panel::visible_tree(&cfg, ol) {
+                if out.len() >= GOTO_WSYMS_MAX {
+                    break;
+                }
+                let s = &ol.symbols[v.idx];
+                let detail = if s.detail.is_empty() || s.detail == s.kind.label() {
+                    s.kind.label().to_string()
+                } else {
+                    format!("{} · {}", s.kind.label(), s.detail)
+                };
+                out.push((
+                    format!("wsym:{tab}:{}", s.byte),
+                    format!("{}  -  {detail} · {title}:{}", s.name, s.line),
+                ));
+            }
+        }
+        out
+    }
+
+    /// `#` 심볼 선택(`wsym:<탭 id>:<byte>`) — 그 탭으로 가서 그 자리에 캐럿.
+    pub(crate) fn goto_workspace_symbol(&mut self, id: &str) {
+        let Some((tab, byte)) = id.split_once(':') else {
+            return;
+        };
+        let (Ok(tab), Ok(byte)) = (tab.parse::<u64>(), byte.parse::<usize>()) else {
+            return;
+        };
+        if self.editors.index_of_id(tab).is_none() {
+            return;
+        }
+        self.editors.switch_to_id(tab);
+        self.set_focus(Focus::Editor);
+        self.layout();
+        self.goto_byte(byte);
     }
 
     /// `%` 모드가 문서 줄을 기다리면 채운다(호스트 틱 · 평소 = 깃발 하나 읽기).

@@ -66,6 +66,11 @@ pub(crate) struct Palette {
     src_files: Src,
     src_cmds: Src,
     src_syms: Src,
+    /// ★ `#` 워크스페이스 심볼(T-286 · 12-05): 열린 SQL 탭들의 아웃라인 — **그 모드에 들어갈 때** 호스트가 채운다(지연 로딩 ·
+    ///   `wsyms_loaded` = 받았다 · `want_wsyms` = 부탁했다 · [`Palette::take_want_wsyms`]).
+    src_wsyms: Src,
+    wsyms_loaded: bool,
+    want_wsyms: bool,
     doc_lines: Vec<String>,
     /// ★ `%` 빠른 검색의 문서 줄은 **그 모드에 들어갈 때** 받는다(12-05 지연 로딩 — 종전 = 열 때마다 문서 통째 복사 + 줄마다 `String`).
     ///   `lines_loaded` = 받았다 · `want_lines` = 호스트에 부탁했다(호스트 틱이 [`Palette::take_want_lines`]로 읽어 채운다).
@@ -181,6 +186,7 @@ enum Active {
     Files,
     Cmds,
     Syms,
+    WSyms,
 }
 
 /// 직전 질의의 통과 후보([`Palette::pass`]).
@@ -299,6 +305,9 @@ impl Palette {
             src_files: Src::default(),
             src_cmds: Src::default(),
             src_syms: Src::default(),
+            src_wsyms: Src::default(),
+            wsyms_loaded: false,
+            want_wsyms: false,
             doc_lines: Vec::new(),
             lines_loaded: false,
             want_lines: false,
@@ -359,6 +368,10 @@ impl Palette {
         self.src_files = Src::from_items(files, false);
         self.src_cmds = Src::from_keyed(cmds);
         self.src_syms = Src::from_items(syms, false);
+        // `#` 심볼은 그 모드에 들어갈 때 받는다(열 때마다 비운다 = 탭 · 본문이 바뀌었을 수 있다).
+        self.src_wsyms = Src::default();
+        self.wsyms_loaded = false;
+        self.want_wsyms = false;
         self.doc_lines = doc_lines;
         self.lines_loaded = true;
         self.want_lines = false;
@@ -376,6 +389,22 @@ impl Palette {
     /// `%` 모드가 문서 줄을 기다리는가(한 번 읽으면 꺼진다) — 호스트 틱이 읽어 [`Self::set_doc_lines`]로 채운다.
     pub(crate) fn take_want_lines(&mut self) -> bool {
         self.open && std::mem::take(&mut self.want_lines)
+    }
+
+    /// `#` 모드가 열린 탭들의 심볼을 기다리는가(한 번 읽으면 꺼진다) — 호스트 틱이 읽어 [`Self::set_wsyms`]로 채운다.
+    pub(crate) fn take_want_wsyms(&mut self) -> bool {
+        self.open && std::mem::take(&mut self.want_wsyms)
+    }
+
+    /// 열린 탭들의 심볼 도착 → 다시 거른다.
+    pub(crate) fn set_wsyms(&mut self, items: Vec<(String, String)>) {
+        self.src_wsyms = Src::from_items(items, false);
+        self.wsyms_loaded = true;
+        self.want_wsyms = false;
+        self.pass = None;
+        if self.open && self.goto_mode {
+            self.refilter(true);
+        }
     }
 
     /// 문서 줄 도착 → 다시 거른다.
@@ -627,6 +656,7 @@ impl Palette {
             Active::Files => &self.src_files,
             Active::Cmds => &self.src_cmds,
             Active::Syms => &self.src_syms,
+            Active::WSyms => &self.src_wsyms,
         }
     }
 
@@ -871,8 +901,12 @@ impl Palette {
                     by_kind = true;
                 }
                 GotoMode::WorkspaceSymbols => {
-                    self.cmds = Src::default();
-                    self.active = Active::Own;
+                    // ★ T-286: 열린 SQL 탭들의 심볼 — 아직 없으면 호스트에 부탁한다(다음 틱에 채워져 다시 거른다).
+                    self.active = Active::WSyms;
+                    if !self.wsyms_loaded {
+                        self.want_wsyms = true;
+                    }
+                    // 범위 안내(결과가 없을 때 보인다): 열린 탭만 · 현재 파일은 `@`.
                     self.mode_hint = t(Msg::PalHintWorkspaceSym).to_string();
                 }
                 GotoMode::QuickSearch => {

@@ -717,6 +717,14 @@ impl Editors {
         }
     }
 
+    /// 탭 `i`의 구문 이름(없는 탭 = 빈 글).
+    pub(crate) fn syntax_name_of(&self, i: usize) -> String {
+        self.syntax
+            .get(i)
+            .map(|s| s.name.clone())
+            .unwrap_or_default()
+    }
+
     /// 활성 탭의 구문 이름.
     pub(crate) fn syntax_name(&self) -> String {
         self.syntax

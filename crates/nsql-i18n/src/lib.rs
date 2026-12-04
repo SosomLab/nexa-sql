@@ -9560,7 +9560,7 @@ impl Msg {
             Msg::PalFilesScanning => ["Scanning project folders… {0} files so far", "프로젝트 폴더 읽는 중… 지금까지 {0}개"],
             Msg::PalMoreHidden => ["…and {0} more - type more to narrow", "…외 {0}개 - 더 입력해 좁히기"],
             Msg::PhGoto => ["File name…  (> command · : line · @ symbol · % text · ? help)", "파일 이름…  (> 명령 · : 줄 · @ 심볼 · % 내용 · ? 도움말)"],
-            Msg::PalHintWorkspaceSym => ["Workspace symbol search (#) comes in the next step - use @ for the current file", "프로젝트 심볼 검색(#)은 다음 단계 - 현재 파일은 @"],
+            Msg::PalHintWorkspaceSym => ["No matching symbol in the open SQL tabs (# searches open tabs only - files that are not open are not read · @ = current file)", "열린 SQL 탭에 맞는 심볼이 없습니다(#은 열린 탭만 찾습니다 - 열지 않은 파일은 읽지 않습니다 · @ = 현재 파일)"],
             Msg::PalHelpFile => ["fuzzy file name search (open tabs → recent → project folders)", "파일 이름 퍼지 검색(열린 탭 → 최근 → 프로젝트 폴더)"],
             Msg::PalHelpPath => ["narrow by a path fragment", "경로 일부로 좁히기"],
             Msg::PalHelpFileLine => ["open the file and go to that line", "파일을 열고 해당 줄로 이동"],

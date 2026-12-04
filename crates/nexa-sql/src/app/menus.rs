@@ -814,6 +814,8 @@ impl App {
                 self.prefs_win.refresh(&self.settings);
                 self.open_goto_symbol();
             }
+            // ★ T-286: `#` 심볼 = 다른 탭의 심볼로(탭 전환 + 그 자리).
+            id if id.starts_with("wsym:") => self.goto_workspace_symbol(&id["wsym:".len()..]),
             id if id.starts_with("sym:") => {
                 if let Ok(b) = id[4..].parse::<usize>() {
                     self.goto_byte(b);
