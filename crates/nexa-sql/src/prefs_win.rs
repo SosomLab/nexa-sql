@@ -51,6 +51,8 @@ pub(crate) enum PrefsAction {
     OpenDrivers,
     /// 순서/표시 편집 창 열기(어느 설정 키인가 · 사용자 10-04).
     OpenOrder(String),
+    /// 경로 변수 창을 연다(T-172 ②).
+    OpenPathVars,
     /// `format.default` 카드의 "설정" 바로가기 — 그 확장(id)의 설정 분류로(사용자 09-30).
     OpenExtSettings(String),
     /// 트리에서 분류를 바꿨다 — 호스트가 미리보기 엔진(확장 분류 = 그 확장)을 다시 정한다(사용자 09-29).
@@ -285,6 +287,11 @@ fn is_folder_key(k: &str) -> bool {
     matches!(k, "oracle.client_dir" | "oracle.tns_admin")
 }
 
+/// 경로 변수 창을 여는 카드(T-172 ② · 설정 Project ▸ Path Variables) — 옆에 [경로 변수…].
+fn is_pathvars_key(k: &str) -> bool {
+    k == "project.ask_path_vars"
+}
+
 /// 설치된 드라이버 카드(읽기 전용) — 옆에 [드라이버 관리자…](D-350 · 사용자 10-23).
 fn is_drivers_key(k: &str) -> bool {
     k == "driver.info_installed"
@@ -318,6 +325,8 @@ impl PrefsWin {
                     t(Msg::BtnEditOrder)
                 } else if is_drivers_key(k) {
                     t(Msg::BtnOpenDrivers)
+                } else if is_pathvars_key(k) {
+                    t(nsql_i18n::area::PathVarsMsg::MnPathVars.into())
                 } else {
                     t(Msg::BtnExtSettings)
                 });
@@ -928,6 +937,10 @@ impl PrefsWin {
                     Some(Button::new(t(Msg::BtnEditOrder)))
                 } else if is_drivers_key(sn.entry.key) {
                     Some(Button::new(t(Msg::BtnOpenDrivers)))
+                } else if is_pathvars_key(sn.entry.key) {
+                    Some(Button::new(t(
+                        nsql_i18n::area::PathVarsMsg::MnPathVars.into()
+                    )))
                 } else if is_default_formatter_key(sn.entry.key) && sn.value != "basic" {
                     // 기본 포맷터가 확장이면 그 확장의 설정으로 가는 바로가기(사용자 09-30 · "확장 설정").
                     Some(Button::new(t(Msg::BtnExtSettings)))
@@ -2157,6 +2170,8 @@ impl PrefsWin {
                         PrefsAction::OpenOrder(key)
                     } else if is_drivers_key(&key) {
                         PrefsAction::OpenDrivers
+                    } else if is_pathvars_key(&key) {
+                        PrefsAction::OpenPathVars
                     } else if is_folder_key(&key) {
                         // 잠긴 카드(자동 탐지 방식)는 찾아보기도 막는다 — 값이 바뀌어도 쓰이지 않는다.
                         if c.locked {

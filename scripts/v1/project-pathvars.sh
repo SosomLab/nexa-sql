@@ -5,6 +5,8 @@
 #   b. 같은 홈으로 다시 열기 = 물을 것이 없어 창이 안 열린다
 #   c. 설정을 끄면 저절로 안 열린다 · 명령 `project.path_vars`로는 열린다(물은 이름 없음)
 #   d. 프로젝트 없이 `project.path_vars` = 열리고 줄 0
+#   e. 프로젝트 파일의 정의(T-172 ②): `pathvars.define:이름=글` = 정의 없이 쓰이던 변수를 정의 → 자리 탭이 진짜 탭 · 파일 `vars`에 적힘 ·
+#      쓰이는 정의의 자리 바꾸기 · 지우기 = 거절(안내 줄) · 이름 꼴 오류 · 쓰이지 않는 정의 = 넣고 지움
 #   종료 = `file.exit` → "프로젝트 저장?" 물음에 `toolbar.pick:project.exit_skip`. 임시 폴더 = OS 임시 `nsql-v1pv-*`(끝나면 삭제).
 . "$(dirname "$0")/../lib/v1.sh"
 expect_re() { if grep -qE -- "$3" "$2" 2>/dev/null; then v1_pass "$1"; else v1_failmsg "$1" "/$3/ 없음 · $(head -c 300 "$2" 2>/dev/null | tr '\n' ' ')"; fi; }
@@ -70,6 +72,26 @@ rm -f "$V1_OUT"/pvd*.txt
 HOME="$IHM" v1_gui pvd "@after:1200:project.path_vars,@after:1800:pathvars.dump:$O/pvd0.txt,@after:2100:$EXIT" 20
 expect "d-opens-without-project" "$V1_OUT/pvd0.txt" "open=true"
 expect_not "d-no-rows" "$V1_OUT/pvd0.txt" "row "
+
+# ── e. 프로젝트 파일의 정의 넣기 · 지우기 ───────────────────────────────────────────
+ask off; mk e.nsql-project
+rm -f "$V1_OUT"/pve*.txt
+HOME="$IHM" v1_gui pve "project.load:$PM/e.nsql-project,@after:1800:project.path_vars,@after:2300:pathvars.define:NOPE=$NDM,@after:3000:pathvars.dump:$O/pve1.txt,@after:3200:tabs.dump:$O/pve1-tabs.txt,@after:3400:pathvars.define:DATA=$GDM,@after:3700:pathvars.dump:$O/pve2.txt,@after:3900:pathvars.define:bad name=$GDM,@after:4200:pathvars.dump:$O/pve3.txt,@after:4400:pathvars.define:SPARE=\${userHome}/spare,@after:4700:pathvars.dump:$O/pve4.txt,@after:4900:pathvars.remove:DATA,@after:5200:pathvars.dump:$O/pve5.txt,@after:5400:pathvars.remove:SPARE,@after:5700:pathvars.dump:$O/pve6.txt,@after:5900:project.save,@after:6500:$EXIT,@after:7100:$SKIP" 30
+cp "$P/e.nsql-project" "$V1_OUT/pve.nsql-project" 2>/dev/null
+expect "e-defined-row" "$V1_OUT/pve1.txt" "row NOPE|$NDM|OK · used by 1|ok=true|def=$NDM"
+expect_re "e-defined-tab-real" "$V1_OUT/pve1-tabs.txt" '^\*?d\.sql\|.*view=false'
+expect "e-in-use-note" "$V1_OUT/pve2.txt" "note=DATA is in use by open tabs or folders"
+expect "e-in-use-def-kept" "$V1_OUT/pve2.txt" "row DATA|$DDM|OK · used by 1|ok=true|def=$DDM"
+expect "e-bad-name-note" "$V1_OUT/pve3.txt" "note=Variable names may use letters"
+expect_not "e-bad-name-not-added" "$V1_OUT/pve3.txt" "row bad name"
+expect "e-spare-defined" "$V1_OUT/pve4.txt" 'used by 0|ok=false|def=${userHome}/spare'
+expect "e-remove-in-use-note" "$V1_OUT/pve5.txt" "note=DATA is in use by open tabs or folders"
+expect "e-remove-in-use-kept" "$V1_OUT/pve5.txt" "row DATA|"
+expect_not "e-spare-removed" "$V1_OUT/pve6.txt" "row SPARE|"
+expect "e-file-has-new-def" "$V1_OUT/pve.nsql-project" "\"NOPE\": \"$NDM\""
+expect "e-file-keeps-anchor" "$V1_OUT/pve.nsql-project" '"${var:NOPE}/sub/d.sql"'
+expect_not "e-file-no-spare" "$V1_OUT/pve.nsql-project" "SPARE"
+expect "e-file-keeps-data-def" "$V1_OUT/pve.nsql-project" "\"DATA\": \"$DDM\""
 
 rm -rf "$WK"
 v1_done

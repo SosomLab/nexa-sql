@@ -1600,6 +1600,10 @@ impl App {
                 }
                 pathvars_win::PathVarsAction::Set(name, text) => self.pathvars_set(&name, &text),
                 pathvars_win::PathVarsAction::Browse(name) => self.pathvars_browse(&name),
+                pathvars_win::PathVarsAction::SetShared(name, text) => {
+                    self.pathvars_set_shared(&name, &text);
+                }
+                pathvars_win::PathVarsAction::Remove(name) => self.pathvars_remove(&name),
                 pathvars_win::PathVarsAction::None => {}
             }
             if self.pathvars_win.take_close_requested() {
@@ -1672,6 +1676,10 @@ impl App {
                     self.redraw();
                 }
                 PrefsAction::OpenOrder(key) => self.open_order_editor(&key),
+                PrefsAction::OpenPathVars => {
+                    self.pathvars_asked.clear();
+                    self.open_pathvars = true;
+                }
                 // 기본 포맷터 카드의 "설정" 바로가기 = 그 확장의 설정 분류로(사용자 09-30).
                 PrefsAction::OpenExtSettings(id) => self.ext_open_settings(&id),
                 // 분류 전환 = 미리보기 엔진이 바뀔 수 있다(확장 분류 ↔ Format 분류).

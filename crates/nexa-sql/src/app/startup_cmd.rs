@@ -918,9 +918,25 @@ cells={n}
             let lines: String = self
                 .pathvar_lines()
                 .iter()
-                .map(|r| format!("row {}|{}|{}|ok={}\n", r.name, r.folder, r.status, r.ok))
+                .map(|r| {
+                    format!(
+                        "row {}|{}|{}|ok={}|def={}\n",
+                        r.name, r.folder, r.status, r.ok, r.shared
+                    )
+                })
                 .collect();
             let _ = std::fs::write(path, format!("{}{lines}", self.pathvars_win.dump_text()));
+            return;
+        }
+        // `pathvars.define:이름=글` = [프로젝트 파일에 넣기] · `pathvars.remove:이름` = [정의 지우기](T-172 ②).
+        if let Some(rest) = id.strip_prefix("pathvars.define:") {
+            if let Some((name, text)) = rest.split_once('=') {
+                self.pathvars_set_shared(name.trim(), text.trim());
+            }
+            return;
+        }
+        if let Some(name) = id.strip_prefix("pathvars.remove:") {
+            self.pathvars_remove(name.trim());
             return;
         }
         if id == "pathvars.close" {

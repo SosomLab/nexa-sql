@@ -59,6 +59,26 @@ pub(crate) struct Project {
     pub settings: Vec<(Option<String>, String, String)>,
 }
 
+/// 경로 변수의 프로젝트 파일 정의를 고치지 못한 까닭.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VarEditErr {
+    /// 이름이 비었거나 쓸 수 없는 글자가 있다 · (지울 때) 그런 정의가 없다.
+    Name,
+    /// 값이 비었거나 다른 변수 · 등록 폴더를 가리킨다.
+    Value,
+    /// 탭 · 폴더가 쓰는 중이라 자리를 바꾸거나 지울 수 없다.
+    InUse,
+}
+
+/// 새로 정의하는 변수 이름의 꼴 — 글자 · 숫자 · `_` · `-` · `.`만(앵커 `${var:이름}` · 대응표 열쇠 `var:이름` · CLI `이름=값`에
+/// 그대로 들어가므로 구분 글자를 받지 않는다). 파일에 이미 적힌 다른 꼴의 이름은 읽을 때 그대로 둔다(`valid_folder_name`).
+pub(crate) fn var_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
 /// 경로 변수 한 줄의 지금 상태([`Project::var_rows`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VarRow {
@@ -795,12 +815,18 @@ impl Project {
         }
         self.var_pc.retain(|(n, _)| *n != name);
         self.var_pc.push((name, dir.to_path_buf()));
+        self.repoint_under(&old, dir);
+        Some((old, dir.to_path_buf()))
+    }
+
+    /// `old` 아래를 가리키던 탭 · 펼침 · 선택 · 등록 폴더 경로를 `new` 아래로 옮긴다(변수의 자리가 바뀌었을 때).
+    fn repoint_under(&mut self, old: &Path, new: &Path) {
         let re = |p: &mut PathBuf| {
-            if let Ok(r) = p.strip_prefix(&old) {
+            if let Ok(r) = p.strip_prefix(old) {
                 *p = if r.as_os_str().is_empty() {
-                    dir.to_path_buf()
+                    new.to_path_buf()
                 } else {
-                    dir.join(r)
+                    new.join(r)
                 };
             }
         };
@@ -815,7 +841,68 @@ impl Project {
         //   적어 둔 폴더 이름이 조용히 빠진다(검토 11-23).
         self.folder_src.iter_mut().flatten().for_each(re);
         self.folder_names.iter_mut().for_each(|(d, _)| re(d));
-        Some((old, dir.to_path_buf()))
+    }
+
+    /// ★ T-172 ②(D-583 ①): 변수 `name`의 **프로젝트 파일 정의**(`vars`)를 `text`로 — 없는 이름이면 새로 정의한다. 적힌 글은 그대로
+    /// 보존한다(프로젝트 폴더 기준 상대 · `${userHome}/…` · 절대). 다른 변수 · 등록 폴더를 가리키는 글은 받지 않는다.
+    ///
+    /// **쓰이는 변수의 자리를 바꾸지는 못한다**([`VarEditErr::InUse`]): 지금 자리가 이 PC에 있고 그 아래를 탭 · 폴더가 쓰는데 새 글이
+    /// 다른 자리(경로 마디가 다른 것 · `..`는 풀지 않는다)를 가리키면, 그 탭들은 변수 밖에 남아 저장 때 이 PC의 절대 경로로 적힌다(공유 파일에 PC 경로가 샌다). 같은 자리를
+    /// 다른 글로 적거나(절대 → 홈 앵커) · 쓰이지 않거나 · 지금 자리가 이 PC에 없을 때만 바꾼다. 자리가 없던 변수면 그 아래 경로를
+    /// 새 자리로 옮긴다 → `Ok(Some((옛 자리, 새 자리)))`(호스트가 못 찾은 탭을 다시 연다).
+    pub(crate) fn set_var_shared(
+        &mut self,
+        name: &str,
+        text: &str,
+    ) -> Result<Option<(PathBuf, PathBuf)>, VarEditErr> {
+        let (name, text) = (name.trim(), text.trim());
+        if !var_name_ok(name) {
+            return Err(VarEditErr::Name);
+        }
+        if text.is_empty() || text.starts_with(ANCHOR_VAR) || text.starts_with(ANCHOR_FOLDER) {
+            return Err(VarEditErr::Value);
+        }
+        let old = self.var_place(name);
+        let old_here = old.as_ref().is_some_and(|d| d.is_dir());
+        let uses = self
+            .var_rows()
+            .iter()
+            .find(|r| r.name == name)
+            .map_or(0, |r| r.uses);
+        let before = self.path_vars.clone();
+        match self.path_vars.iter_mut().find(|(n, _)| n == name) {
+            Some(hit) => hit.1 = text.to_string(),
+            None => self.path_vars.push((name.to_string(), text.to_string())),
+        }
+        let new = self.var_place(name);
+        if new != old && old_here && uses > 0 {
+            self.path_vars = before;
+            return Err(VarEditErr::InUse);
+        }
+        match (old, new) {
+            // 옮길 경로가 있을 때만(쓰이지 않는 새 정의는 그냥 더한다).
+            (Some(o), Some(n)) if o != n && !old_here && uses > 0 => {
+                self.repoint_under(&o, &n);
+                Ok(Some((o, n)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// 변수 `name`의 프로젝트 파일 정의를 지운다 — **쓰이지 않을 때만**(쓰이는 정의를 지우면 그 아래 탭이 저장 때 이 PC의 절대
+    /// 경로로 적힌다). 이 PC만의 자리(`var_pc`)는 건드리지 않는다.
+    pub(crate) fn remove_var_shared(&mut self, name: &str) -> Result<(), VarEditErr> {
+        let Some(row) = self.var_rows().into_iter().find(|r| r.name == name) else {
+            return Err(VarEditErr::Name);
+        };
+        if row.shared.is_none() {
+            return Err(VarEditErr::Name);
+        }
+        if row.uses > 0 {
+            return Err(VarEditErr::InUse);
+        }
+        self.path_vars.retain(|(n, _)| n != name);
+        Ok(())
     }
 
     fn folder_defs(&self) -> Vec<PathBuf> {
@@ -1603,6 +1690,58 @@ mod tests {
 
     /// T-172 P3 2단계: 변수의 이 PC 자리 — 미정의 변수·이 PC에 없는 공유 자리를 대응표(`var:이름`)가 채운다 · 탭이 새 자리로
     /// 풀리고 · 저장하면 `${var:이름}/…` 그대로(이 PC의 경로는 파일에 새지 않는다) · 공유 `vars` 글은 보존.
+    /// 프로젝트 파일 정의 고치기(T-172 ②): 새 정의 · 이름/값 꼴 · 자리 없던 변수 = 경로를 새 자리로 옮김 · 쓰이는 자리는 못 바꿈
+    /// (같은 자리를 다른 글로는 됨) · 지우기 = 쓰이지 않을 때만 · 저장하면 적힌 글 그대로.
+    #[test]
+    fn shared_var_edit_rules() {
+        let root = std::env::temp_dir().join(format!("nsql-varshared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (proj, here, other) = (root.join("p"), root.join("here"), root.join("other"));
+        for d in [&proj, &here, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let file = proj.join("my.nsql-project");
+        let txt = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        let doc = format!(
+            r#"{{"version":3,"vars":{{"OK":"{}"}},"tabs":[{{"path":"${{var:OK}}/a.sql","title":"a"}},{{"path":"${{var:NEW}}/b.sql","title":"b"}}]}}"#,
+            txt(&here)
+        );
+        let mut p = Project::from_bytes(&file, doc.as_bytes()).unwrap();
+        // 이름 · 값 꼴.
+        for bad in ["", "a b", "a=b", "a|b", "a/b", "${x}"] {
+            assert_eq!(p.set_var_shared(bad, "x"), Err(VarEditErr::Name), "{bad}");
+        }
+        for bad in ["", "  ", "${var:OK}/x", "${workspaceFolder:lib}/x"] {
+            assert_eq!(p.set_var_shared("Z", bad), Err(VarEditErr::Value), "{bad}");
+        }
+        // 정의 없이 쓰이던 이름을 정의 = 그 아래 탭이 새 자리로.
+        let moved = p.set_var_shared("NEW", &txt(&other)).unwrap();
+        assert_eq!(moved.map(|(_, n)| n), Some(other.clone()));
+        assert_eq!(
+            p.tabs[1].path.as_deref(),
+            Some(other.join("b.sql").as_path())
+        );
+        assert!(p.vars_to_ask().is_empty());
+        // 쓰이는 자리는 다른 자리로 못 바꾼다(되돌려 둔다) · 같은 자리를 다른 글로는 된다.
+        assert_eq!(p.set_var_shared("OK", &txt(&other)), Err(VarEditErr::InUse));
+        assert_eq!(p.path_vars[0].1, txt(&here));
+        //   (같은 자리 = 경로 마디가 같은 것 — `..`를 풀어 견주지는 않는다.)
+        let slashed = format!("{}/", txt(&here));
+        assert_eq!(p.set_var_shared("OK", &slashed), Ok(None));
+        assert_eq!(p.path_vars[0].1, slashed);
+        // 지우기: 쓰이는 것 = 거절 · 쓰이지 않는 것 = 지움 · 없는 정의 = 이름 오류.
+        assert_eq!(p.remove_var_shared("OK"), Err(VarEditErr::InUse));
+        assert_eq!(p.set_var_shared("SPARE", "${userHome}/spare"), Ok(None));
+        assert_eq!(p.remove_var_shared("SPARE"), Ok(()));
+        assert_eq!(p.remove_var_shared("SPARE"), Err(VarEditErr::Name));
+        // 저장 = 적힌 글 그대로 + 탭은 변수 앵커로.
+        let out = p.to_json();
+        assert!(out.contains(&format!(r#""OK": "{slashed}""#)), "{out}");
+        assert!(out.contains(r#""${var:NEW}/b.sql""#), "{out}");
+        assert!(out.contains(r#""${var:OK}/a.sql""#), "{out}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// 경로 변수 줄(T-172 ①): 공유 정의(있는 자리 · 없는 자리) · 정의 없는 이름 · 쓰임 수 · 물어야 할 것 = 자리가 없고 쓰이는 것만 ·
     /// 이 PC 자리를 정하면 물을 것에서 빠진다.
     #[test]

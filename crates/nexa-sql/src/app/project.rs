@@ -691,6 +691,7 @@ impl App {
                     (false, _, false) => M::StUndefined.into(),
                 };
                 pathvars_win::PathVarLine {
+                    shared: r.shared.clone().unwrap_or_default(),
                     folder: r
                         .place
                         .as_deref()
@@ -726,6 +727,59 @@ impl App {
             } else {
                 String::new()
             }
+        };
+        self.pathvars_win.set_note(note);
+        self.redraw();
+    }
+
+    /// 경로 변수 창의 [프로젝트 파일에 넣기](T-172 ②): 공유 정의(`vars`)를 넣거나 고친다 — 프로젝트 파일이 바뀐다(저장 대상).
+    ///   자리가 없던 변수가 새 정의로 자리를 얻으면 못 찾았던 탭을 다시 연다. 실패는 창의 안내 줄에.
+    pub(crate) fn pathvars_set_shared(&mut self, name: &str, text: &str) {
+        use nsql_i18n::area::PathVarsMsg as M;
+        use project::VarEditErr as E;
+        if !self.project.is_open() {
+            return;
+        }
+        let note = match self.project.set_var_shared(name, text) {
+            Ok(moved) => {
+                if let Some((old, new)) = moved {
+                    self.missing_repoint(&old, &new);
+                }
+                let msg = tf(M::StShared.into(), &[name.trim(), text.trim()]);
+                self.log_win
+                    .push(LogEntry::new(LogKind::Info, format!("project: {msg}")));
+                self.sess.status = msg;
+                self.project_changed(true);
+                self.pathvars_win.clear_selection();
+                String::new()
+            }
+            Err(E::Name) => tf(M::ErrName.into(), &[name.trim()]),
+            Err(E::Value) => t(M::ErrValue.into()).to_string(),
+            Err(E::InUse) => tf(M::ErrInUse.into(), &[name.trim()]),
+        };
+        self.pathvars_win.set_note(note);
+        self.redraw();
+    }
+
+    /// 경로 변수 창의 [정의 지우기](T-172 ②): 프로젝트 파일의 정의를 지운다 — 쓰이지 않을 때만(이 PC의 값은 그대로).
+    pub(crate) fn pathvars_remove(&mut self, name: &str) {
+        use nsql_i18n::area::PathVarsMsg as M;
+        use project::VarEditErr as E;
+        if !self.project.is_open() {
+            return;
+        }
+        let note = match self.project.remove_var_shared(name) {
+            Ok(()) => {
+                let msg = tf(M::StRemoved.into(), &[name]);
+                self.log_win
+                    .push(LogEntry::new(LogKind::Info, format!("project: {msg}")));
+                self.sess.status = msg;
+                self.project_changed(true);
+                self.pathvars_win.clear_selection();
+                String::new()
+            }
+            Err(E::InUse) => tf(M::ErrInUse.into(), &[name]),
+            Err(_) => tf(M::ErrNoDef.into(), &[name]),
         };
         self.pathvars_win.set_note(note);
         self.redraw();

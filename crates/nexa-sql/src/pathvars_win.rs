@@ -27,19 +27,26 @@ pub(crate) enum PathVarsAction {
     Set(String, String),
     /// 그 변수의 폴더를 고르는 창을 연다(이름).
     Browse(String),
+    /// 프로젝트 파일의 정의를 넣는다(이름, 적은 글 · 없는 이름 = 새 정의) — 호스트 = `App::pathvars_set_shared`.
+    SetShared(String, String),
+    /// 프로젝트 파일의 정의를 지운다(이름).
+    Remove(String),
 }
 
 /// 호스트가 주는 한 줄(이름, 지금 폴더 글, 상태 글, 자리 있음).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PathVarLine {
     pub name: String,
+    /// 프로젝트 파일에 적힌 정의 글(없으면 빈 글).
+    pub shared: String,
     pub folder: String,
     pub status: String,
     pub ok: bool,
 }
 
 /// 열 폭(논리 px · 0 = 남는 폭 전부).
-const COL_NAME: i32 = 130;
+const COL_NAME: i32 = 110;
+const COL_SHARED: i32 = 200;
 const COL_STATUS: i32 = 230;
 
 pub(crate) struct PathVarsWin {
@@ -51,7 +58,9 @@ pub(crate) struct PathVarsWin {
     primary: bool,
     edit: TextBox,
     set_btn: Button,
+    shared_btn: Button,
     browse_btn: Button,
+    remove_btn: Button,
     close_btn: Button,
     /// 마지막 페인트의 줄(히트 테스트·선택) · 고른 이름.
     rows: Vec<PathVarLine>,
@@ -78,8 +87,10 @@ impl PathVarsWin {
             shift: false,
             primary: false,
             edit: TextBox::new(t(M::EditHint.into())),
-            set_btn: Button::new(t(Msg::BtnVarsSet)),
+            set_btn: Button::new(t(M::BtnSetPc.into())),
+            shared_btn: Button::new(t(M::BtnSetShared.into())),
             browse_btn: Button::new(t(Msg::BtnBrowseFolder)),
+            remove_btn: Button::new(t(M::BtnRemove.into())),
             close_btn: Button::new(t(Msg::BtnClose)),
             rows: Vec::new(),
             selected: None,
@@ -118,7 +129,7 @@ impl PathVarsWin {
                 dy: 80,
                 owner,
                 memo: None,
-                default_size: (720.0, 340.0),
+                default_size: (900.0, 360.0),
                 ime: true,
             },
         ) else {
@@ -156,8 +167,8 @@ impl PathVarsWin {
         let mut out = format!("open={} rows={}\n", self.is_open(), self.rows.len());
         for r in &self.rows {
             out.push_str(&format!(
-                "{}|{}|{}|ok={}\n",
-                r.name, r.folder, r.status, r.ok
+                "{}|{}|{}|ok={}|def={}\n",
+                r.name, r.folder, r.status, r.ok, r.shared
             ));
         }
         out.push_str(&format!(
@@ -204,14 +215,38 @@ impl PathVarsWin {
         self.redraw();
     }
 
-    fn buttons(&mut self) -> [&mut Button; 3] {
-        [&mut self.set_btn, &mut self.browse_btn, &mut self.close_btn]
+    fn buttons(&mut self) -> [&mut Button; 5] {
+        [
+            &mut self.set_btn,
+            &mut self.shared_btn,
+            &mut self.browse_btn,
+            &mut self.remove_btn,
+            &mut self.close_btn,
+        ]
     }
 
     /// 입력란의 글 → (고른 이름, 폴더 글) — 고른 줄이 없으면 없음.
     fn edit_target(&self) -> Option<(String, String)> {
         let sel = self.selected.clone()?;
         Some((sel, self.edit.display_text().trim().to_string()))
+    }
+
+    /// 프로젝트 파일 정의의 대상: 고른 줄이 있으면 (그 이름, 글 전부) · 없으면 `이름 = 값`(새 정의).
+    fn shared_target(&self) -> Option<(String, String)> {
+        if let Some(t) = self.edit_target() {
+            return Some(t);
+        }
+        let text = self.edit.display_text();
+        let (l, r) = text.split_once('=')?;
+        let name = l.trim();
+        (!name.is_empty()).then(|| (name.to_string(), r.trim().to_string()))
+    }
+
+    /// 선택을 풀고 입력란을 비운다(새 정의를 적을 준비 · 정의를 넣거나 지운 뒤).
+    pub(crate) fn clear_selection(&mut self) {
+        self.selected = None;
+        self.edit.set_text("");
+        self.redraw();
     }
 
     fn select(&mut self, i: usize) {
@@ -294,6 +329,10 @@ impl PathVarsWin {
                 if !up {
                     if let Some(i) = self.hover.filter(|_| self.table.contains(p)) {
                         self.select(i);
+                    } else if self.table.contains(p) {
+                        // 빈 자리 = 선택 풀기(새 정의 `이름 = 값`을 적는다).
+                        self.selected = None;
+                        self.edit.set_text("");
                     }
                 }
                 if up || self.edit.bounds().contains(p) || self.edit.popup_open() {
@@ -328,7 +367,12 @@ impl PathVarsWin {
                         return PathVarsAction::None;
                     }
                     Key::Named(NamedKey::Enter) => {
-                        return self.set_action();
+                        // 고른 줄 = 이 PC의 폴더 · 고른 줄 없음 = 새 정의(`이름 = 값`).
+                        return if self.selected.is_some() {
+                            self.set_action()
+                        } else {
+                            self.shared_action()
+                        };
                     }
                     Key::Named(NamedKey::ArrowDown) | Key::Named(NamedKey::ArrowUp)
                         if !self.rows.is_empty() =>
@@ -390,9 +434,29 @@ impl PathVarsWin {
         }
     }
 
+    /// [프로젝트 파일에 넣기]: 고른 줄의 정의를 고치거나, 고른 줄이 없으면 `이름 = 값`으로 새로 정의한다.
+    fn shared_action(&mut self) -> PathVarsAction {
+        match self.shared_target() {
+            Some((n, v)) if !v.is_empty() => PathVarsAction::SetShared(n, v),
+            _ => {
+                self.note = t(M::ErrNewSyntax.into()).to_string();
+                self.redraw();
+                PathVarsAction::None
+            }
+        }
+    }
+
     fn button_action(&mut self) -> PathVarsAction {
         if self.set_btn.take_clicked() {
             return self.set_action();
+        }
+        if self.shared_btn.take_clicked() {
+            return self.shared_action();
+        }
+        if self.remove_btn.take_clicked() {
+            if let Some(n) = self.selected.clone() {
+                return PathVarsAction::Remove(n);
+            }
         }
         if self.browse_btn.take_clicked() {
             return match self.selected.clone() {
@@ -463,13 +527,23 @@ impl PathVarsWin {
             dc.fill_rect(Rect::new(table.right() - 1, table.y, 1, table.h), th.border);
             self.row_h = th_txt + px(6.0);
             let row_h = self.row_h;
-            let (name_w, st_w) = (px(COL_NAME as f32), px(COL_STATUS as f32));
+            let (name_w, sh_w, st_w) = (
+                px(COL_NAME as f32),
+                px(COL_SHARED as f32),
+                px(COL_STATUS as f32),
+            );
             let widths = [
                 name_w,
-                (table.w - px(2.0) - name_w - st_w).max(px(120.0)),
+                sh_w,
+                (table.w - px(2.0) - name_w - sh_w - st_w).max(px(120.0)),
                 st_w,
             ];
-            let heads: [Msg; 3] = [M::ColName.into(), M::ColFolder.into(), M::ColStatus.into()];
+            let heads: [Msg; 4] = [
+                M::ColName.into(),
+                M::ColShared.into(),
+                M::ColFolder.into(),
+                M::ColStatus.into(),
+            ];
             let hdr = Rect::new(table.x + 1, table.y + 1, table.w - 2, row_h);
             dc.fill_rect(hdr, th.chrome_bg);
             let mut cx = hdr.x;
@@ -522,12 +596,17 @@ impl PathVarsWin {
                     dc.fill_rect_alpha(clip, th.text, 0.06);
                 }
                 let ty = y + (row_h - th_txt) / 2;
-                let cells = [r.name.as_str(), r.folder.as_str(), r.status.as_str()];
+                let cells = [
+                    r.name.as_str(),
+                    r.shared.as_str(),
+                    r.folder.as_str(),
+                    r.status.as_str(),
+                ];
                 let mut cx = body.x;
                 for (i, w) in widths.iter().enumerate() {
                     let cell = Rect::new(cx, clip.y, *w - px(4.0), clip.h);
                     // 자리 없는 줄은 상태 칸을 경고색으로.
-                    let color = if i == 2 && !r.ok { th.warn } else { th.text };
+                    let color = if i == 3 && !r.ok { th.warn } else { th.text };
                     dc.text(cx + px(6.0), ty, cell, cells[i], color);
                     cx += w;
                 }
@@ -555,10 +634,18 @@ impl PathVarsWin {
                 &note,
                 color,
             );
-            self.browse_btn.set_enabled(self.selected.is_some());
-            self.set_btn.set_enabled(self.selected.is_some());
+            let picked = self.selected.is_some();
+            self.browse_btn.set_enabled(picked);
+            self.set_btn.set_enabled(picked);
+            // 지울 수 있는 것 = 프로젝트 파일에 정의가 있는 줄.
+            let has_def = self
+                .selected
+                .as_ref()
+                .and_then(|s| self.rows.iter().find(|r| r.name == *s))
+                .is_some_and(|r| !r.shared.is_empty());
+            self.remove_btn.set_enabled(has_def);
             let by = ny + note_h + pad;
-            let bw = ((wi - pad * 2 - px(8.0) * 2) / 3).max(px(60.0));
+            let bw = ((wi - pad * 2 - px(8.0) * 4) / 5).max(px(60.0));
             let mut bx = pad;
             for b in self.buttons() {
                 b.set_scale(s);
