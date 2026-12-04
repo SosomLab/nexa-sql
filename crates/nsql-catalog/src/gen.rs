@@ -1843,6 +1843,48 @@ fn fk_rules(d: Dialect, on_delete: &str, on_update: &str) -> String {
     s
 }
 
+/// MySQL 계열 체크 제약 본문(순수): `CHECK (식)`[` NOT ENFORCED`] — 사전의 식은 MySQL이 괄호로 싸서(`(`qty` > 0)`), MariaDB는
+/// 싸지 않고(`` `qty` > 0 ``) 준다 → 통째로 한 겹 싸여 있지 않으면 싼다.
+fn mysql_check_body(clause: &str, not_enforced: bool) -> String {
+    let c = clause.trim();
+    // 맨 앞 `(`의 짝이 맨 끝 `)`인가(문자열 · 백틱 이름 안의 괄호는 세지 않는다).
+    let wrapped = {
+        let b = c.as_bytes();
+        let (mut depth, mut i, mut quote, mut whole) =
+            (0i32, 0usize, 0u8, b.first() == Some(&b'('));
+        while i < b.len() && whole {
+            let ch = b[i];
+            if quote != 0 {
+                if ch == b'\\' && quote != b'`' {
+                    i += 1;
+                } else if ch == quote {
+                    quote = 0;
+                }
+            } else if matches!(ch, b'\'' | b'"' | b'`') {
+                quote = ch;
+            } else if ch == b'(' {
+                depth += 1;
+            } else if ch == b')' {
+                depth -= 1;
+                if depth == 0 && i + 1 != b.len() {
+                    whole = false;
+                }
+            }
+            i += 1;
+        }
+        whole && depth == 0
+    };
+    let mut out = if wrapped {
+        format!("CHECK {c}")
+    } else {
+        format!("CHECK ({c})")
+    };
+    if not_enforced {
+        out.push_str(" NOT ENFORCED");
+    }
+    out
+}
+
 /// PostgreSQL 제약 정의(`pg_get_constraintdef`) — 외래 키면 **참조 대상을 스키마까지 한정**한다(T-528 ④ · 12-05). 서버는 검색 경로에
 /// 있는 테이블을 스키마 없이 돌려주는데(`REFERENCES parent(id)`), 그 DDL을 다른 검색 경로에서 실행하면 다른 스키마의 같은 이름
 /// 테이블에 걸릴 수 있다(100 §5 보수적 생성 원칙). 없는 제약 = 빈 글.
@@ -1991,6 +2033,13 @@ fn constraint_line(
                     format!("CHECK NOT FOR REPLICATION {def}")
                 } else {
                     format!("CHECK {def}")
+                }
+            } else if d == Dialect::Mysql {
+                // ★ MySQL 계열 체크 제약(T-528 · 12-05): 식은 사전(`key_extras`)에서 · 강제 안 함(MySQL 8.0.16+)이면 `NOT ENFORCED`를
+                //   싣는다(빠지면 되살린 제약이 강제된다 = 100 §5).
+                match extra.filter(|e| e.kind == 'C' && !e.check.is_empty()) {
+                    Some(e) => mysql_check_body(&e.check, e.locked || e.why.contains('E')),
+                    None => return Ok(None),
                 }
             } else {
                 return Ok(None);
@@ -2528,6 +2577,26 @@ mod tests {
             "CREATE INDEX T_IX ON T (A)"
         ));
         assert!(!index_already_in(body, "garbage"));
+    }
+
+    /// T-528(12-05): MySQL 계열 체크 본문 — 통째로 싸인 식은 그대로 · 아니면 싼다 · 문자열 안의 괄호는 세지 않는다 · NOT ENFORCED.
+    #[test]
+    fn mysql_check_body_wraps_once() {
+        use super::mysql_check_body as b;
+        assert_eq!(b("(`qty` > 0)", false), "CHECK (`qty` > 0)");
+        assert_eq!(b("`qty` > 0", false), "CHECK (`qty` > 0)");
+        assert_eq!(
+            b("(`a` > 0) and (`b` > 0)", false),
+            "CHECK ((`a` > 0) and (`b` > 0))"
+        );
+        assert_eq!(
+            b("(`note` <> _utf8mb4')(')", true),
+            "CHECK (`note` <> _utf8mb4')(') NOT ENFORCED"
+        );
+        assert_eq!(
+            b("(`a` in (1,2))", true),
+            "CHECK (`a` in (1,2)) NOT ENFORCED"
+        );
     }
 
     /// T-528 ④(12-05): PostgreSQL 외래 키 정의의 참조 대상을 스키마까지 한정한다 — 맨 이름 · 인용 이름 · 이미 한정된 이름 ·

@@ -470,7 +470,8 @@ fn drop_key(d: Dialect, tq: &str, k: &Key, o: &mut Out) {
             format!("ALTER TABLE {tq} DROP FOREIGN KEY {}", ident(d, &k.name))
         }
         (Dialect::Mysql, KeyKind::Check) => {
-            format!("ALTER TABLE {tq} DROP CHECK {}", ident(d, &k.name))
+            // `DROP CHECK`는 MySQL만 받는다(MariaDB 11.4 = 구문 오류 · 12-05 실서버) → 둘 다 받는 `DROP CONSTRAINT`(MySQL 8.0.19+).
+            format!("ALTER TABLE {tq} DROP CONSTRAINT {}", ident(d, &k.name))
         }
         _ => format!("ALTER TABLE {tq} DROP CONSTRAINT {}", ident(d, &k.name)),
     };

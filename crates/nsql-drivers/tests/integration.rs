@@ -3101,6 +3101,66 @@ fn pg_generated_ddl_keeps_identity() {
     let _ = s.commit();
 }
 
+/// T-528(12-05): MySQL · MariaDB의 체크 제약이 제약 목록에 있고(종전 = 안쪽 조인에서 빠져 아예 없었다), 단일 제약 DDL이 식을 싣는다.
+/// 왕복 = 제약을 지우고(두 서버가 모두 받는 `DROP CONSTRAINT`) 생성 DDL로 되살린 뒤 위반 행이 거절된다.
+#[test]
+fn mysql_check_constraints_are_listed_and_regenerated() {
+    for env in ["NSQL_MYSQL_URL", "NSQL_MARIADB_URL"] {
+        let Some(mut s) = gen_session(env, Dialect::Mysql) else {
+            continue;
+        };
+        let schema = nsql_catalog::current_schema(&mut *s).expect("schema");
+        let _ = gen_exec(&mut s, "DROP TABLE IF EXISTS nsqlt_ckg");
+        gen_exec(
+            &mut s,
+            "CREATE TABLE nsqlt_ckg (id int NOT NULL PRIMARY KEY, qty int, CONSTRAINT nsqlt_ckg_ck CHECK (qty > 0))",
+        )
+        .expect("create");
+        let det = nsql_catalog::table_detail(&mut *s, &schema, "nsqlt_ckg").expect("detail");
+        assert!(
+            det.keys
+                .iter()
+                .any(|k| k.kind == 'C' && k.name == "nsqlt_ckg_ck"),
+            "{env}: {:?}",
+            det.keys
+        );
+        let spec = nsql_catalog::GenSpec {
+            owner: nsql_catalog::ObjectInfo {
+                db: String::new(),
+                schema: schema.clone(),
+                name: "nsqlt_ckg".to_string(),
+                kind: nsql_catalog::ObjectKind::Table,
+                status: String::new(),
+                modified: String::new(),
+                extra: String::new(),
+            },
+            what: nsql_catalog::GenWhat::Ddl,
+            sub: Some((
+                nsql_catalog::SubKind::CheckConstraints,
+                "nsqlt_ckg_ck".to_string(),
+            )),
+            sub_extra: String::new(),
+            opts: nsql_catalog::GenOpts::default(),
+        };
+        let ddl = nsql_catalog::generate(&mut *s, &spec)
+            .unwrap_or_else(|e| panic!("{env} generate: {}", e.message));
+        assert!(
+            ddl.contains("ADD CONSTRAINT nsqlt_ckg_ck CHECK (`qty` > 0)"),
+            "{env}: {ddl}"
+        );
+        gen_exec(&mut s, "ALTER TABLE nsqlt_ckg DROP CONSTRAINT nsqlt_ckg_ck")
+            .expect("drop constraint");
+        gen_exec(&mut s, ddl.trim().trim_end_matches(';'))
+            .unwrap_or_else(|e| panic!("{env} recreate: {} · {ddl}", e.message));
+        assert!(
+            gen_exec(&mut s, "INSERT INTO nsqlt_ckg (id, qty) VALUES (1, -1)").is_err(),
+            "{env}: 되살린 체크 제약이 위반 행을 받았다"
+        );
+        let _ = gen_exec(&mut s, "DROP TABLE nsqlt_ckg");
+        let _ = s.commit();
+    }
+}
+
 /// T-528(12-05): 생성 컬럼(`GENERATED ALWAYS AS (식) STORED`)이 생성 DDL에 식과 함께 실린다 — 일반 컬럼으로 나가면 되살린 테이블이
 /// 값을 계산하지 않는다(100 §5 보수적 생성 원칙). 왕복 = 지우고 생성 DDL로 되살린 뒤 `a = 3` → `b = 6`.
 #[test]

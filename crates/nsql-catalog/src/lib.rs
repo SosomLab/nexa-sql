@@ -2193,7 +2193,21 @@ pub(crate) fn key_extras(s: &mut dyn Session, schema: &str, table: &str) -> Opti
         ),
         _ => return None,
     };
-    let rs = query(s, &sql).ok()?;
+    // ★ MariaDB(T-528 · 12-05): `table_constraints.enforced` 열이 없어 위 MySQL 질의가 통째로 실패했다(= 속성 없음 → 제약 전부 잠김 ·
+    //   체크 식 모름) → 실패하면 그 열 없이 다시 묻는다(체크 제약 이름은 테이블 안에서만 유일하므로 `table_name`도 맞춘다).
+    let rs = match query(s, &sql) {
+        Ok(rs) => rs,
+        Err(_) if dialect == Dialect::Mysql => query(
+            s,
+            &format!(
+                "SELECT rc.constraint_name, 'R', rc.delete_rule, '', rc.update_rule, 'N', CASE WHEN rc.unique_constraint_schema <> rc.constraint_schema THEN CONCAT(rc.unique_constraint_schema, '.', rc.referenced_table_name) ELSE '' END, '' FROM information_schema.referential_constraints rc WHERE rc.constraint_schema = {sc} AND rc.table_name = {tb} UNION ALL SELECT cc.constraint_name, 'C', '', cc.check_clause, '', 'N', '', '' FROM information_schema.check_constraints cc WHERE cc.constraint_schema = {sc} AND cc.table_name = {tb}",
+                sc = lit(schema),
+                tb = lit(table)
+            ),
+        )
+        .ok()?,
+        Err(_) => return None,
+    };
     let rule = |v: String| {
         let v = v.trim().to_uppercase();
         if v == "NO ACTION" {
@@ -2673,7 +2687,19 @@ pub fn table_detail(
                 lit(schema), lit(table)
             ),
         ),
-        Dialect::Mysql | Dialect::Odbc | Dialect::Duckdb | Dialect::Clickhouse | Dialect::Access => (
+        // ★ MySQL 계열(T-528 · 12-05 실서버 재현): 체크 제약은 `key_column_usage`에 행이 없어 안쪽 조인에서 빠졌다 = 제약 목록(탐색기 ·
+        //   단일 제약 DDL)에 아예 없었다 → 체크 제약 행을 따로 더한다(컬럼 없음 · 식은 `key_extras`). MySQL 8.0.16+ · MariaDB 10.2+.
+        Dialect::Mysql => (
+            format!(
+                "SELECT x.k, x.n, x.c, x.rt, x.rc FROM (SELECT CASE tc.constraint_type WHEN 'PRIMARY KEY' THEN 'P' WHEN 'UNIQUE' THEN 'U' WHEN 'FOREIGN KEY' THEN 'R' ELSE 'C' END AS k, tc.constraint_name AS n, kcu.column_name AS c, IFNULL(kcu.referenced_table_name, '') AS rt, IFNULL(kcu.referenced_column_name, '') AS rc, kcu.ordinal_position AS pos FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON kcu.constraint_schema = tc.constraint_schema AND kcu.constraint_name = tc.constraint_name AND kcu.table_name = tc.table_name WHERE tc.table_schema = {sc} AND tc.table_name = {tb} UNION ALL SELECT 'C', tc.constraint_name, '', '', '', 0 FROM information_schema.table_constraints tc WHERE tc.table_schema = {sc} AND tc.table_name = {tb} AND tc.constraint_type = 'CHECK') x ORDER BY x.k, x.n, x.pos",
+                sc = lit(schema), tb = lit(table)
+            ),
+            format!(
+                "SELECT index_name, CASE WHEN non_unique = 0 THEN 'Y' ELSE 'N' END, column_name FROM information_schema.statistics WHERE table_schema = {} AND table_name = {} ORDER BY index_name, seq_in_index",
+                lit(schema), lit(table)
+            ),
+        ),
+        Dialect::Odbc | Dialect::Duckdb | Dialect::Clickhouse | Dialect::Access => (
             format!(
                 "SELECT CASE tc.constraint_type WHEN 'PRIMARY KEY' THEN 'P' WHEN 'UNIQUE' THEN 'U' WHEN 'FOREIGN KEY' THEN 'R' ELSE 'C' END, tc.constraint_name, kcu.column_name, IFNULL(kcu.referenced_table_name, ''), IFNULL(kcu.referenced_column_name, '') FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON kcu.constraint_schema = tc.constraint_schema AND kcu.constraint_name = tc.constraint_name AND kcu.table_name = tc.table_name WHERE tc.table_schema = {} AND tc.table_name = {} ORDER BY 1, 2, kcu.ordinal_position",
                 lit(schema), lit(table)
