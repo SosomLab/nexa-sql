@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `t559-syms-lazy` | 2026-12-05(macOS · af9b1e83 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | a597ebbd perf(goto) 첫 열기에서 @ 심볼용 아웃라인을 구하지 않음(@ · # 진입 때로 · 첫 열기 232~270 → 1.69 ms) · T-559 (b) · [journal 12-05 §16](journal/2026-12-05.md) |
 | `t528-mycheck-v1` | 2026-12-05(macOS · 296d8871 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | aa748dd7 test(v1) MySQL · MariaDB 체크 제약을 구조 편집기에서 고쳐 적용하는 실서버 왕복(`scripts/v1/tbledit-mycheck.sh` 14/0) · T-528 · [journal 12-05 §15](journal/2026-12-05.md) |
 | `t525-rename-note` | 2026-12-05(macOS · 96cd6daa 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 79b86fed fix(tbledit,catalog) SQL Server 계산 컬럼이 쓰는 컬럼 이름 변경 사전 경고(`[Msg 15336]` 실서버) · 탐색기 체크 제약 Detail `CHECK` · T-525 · T-528 · [journal 12-05 §14](journal/2026-12-05.md) |
 | `t528-mysql-check` | 2026-12-05(macOS · 2b43e968 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | 75d33065 fix(catalog) MySQL · MariaDB의 체크 제약이 제약 목록 · 단일 제약 DDL · 구조 편집기에 나온다(삭제 = `DROP CONSTRAINT` · 실서버 MySQL 8.4 · MariaDB 11.4) · T-528 · [journal 12-05 §13](journal/2026-12-05.md) |
