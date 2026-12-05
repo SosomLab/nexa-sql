@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `ora-tbledit` | 2026-12-05(macOS · ed44679f 위) | 2026-12-06 → main ff 병합·삭제 · check-3os --quick ✓ · 미push | 1 | c6a742de fix(tbledit) Oracle — 내림차순 인덱스 컬럼의 이름 변경은 그 인덱스를 지웠다 다시 만든다(`ORA-00900` · nsql-ddl `recreate_around_rename` · 시험 `oracle_recreates_desc_index_around_column_rename`) + V1 `scripts/v1/tbledit-oracle.sh` 67/0 + `scripts/lib/timeout.sh` macOS 대역 즉시 종료 + `NSQL_TRACE_RUN` "[run] send" · T-525 · T-528 · T-537 · [journal 12-06 §1](journal/2026-12-06.md) |
 | `ext-digest-hint` | 2026-12-05(macOS · c952ae53 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · `CHECK3OS_NEWER_ONLY=1` ✓ · push 12-05 밤(08890a42..d7bc3bc4 · 16) · ci 47528522593 ✓ · integration 47528522497 ✓ | 1 | 45b9c0f2 fix(ext) 색인 지문 불일치 오류에 원인 안내(원격 = 잠시 뒤 다시 · 로컬 = `nsql ext pack` · raw 캐시 max-age=300 · T-166) · [journal 12-05 §27](journal/2026-12-05.md) |
 | `t172-cli-test-win` | 2026-12-05(macOS · c1f25991 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · `CHECK3OS_NEWER_ONLY=1` ✓ · 미push | 1 | 0115f75d test(cli) project vars 시험의 폴더 대조를 경로 비교로(Windows 구분자) · [journal 12-05 §26](journal/2026-12-05.md) |
 | `t172-cli-vars` | 2026-12-05(macOS · bb2e8e6a 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · `CHECK3OS_NEWER_ONLY=1` ✓ · 미push | 1 | c1f25991 feat(cli) `nsql project vars` — 프로젝트 파일의 경로 변수를 명령줄에서 보고 정한다(공용 모듈 `nsql_settings::projvars` · V1 cli-project-vars 53/0 · T-172 ③ · D-583 ①) · [journal 12-05 §26](journal/2026-12-05.md) |
