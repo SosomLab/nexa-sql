@@ -93,7 +93,7 @@
 
 | 요구 | 원문 문서 | 보조 문서 |
 |---|---|---|
-| 확장 시스템 · SDK | 플러그인 시스템(GitHub 매니저 · WASM/프로세스 · Python 검토) [50](50-extension-system.md) · ★ **확장 SDK · WASM 동적 로딩(ABI v1 · `extensions/sdk` · 매니저 kind=wasm · 내장 대체/폴백) [75](75-extension-sdk-and-dynamic-loading.md)** | [68 확장 개발자 API(동적 로딩/해제·샘플·배포)](68-extension-developer-api.md)(11-01 정합) |
+| 확장 시스템 · SDK | 플러그인 시스템(GitHub 매니저 · WASM/프로세스 · Python 검토) [50](50-extension-system.md) · ★ **확장 SDK · WASM 동적 로딩(ABI v1 · `extensions/sdk` · 매니저 kind=wasm · 내장 대체/폴백) [75](75-extension-sdk-and-dynamic-loading.md)** · 📐 **확장 장식 API(T-166 ② · E2 · 능력 `editor.decorate` · import `nx_editor_decorate` · 12-06 초안) [131](131-ext-decorations.md)** | [68 확장 개발자 API(동적 로딩/해제·샘플·배포)](68-extension-developer-api.md)(11-01 정합) |
 | 확장 개발 기록 | [97 확장 "Project Explorer Menus" 개발 기록](97-project-explorer-menus-extension.md)(11-01 정합) | [51 레인보우 괄호](51-rainbow-brackets.md)(§2 표와 같음) |
 
 ## 10. CLI

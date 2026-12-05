@@ -129,7 +129,7 @@ TextBox 페인트 = 구문 토큰 색(강조기) ─▶ 데코레이션(정렬 �
 | API | in-process(1차) | WASM(나중) |
 |---|---|---|
 | `editor.text_version()` / `text()` / `syntax_tokens(range)` | 참조 · 슬라이스 | 문자열 복사(버전으로 최소화) |
-| `editor.set_decorations(Vec<Decoration>)` | 이동 | 배열 직렬화 |
+| `editor.set_decorations(Vec<Decoration>)`(▶ 12-06 설계 = [131](131-ext-decorations.md)) | 이동 | 배열 직렬화 |
 | `editor.caret()/set_caret/select` | 직접 | 호출 |
 | `ui.add_menu(path, items)` / `ui.status` | 직접 | 호출 |
 | `settings.get(prefix)` | 직접 | 호출 |

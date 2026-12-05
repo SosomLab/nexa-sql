@@ -219,7 +219,7 @@ Run(명령) → Registry::run → owner(WASM 우선) → nx_ext_run → op 큐 �
 3. **개발 모드** — 설정 `extensions.dev_dir` 폴더의 `.wasm`을 매니저 없이 로드 · 파일 변경 감시 핫 리로드 · `nsql ext check <dir>`(메타·sha256·ABI 검사) · `nsql ext pack`.
    - ✅ **10-27 146차 win**(일부) = `extensions.dev_dir`의 `*.wasm`을 설치 없이 로드(같은 id 설치본 대체) · 남은 것 = 파일 변경 감시 핫 리로드 · `nsql ext check/pack`(CLI에 wasm 없음) → ✅ 11-05(nsql-ext · check/pack/verify/list · journal 11-05 §3) · ✅ 11-05 핫 리로드(포커스 복귀 · `extensions.dev_reload` · journal 11-05 §4)
 4. **서명(D-89) · 능력 승인(D-90)** — ★ **12-05 색인 지문 ✅(4fff48fa · T-166 ①)** = 색인 행 `packages[].sha256`(선택) = `extension.json`의 지문(`nsql_ext::meta_digest` · 줄 끝 LF로 맞춘 SHA-256 = Windows CRLF 체크아웃에서도 같은 값) · 꼴이 틀리면(64자 소문자 16진 아님) 색인 파싱 거절 · 설치 1단(`stage_traced`)이 받은 메타와 견주고 다르면 거부 + 추적 줄 · 없으면 건너뜀(옛 색인 호환 · 옛 앱은 모르는 키 무시) · `nsql ext pack`이 적고 `nsql ext check`가 견줌(`IndexMismatch`) → 사슬 = 색인 → 메타 → 파일(`files[].sha256`) · 한계 = 색인 자체의 진위(`index.sig`)는 앱이 아직 검증하지 않음(아래) · 드라이버 색인(`drivers/index.json`)은 지문 없음 — 인덱스 서명 · 매니페스트 `capabilities` — 능력 승인 ✅ D-372 · §3-4 · 인덱스 서명 = D-373 구현 대기 → 검증 도구 ✅ 11-05(`nsql ext verify --pub` · `index.sig` 사이드카) · 앱 내 검증·공개키 내장 = 사용자 지시 때 (11-01 정합) · (이력 09-23 = 지금 표면은 편집기 이동뿐이라 승인 대상이 없다).
-5. **API 확장(50 §12 규칙대로)** — 문서 읽기/데코레이션/결과 후처리는 필요해질 때 `EditorOps`+import 한 쌍씩 · 페인트 때 게스트를 부르지 않는다.
+5. **API 확장(50 §12 규칙대로)** — 문서 읽기/데코레이션/결과 후처리는 필요해질 때 `EditorOps`+import 한 쌍씩 · 페인트 때 게스트를 부르지 않는다. ▶ 데코레이션 설계 = [131](131-ext-decorations.md)(12-06 초안 · v1.4 = `abi:1` 유지 + 추가분)
 6. **프로세스 종류**(T-118 ④ · 격리 선택) · `wasm-opt` 크기 축소 · WIT/컴포넌트 모델은 수요 시.
 
 ## 10. 결정

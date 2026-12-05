@@ -91,7 +91,7 @@
 | # | 대상 | 내용 | 규모 |
 |---|---|---|---|
 | E1 | `nsql-ext-api`(새 크레이트 · 의존 0) | `ExtensionApi` 표면 정의(Rust 트레이트 + 데이터 타입) · 매니페스트 v2(`capabilities` · `activation` · `contributes{commands, menus, settings}`) · 능력 열거 · 순수 판정 `activation_due`/`unload_due`(MC/DC) | 중 |
-| E2 | 편집기 장식 API | nexa-ctl `TextBox::set_decorations(layer, spans)`(색·밑줄 · 합성 그리기 · 캐시 = 줄 변경 기록 소비자 · 61 불변식) + `pairs(range)` 조회 · Rainbow Pairs의 색/짝 없음/현재 쌍 그리기를 **장식 레이어 하나**로 옮김(코어 옵션 `BracketOpts.rainbow` 제거) | 중 |
+| E2 | 편집기 장식 API | nexa-ctl `TextBox::set_decorations(layer, spans)`(색·밑줄 · 합성 그리기 · 캐시 = 줄 변경 기록 소비자 · 61 불변식) + `pairs(range)` 조회 · Rainbow Pairs의 색/짝 없음/현재 쌍 그리기를 **장식 레이어 하나**로 옮김(코어 옵션 `BracketOpts.rainbow` 제거) · ▶ **설계 = [131](131-ext-decorations.md)**(12-06 초안 · 1차 = 장식 층 + `editor.decorate` · Rainbow 이관은 뒤 = 131 §8 f) | 중 |
 | E3 | in-process 실행기 재작성 | `Extension` 트레이트 → `ExtensionApi` 위로(`rainbow_pairs.rs`가 SDK 코드와 **같은 소스**가 되도록 — `#[cfg]`로 in-process/WASM 양쪽 빌드) | 소 |
 | E4 | WASM 실행기 | `wasmi` 도입(DR-3 원장 · 39 부하원) · WIT ↔ 호스트 함수 바인딩 · 연료/시간/메모리 상한 · 능력별 import 필터 · 트랩 격리 | 대 |
 | E5 | 로딩/해제 관리자 | 상태 기계(§3) · 활성화 이벤트 · 유휴 해제 · 패널 상태 열·메뉴 · 설정 4키 | 중 |
