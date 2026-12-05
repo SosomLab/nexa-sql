@@ -304,18 +304,19 @@ mod tests {
             Some(Path::new("/home/u")),
             &|d| here.iter().any(|h| Path::new(h) == d),
         );
-        let brief: Vec<(&str, &str, usize, &str)> = got
+        // 폴더는 글자가 아니라 경로로 견준다(Windows는 이어 붙인 자리가 `\\`).
+        let brief: Vec<(&str, &str, usize, &Path)> = got
             .iter()
-            .map(|r| (r.name.as_str(), r.status, r.uses, r.folder.as_str()))
+            .map(|r| (r.name.as_str(), r.status, r.uses, Path::new(&r.folder)))
             .collect();
         assert_eq!(
             brief,
             vec![
-                ("A", "ok", 1, "/pc/a"),
-                ("B", "missing", 0, "/proj/rel/b"),
-                ("H", "ok", 0, "/home/u/h"),
-                ("N", "undefined", 1, ""),
-                ("ONLYPC", "missing", 0, "/pc/o"),
+                ("A", "ok", 1, Path::new("/pc/a")),
+                ("B", "missing", 0, Path::new("/proj/rel/b")),
+                ("H", "ok", 0, Path::new("/home/u/h")),
+                ("N", "undefined", 1, Path::new("")),
+                ("ONLYPC", "missing", 0, Path::new("/pc/o")),
             ]
         );
         assert_eq!(got[0].shared, "/def/a");
