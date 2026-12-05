@@ -40,7 +40,7 @@ nsql -V                # 판올림 → nsql 0.2.8
 
 > ★ **드라이버 구성(D-350 · 10-23)**: 설치본에 내장된 드라이버는 **Oracle OCI뿐**이고 나머지(SQLite · PostgreSQL · MySQL · SQL Server · Oracle Thin · ODBC · DuckDB)는 **확장 드라이버**다. 접속에 필요한 드라이버가 없으면 **접속 전에 자동으로 내려받아 검증·설치**한다(설정 `driver.auto_install` · 기본 on · Step 17). 개발 빌드(`cargo build`)는 기본 feature로 대부분 내장이라 자동 설치가 일어나지 않는다 — 이 문서의 검증 빌드도 SQLite는 내장, DuckDB는 확장이었다.
 
-### 명령 14개
+### 명령 15개(12-05 `project` 추가)
 
 | 명령 | 하는 일 | 단계 |
 |---|---|---|
@@ -58,6 +58,7 @@ nsql -V                # 판올림 → nsql 0.2.8
 | `config` | 앱 설정(`settings.conf` · GUI와 공유) | Step 15 |
 | `grep` | 파일 내용 검색(GUI 파일 검색과 같은 엔진) | Step 18 |
 | `bookmark` | 북마크(GUI와 같은 워크스페이스 파일) | Step 19 |
+| `project` | 프로젝트 파일의 경로 변수(`vars` · 이 PC 값 = 앱 설정 · `--shared` = 파일의 정의) | Step 21 |
 
 ---
 
@@ -1320,6 +1321,25 @@ nothing to remove · state free
 
 하위 명령 = `status` · `request [<이름> [<이메일>]]` · `install <파일>`(= `import <파일>`) · `remove` · `path` · `export <파일>`(설치본 백업). 실제 라이선스 설치·삭제는 격리 홈에서만 시험한다.
 
+### Step 21 — 프로젝트 경로 변수 (`project vars`) — 12-05 · T-172 ③
+
+프로젝트 파일(`.nsql-project`)의 경로 변수(`${var:이름}/…`)를 명령줄에서 보고 정한다. GUI의 경로 변수 창과 같은 규칙 · 같은 저장소(이 PC 값 = 앱 설정 `project.pc_paths`의 `var:이름` 행 · 공유 정의 = 파일의 `"vars"`)를 쓴다([73 §4-2](73-project-path-portability.md)).
+
+```sh
+nsql project vars erp.nsql-project                                   # 목록(탭 구분 다섯 칸)
+nsql project vars erp.nsql-project set DATA=D:/work/data             # 이 PC만(폴더가 있어야 함)
+nsql project vars erp.nsql-project set DATA='${userHome}/data' --shared   # 파일의 정의
+nsql project vars erp.nsql-project unset DATA                        # 이 PC 값 지우기
+nsql project vars erp.nsql-project unset DATA --shared               # 파일의 정의 지우기
+```
+
+- 목록 칸 = 이름 · 상태(`ok` · `missing` · `undefined`) · 쓰임 수 · 이 PC의 폴더 · 파일의 정의.
+- `set`(기본) = **이 PC만** — 파일에 `"id"`가 없으면 새로 적고 알림 한 줄(공유 파일에 diff 한 줄) · 없는 폴더 · `|` 든 경로 · 이름 꼴 오류 = 거절(파일 · 설정 그대로).
+- `--shared` = 파일의 `"vars"`를 고친다(변수가 있으면 version 3) · CLI는 쓰이는 정의의 자리 바꾸기 · 지우기를 **막지 않는다**(파일의 경로 글이 `${var:이름}/…` 그대로라 정의를 따라감 · GUI 창은 막음 = 일부러 다름).
+- 파일은 헤더의 `vars` · `id` · `version`만 바꾸고 나머지 키 · payload 블록은 보존(`bookmark --project`와 같은 방식 · 헤더 서식은 nsql-json 꼴 → 다음 GUI 저장 때 GUI 서식으로 돌아옴).
+- **먼저 GUI에서 프로젝트를 닫는다** — 실행 중인 창은 자기 사본(프로젝트 파일 · 설정)을 다시 써서 바꾼 값을 덮을 수 있다(막지 않음 · 알려진 한계).
+- **종료 코드** 0 = 성공 · 1 = 거절(값 · 파일 문제) · 2 = 인자 오류 · 도움말 = `nsql help project`.
+
 ---
 
 ## 3. 실서버 점검 (Oracle · SQL Server · PostgreSQL · MySQL · ODBC)
@@ -1694,6 +1714,7 @@ nsql config   list [all|perf] | get <key> | set <key> <value> | reset <key> | ex
 nsql grep     <pattern> [<path>…] [-i] [-w] [-e] [--no-ignore] [-j <n>] [--max-file-kb <n>]
 nsql bookmark list [--project <file>] [--doc <path>] [--md] | add <file> <line> [--label <text>]
               | rm <id> | prune [--days N]
+nsql project  vars <file> [set NAME=FOLDER [--shared] | unset NAME [--shared]]
 ```
 
 접속 옵션 = `-d` `--host` `--port` `--db`/`--database` `-u`/`--user` `-p`/`--password` `--password-stdin` `--no-prompt`.

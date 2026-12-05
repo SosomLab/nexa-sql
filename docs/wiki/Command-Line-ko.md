@@ -34,3 +34,7 @@ nsql run -c <대상> -q "select 1 as a; select 2 as b"
 `nsql` 자신의 짧은 옵션은 뜻이 그대로입니다: `-d` = 방언 · `-p` = 비밀번호 · `-u` = 사용자 · `-h` = 도움말. `nsql grep`의 `-e`(정규식) · `-i`(대소문자 무시)도 그대로입니다.
 
 `-c`가 없으면 호스트 · 포트 · DB · 사용자 옵션으로 접속하는 모든 명령의 대상을 만듭니다(`nsql run -d mssql -S db.example.com,1433 -U sa -D appdb -Q "select 1"`) — 비밀번호는 `NSQL_PASSWORD`나 질문으로 받고 명령줄에서는 받지 않습니다. `nsql conn add <이름> …`은 같은 옵션을 프로필로 저장합니다. `-c`를 함께 주면 `-c`를 쓰고, 옵션은 쓰이지 않았다는 참고 한 줄이 나옵니다.
+
+## 프로젝트 경로 변수(`project vars`)
+
+`nsql project vars <파일.nsql-project>`는 프로젝트 파일의 경로 변수를 보여 줍니다 — 이름 · 상태(`ok` · `missing` · `undefined`) · 쓰임 수 · 이 PC의 폴더 · 파일의 정의(탭 구분). `set 이름=폴더`는 **이 PC에만** 폴더를 적고(앱 설정 · 폴더가 있어야 함 · 공유 파일의 정의는 그대로), `--shared`를 붙이면 프로젝트 파일에 정의를 적습니다. `unset 이름 [--shared]`는 지웁니다. 먼저 Nexa SQL에서 프로젝트를 닫으세요 — 실행 중인 창은 자기 사본을 다시 써서 바꾼 값을 덮을 수 있습니다. 자세한 것은 `nsql help project` · [프로젝트 작업 공간](Project-Workspace-ko.md).

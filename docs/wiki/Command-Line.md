@@ -34,3 +34,7 @@ Two are refused with a short explanation (exit code 2), because they would mean 
 `nsql`'s own short options keep their meaning: `-d` = dialect · `-p` = password · `-u` = user · `-h` = help. `nsql grep` keeps its own `-e` (regex) and `-i` (ignore case).
 
 Without `-c`, the host · port · database · user options build the connection for any command that connects (`nsql run -d mssql -S db.example.com,1433 -U sa -D appdb -Q "select 1"`) — the password comes from `NSQL_PASSWORD` or a prompt, never from the command line. `nsql conn add <name> …` saves the same fields as a profile. If you give `-c` too, `-c` is used and a note says the field options were ignored.
+
+## Project path variables (`project vars`)
+
+`nsql project vars <file.nsql-project>` lists the path variables of a project file — name, status (`ok` · `missing` · `undefined`), use count, folder on this PC and the definition in the file (tab-separated). `set NAME=FOLDER` stores the folder for **this PC only** (in the app settings — the folder must exist; the shared file keeps its own definition); add `--shared` to write the definition into the project file instead. `unset NAME [--shared]` removes it. Close the project in Nexa SQL first — a running window writes its own copy and can overwrite the change. See `nsql help project` and [Project Workspace](Project-Workspace.md).
