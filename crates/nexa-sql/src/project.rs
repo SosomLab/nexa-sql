@@ -12,9 +12,6 @@ use std::path::{Path, PathBuf};
 pub(crate) const EXT: &str = "nsql-project";
 /// 2 = 등록 폴더·홈 기준 경로 앵커(`${workspaceFolder:이름}/…` · `${userHome}/…` · T-172 P2 · 11-22) — 1은 그대로 읽는다.
 const VERSION: i64 = 2;
-/// 3 = 경로 변수(`"vars"` + `${var:이름}/…` · T-172 P3 · 11-22) — **변수를 쓰는 파일만** 3으로 적는다(변수를 모르는 판이 열어 저장하면
-/// `vars`가 사라지므로 그 판은 열지 않게) · 변수가 없으면 2 그대로.
-const VERSION_VARS: i64 = 3;
 
 /// 열린 프로젝트 — `path` = 프로젝트 파일(없으면 "프로젝트 없음" = 기본 워크스페이스 · D-148).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -68,15 +65,6 @@ pub(crate) enum VarEditErr {
     Value,
     /// 탭 · 폴더가 쓰는 중이라 자리를 바꾸거나 지울 수 없다.
     InUse,
-}
-
-/// 새로 정의하는 변수 이름의 꼴 — 글자 · 숫자 · `_` · `-` · `.`만(앵커 `${var:이름}` · 대응표 열쇠 `var:이름` · CLI `이름=값`에
-/// 그대로 들어가므로 구분 글자를 받지 않는다). 파일에 이미 적힌 다른 꼴의 이름은 읽을 때 그대로 둔다(`valid_folder_name`).
-pub(crate) fn var_name_ok(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 /// 경로 변수 한 줄의 지금 상태([`Project::var_rows`]).
@@ -859,7 +847,7 @@ impl Project {
         if !var_name_ok(name) {
             return Err(VarEditErr::Name);
         }
-        if text.is_empty() || text.starts_with(ANCHOR_VAR) || text.starts_with(ANCHOR_FOLDER) {
+        if !var_text_ok(text) {
             return Err(VarEditErr::Value);
         }
         let old = self.var_place(name);
@@ -1139,10 +1127,13 @@ struct PathCtx<'a> {
     vars: &'a [(String, PathBuf)],
 }
 
-const ANCHOR_HOME: &str = "${userHome}";
-const ANCHOR_PROJECT: &str = "${workspaceFolder}";
-const ANCHOR_FOLDER: &str = "${workspaceFolder:";
-const ANCHOR_VAR: &str = "${var:";
+// 앵커 글자 · 변수 이름 규칙 · PC별 대응표 = `nsql_settings::projvars`(CLI `nsql project vars`와 공용 · T-172 ③).
+#[cfg(test)]
+use nsql_settings::projvars::resolve_def;
+pub(crate) use nsql_settings::projvars::{pc_paths_get, pc_paths_set, pc_paths_vars, PC_VAR_KEY};
+use nsql_settings::projvars::{
+    var_name_ok, var_text_ok, ANCHOR_FOLDER, ANCHOR_HOME, ANCHOR_PROJECT, ANCHOR_VAR, VERSION_VARS,
+};
 
 fn home_dir() -> Option<PathBuf> {
     crate::sessions::home_dir_str().map(PathBuf::from)
@@ -1287,55 +1278,6 @@ fn escape(s: &str) -> String {
         }
     }
     out
-}
-
-/// PC별 폴더 대응표(설정 `project.pc_paths` · T-172 (A) · D-494) — `고유 번호|폴더 열쇠|이 PC의 경로` 셋씩 `|`로 잇는다(최신 먼저).
-fn pc_paths_rows(raw: &str) -> Vec<(&str, &str, &str)> {
-    let mut it = raw.split('|');
-    let mut out = Vec::new();
-    while let (Some(a), Some(b), Some(c)) = (it.next(), it.next(), it.next()) {
-        if !a.is_empty() && !b.is_empty() && !c.is_empty() {
-            out.push((a, b, c));
-        }
-    }
-    out
-}
-
-/// PC별 대응표에서 프로젝트 `id`의 경로 변수 행(열쇠 `var:이름`) — (이름, 이 PC의 폴더).
-pub(crate) fn pc_paths_vars(raw: &str, id: &str) -> Vec<(String, PathBuf)> {
-    pc_paths_rows(raw)
-        .into_iter()
-        .filter(|(i, _, _)| *i == id)
-        .filter_map(|(_, k, p)| Some((k.strip_prefix(PC_VAR_KEY)?.to_string(), PathBuf::from(p))))
-        .collect()
-}
-
-/// PC별 대응표의 경로 변수 열쇠 접두(`var:이름`).
-pub(crate) const PC_VAR_KEY: &str = "var:";
-
-pub(crate) fn pc_paths_get(raw: &str, id: &str, key: &str) -> Option<PathBuf> {
-    pc_paths_rows(raw)
-        .into_iter()
-        .find(|(a, b, _)| *a == id && *b == key)
-        .map(|(_, _, p)| PathBuf::from(p))
-}
-
-/// 한 줄을 넣거나 바꾼다(맨 앞으로 · 200줄 상한 = 오래된 것부터 버린다). 열쇠·경로에 `|`가 있으면 적지 않는다.
-pub(crate) fn pc_paths_set(raw: &str, id: &str, key: &str, path: &Path) -> String {
-    let path = path.to_string_lossy();
-    if id.is_empty() || key.is_empty() || key.contains('|') || path.contains('|') {
-        return raw.to_string();
-    }
-    let mut rows: Vec<(&str, &str, &str)> = pc_paths_rows(raw)
-        .into_iter()
-        .filter(|(a, b, _)| !(*a == id && *b == key))
-        .collect();
-    rows.insert(0, (id, key, &path));
-    rows.truncate(200);
-    rows.iter()
-        .map(|(a, b, c)| format!("{a}|{b}|{c}"))
-        .collect::<Vec<_>>()
-        .join("|")
 }
 
 /// 최근 프로젝트 목록(설정 `project.recent` · `|` 구분 · 최신 먼저 · 존재하는 파일만 · 최대 10).
@@ -1690,6 +1632,27 @@ mod tests {
 
     /// T-172 P3 2단계: 변수의 이 PC 자리 — 미정의 변수·이 PC에 없는 공유 자리를 대응표(`var:이름`)가 채운다 · 탭이 새 자리로
     /// 풀리고 · 저장하면 `${var:이름}/…` 그대로(이 PC의 경로는 파일에 새지 않는다) · 공유 `vars` 글은 보존.
+    /// GUI의 변수 자리 풀이(`var_dirs`)와 CLI가 쓰는 공용 풀이(`projvars::resolve_def`)는 같은 답을 낸다(T-172 ③ · 두 구현 대조).
+    #[test]
+    fn var_dirs_match_the_shared_resolver() {
+        let file = std::env::temp_dir()
+            .join("nsql-vardirs-x")
+            .join("my.nsql-project");
+        let doc = r#"{"version":3,"vars":{"H":"${userHome}/data","P":"${workspaceFolder}/sql","R":"../shared","A":"/abs/dir","S":"sub/dir"}}"#;
+        let p = Project::from_bytes(&file, doc.as_bytes()).unwrap();
+        let (base, home) = (p.base(), home_dir());
+        let dirs = p.var_dirs();
+        assert_eq!(dirs.len(), 5);
+        for (name, text) in &p.path_vars {
+            let got = dirs.iter().find(|(n, _)| n == name).map(|(_, d)| d.clone());
+            assert_eq!(
+                got,
+                Some(resolve_def(text, base.as_deref(), home.as_deref())),
+                "{name}"
+            );
+        }
+    }
+
     /// 프로젝트 파일 정의 고치기(T-172 ②): 새 정의 · 이름/값 꼴 · 자리 없던 변수 = 경로를 새 자리로 옮김 · 쓰이는 자리는 못 바꿈
     /// (같은 자리를 다른 글로는 됨) · 지우기 = 쓰이지 않을 때만 · 저장하면 적힌 글 그대로.
     #[test]

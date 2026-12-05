@@ -159,6 +159,7 @@ fn unscale_value(v: &str, k: i64) -> String {
 
 pub mod json;
 pub mod projfile;
+pub mod projvars;
 pub use json::{
     portable_key, to_json, to_json_scoped, ExportScope, Import as JsonImport, Json, STATE_KEYS,
 };

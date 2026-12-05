@@ -25,6 +25,7 @@ mod license;
 mod lineedit;
 mod mcp_bridge;
 mod plan;
+mod project;
 mod term;
 
 use nsql_core::{DbError, Dialect, Session};
@@ -3037,6 +3038,7 @@ fn main() {
         "conn" => conn::cmd_conn(&o),
         "driver" | "drivers" => driver::cmd_driver(&o),
         "bookmark" | "bm" => bookmark::cmd_bookmark(&o),
+        "project" | "proj" => project::cmd_project(&o),
         "cat" | "catalog" | "obj" => cat::cmd_cat(&o),
         "config" | "settings" => config::cmd_config(&o),
         "grep" => grep::cmd_grep(&o.positional),

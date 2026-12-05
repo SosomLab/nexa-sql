@@ -554,6 +554,31 @@ const CMDS: &[Cmd] = &[
         examples: &["nsql grep SELECT", "nsql grep -i -w emp scripts/ ../Oracle", "nsql grep -e 'sp_\\w+_create' --no-ignore ."],
     },
     Cmd {
+        name: "project",
+        usage: "nsql project vars <file.nsql-project> [set NAME=FOLDER [--shared] | unset NAME [--shared]]",
+        brief: nsql_i18n::area::CliProjectMsg::HlpCmd.msg(),
+        detail: nsql_i18n::area::CliProjectMsg::HlpDetail.msg(),
+        args: &[
+            ("vars <file>", nsql_i18n::area::CliProjectMsg::HlpArgList.msg()),
+            (
+                "vars <file> set NAME=FOLDER [--shared]",
+                nsql_i18n::area::CliProjectMsg::HlpArgSet.msg(),
+            ),
+            (
+                "vars <file> unset NAME [--shared]",
+                nsql_i18n::area::CliProjectMsg::HlpArgUnset.msg(),
+            ),
+        ],
+        opts: &[],
+        notes: &[],
+        examples: &[
+            "nsql project vars erp.nsql-project",
+            "nsql project vars erp.nsql-project set DATA=D:/work/data            # this PC only",
+            "nsql project vars erp.nsql-project set DATA='${userHome}/data' --shared",
+            "nsql project vars erp.nsql-project unset DATA",
+        ],
+    },
+    Cmd {
         name: "bookmark",
         usage: "nsql bookmark list [--project <file>] [--doc <path>] [--md] | add <file> <line> [--label <text>] | rm <id> | prune [--days N]",
         brief: Msg::HlpCmdBookmark,
