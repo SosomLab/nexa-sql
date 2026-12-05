@@ -1,0 +1,249 @@
+# 132 · 구조 편집기 2단계 — 저장 옵션 · 시퀀스 · 뷰 · 파티션 · SQLite 재생성 (2026-12-06 · 설계 초안 · 구현 없음)
+
+> **요구(사용자 12-06 · D-585 ⑩)**: 테이블 구조 편집기([119](119-table-editor-design.md) · T-525)의 2단계(E-5)를 **전부** 착수한다 — 저장 옵션 · 뷰 · 시퀀스 · 파티션 · SQLite 테이블 재생성.
+> **번복되는 결정**: D-318(재생성 금지) · D-320(SQLite 재생성 제외)을 번복하고 D-319(2단계는 결정 뒤)를 해제한다. 번복은 **SQLite 재생성 한 곳에만** 미친다 — 다른 방언의 drop-recreate 금지는 그대로다(§8-1).
+> **상태**: 개발 초안(12-06 · 개발 세션 작성 · 협업 번호 배정 · [journal 12-06 §6](journal/2026-12-06.md)). §12의 결정을 사용자에게 하나씩 확인받은 뒤 조각별로 구현한다. 수치(크기 · 시간)는 전부 [미측정]이다.
+> **근거 조사**: 협업 세션 코드 조사 A~H(12-06 · 읽기만) — 이 문서의 "지금" 서술은 그 조사의 파일:줄에 기댄다(§2).
+
+## 0. 한 줄 결론
+
+2단계는 **다섯 조각을 위험이 낮은 순서로** 넣는다: 저장 옵션 → 시퀀스 → 뷰 → 파티션 → SQLite 재생성. 공통 바탕은 셋이다 — ① 구조 편집기 탭이 **객체 종류**를 알게 한다(지금은 테이블 고정) ② 카탈로그가 옵션 · 시퀀스 · 파티션을 **글이 아니라 칸으로** 읽는다(지금은 서버 DDL 글뿐) ③ 방언별 가부를 `nsql-ddl` 안 **능력표 한 곳**에 모은다(지금은 렌더러 분기에 흩어져 있다). 데이터를 다시 쓰는 변경(테이블스페이스 이동 · 엔진 변경 · 파티션 삭제 · SQLite 재생성)은 전부 **위험 등급 + 사전 검사 + 재확인**을 거치고, SQLite 재생성은 **한 트랜잭션 · 행 수 대조 · 외래키 검사** 세 겹을 통과하지 못하면 통째로 되돌린다.
+
+## 1. 범위
+
+| 조각 | 넣는 것 | 넣지 않는 것 |
+|---|---|---|
+| 저장 옵션 | 테이블 수준 옵션 읽기 · 표시 · 변경(방언별 §4 표) · 새 테이블에서 지정 | 세그먼트 세부 저장 절(Oracle `STORAGE(…)` · `PCTFREE`) · 인덱스의 테이블스페이스 |
+| 시퀀스 | 속성 편집 · 새 시퀀스 · 이름 변경 · 코멘트(§5) | 식별 열(identity)에 딸린 내부 시퀀스 · MySQL(시퀀스 없음) · SQLite |
+| 뷰 | 이름 변경 · 뷰/컬럼 코멘트 · `WITH CHECK OPTION` 표시 · 정의 SQL은 **소스 열기 탭으로 잇는다**(§6) | 구체화 뷰 · 정의 SQL을 편집기 안에서 따로 고치는 화면(중복 편집기) |
+| 파티션 | 방식 · 키 · 파티션 목록 읽기 · 파티션 추가 · 삭제 · 새 테이블에서 `PARTITION BY`(§7) | 기존 일반 테이블을 파티션 테이블로 바꾸기(재생성) · 분할/병합/교환 · 서브파티션 편집 |
+| SQLite 재생성 | 지금 "재생성 필요"로 막는 변경을 공식 12단계로 적용(§8) · 기본 꺼짐 | 다른 방언의 재생성 · `WITHOUT ROWID` ↔ rowid 전환 |
+
+**범위 밖으로 명시**(119가 2단계 후보로 적었으나 D-585 ⑩에 들어 있지 않은 것): 시노님 · 인덱스 단독 편집 · 트리거 목록 링크 · 권한(GRANT) · 엔진 별도 프로세스(D-329). 요청이 오면 새 번호로 연다.
+
+## 2. 지금 상태(조사 요약)
+
+| 자리 | 지금 | 2단계에 뜻하는 것 |
+|---|---|---|
+| 모델 `nsql_ddl::Table` | `schema · name · comment · columns · keys · indexes` — 테이블 옵션은 코멘트뿐 · `Change`에 옵션 변이 없음 | 옵션 · 파티션 칸과 변이를 더한다 |
+| 방언 가부 | 능력표 없음 — 렌더러의 `match d` 분기에서 `block(Reason::NeedsRebuild / NotSupported)` | 새 조각은 능력표로(§3-3) · 기존 분기는 옮기지 않는다 |
+| 탭 | `enum Section { Columns, Keys, Indexes, History }` · 탭 키 `tbl:` · 제목 · 적재 · 응답 매칭 · diff 전부 테이블 고정 | 객체 종류와 종류별 섹션 집합(§3-1) |
+| 카탈로그 | 저장 옵션 · 시퀀스 속성 · 파티션 방식/키 · 뷰 check option을 칸으로 읽는 곳이 거의 없다(서버 DDL 글 · SQL 안 이어 붙이기) | 구조화 읽기를 새로(§3-2) |
+| 생성 DDL의 빈 곳 | PostgreSQL 테이블 DDL에 `PARTITION BY/OF` · `WITH(…)` · `TABLESPACE` 없음 · SQL Server에 `ON <스킴>` · 압축 없음 · SQL Server 시퀀스에 `CACHE` 없음 · MariaDB 시퀀스가 목록에 없음 | **보수적 생성 원칙(100 §5) 위반 후보** — 2단계 읽기를 넣으면서 함께 메운다(§3-2 끝) |
+| 실행 | 위험 검사 `risk_checks` · 서버 재확인(D-325) · 문장 하나씩 · 첫 문장에서 객체 백업 · 중간 실패 = 중단(D-321) · 트랜잭션 묶음 없음 | SQLite 재생성만 묶음 실행이 필요하다(§8-3) |
+| 시험 | `tbledit` · `nsql-ddl` · 객체 백업에 MC/DC 시험 0 | 새 판정 함수는 MC/DC로(§10) |
+| SQLite | 재생성 코드 0 · `PRAGMA foreign_keys` 등 처리 0 · 테이블에 기대는 뷰를 찾는 함수 없음 | 전부 새로(§8) |
+| 진입 가드 | 우클릭 · 상세 · 카드는 테이블만 · **팔레트 경로는 종류 검사 없이 구조 편집기를 열었다** | 12-06 수정(테이블만) — 2단계에서 종류별 진입으로 바뀐다 |
+
+## 3. 공통 바탕
+
+### 3-1. 탭이 객체 종류를 안다
+
+- 탭 상태에 `kind: EditKind { Table, View, Sequence }`를 둔다. 섹션 집합은 종류가 정한다.
+
+| 종류 | 섹션 | 머리 줄 |
+|---|---|---|
+| Table | Columns · Keys · Indexes · **Options** · **Partitions**(파티션 테이블 · 새 테이블만) · History | 이름 · 코멘트 |
+| View | Columns(이름 · 타입 읽기 전용 · 코멘트만 편집) · **Options**(check option 읽기) · History | 이름 · 코멘트 · [정의 열기] |
+| Sequence | **Properties**(속성 · 값 두 열) · History | 이름 · 코멘트 |
+
+- **새 위젯을 만들지 않는다.** Options · Properties는 기존 섹션 그리드에 "속성 · 값 · 설명" 세 열을 쓰는 **행 = 속성 하나** 꼴이다(값 칸의 편집기는 기존 것 = 글 · 체크 · 고르기 목록). 시퀀스 속성 폼도 이 그리드다.
+- 섹션 탭 버튼의 고정 배열(그리기)을 종류별 목록으로 바꾼다. 탭 키는 `tbl:` · `vw:` · `seq:`로 나눈다(같은 이름의 테이블과 시퀀스가 한 스키마에 있을 수 있다).
+- 진입: 우클릭 · 상세 패널 · 카드 · 팔레트가 **같은 판정 함수 하나**(`edit_kind_of(ObjectKind, Dialect) -> Option<EditKind>`)를 쓴다. 지금처럼 자리마다 `kind == Table`을 따로 쓰지 않는다(12-06 결함의 원인).
+- 기동 명령: `tbledit.open:<s.t>`는 그대로 테이블 · `tbledit.open_view:<s.v>` · `tbledit.open_seq:<s.q>` · `tbledit.new_seq:<s>`를 더한다. `tbledit.section:<id>`에 `options` · `partitions` · `props`.
+
+### 3-2. 카탈로그 — 칸으로 읽기
+
+`nsql-catalog`에 읽기 함수 셋을 더한다. 전부 **구조 편집기를 열 때만** 돈다(지연 로딩 · 기동 0 · 탐색기 트리 펼침과 무관).
+
+| 함수 | 돌려주는 것 | 원천(방언별) |
+|---|---|---|
+| `table_options(schema, table)` | `Vec<(OptKey, String)>` | Oracle `all_tables`(tablespace · compression · logging · IOT 여부) / PostgreSQL `pg_class`(reltablespace · reloptions · relam · relpersistence) / MySQL · MariaDB `information_schema.tables`(engine · row_format · table_collation · auto_increment · create_options) / SQL Server `sys.partitions.data_compression` + `sys.indexes`·`sys.data_spaces`(파일 그룹 · 스킴) / SQLite `sqlite_master.sql` 꼬리(`WITHOUT ROWID` · `STRICT`) |
+| `sequence_props(schema, name)` | start · increment · min · max · cache · cycle · order(Oracle) · 타입(PG · SQL Server) · 마지막 값(읽기 전용) | Oracle `all_sequences` / PostgreSQL `pg_sequences` / SQL Server `sys.sequences`(**cache 포함**) / MariaDB `information_schema.sequences`(없으면 시퀀스 테이블 직접 조회) |
+| `partitioning(schema, table)` | 방식(range · list · hash · interval · key) · 키 식 · 파티션 목록(이름 · 경계 · 테이블스페이스) | Oracle `all_part_tables` · `all_part_key_columns` · `all_tab_partitions.high_value` / PostgreSQL `pg_partitioned_table` + `pg_get_partkeydef` + 자식의 `pg_get_expr(relpartbound)` / MySQL · MariaDB `information_schema.partitions` / SQL Server 파티션 함수 · 스킴 · 분할 열 · 경계값(`sys.partition_range_values`) |
+
+- Oracle `all_tab_partitions.high_value`는 LONG 칸이다 — 이어 붙이거나 `WHERE`에 쓸 수 없으므로 칸 그대로 SELECT해 클라이언트에서 읽는다(61 §3 12-06 함정과 같은 종류).
+- 뷰의 check option: Oracle `all_constraints`(type `V`) · PostgreSQL `information_schema.views.check_option` · MySQL `information_schema.views.check_option` · SQL Server `sys.views.with_check_option`. 읽기 전용 표시다.
+- **생성 DDL의 빈 곳 메우기**(§2 표): 같은 읽기 결과를 `gen.rs`의 앱 조립 길이 쓰게 한다 — PostgreSQL 테이블 DDL의 `PARTITION BY` · `WITH(…)` · `TABLESPACE` · 자식의 `PARTITION OF … FOR VALUES` · SQL Server의 `ON <스킴>(<열>)` · `DATA_COMPRESSION` · 시퀀스 `CACHE` · MariaDB 시퀀스 목록. 객체 백업이 이 DDL을 쓰므로 **파티션 조각보다 먼저** 들어가야 한다(백업이 파티션 절을 잃으면 되살릴 수 없다).
+
+### 3-3. 능력표
+
+`nsql-ddl`에 `fn caps(d: Dialect) -> &'static DdlCaps`를 둔다(의존 0 · 상수 표). 새 조각의 가부는 전부 여기서 읽는다.
+
+```
+struct DdlCaps {
+    options: &'static [OptSpec],        // 이 방언이 아는 테이블 옵션과 변경 등급
+    sequences: SeqCaps,                 // 있음/없음 · restart · cache · cycle · order · 타입
+    view_replace: ViewReplace,          // OrReplace · OrAlter · DropCreateInTx
+    partition: PartCaps,                // 방식 · add/drop · 새 테이블 지정
+    rebuild: bool,                      // SQLite만 true
+}
+struct OptSpec { key: OptKey, input: OptInput /* Text · Bool · Choice(&[..]) */, change: OptChange }
+enum OptChange { Cheap, Rewrites, CreateOnly, ReadOnly }
+```
+
+- 화면은 능력표로 행을 만든다 — `CreateOnly`는 기존 테이블에서 잠금(사유 툴팁) · `ReadOnly`는 늘 잠금 · `Rewrites`는 위험 등급 **경고**와 재확인.
+- 기존 렌더러의 `match d` 분기는 **옮기지 않는다**(회귀 위험 대비 이득 없음 · 30 "두 번째 만나면 부품" = 새로 만나는 다섯 조각부터).
+
+## 4. 저장 옵션
+
+| 방언 | 옵션 | 변경 등급 | 문장 |
+|---|---|---|---|
+| Oracle | 테이블스페이스 | Rewrites | `ALTER TABLE t MOVE TABLESPACE x` — **인덱스가 UNUSABLE이 된다** → 계획이 뒤에 그 테이블 인덱스의 `ALTER INDEX … REBUILD`를 붙인다 |
+| | 압축 | Rewrites(기존 행은 MOVE 때만) | `ALTER TABLE t COMPRESS / NOCOMPRESS`(새 행부터) |
+| | 로깅 | Cheap | `ALTER TABLE t LOGGING / NOLOGGING` |
+| PostgreSQL | 테이블스페이스 | Rewrites(배타 잠금) | `ALTER TABLE t SET TABLESPACE x` |
+| | fillfactor 등 reloptions | Cheap(새 페이지부터) | `ALTER TABLE t SET (fillfactor = n)` · `RESET (…)` |
+| | UNLOGGED | Rewrites | `ALTER TABLE t SET LOGGED / UNLOGGED` |
+| | 접근 방식(AM) | CreateOnly | 새 테이블 `USING …` |
+| MySQL · MariaDB | 엔진 | Rewrites | `ALTER TABLE t ENGINE = x` |
+| | 행 형식 | Rewrites | `ALTER TABLE t ROW_FORMAT = x` |
+| | 기본 문자셋 · 정렬 | Cheap(**기존 컬럼은 안 바뀜**) | `ALTER TABLE t DEFAULT CHARACTER SET x COLLATE y` — `CONVERT TO`는 넣지 않는다(데이터 변환 · 손실 가능) |
+| | AUTO_INCREMENT 다음 값 | Cheap | `ALTER TABLE t AUTO_INCREMENT = n` |
+| SQL Server | 데이터 압축 | Rewrites | `ALTER TABLE t REBUILD WITH (DATA_COMPRESSION = x)` |
+| | 파일 그룹 · 파티션 스킴 | ReadOnly(기존) · CreateOnly(새 테이블 `ON`) | — (이동 = 클러스터형 인덱스 재생성 = 넣지 않음) |
+| SQLite | `WITHOUT ROWID` · `STRICT` | CreateOnly | 새 테이블 꼬리 |
+
+- 모델: `Table.options: Vec<(OptKey, String)>` · 변이 `Change::TableOption { key, from, to }`. `diff`는 값이 달라진 옵션만 낸다.
+- 위험 검사: `Rewrites` 옵션은 `risk_checks`에 **테이블 행 수**(`TableRows`)를 더해 미리보기에 "N행을 다시 씁니다"를 보인다. 운영 프로필은 종전 규칙(D-326) 그대로 검사 강제.
+- 보수적 원칙: 화면에 없는 옵션(읽지 않은 것)은 **건드리지 않는다** — 문장은 바뀐 옵션 하나만 싣는다(전체 옵션을 다시 쓰는 `ALTER`를 만들지 않는다).
+
+## 5. 시퀀스
+
+| 속성 | Oracle | PostgreSQL | SQL Server | MariaDB |
+|---|---|---|---|---|
+| INCREMENT · MIN · MAX · CYCLE · CACHE | ✓ | ✓ | ✓ | ✓ |
+| 다음 값 다시 잡기 | `RESTART START WITH n`(18c↑ · 그 아래는 잠금) | `RESTART WITH n` | `RESTART WITH n` | `RESTART WITH n` |
+| ORDER | ✓ | — | — | — |
+| 타입 | — | ✓(`AS bigint` 등) | 새 시퀀스만 | — |
+| 이름 변경 | `RENAME a TO b` | `ALTER SEQUENCE … RENAME TO` | `sp_rename` | `RENAME TABLE` |
+| 코멘트 | — | `COMMENT ON SEQUENCE` | — | — |
+
+- 모델: `nsql_ddl::Sequence { schema, name, comment, props: Vec<(SeqKey, String)> }` · `diff_sequence` · `render::sequence_plan` · `create_sequence`.
+- 위험: **다음 값 다시 잡기**와 MAX를 현재 값 아래로 내리는 변경 = 경고(중복 키 가능) — 미리보기에 현재 마지막 값과 함께 보인다. 그 밖은 정보 등급.
+- 문장은 **바뀐 속성만** 싣는다(`ALTER SEQUENCE s INCREMENT BY 5`).
+- MySQL · SQLite: 능력표 `sequences = None` → 진입 자체가 없다. MariaDB는 서버 판(10.3↑)을 보고 연다.
+
+## 6. 뷰
+
+- 뷰 정의 SQL은 이미 **소스 열기 탭**(100)에서 고치고 실행한다(스키마 한정 · `CREATE OR REPLACE/ALTER` 변환 포함). 구조 편집기에 정의 편집기를 또 두면 같은 본문에 편집 길이 둘이 된다 → **두지 않는다**. 머리 줄의 [정의 열기]가 그 탭을 연다.
+- 구조 편집기가 뷰에 더하는 것:
+  - 이름 변경: Oracle `RENAME a TO b` · PostgreSQL `ALTER VIEW … RENAME TO` · MySQL `RENAME TABLE` · SQL Server `sp_rename`(**정의 글 안의 이름은 안 바뀐다** → 경고) · SQLite = 없음(DROP + CREATE = 트랜잭션 안 · 능력표 `DropCreateInTx`).
+  - 코멘트: 뷰 코멘트 · 컬럼 코멘트(Oracle · PostgreSQL · SQL Server 확장 속성). MySQL 뷰는 코멘트 없음.
+  - 컬럼 목록(이름 · 타입) 읽기 전용 · check option 읽기 전용.
+- 모델: `nsql_ddl::View { schema, name, comment, columns: Vec<ViewColumn { name, data_type, comment }>, check_option }` · 변이 = RenameView · ViewComment · ViewColumnComment 셋.
+- 위험: 이름 변경은 **기대는 객체가 깨질 수 있다** → 경고 + 의존 객체 수(이미 있는 `dependencies` 읽기 · SQLite는 §8-2의 새 함수).
+
+## 7. 파티션
+
+### 7-1. 읽기와 표시
+Partitions 섹션 = 머리(방식 · 키 식 — 읽기 전용) + 파티션 행(이름 · 경계 · 테이블스페이스 · 행 수[통계 값]).
+
+### 7-2. 넣는 연산
+
+| 연산 | Oracle | PostgreSQL | MySQL · MariaDB | SQL Server |
+|---|---|---|---|---|
+| 새 테이블에서 방식 · 키 · 첫 파티션 지정 | ✓ | ✓(부모 + 자식 `PARTITION OF`) | ✓ | 읽기만(함수 · 스킴은 별도 객체) |
+| 파티션 추가 | `ADD PARTITION` | `CREATE TABLE … PARTITION OF … FOR VALUES` | `ADD PARTITION` | 읽기만 |
+| 파티션 삭제 | `DROP PARTITION` | `DROP TABLE <자식>` | `DROP PARTITION` | 읽기만 |
+| 이름 변경 | `RENAME PARTITION` | `ALTER TABLE <자식> RENAME TO` | — | — |
+
+- **파티션 삭제 = 그 파티션의 행이 전부 사라진다** → 위험 등급 **위험** · 사전 검사 = 그 파티션의 실제 행 수(`COUNT(*)` — Oracle `PARTITION (p)` · PostgreSQL 자식 테이블 · MySQL `PARTITION (p)`) · 미리보기에 "N행 삭제" · 운영 프로필은 종전 2단 확인. 객체 백업은 DDL만 담는다는 점을 재확인 문구에 밝힌다(데이터는 백업되지 않는다).
+- Oracle 전역 인덱스: `DROP PARTITION` 뒤 UNUSABLE이 된다 → 문장에 `UPDATE INDEXES`를 붙인다.
+- 기존 일반 테이블 → 파티션 테이블은 넣지 않는다(재생성 = D-318의 남은 범위).
+- 모델: `Table.partitioning: Option<Partitioning { method, key, parts: Vec<Partition { name, bound, tablespace, origin }> }>` · 변이 AddPartition · DropPartition · RenamePartition.
+- 경계 칸은 **글 그대로** 다룬다(서버가 돌려준 식 · 사용자가 친 식을 해석하지 않는다).
+
+## 8. SQLite 재생성
+
+### 8-1. 번복의 범위
+D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그대로 금지다(서버가 `ALTER`로 할 수 있고, 재생성은 권한 · 의존 객체 · 큰 테이블에서 위험하다). 설정 `tbledit.sqlite_rebuild`(Bool · **기본 꺼짐** = D-320 원안의 기본값)를 켰을 때만 지금 "재생성 필요"로 막던 변경이 계획에 들어간다.
+
+### 8-2. 절차(SQLite 공식 문서의 12단계 그대로)
+
+1. `PRAGMA foreign_keys`를 읽어 켜져 있으면 끈다(이 PRAGMA는 트랜잭션 안에서는 효과가 없다 → **트랜잭션 밖에서**).
+2. `BEGIN IMMEDIATE`.
+3. 그 테이블에 딸린 인덱스 · 트리거 · **기대는 뷰**의 `CREATE` 글을 `sqlite_master`에서 모은다.
+4. 새 구조로 `CREATE TABLE "<이름>__nsql_new"`.
+5. `INSERT INTO "<이름>__nsql_new" (<공통 컬럼>) SELECT <공통 컬럼> FROM "<이름>"`.
+6. `DROP TABLE "<이름>"`.
+7. `ALTER TABLE "<이름>__nsql_new" RENAME TO "<이름>"`.
+8. 인덱스 · 트리거 다시 만들기(컬럼 이름이 바뀌었으면 119의 이름 따라가기 도우미로 글을 고친다).
+9. 뷰 다시 만들기.
+10. `PRAGMA foreign_key_check` — **행이 하나라도 나오면 실패**.
+11. `COMMIT`.
+12. 1에서 껐으면 `PRAGMA foreign_keys = ON`으로 되돌린다(**성공 · 실패 어느 쪽이든**).
+
+- 기대는 뷰 찾기: 지금 함수가 없다 → `nsql-catalog`에 `sqlite_dependent_views(table)`을 새로 둔다(뷰 본문을 토큰으로 갈라 그 이름이 식별자로 나오는지 본다 · 문자열 · 주석 안은 제외 · 순수 함수 + 시험). 못 찾는 경우(뷰 안의 뷰)는 6단계 뒤 `sqlite_master`의 뷰 전부를 `SELECT 1 FROM <뷰> LIMIT 0`으로 열어 보는 **사후 검사**가 잡는다.
+
+### 8-3. 데이터 보호 — 세 겹(61 §1-7을 이 경로에 맞춰)
+
+| 겹 | 무엇 | 실패하면 |
+|---|---|---|
+| 사전 | 켜기 조건 = 설정 켬 · 그 세션에 열린 트랜잭션 없음 · 읽기 전용 아님 · 원본 행 수 `COUNT(*)` 기록 · 임시 이름이 비어 있음 · 가상 테이블 · `WITHOUT ROWID` 전환 아님 | 계획에 넣지 않고 사유를 보인다 |
+| 실행 중 | 5단계 뒤 새 테이블 행 수 = 원본 행 수 · 10단계 외래키 검사 0행 · 뷰 사후 검사 통과 · 문장마다 오류 없음 | **`ROLLBACK`** — 2~10이 한 트랜잭션이므로 원본이 그대로 남는다 |
+| 사후 | `COMMIT` 뒤 구조를 다시 읽어 기대 모델과 대조(종전 다시 읽기) · `PRAGMA foreign_keys` 원래 값 복구 확인 | 상태줄 "⚠ 외래키 설정 복구 실패"(값을 못 되돌린 경우) + 기록 탭 |
+
+- 실행은 **묶음 하나**로 보낸다 — 지금의 "문장 하나씩 · 실패하면 중단"(D-321) 대신 이 경로만 "전부 아니면 전무"다. D-321은 비트랜잭션 DDL을 위한 규칙이고 SQLite의 DDL은 트랜잭션에 들어간다(`ddl_transactional() = true`).
+- 판정 함수 = `sessions.rs` 식 순수 함수(`rebuild_allowed(설정, 트랜잭션 열림, 읽기 전용, 가상 테이블, rowid 전환) -> Result<(), Reason>` · `rebuild_verdict(원본 행 수, 새 행 수, fk 위반 수, 뷰 검사) -> Commit | Rollback(사유)`) + **MC/DC 시험**(52 §12).
+- 컬럼 삭제 · 타입 변경처럼 값이 달라질 수 있는 변경은 종전 위험 검사(값 있는 행 수 · NULL 행 수)를 그대로 거친 뒤에 이 경로로 온다.
+- 객체 백업: 첫 문장 전에 원본 `CREATE` 글 + 인덱스 · 트리거 글을 종전 길로 저장한다(이미 있는 원천). **데이터 백업 파일은 만들지 않는다**(트랜잭션 되돌리기가 그 역할 · 파일 사본은 큰 DB에서 비용이 크다) — 원하면 §12 결정 g.
+- 다중 연결: 같은 파일에 공유 연결이 더 있으면 `BEGIN IMMEDIATE`가 `SQLITE_BUSY`로 실패할 수 있다 → 그대로 실패로 보이고 아무것도 바꾸지 않는다(재시도 없음).
+
+## 9. 설정 · 부하 · 문구
+
+| 항목 | 내용 |
+|---|---|
+| 새 설정 | `tbledit.sqlite_rebuild`(Bool · 기본 꺼짐) — 그 밖 새 키 없음(옵션 · 시퀀스 · 뷰 · 파티션은 `tbledit.enabled` 아래) |
+| 열지 않는 것 | 세 겹 검사(§8-3)는 설정으로 끌 수 없다 · 파티션 삭제 행 수 검사는 `tbledit.risk_check`를 따르되 운영은 강제(D-326 그대로) |
+| 부하원(39 §3) | 새 스레드 · 타이머 · 캐시 없음 — 읽기는 탭을 열 때 한 번 · 등재 = 카탈로그 질의 3종(끄는 키 = `tbledit.enabled`) |
+| 네트워크(26 §8) | 탭 열기 왕복 +1(옵션) · 파티션 테이블이면 +1 · 재접속 · 백그라운드 트래픽 없음 → §8 표에 한 줄 |
+| 문구 | 새 영역 파일 `area/tbe2.rs`(`area_msgs!`) — 큰 `Msg`에 더하지 않는다(D-582) |
+| 지연 로딩 | 섹션 내용은 그 섹션을 처음 열 때 채운다(Partitions · Options) · 탭을 열지 않으면 비용 0 |
+| 크기 · 메모리 | [미측정] — 조각마다 `size.gui_bytes` 증가를 perf.sh로 적는다(목표 = 다섯 조각 합 +0.3 MB 이하 [추정 목표]) |
+
+## 10. 시험
+
+| 층 | 무엇 |
+|---|---|
+| 순수 함수(`nsql-ddl`) | 옵션 · 시퀀스 · 뷰 · 파티션 diff/렌더 골든(5방언) · SQLite 재생성 계획 글 골든 · 인덱스/트리거 글의 이름 따라가기 |
+| MC/DC | `rebuild_allowed` · `rebuild_verdict` · `edit_kind_of` · 옵션 변경 등급 판정 |
+| 왕복(보수적 원칙) | 만든 DDL로 다시 만들어 카탈로그를 대조 — 로컬 SQLite는 단위 시험에서, 서버 방언은 통합 시험(`nsql-drivers` integration) |
+| V1 헤드리스 | `tbledit-options` · `tbledit-seq` · `tbledit-view` · `tbledit-part` · `tbledit-sqlite-rebuild`(성공 · 행 수 불일치 강제 · 외래키 위반 → 되돌림 확인 · 원본 그대로) |
+| 실서버 | 방언마다 임시 객체가 필요하다(`nsqlt_` 접두 · 이름 명시 삭제 · 전후 건수 대조) — **프로필별 허락을 그때 다시 묻는다**(D-584 ①의 허락은 그 작업에 한함) · 정리 trap에 `DROP VIEW` · `DROP SEQUENCE` · 남은 수 검사 추가 |
+
+## 11. 단계
+
+| 순서 | 조각 | 크기 | 선행 |
+|---|---|---|---|
+| S-0 ✅ | 팔레트 경로의 종류 검사(12-06 결함 수정) | 소 | — |
+| S-1 | 공통 바탕 = `EditKind` · 종류별 섹션 · 진입 판정 함수 하나 · 능력표 뼈대 · 문구 영역 | 중 | — |
+| S-2 | 저장 옵션(읽기 → 모델 · diff · 렌더 → Options 섹션) + 생성 DDL의 옵션 빈 곳 메우기 | 중 | S-1 |
+| S-3 | 시퀀스(읽기 · 모델 · Properties 섹션 · 새 시퀀스) + SQL Server `CACHE` · MariaDB 목록 | 중 | S-1 |
+| S-4 | 뷰(이름 · 코멘트 · 읽기 전용 컬럼 · [정의 열기]) | 소~중 | S-1 |
+| S-5 | 파티션 = 먼저 읽기 + 생성 DDL의 파티션 절(백업 원천) → 그다음 추가 · 삭제 · 새 테이블 | 대 | S-2 |
+| S-6 | SQLite 재생성(판정 함수 · 계획 · 묶음 실행 · 세 겹 · 기대는 뷰 찾기) | 대 | S-1 |
+
+조각마다 브랜치 하나 · V2 → V1 시나리오 → main. 실서버 판정은 조각이 끝난 뒤 묶어서 허락을 받는다.
+
+## 12. 사용자 확인이 필요한 결정
+
+| # | 결정 | 개발 권장 |
+|---|---|---|
+| a | 뷰 정의 SQL을 구조 편집기 안에서도 고치게 할지 | 아니오 — 소스 열기 탭으로 잇는다(편집 길 하나) |
+| b | 시퀀스 · 옵션 화면 = 기존 그리드의 "속성 · 값" 행으로 할지, 전용 폼 위젯을 새로 만들지 | 기존 그리드 |
+| c | 파티션 연산 범위 = 추가 · 삭제 · 새 테이블까지(분할 · 병합 · 교환 제외) | 그 범위 |
+| d | SQL Server 파티션 = 읽기만 | 읽기만 |
+| e | 다시 쓰는 옵션(테이블스페이스 이동 · 엔진 변경 · 압축 재구성)을 편집 가능하게 둘지 | 가능 + 경고 · 행 수 표시 · 재확인(운영은 2단) |
+| f | MySQL `CONVERT TO CHARACTER SET`(기존 컬럼 데이터 변환) | 넣지 않음 |
+| g | SQLite 재생성 전에 DB 파일 사본을 뜰지(`VACUUM INTO`) | 뜨지 않음(트랜잭션 되돌리기로 충분 · 큰 파일 비용) — 원하면 설정으로 |
+| h | `tbledit.sqlite_rebuild` 기본값 | 꺼짐(D-320 원안) |
+| i | 진행 순서 | §11 그대로(위험이 낮은 것부터 · SQLite 재생성이 마지막) |
+| j | 범위 밖 명시(시노님 · 인덱스 단독 · 트리거 링크 · GRANT · 별도 프로세스) | 범위 밖 |
+
+## 13. 알려진 한계 · 미확인
+
+- 이 문서의 방언별 문장과 카탈로그 뷰 이름은 설계 시점의 기대값이다 — **구현 조각에서 실서버로 하나씩 확인한다**(12-06 Oracle 내림차순 인덱스 사례처럼 서버가 거절하는 조합이 나올 수 있다).
+- Oracle 18c 미만의 시퀀스 다시 잡기 · MariaDB `information_schema.sequences`의 판별 조건 · PostgreSQL 판별 reloptions 목록은 미확인.
+- 통계 행 수(파티션 목록의 행 수 칸)는 서버 통계 값이라 실제와 다를 수 있다 — 삭제 재확인은 실제 `COUNT(*)`만 쓴다.
+- 크기 · 메모리 · 탭 열기 시간 영향은 전부 [미측정].
