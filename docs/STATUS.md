@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-06 · push ✓ · CI 전부 통과**([journal 12-06 §4](journal/2026-12-06.md)) = nexa-ui `2eedc53..12ede0d`(2 · ci 47546908888 ✓) · nexa-sql `d7bc3bc4..c04099e6`(6 = 코드 c6a742de · 5284c0da + 문서 4 · ci 47546916602 ✓ · integration 47546916553 ✓) · `highlight-todo` 공개 확장 색인에 올라감(min_app 0.11.2) · **미push 0** · **사용자 확인 대기** = **131 §8 a~h** · 장식 실기(소프트 줄바꿈 · 어두운 테마 · Windows/Linux) · 성능 측정(`deco.sync_5k_us` · Release lite = 요청 때) · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = 대기(결정 없이 더 진행할 조각 없음)
+>
 > ★ **12-06 · T-166 ② 확장 장식 API 1차 구현 ✅(nexa-sql 5284c0da · nexa-ui 52c5d57 · V1 `ext-decorations` 15/0 · 예제 확장 `highlight-todo` 0.1.0)**([journal 12-06 §3](journal/2026-12-06.md) · [131 §9](131-ext-decorations.md)) · **미push** = nexa-sql 코드 2(c6a742de · 5284c0da) + 문서 · nexa-ui 2(52c5d57 + 문서) · **사용자 확인 대기** = **131 §8 a~h**(위 줄) · 장식 실기(소프트 줄바꿈 · 어두운 테마) · 성능 측정(`deco.sync_5k_us` · Release lite = 요청 때) · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = 대기(결정 없이 더 진행할 조각 없음)
 >
 > ★ **12-06 · T-166 ② 확장 장식 API 설계 초안 = [docs/131](131-ext-decorations.md)(개발 초안 · 협업 배정) → 1차 구현 중(nexa-ui 장식 층부터)**([journal 12-06 §2](journal/2026-12-06.md)) · **사용자 확인 대기** = **131 §8 a~h**(a 1차 스타일 = 채움 · 밑줄 · 물결 · 외곽선 · b 범위 안 편집 = 장식 사라짐 · c 색 = 이름표 + hex(scope 매칭 없음) · d `editor.decorate` 첫 사용 재확인 없음 · e 사건 처리기 장식 허용 + `edit`/`doc` 본문 스냅샷 · f Rainbow 이관 안 함 · g 설정 기본 켬 · h ABI `abi:1` 유지 + 추가분 v1.4 · 확인 뒤 D-번호) · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = T-166 ② 1차 구현
