@@ -1,0 +1,14 @@
+[package]
+name = "highlight-todo-ext"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Highlight TODO — 장식 데모(ABI v1.4 · docs/131): 본문의 TODO · FIXME · XXX 낱말에 표시를 얹는다(editor.decorate · 편집 사건에서 다시 계산)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+nexa-ext-sdk.workspace = true

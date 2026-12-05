@@ -10,10 +10,12 @@
 
 mod cli_project;
 mod pathvars;
+mod set_ext;
 mod set_mssql;
 mod set_project;
 pub use cli_project::CliProjectMsg;
 pub use pathvars::PathVarsMsg;
+pub use set_ext::SetExtMsg;
 pub use set_mssql::SetMssqlMsg;
 pub use set_project::SetProjectMsg;
 
@@ -23,6 +25,7 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
     (SetProjectMsg::AREA, "set_project", SetProjectMsg::ROWS),
     (PathVarsMsg::AREA, "pathvars", PathVarsMsg::ROWS),
     (CliProjectMsg::AREA, "cli_project", CliProjectMsg::ROWS),
+    (SetExtMsg::AREA, "set_ext", SetExtMsg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

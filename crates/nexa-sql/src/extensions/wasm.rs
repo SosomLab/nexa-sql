@@ -10,8 +10,8 @@
 //! 같은 id의 WASM 확장이 로드되면 내장(builtin) 확장을 **대체**한다(내장 = 로드 실패 때 폴백).
 
 use super::{
-    key_matches, Capabilities, Command, EditOp, EditorOps, Extension, ExtensionEffect, FileOp,
-    Label, MenuContribution, MenuTarget, Prompt, PromptRow, SettingDef, SettingDefKind,
+    key_matches, Capabilities, Command, DecoReq, EditOp, EditorOps, Extension, ExtensionEffect,
+    FileOp, Label, MenuContribution, MenuTarget, Prompt, PromptRow, SettingDef, SettingDefKind,
     TransformOut, TransformReq,
 };
 use nsql_settings::json::{self, Json};
@@ -48,6 +48,9 @@ const EVENT_TIMEOUT_MS: u64 = 50;
 const EDIT_OPS_CAP: usize = 256;
 const EDIT_BYTES_CAP: usize = 1 << 20;
 const DOC_READ_CAP: usize = 1 << 20;
+/// ★ 장식(docs/131): 호출당 요청 수 · 요청 하나의 JSON 크기.
+const DECO_REQS_CAP: usize = 16;
+const DECO_JSON_CAP: usize = 256 * 1024;
 
 /// 호스트 상태(호출 하나 동안) — 리미터 · 마감 · 게스트가 요청한 편집기 op · 로그.
 struct HostCtx {
@@ -68,6 +71,9 @@ struct HostCtx {
     regions: Vec<(usize, usize)>,
     can_read: bool,
     can_write: bool,
+    /// ★ 장식 요청 큐(docs/131 · `editor.decorate` 선언 때만 접수).
+    can_decorate: bool,
+    decos: Vec<DecoReq>,
     edit_ops: Vec<EditOp>,
     edit_bytes: usize,
     status: Option<String>,
@@ -375,6 +381,44 @@ fn linker(engine: &Engine) -> Result<Linker<HostCtx>, wasmi::Error> {
             Ok(1)
         },
     )?;
+    // ★ 장식(docs/131 · ABI v1.4): nx_editor_decorate(ptr) — 층 하나를 통째로 바꾸는 요청(큐 · `editor.decorate` 선언 때만 · 호출당 16건).
+    //   1 = 접수 · 0 = 거절(선언 없음 · 상한 · 모양이 다름 = 로그 한 줄).
+    l.func_wrap(
+        "env",
+        "nx_editor_decorate",
+        |mut caller: Caller<'_, HostCtx>, ptr: i32| -> Result<i32, wasmi::Error> {
+            host_guard(&mut caller, 20_000)?;
+            if !caller.data().can_decorate || caller.data().decos.len() >= DECO_REQS_CAP {
+                return Ok(0);
+            }
+            let Some(mem) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return Ok(0);
+            };
+            let Some(text) = read_buf(mem.data(&caller), ptr as u32) else {
+                return Ok(0);
+            };
+            if text.len() > DECO_JSON_CAP {
+                caller
+                    .data_mut()
+                    .logs
+                    .push("decorate: request too large".into());
+                return Ok(0);
+            }
+            match super::deco_from_json(&text) {
+                Ok(req) => {
+                    caller.data_mut().decos.push(req);
+                    Ok(1)
+                }
+                Err(why) => {
+                    caller
+                        .data_mut()
+                        .logs
+                        .push(format!("decorate: request refused ({why})"));
+                    Ok(0)
+                }
+            }
+        },
+    )?;
     // ★ nx_ui_status(ptr) : 상태줄 글(호출당 마지막 것).
     l.func_wrap(
         "env",
@@ -472,6 +516,8 @@ pub(crate) struct WasmExtension {
     last_call: Cell<Option<Instant>>,
     doc_snapshot: std::cell::RefCell<Snapshot>,
     edit_ops: std::cell::RefCell<Vec<EditOp>>,
+    /// ★ 마지막 호출이 남긴 장식 요청(docs/131).
+    decos: std::cell::RefCell<Vec<DecoReq>>,
     status: std::cell::RefCell<Option<String>>,
     storage: std::cell::RefCell<Option<Option<String>>>,
     /// 전용 상태 파일의 뿌리(호스트가 `set_storage_root`로 넣는다 · None = storage 없음 = 시험·개발 폴더 로드).
@@ -709,6 +755,7 @@ impl WasmExtension {
             live: std::cell::RefCell::new(None),
             last_call: Cell::new(None),
             doc_snapshot: std::cell::RefCell::new((Arc::new(Vec::new()), Vec::new())),
+            decos: std::cell::RefCell::new(Vec::new()),
             edit_ops: std::cell::RefCell::new(Vec::new()),
             status: std::cell::RefCell::new(None),
             storage: std::cell::RefCell::new(None),
@@ -1016,7 +1063,12 @@ impl WasmExtension {
     }
 
     /// ★ 사건 배달(154차-b): `nx_ext_event(JSON)` → 처리 여부. 사건 처리기가 낸 편집·파일·설정 요청은 **버린다**(관찰 전용 · 로그 한 줄).
-    pub(crate) fn dispatch_event(&self, json: &str) -> bool {
+    ///   예외 = **장식 요청**(docs/131 · 본문을 바꾸지 않는다)은 큐에 남는다 · `doc` = 그 사건 동안 읽을 본문 스냅샷(호스트가 정한 때만).
+    pub(crate) fn dispatch_event(&self, json: &str, doc: Option<Snapshot>) -> bool {
+        let given = doc.is_some();
+        if let Some(d) = doc {
+            *self.doc_snapshot.borrow_mut() = d;
+        }
         let handled = self
             .call_limited(
                 "nx_ext_event",
@@ -1027,6 +1079,9 @@ impl WasmExtension {
             )
             .map(|(r, _)| r != "0")
             .unwrap_or(false);
+        if given {
+            *self.doc_snapshot.borrow_mut() = (Arc::new(Vec::new()), Vec::new());
+        }
         let dropped = self.edit_ops.borrow_mut().drain(..).count()
             + self.file_ops.borrow_mut().drain(..).count()
             + self.setting_sets.borrow_mut().drain(..).count();
@@ -1079,6 +1134,8 @@ impl WasmExtension {
             regions,
             can_read: self.has_cap("editor.read"),
             can_write: self.has_cap("editor.write"),
+            can_decorate: self.has_cap("editor.decorate"),
+            decos: Vec::new(),
             edit_ops: Vec::new(),
             edit_bytes: 0,
             status: None,
@@ -1106,6 +1163,7 @@ impl WasmExtension {
         let file_ops = std::mem::take(&mut data.file_ops);
         let setting_sets = std::mem::take(&mut data.setting_sets);
         let edit_ops = std::mem::take(&mut data.edit_ops);
+        let decos = std::mem::take(&mut data.decos);
         let status = data.status.take();
         let storage = if data.storage_dirty {
             data.storage.clone()
@@ -1144,6 +1202,9 @@ impl WasmExtension {
                 }
                 if !edit_ops.is_empty() {
                     self.edit_ops.borrow_mut().extend(edit_ops);
+                }
+                if !decos.is_empty() {
+                    self.decos.borrow_mut().extend(decos);
                 }
                 if status.is_some() {
                     *self.status.borrow_mut() = status;
@@ -1325,6 +1386,7 @@ impl Extension for WasmExtension {
             stateful: self.stateful,
             editor_read: self.has_cap("editor.read"),
             editor_write: self.has_cap("editor.write"),
+            editor_decorate: self.has_cap("editor.decorate"),
             events: self.events.clone(),
         }
     }
@@ -1336,6 +1398,9 @@ impl Extension for WasmExtension {
     }
     fn events(&self) -> Vec<String> {
         self.events.clone()
+    }
+    fn take_decos(&self) -> Vec<DecoReq> {
+        std::mem::take(&mut self.decos.borrow_mut())
     }
     fn take_edit_ops(&self) -> Vec<EditOp> {
         std::mem::take(&mut self.edit_ops.borrow_mut())
@@ -1521,6 +1586,95 @@ mod tests {
         );
     }
 
+    /// ★ 장식(T-166 ② · ABI v1.4 · docs/131): highlight-todo = `editor.decorate` 선언 · 명령이 층 둘을 요청 큐에 남긴다 · 사건 처리기의
+    ///   장식 요청은 버려지지 않는다(스냅샷을 준 때) · 스냅샷이 없으면 빈 본문 = 층 삭제 요청. 파일이 없으면 건너뛴다.
+    #[test]
+    fn highlight_todo_wasm_queues_decorations() {
+        use nexa_ctl::edit::{DecoColor, DecoKind};
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../extensions/highlight-todo/highlight_todo.wasm");
+        if !path.exists() {
+            eprintln!("skip: {} not built", path.display());
+            return;
+        }
+        let mut ext = WasmExtension::load_file(&path).expect("load");
+        let caps = ext.capabilities();
+        assert!(
+            caps.editor_read && caps.editor_decorate && !caps.editor_write,
+            "{caps:?}"
+        );
+        let s = Settings::from_text(std::path::PathBuf::from("x"), "");
+        let mut tb = nexa_ctl::TextBox::new("").with_multiline();
+        tb.set_text("-- TODO a\nselect 1; -- FIXME b TODOS\n-- XXX TODO");
+        assert!(ext.run_with("ext.highlight_todo.refresh", &mut tb, "", &s));
+        let d = ext.take_decos();
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert_eq!(d[0].key, "todo");
+        assert_eq!(
+            (d[0].style.kind, d[0].style.color),
+            (DecoKind::Fill, DecoColor::Warn)
+        );
+        assert_eq!(d[0].spans, vec![(3, 7), (44, 48)]);
+        assert_eq!(d[1].key, "fixme");
+        assert_eq!(d[1].style.kind, DecoKind::Squiggly);
+        assert_eq!(d[1].spans, vec![(23, 28), (40, 43)]);
+        assert!(ext.take_edit_ops().is_empty());
+        // 사건: 스냅샷을 주면 장식 요청이 큐에 남는다(관찰 전용의 예외) · 편집 요청은 없다.
+        let snap = EditorOps::snapshot(&tb);
+        assert!(ext.dispatch_event(
+            "{\"kind\":\"edit\",\"doc\":\"1\",\"version\":2}",
+            Some(snap)
+        ));
+        let d = ext.take_decos();
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert_eq!(d[0].spans.len(), 2);
+        // 지우기 명령 = 빈 범위 요청 둘.
+        assert!(ext.run_with("ext.highlight_todo.clear", &mut tb, "", &s));
+        let d = ext.take_decos();
+        assert!(
+            d.len() == 2 && d.iter().all(|r| r.spans.is_empty()),
+            "{d:?}"
+        );
+    }
+
+    /// 장식 요청 JSON의 검증(docs/131 §4-2) — 열쇠 · 모양 · 색 · 좌표.
+    #[test]
+    fn deco_json_is_validated() {
+        use super::super::deco_from_json;
+        use nexa_ctl::edit::{DecoColor, DecoKind};
+        let ok = deco_from_json(
+            r##"{"key":"a.b-1","style":"outline","color":"#ff000080","regions":[[1,2],[5,5]]}"##,
+        )
+        .expect("ok");
+        assert_eq!(ok.style.kind, DecoKind::Outline);
+        assert!(matches!(ok.style.color, DecoColor::Rgba(_, 0x80)));
+        assert_eq!(ok.spans, vec![(1, 2), (5, 5)]);
+        // 모양 · 색 생략 = fill · accent · 모르는 색 이름 = accent.
+        let d = deco_from_json(r#"{"key":"k","regions":[]}"#).expect("defaults");
+        assert_eq!(
+            (d.style.kind, d.style.color),
+            (DecoKind::Fill, DecoColor::Accent)
+        );
+        let d =
+            deco_from_json(r#"{"key":"k","color":"region.redish","regions":[]}"#).expect("unknown");
+        assert_eq!(d.style.color, DecoColor::Accent);
+        for bad in [
+            r#"{"regions":[]}"#,
+            r#"{"key":"a:b","regions":[]}"#,
+            r#"{"key":"","regions":[]}"#,
+            r#"{"key":"k","style":"bold","regions":[]}"#,
+            r##"{"key":"k","color":"#12","regions":[]}"##,
+            r#"{"key":"k"}"#,
+            r#"{"key":"k","regions":[[3,1]]}"#,
+            r#"{"key":"k","regions":[[1]]}"#,
+            r#"{"key":"k","regions":[[-1,2]]}"#,
+            "[]",
+            "nope",
+        ] {
+            assert!(deco_from_json(bad).is_err(), "{bad}");
+        }
+    }
+
     /// ★ 길 A(154차 · ABI v1.3): uppercase-selection = stateful(세션 카운터가 호출 사이에 남음) · editor.read/write(스냅샷 → 교체 요청 큐 →
     ///   `apply_edits` 한 묶음) · 상태줄 · 유휴 회수 뒤 init 다시(카운터 1부터). 파일이 없으면 건너뛴다.
     #[test]
@@ -1568,9 +1722,9 @@ mod tests {
         assert!(EditorOps::apply_edits(&mut tb, &[EditOp::Replace(0, 99, "x".into())]).is_err());
         // ★ 154차-b: 캐럿 사건 10번 → 게스트 로그 "caret events: 10" · 모르는 사건은 미처리.
         for _ in 0..10 {
-            assert!(ext.dispatch_event(r#"{"kind":"caret","regions":[[1,1]]}"#));
+            assert!(ext.dispatch_event(r#"{"kind":"caret","regions":[[1,1]]}"#, None));
         }
-        assert!(!ext.dispatch_event(r#"{"kind":"nope"}"#));
+        assert!(!ext.dispatch_event(r#"{"kind":"nope"}"#, None));
         let notes = ext.take_wasm_notes_for_test();
         assert!(
             notes.iter().any(|n| n.contains("caret events: 10")),

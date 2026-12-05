@@ -1,0 +1,17 @@
+//! 설정 범주 "Extension manager"의 새 문구(영역 5 · T-166 ② 확장 장식 · docs/131).
+
+crate::area_msgs! {
+    /// 확장 관리자 설정 문구.
+    SetExtMsg: 5 {
+        LblExtDecorations => ["Extension decorations", "확장 장식"],
+        DescExtDecorations => [
+            "Let extensions mark ranges of the text (fill · underline · squiggly line · outline) · off = existing marks are removed and new requests are ignored",
+            "확장이 본문의 범위에 표시(채움 · 밑줄 · 물결 · 외곽선)를 얹게 한다 · 끔 = 있던 표시를 지우고 새 요청을 받지 않는다"
+        ],
+        LblExtDecorationMax => ["Decorations per extension (ranges)", "확장당 장식 수(범위)"],
+        DescExtDecorationMax => [
+            "The most ranges one extension may mark in one document, all of its layers together · requests beyond it keep only the first ranges",
+            "확장 하나가 한 문서에 표시할 수 있는 범위의 최대 수(그 확장의 층 전부 합) · 넘는 요청은 앞에서부터만 받는다"
+        ],
+    }
+}

@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "highlight-todo",
+  "name": "Highlight TODO",
+  "version": "0.1.0",
+  "kind": "wasm",
+  "summary": "Decoration demo (ABI v1.4): marks TODO, FIXME and XXX in the editor · recomputed after edits · does not change the text",
+  "description": "Reference sample for the editor decoration API (editor.decorate): the extension reads the document and asks the app to mark ranges - TODO with a fill, FIXME and XXX with a squiggly underline. The app draws the marks and moves them with later edits; the extension recomputes them after each (debounced) edit and when a document becomes active. Commands: 'Highlight TODO: Refresh' and 'Highlight TODO: Clear'. It cannot change the text, files or settings. Documents over 1 MB characters are not scanned.\nBuilt from extensions/sdk/samples/highlight-todo with nexa-ext-sdk.",
+  "author": "SosomLab",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "homepage": "https://github.com/SosomLab/nexa-sql/tree/main/extensions/sdk/samples/highlight-todo",
+  "min_app": "0.11.2",
+  "platforms": [],
+  "requires": [],
+  "settings_prefix": "ext.highlight_todo.",
+  "files": [
+    {
+      "path": "highlight_todo.wasm",
+      "sha256": "c3a8aee214ab5303cb0369a845736cfa13487825e310ac7161435000acf588a7",
+      "dest": ""
+    }
+  ],
+  "messages": {
+    "install": "Highlight TODO is installed - TODO, FIXME and XXX are marked in the editor (Settings > Extension manager > Extension decorations turns all marks off)."
+  },
+  "repository": "https://raw.githubusercontent.com/SosomLab/nexa-sql/main/extensions"
+}

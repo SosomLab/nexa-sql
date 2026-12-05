@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# V1 ext-decorations — 확장 장식(T-166 ② · docs/131 · 12-06): 예제 확장 Highlight TODO(개발 폴더로 읽음 · 설치 없음)가 얹은 층을 판정한다.
+#   실서버 0 · 격리 홈 · 키·마우스 주입 0 · 판정 = `editor.deco.dump:` 글(층 열쇠 | 모양 | 색 | 범위).
+#   a 파일을 열면(문서 전환 사건) 층 둘 = TODO 채움(warn) · FIXME/XXX 물결(danger) · 층 열쇠 = `<확장 id>:<key>`
+#   b 맨 앞에 글을 넣으면 범위가 그만큼 밀린다(확장을 다시 부르기 전 · 편집 사건 디바운스를 길게 잡아 확인)
+#   c 편집 사건 뒤 = 새로 넣은 TODO까지 다시 계산된다
+#   d 명령 "Clear" = 층 0 · 명령 "Refresh" = 다시 생긴다
+#   e 설정 `extensions.decoration_max` = 범위 수 상한(앞에서부터만) + 로그 한 줄
+#   f 설정 `extensions.decorations=off` = 층 0(요청을 받지 않는다)
+#   g 확장을 끄면(`extensions.disabled`) 층 0
+. "$(dirname "$0")/../lib/v1.sh"
+WASM="$V1_ROOT/extensions/highlight-todo/highlight_todo.wasm"
+[ -f "$WASM" ] || { echo "SKIP $V1_NAME 예제 확장이 빌드되지 않음(scripts/ext-build.sh highlight-todo)"; exit 0; }
+mkdir -p "$V1_OUT"; rm -f "$V1_OUT"/xd-*
+W=$(v1_m "$V1_OUT")
+DEV="$V1_OUT/xd-dev"; rm -rf "$DEV"; mkdir -p "$DEV"; cp "$WASM" "$DEV/"
+printf -- '-- TODO first\nselect 1; -- FIXME later TODOS\n-- XXX and TODO\n' > "$V1_OUT/xd-doc.sql"
+printf 'TODO new\n' > "$V1_OUT/xd-ins.txt"
+home() { # $1.. = 추가 설정 줄
+  v1_home en
+  v1_set "extensions.enabled=on" "extensions.dev_dir=$(v1_m "$DEV")" "$@"
+}
+# ── a · b · c · d: 디바운스를 2초로(편집 직후 = 앱이 옮긴 범위 · 2초 뒤 = 확장이 다시 계산한 범위).
+home "extensions.event_debounce_ms=2000"
+v1_gui xd-1 "@after:1500:open:$W/xd-doc.sql,@after:3000:editor.deco.dump:$W/xd-a.txt,\
+@after:3200:editor.caret:0,@after:3400:editor.paste:$W/xd-ins.txt,@after:3700:editor.deco.dump:$W/xd-b.txt,\
+@after:6500:editor.deco.dump:$W/xd-c.txt,\
+@after:6700:ext.highlight_todo.clear,@after:7000:editor.deco.dump:$W/xd-d1.txt,\
+@after:7200:ext.highlight_todo.refresh,@after:7500:editor.deco.dump:$W/xd-d2.txt,@after:7700:log.dump:$W/xd-log1.txt,\
+@after:8000:file.exit,@after:8500:toolbar.pick:project.exit_skip" 30
+expect "a-two-layers" "$V1_OUT/xd-a.txt" "layers=2 spans=4"
+expect "a-todo-fill" "$V1_OUT/xd-a.txt" "highlight-todo:todo|Fill|warn|3-7,56-60"
+expect "a-fixme-squiggly" "$V1_OUT/xd-a.txt" "highlight-todo:fixme|Squiggly|danger|27-32,48-51"
+expect "b-shifted-by-insert" "$V1_OUT/xd-b.txt" "highlight-todo:todo|Fill|warn|12-16,65-69"
+expect "b-fixme-shifted" "$V1_OUT/xd-b.txt" "highlight-todo:fixme|Squiggly|danger|36-41,57-60"
+expect "c-recomputed-after-edit-event" "$V1_OUT/xd-c.txt" "highlight-todo:todo|Fill|warn|0-4,12-16,65-69"
+expect "d1-cleared" "$V1_OUT/xd-d1.txt" "layers=0 spans=0"
+expect "d2-refreshed" "$V1_OUT/xd-d2.txt" "layers=2 spans=5"
+expect_not "1-no-refusal" "$V1_OUT/xd-log1.txt" "request refused"
+expect_not "1-no-panic" "$V1_OUT/xd-1.stderr" "panicked"
+# ── e: 상한 2 = 층마다 앞에서부터, 확장 전체 합이 2를 넘지 않는다.
+home "extensions.decoration_max=2"
+v1_gui xd-2 "@after:1500:open:$W/xd-doc.sql,@after:3000:editor.deco.dump:$W/xd-e.txt,@after:3200:log.dump:$W/xd-log2.txt,\
+@after:3500:file.exit,@after:4000:toolbar.pick:project.exit_skip" 25
+expect "e-capped" "$V1_OUT/xd-e.txt" "layers=1 spans=2"
+expect "e-cap-logged" "$V1_OUT/xd-log2.txt" "extensions.decoration_max = 2"
+# ── f: 장식 설정 끔.
+home "extensions.decorations=off"
+v1_gui xd-3 "@after:1500:open:$W/xd-doc.sql,@after:3000:ext.highlight_todo.refresh,@after:3300:editor.deco.dump:$W/xd-f.txt,\
+@after:3600:file.exit,@after:4100:toolbar.pick:project.exit_skip" 25
+expect "f-setting-off" "$V1_OUT/xd-f.txt" "layers=0 spans=0"
+# ── g: 확장 끔.
+home "extensions.disabled=highlight-todo"
+v1_gui xd-4 "@after:1500:open:$W/xd-doc.sql,@after:3000:editor.deco.dump:$W/xd-g.txt,\
+@after:3300:file.exit,@after:3800:toolbar.pick:project.exit_skip" 25
+expect "g-extension-off" "$V1_OUT/xd-g.txt" "layers=0 spans=0"
+expect_not "4-no-panic" "$V1_OUT/xd-4.stderr" "panicked"
+rm -rf "$DEV"
+v1_done

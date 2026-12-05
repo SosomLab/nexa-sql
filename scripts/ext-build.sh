@@ -36,3 +36,4 @@ place sql_formatter_kiros33 sql-formatter-kiros33 sql_formatter_kiros33.wasm
 place project_explorer_menus project-explorer-menus project_explorer_menus.wasm
 place insert_sequence_ext insert-sequence insert_sequence.wasm
 place uppercase_selection_ext uppercase-selection uppercase_selection.wasm
+place highlight_todo_ext highlight-todo highlight_todo.wasm

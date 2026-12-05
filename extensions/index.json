@@ -58,6 +58,14 @@
       "kind": "wasm",
       "summary": "Stateful extension demo (ABI v1.3): uppercase the selection through the editor read/write API · counter kept between calls · total in state.json",
       "sha256": "f37f73e7fc3f5936dc286c87b2555c1f09ba3b995ec8421bfbed58c9a4fab9d9"
+    },
+    {
+      "id": "highlight-todo",
+      "name": "Highlight TODO",
+      "version": "0.1.0",
+      "kind": "wasm",
+      "summary": "Decoration demo (ABI v1.4): marks TODO, FIXME and XXX in the editor · recomputed after edits · does not change the text",
+      "sha256": "0004c56962468c1eada6331da42ad7ae068da015e06e2d292697c3b8471ac25c"
     }
   ]
 }

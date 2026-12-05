@@ -566,6 +566,23 @@ impl Editor {
     pub fn set_regions(&mut self, regions: &[(usize, usize)]) -> bool {
         host::editor_set_regions(regions)
     }
+    /// ★ 장식 **요청**(ABI v1.4 · docs/131 · `editor.decorate`): 층 `key`의 표시를 통째로 바꾼다(빈 목록 = 층 삭제) · 좌표 = 호출 때의 본문
+    ///   (글자 인덱스 `[from, to)`) · 호출이 끝난 뒤 앱이 얹고, 그 뒤의 편집은 앱이 따라 옮긴다(범위 안을 고치면 그 표시는 사라진다).
+    ///   `color` = 이름(`accent` · `warn` · `danger` · `ok` · `muted` · `comment` · `string` · `keyword` · `number` · `function` · `type`)
+    ///   또는 `#rrggbb` · `#rrggbbaa`. 명령과 사건 처리기 어디서나 부를 수 있다(사건에서는 [`Editor::default`]로 만든 값으로).
+    pub fn decorate(
+        &mut self,
+        key: &str,
+        style: Deco,
+        color: &str,
+        regions: &[(usize, usize)],
+    ) -> bool {
+        host::editor_decorate(key, style, color, regions)
+    }
+    /// 층 `key`의 장식을 지운다.
+    pub fn clear_decorations(&mut self, key: &str) -> bool {
+        host::editor_decorate(key, Deco::Fill, "accent", &[])
+    }
     /// 상태줄 글(호출당 마지막 것).
     pub fn status(&self, text: &str) {
         host::ui_status(text)
@@ -573,6 +590,51 @@ impl Editor {
     pub fn doc_path(&self) -> Option<String> {
         host::get(query::DOC_PATH).filter(|p| !p.is_empty())
     }
+}
+
+/// 장식 모양(ABI v1.4 · docs/131).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deco {
+    /// 반투명 채움.
+    Fill,
+    /// 밑줄.
+    Underline,
+    /// 물결 밑줄.
+    Squiggly,
+    /// 테두리.
+    Outline,
+}
+
+impl Deco {
+    /// 호스트가 받는 이름.
+    pub fn name(self) -> &'static str {
+        match self {
+            Deco::Fill => "fill",
+            Deco::Underline => "underline",
+            Deco::Squiggly => "squiggly",
+            Deco::Outline => "outline",
+        }
+    }
+}
+
+/// 장식 요청 JSON(호스트 `nx_editor_decorate`가 받는 꼴) — `key` · `color`는 따옴표 · 역슬래시가 없는 글이어야 한다(있으면 뺀다). 순수.
+pub fn deco_json(key: &str, style: Deco, color: &str, regions: &[(usize, usize)]) -> String {
+    let clean = |t: &str| -> String {
+        t.chars()
+            .filter(|c| !matches!(c, '"' | '\\') && !c.is_control())
+            .collect()
+    };
+    format!(
+        "{{\"key\":\"{}\",\"style\":\"{}\",\"color\":\"{}\",\"regions\":[{}]}}",
+        clean(key),
+        style.name(),
+        clean(color),
+        regions
+            .iter()
+            .map(|(a, b)| format!("[{a},{b}]"))
+            .collect::<Vec<_>>()
+            .join(",")
+    )
 }
 
 /// `nx_file_op`의 종류 번호(호스트와 같은 표 · 146차 · docs/97 §5 ②).
@@ -964,6 +1026,8 @@ pub mod host {
         fn nx_editor_regions(ptr: i32, cap: i32) -> i32;
         fn nx_editor_replace(from: i32, to: i32, ptr: i32) -> i32;
         fn nx_editor_set_regions(ptr: i32) -> i32;
+        /// ★ 장식 요청(ABI v1.4 · docs/131 · `editor.decorate` · 큐): `ptr` = JSON 버퍼 · 반환 1 = 접수.
+        fn nx_editor_decorate(ptr: i32) -> i32;
         fn nx_ui_status(ptr: i32);
         fn nx_storage_get(ptr: i32, cap: i32) -> i32;
         fn nx_storage_set(ptr: i32) -> i32;
@@ -1030,6 +1094,20 @@ pub mod host {
         r != 0
     }
     #[cfg(target_arch = "wasm32")]
+    pub fn editor_decorate(
+        key: &str,
+        style: super::Deco,
+        color: &str,
+        regions: &[(usize, usize)],
+    ) -> bool {
+        let text = super::deco_json(key, style, color, regions);
+        let b = super::buf::make(text.as_bytes());
+        // SAFETY: 위와 같다.
+        let r = unsafe { nx_editor_decorate(b as i32) };
+        super::buf::free(b);
+        r != 0
+    }
+    #[cfg(target_arch = "wasm32")]
     pub fn ui_status(text: &str) {
         let b = super::buf::make(text.as_bytes());
         // SAFETY: 위와 같다.
@@ -1067,6 +1145,15 @@ pub mod host {
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn editor_set_regions(_regions: &[(usize, usize)]) -> bool {
+        false
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn editor_decorate(
+        _key: &str,
+        _style: super::Deco,
+        _color: &str,
+        _regions: &[(usize, usize)],
+    ) -> bool {
         false
     }
     #[cfg(not(target_arch = "wasm32"))]

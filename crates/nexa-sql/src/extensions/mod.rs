@@ -199,6 +199,91 @@ pub(crate) struct ExtEvents {
     pub(crate) pending_rev: Option<u64>,
 }
 
+/// 본문 스냅샷(글자 열 · 구간) — 확장 호출 한 번 동안 읽을 수 있는 것.
+pub(crate) type DocSnap = (std::sync::Arc<Vec<char>>, Vec<(usize, usize)>);
+
+/// ★ 장식 요청(docs/131 · ABI v1.4 · T-166 ②): 층 하나를 통째로 바꾼다(빈 범위 = 층 삭제) · 좌표 = 호출 시작 때 본문(글자 인덱스) ·
+///   호출이 끝난 뒤 호스트가 활성 편집기에 얹는다(층 열쇠 = `<확장 id>:<key>`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DecoReq {
+    pub(crate) key: String,
+    pub(crate) style: nexa_ctl::edit::DecoStyle,
+    pub(crate) spans: Vec<(usize, usize)>,
+}
+
+/// 장식 요청 JSON → 요청(모양이 다르면 이유). `{"key":"todo","style":"fill","color":"warn","regions":[[a,b],…]}` · 순수.
+pub(crate) fn deco_from_json(text: &str) -> Result<DecoReq, &'static str> {
+    use nexa_ctl::edit::{DecoColor, DecoKind, DecoStyle};
+    use nsql_json::Json;
+    let v = nsql_json::parse(text).map_err(|_| "not JSON")?;
+    let Json::Obj(fields) = &v else {
+        return Err("not an object");
+    };
+    let get = |k: &str| fields.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+    let text_of = |k: &str| match get(k) {
+        Some(Json::Str(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    let key = text_of("key").ok_or("key missing")?;
+    let key_ok = !key.is_empty()
+        && key.len() <= 32
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if !key_ok {
+        return Err("bad key (letters, digits, _ - . up to 32)");
+    }
+    let kind = match text_of("style").unwrap_or("fill") {
+        "fill" => DecoKind::Fill,
+        "underline" => DecoKind::Underline,
+        "squiggly" => DecoKind::Squiggly,
+        "outline" => DecoKind::Outline,
+        _ => return Err("unknown style"),
+    };
+    let color = match text_of("color") {
+        None => DecoColor::Accent,
+        Some(c) => match c.strip_prefix('#') {
+            Some(hex) => deco_hex(hex).ok_or("bad #color")?,
+            // 모르는 이름 = accent(확장이 새 이름을 써도 옛 판에서 터지지 않게).
+            None => DecoColor::from_name(c).unwrap_or(DecoColor::Accent),
+        },
+    };
+    let Some(Json::Arr(items)) = get("regions") else {
+        return Err("regions missing");
+    };
+    let mut spans = Vec::with_capacity(items.len().min(nexa_ctl::edit::DECO_SPANS_MAX));
+    for it in items {
+        let Json::Arr(ab) = it else {
+            return Err("region is not [from, to]");
+        };
+        let (Some(Json::Num(a)), Some(Json::Num(b)), 2) = (ab.first(), ab.get(1), ab.len()) else {
+            return Err("region is not [from, to]");
+        };
+        if *a < 0.0 || b < a || !a.is_finite() || !b.is_finite() {
+            return Err("region out of order");
+        }
+        spans.push((*a as usize, *b as usize));
+    }
+    Ok(DecoReq {
+        key: key.to_string(),
+        style: DecoStyle { kind, color },
+        spans,
+    })
+}
+
+/// `rrggbb` · `rrggbbaa` → 고정 색(알파 생략 = 채움 기본 진하기 0x47 ≈ 0.28).
+fn deco_hex(hex: &str) -> Option<nexa_ctl::edit::DecoColor> {
+    if !(hex.len() == 6 || hex.len() == 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let at = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    let a = if hex.len() == 8 { at(6)? } else { 0x47 };
+    Some(nexa_ctl::edit::DecoColor::Rgba(
+        nexa_ctl::theme::Color::from_rgb(at(0)?, at(2)?, at(4)?),
+        a,
+    ))
+}
+
 /// ★ 편집기 쓰기 요청(길 A · ABI v1.3 · 154차): 호출이 끝난 뒤 호스트가 검증해 **한 되돌리기 묶음**으로 적용 · 좌표 = 호출 시작 때 본문(글자 인덱스).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum EditOp {
@@ -221,6 +306,8 @@ pub(crate) struct Capabilities {
     pub(crate) stateful: bool,
     pub(crate) editor_read: bool,
     pub(crate) editor_write: bool,
+    /// ★ 장식(docs/131): 본문에 표시를 얹는다(본문 · 파일 · 설정은 바꾸지 않는다).
+    pub(crate) editor_decorate: bool,
     pub(crate) events: Vec<String>,
 }
 
@@ -330,6 +417,7 @@ pub(crate) trait Extension {
             stateful: self.stateful(),
             editor_read: self.declared_caps().iter().any(|c| c == "editor.read"),
             editor_write: self.declared_caps().iter().any(|c| c == "editor.write"),
+            editor_decorate: self.declared_caps().iter().any(|c| c == "editor.decorate"),
             events: self.events(),
         }
     }
@@ -344,6 +432,10 @@ pub(crate) trait Extension {
         Vec::new()
     }
     fn take_edit_ops(&self) -> Vec<EditOp> {
+        Vec::new()
+    }
+    /// ★ 장식 요청 큐(docs/131).
+    fn take_decos(&self) -> Vec<DecoReq> {
         Vec::new()
     }
     fn take_status(&self) -> Option<String> {
@@ -899,6 +991,17 @@ impl Registry {
             .collect()
     }
 
+    /// ★ 장식 요청 수거(docs/131) — (확장 id, 요청들).
+    pub(crate) fn drain_decos(&self) -> Vec<(String, Vec<DecoReq>)> {
+        self.extensions
+            .iter()
+            .filter_map(|p| {
+                let d = p.take_decos();
+                (!d.is_empty()).then(|| (p.id().to_string(), d))
+            })
+            .collect()
+    }
+
     pub(crate) fn drain_status(&self) -> Vec<(String, String)> {
         self.extensions
             .iter()
@@ -921,15 +1024,30 @@ impl Registry {
         })
     }
 
-    pub(crate) fn dispatch_event(&self, kind: &str, json: &str, disabled: &[String]) -> usize {
+    /// `doc` = 활성 문서의 스냅샷을 뜨는 함수(docs/131: `editor.read` + `editor.decorate`를 함께 선언한 구독자에게만 · 처음 필요할 때 한 번).
+    pub(crate) fn dispatch_event(
+        &self,
+        kind: &str,
+        json: &str,
+        disabled: &[String],
+        doc: Option<&dyn Fn() -> DocSnap>,
+    ) -> usize {
         let mut n = 0;
+        let mut snap: Option<DocSnap> = None;
         for i in self.active_indices() {
             let p = &self.extensions[i];
             if disabled.iter().any(|d| d == p.id()) || !p.events().iter().any(|e| e == kind) {
                 continue;
             }
             if let Some(w) = p.as_wasm() {
-                w.dispatch_event(json);
+                let caps = p.declared_caps();
+                let reads = caps.iter().any(|c| c == "editor.read")
+                    && caps.iter().any(|c| c == "editor.decorate");
+                let given = match (reads, doc) {
+                    (true, Some(f)) => Some(snap.get_or_insert_with(f).clone()),
+                    _ => None,
+                };
+                w.dispatch_event(json, given);
                 n += 1;
             }
         }

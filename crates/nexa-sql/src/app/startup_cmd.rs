@@ -1806,6 +1806,25 @@ tab={}
             self.redraw();
             return;
         }
+        // ★ 자체 시험(T-166 ② · docs/131): `editor.deco.dump:<파일>` = 활성 편집기의 장식 층을 파일에 — 머리 `layers=N spans=M` +
+        //   층마다 `<열쇠>|<모양>|<색>|a-b,a-b,…`(본문의 지금 판 기준 = 편집을 따라 옮긴 뒤).
+        if let Some(path) = id.strip_prefix("editor.deco.dump:") {
+            let layers = self.editors.cur().decorations();
+            let total: usize = layers.iter().map(|l| l.spans.len()).sum();
+            let mut out = format!("layers={} spans={total}\n", layers.len());
+            for l in &layers {
+                let spans: Vec<String> = l.spans.iter().map(|(a, e)| format!("{a}-{e}")).collect();
+                out.push_str(&format!(
+                    "{}|{:?}|{}|{}\n",
+                    l.key,
+                    l.style.kind,
+                    l.style.color.label(),
+                    spans.join(",")
+                ));
+            }
+            let _ = std::fs::write(path, out);
+            return;
+        }
         if let Some(path) = id.strip_prefix("editor.paste:") {
             if let Ok(text) = std::fs::read_to_string(path) {
                 let mut inv = nexa_ctl::Invalidations::default();

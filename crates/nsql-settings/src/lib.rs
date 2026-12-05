@@ -1410,6 +1410,26 @@ pub const REGISTRY: &[Entry] = &[
         kind: SettingKind::Int { min: 0, max: 5_000 },
         default: "100",
     },
+    // ★ 확장 장식(T-166 ② · docs/131 · 39 §3): 끄기 · 확장 하나가 한 문서에 둘 수 있는 범위 수.
+    Entry {
+        key: "extensions.decorations",
+        cat: Msg::CatExtManager,
+        label: nsql_i18n::area::SetExtMsg::LblExtDecorations.msg(),
+        desc: nsql_i18n::area::SetExtMsg::DescExtDecorations.msg(),
+        kind: SettingKind::Bool,
+        default: "on",
+    },
+    Entry {
+        key: "extensions.decoration_max",
+        cat: Msg::CatExtManager,
+        label: nsql_i18n::area::SetExtMsg::LblExtDecorationMax.msg(),
+        desc: nsql_i18n::area::SetExtMsg::DescExtDecorationMax.msg(),
+        kind: SettingKind::Int {
+            min: 0,
+            max: 20_000,
+        },
+        default: "5000",
+    },
     Entry {
         key: "extensions.disabled",
         cat: Msg::CatExtManager,

@@ -66,6 +66,15 @@ impl App {
         }
         // ★ 개발 폴더 핫 리로드(11-05): 수정된 모듈은 내려 두고 아래 동기화가 같은 경로를 다시 올린다.
         let changed: Vec<String> = std::mem::take(&mut self.ext_dev_changed);
+        // 다시 읽는 확장의 장식은 지운다(새 모듈이 다시 준다 · docs/131).
+        for id in &changed {
+            let prefix = format!("{id}:");
+            for i in 0..self.editors.len() {
+                if let Some(tb) = self.editors.tab_box_mut(i) {
+                    tb.clear_decorations(&prefix);
+                }
+            }
+        }
         if self.extensions.drop_wasm(&changed) > 0 {
             self.log_win.push(LogEntry::new(
                 LogKind::Info,
@@ -79,6 +88,7 @@ impl App {
         self.extensions
             .set_storage_root(extensions::manager::root_dir());
         let mut disabled = self.ext_disabled();
+        self.ext_prune_decos(&disabled);
         // ★ 기본 켜진 내장(D-368 · Insert Sequence · 148차)은 설치 기록 없이도 산다 — 끄기만 가능.
         let default_on = self.extensions.default_on_ids();
         for (id, _) in self.extensions.ids() {
@@ -401,7 +411,96 @@ impl App {
             self.ext_request_use(&id);
         }
         self.ext_apply_setting_sets();
+        // 장식은 편집 요청보다 **먼저**(좌표 = 호출 때의 본문) — 뒤따르는 편집이 범위를 옮긴다.
+        self.ext_apply_decos(true);
         self.ext_apply_edit_ops();
+    }
+
+    /// ★ 확장 장식 적용(T-166 ② · docs/131): 호출이 남긴 층 요청을 활성 편집기에 얹는다(층 열쇠 = `<확장 id>:<key>`).
+    ///   `on_active` = 그 호출의 대상이 활성 문서인가(아니면 좌표가 맞지 않으므로 버린다) · 설정 `extensions.decorations`가 꺼져 있으면 버린다 ·
+    ///   확장 하나의 범위 합이 `extensions.decoration_max`를 넘으면 앞에서부터만 받는다(로그 한 줄).
+    pub(crate) fn ext_apply_decos(&mut self, on_active: bool) {
+        let reqs = self.extensions.drain_decos();
+        if reqs.is_empty() {
+            return;
+        }
+        if !on_active || !self.settings.flag("extensions.decorations") {
+            return;
+        }
+        if self.editors.is_view_tab_active() {
+            return;
+        }
+        let max = self.settings.int("extensions.decoration_max").max(0) as usize;
+        let mut changed = false;
+        for (ext, list) in reqs {
+            let prefix = format!("{ext}:");
+            for req in list {
+                let key = format!("{prefix}{}", req.key);
+                let ed = self.editors.cur_mut();
+                // 이 층을 뺀 그 확장의 범위 수 → 남은 몫.
+                let mine = ed
+                    .decorations()
+                    .iter()
+                    .find(|l| l.key == key)
+                    .map_or(0, |l| l.spans.len());
+                let room = max.saturating_sub(ed.decoration_count(&prefix) - mine);
+                let mut spans = req.spans;
+                if spans.len() > room {
+                    self.log_win.push(LogEntry::new(
+                        LogKind::Info,
+                        format!(
+                            "[{ext}] decorations: {} of {} range(s) kept (extensions.decoration_max = {max})",
+                            room,
+                            spans.len()
+                        ),
+                    ));
+                    spans.sort_unstable();
+                    spans.truncate(room);
+                }
+                changed |= self
+                    .editors
+                    .cur_mut()
+                    .set_decorations(&key, req.style, spans);
+            }
+        }
+        if changed {
+            self.redraw();
+        }
+    }
+
+    /// ★ 장식 정리(docs/131): 꺼졌거나 없어진 확장의 층 · 설정이 꺼졌으면 전부를 **모든 탭**에서 지운다(확장 적용 때마다 · 장식 없는 탭은 비교만).
+    pub(crate) fn ext_prune_decos(&mut self, disabled: &[String]) {
+        let all_off = !self.settings.flag("extensions.decorations");
+        let alive: Vec<String> = self
+            .extensions
+            .ids()
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| !disabled.contains(id))
+            .collect();
+        let mut changed = false;
+        for i in 0..self.editors.len() {
+            let Some(tb) = self.editors.tab_box_mut(i) else {
+                continue;
+            };
+            let layers = tb.decorations();
+            if layers.is_empty() {
+                continue;
+            }
+            if all_off {
+                changed |= tb.clear_decorations("");
+                continue;
+            }
+            for l in layers {
+                let owner = l.key.split(':').next().unwrap_or("");
+                if !alive.iter().any(|id| id == owner) {
+                    changed |= tb.clear_decorations(&format!("{owner}:"));
+                }
+            }
+        }
+        if changed {
+            self.redraw();
+        }
     }
 
     /// ★ 사건 배달(154차-b · 길 A ⑤): 매 틱 활성 탭·본문 세대·구간·탭 목록을 비교해 구독한 wasm에 `edit`(디바운스 `extensions.event_debounce_ms`) ·
@@ -436,14 +535,18 @@ impl App {
                 .cloned()
                 .collect();
             for (id, p) in opened {
-                self.ext_dispatch_event("doc", &doc_event_json("open", id, p.as_deref()));
+                self.ext_dispatch_event("doc", &doc_event_json("open", id, p.as_deref()), false);
             }
             for (id, p) in closed {
-                self.ext_dispatch_event("doc", &doc_event_json("close", id, p.as_deref()));
+                self.ext_dispatch_event("doc", &doc_event_json("close", id, p.as_deref()), false);
             }
             if self.ext_ev.active != Some(active) {
                 let p = self.editors.path_of(self.editors.active());
-                self.ext_dispatch_event("doc", &doc_event_json("activate", active, p.as_deref()));
+                self.ext_dispatch_event(
+                    "doc",
+                    &doc_event_json("activate", active, p.as_deref()),
+                    true,
+                );
             }
         }
         let switched = self.ext_ev.active != Some(active);
@@ -476,6 +579,7 @@ impl App {
                     self.ext_dispatch_event(
                         "edit",
                         &format!("{{\"kind\":\"edit\",\"doc\":\"{active}\",\"version\":{r}}}"),
+                        true,
                     );
                 }
             }
@@ -493,20 +597,36 @@ impl App {
                         .join(",")
                 );
                 self.ext_ev.regions = regions;
-                self.ext_dispatch_event("caret", &json);
+                self.ext_dispatch_event("caret", &json, true);
             }
         } else {
             self.ext_ev.regions = regions;
         }
     }
 
-    /// 사건 하나를 구독 확장들에 보내고 로그를 거둔다.
-    fn ext_dispatch_event(&mut self, kind: &str, json: &str) {
+    /// 사건 하나를 구독 확장들에 보내고 로그를 거둔다. `on_active` = 사건의 문서가 활성 탭인가 — 그때만 장식 요청을 받고(docs/131),
+    ///   `edit` · `doc` 사건에는 본문 스냅샷을 준다(`editor.read` + `editor.decorate` 선언 확장에만 · 1 MB 글자 이하 · `caret`은 구간만).
+    fn ext_dispatch_event(&mut self, kind: &str, json: &str, on_active: bool) {
         let disabled = self.ext_disabled();
-        if self.extensions.dispatch_event(kind, json, &disabled) > 0 {
+        let deco_on = on_active
+            && self.settings.flag("extensions.decorations")
+            && !self.editors.is_view_tab_active();
+        let n = {
+            let ed = self.editors.cur();
+            let snap = || extensions::EditorOps::snapshot(ed);
+            let give = deco_on && kind != "caret" && ed.buf().len() <= (1 << 20);
+            self.extensions.dispatch_event(
+                kind,
+                json,
+                &disabled,
+                if give { Some(&snap) } else { None },
+            )
+        };
+        if n > 0 {
             for note in self.extensions.take_wasm_notes() {
                 self.log_win.push(LogEntry::new(LogKind::Info, note));
             }
+            self.ext_apply_decos(deco_on);
         }
     }
 
@@ -785,13 +905,16 @@ impl App {
         if c.stateful {
             field(Msg::ExtDetStateful, t(Msg::ExtDetYes).to_string());
         }
-        let editor = match (c.editor_read, c.editor_write) {
-            (true, true) => "read · write",
-            (true, false) => "read",
-            (false, true) => "write",
-            _ => "",
-        };
-        field(Msg::ExtDetEditor, editor.to_string());
+        // 장식(docs/131)은 본문을 바꾸지 않는 표시 — 같은 칸에 함께 적는다.
+        let editor: Vec<&str> = [
+            (c.editor_read, "read"),
+            (c.editor_write, "write"),
+            (c.editor_decorate, "decorate"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect();
+        field(Msg::ExtDetEditor, editor.join(" · "));
         field(Msg::ExtDetEvents, c.events.join(", "));
         out
     }
