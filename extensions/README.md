@@ -61,7 +61,7 @@
 
 **설정 접근**(docs/75 §3-3 · D-369): 전용 설정 = 메타 `settings`(접두 `ext.<id>.`) · 기본 설정 읽기 = `settings_read:[키 또는 접두*]` · 덮어쓰기 = `settings_write:[…]` + `nx_setting_set` — **실행 중에만 덮어쓰는 overlay**(파일 저장 없음 · 확장을 끄면 원래 값). 예 = `hello-ext` 0.2.0.
 
-**공식 패키지**: `rainbow-pairs` 1.1.2 · `hello-ext` 0.2.0 · `sql-formatter-kiros33` 1.3.5 · `project-explorer-menus` 0.2.0 · `insert-sequence` 0.1.0.
+**공식 패키지(7)**: `rainbow-pairs` 1.1.2 · `hello-ext` 0.3.0 · `sql-formatter-kiros33` 1.3.7 · `project-explorer-menus` 0.2.1 · `insert-sequence` 0.1.1 · `uppercase-selection` 0.1.0 · `highlight-todo` 0.1.0(12-06 · 장식 API 예제 = 본문의 `TODO` · `FIXME` · `XXX`를 표시 · ABI v1.4 · 능력 `editor.read` · `editor.decorate` · `events` · [docs/131](../docs/131-ext-decorations.md)).
 
 `files[].url`(선택 · `https://` 절대 URL): 있으면 패키지 폴더 대신 그 주소에서 받는다 — **GitHub Releases 자산**에 두는 큰 파일용(`path`는 보관 이름 · sha256은 그대로 필수).
 

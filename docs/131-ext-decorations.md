@@ -1,6 +1,6 @@
 # 131 — 확장 장식 API(T-166 ②) 설계
 
-> 📐 **설계 초안(12-06 · 개발 세션 작성 · 협업이 번호 배정) · 1차 구현 중 · §8 = 사용자 확인 대기(결정 D-번호는 확인 뒤)** · 이력 = [journal 12-06 §2](journal/2026-12-06.md)
+> 📐 **설계(12-06 · 개발 세션 작성 · 협업이 번호 배정) · ✅ 1차 구현(12-06 · nexa-sql 5284c0da · nexa-ui 52c5d57 · §8 a~h 선택 그대로) · 초안과 달라진 점 = §9(앞 절보다 우선) · §8 = 사용자 확인 대기(결정 D-번호는 확인 뒤)** · 이력 = [journal 12-06 §2](journal/2026-12-06.md)
 > 개발 세션 초안(12-06) · 사용자 결정 D-584 ⑧ "설계 + 1차 구현" · 바탕 = 68 E2 · 50:217 · 51 §8-6 · 75 · 협업 조사(12-05 밤 · Q1~Q7 · [journal 12-06 §1](journal/2026-12-06.md)).
 > 이 초안의 선택은 **개발이 보수적으로 정한 것**이다 — §8에 사용자 확인 대기로 모았다.
 
@@ -132,3 +132,25 @@ nx_editor_decorate(ptr) -> i32      // ptr = 길이 접두 JSON · 반환 1 = �
 | f | Rainbow 괄호를 이 장치로 옮기는 일(68 E2 뒤 절반)은 하지 않음 | 함께 이관 |
 | g | 설정 기본 = 켬(`extensions.enabled`가 기본 꺼짐이라 확장을 쓰는 사람에게만 영향) | 기본 끔 |
 | h | ABI 판 = `abi:1` 유지 + 추가분(v1.4 · 기존 관례) | abi 2 |
+
+## 9. 1차 구현(12-06 · nexa-sql 5284c0da · nexa-ui 52c5d57) — 초안과 달라진 점
+
+| # | 초안 | 구현 |
+|---|---|---|
+| ① | §4-2 import 인자 | `nx_editor_decorate(ptr) -> i32` 하나 — `key`는 JSON 안 |
+| ② | §3-2 API | `set_decorations` · `clear_decorations` · `decorations`(**사본 `Vec`**) + **`decoration_count`** 추가 |
+| ③ | §4-3 사건 `doc`(open · activate) | **activate만** 장식 요청 · 본문 스냅샷 — open · close는 활성 문서가 아닐 수 있어 장식 요청을 버린다 |
+| ④ | §4-2 본문 판(`rev`)이 다르면 버림 | **넣지 않음** — 적용이 호출 직후 같은 스레드라 판이 바뀔 틈이 없다 |
+| ⑤ | §3-2 · §5 상한 넘침 = 층 단위 | **그 확장의 전 층 합**에서 남은 몫만큼 앞에서부터 받는다(로그 한 줄) |
+| ⑥ | §4-2 색 | 고정 색(이름표)의 알파를 생략하면 **0x47** |
+
+**구현 자리**
+- nexa-ui(nexa-ctl): `edit/deco.rs`(층 모델 · 편집 추적 = 앞 변경 = 민다 · 범위 안 = 버린다 · 경계 삽입 = 밖 · 통째 교체 · 기록 넘침 = 전부 삭제) · `LineChange`에 `at` · `del` · `ins` · `TextBox::set_decorations` / `clear_decorations` / `decorations` / `decoration_count` · 페인트 전 sync · 채움 · 외곽선 = 찾기 강조 자리 · 밑줄 · 물결 = 링크 밑줄 그리기 재사용.
+- nexa-sql: import `nx_editor_decorate`(ABI v1.4 = `abi:1` 유지) · 능력 `editor.decorate` · 요청 검증 `deco_from_json` · 사건 처리기의 장식 요청만 예외 통과 · `edit` / `doc` activate 사건에 본문 스냅샷(`editor.read` + `editor.decorate` 선언 · 1 MB 글자 이하 · caret 제외) · 적용 = `ext_apply_decos`(편집 요청보다 먼저) · 정리 = `ext_prune_decos`(확장 적용 때마다) + dev 리로드 때 · 설치 동의 창 편집기 칸에 "decorate".
+- 설정 2(문구 영역 `set_ext`) = `extensions.decorations`(Bool · on) · `extensions.decoration_max`(Int 0~20000 · 5000) · 분류 = 확장 관리자.
+- SDK = `Editor::decorate(key, Deco, color, regions)` · `clear_decorations` · `deco_json` · 예제 확장 `extensions/highlight-todo` 0.1.0(110 KB · `min_app` 0.11.2 · capabilities `editor.read` · `editor.decorate` · `events` / 사건 `edit` · `doc` · 명령 Refresh · Clear) + `index.json` 행(`nsql ext pack`) · `scripts/ext-build.sh` / `.ps1` 한 줄씩.
+- 기동 명령 `editor.deco.dump:<파일>` = 머리 `layers=N spans=M` + 층마다 `열쇠|모양|색|a-b,…`.
+
+**검증(개발)** = nexa-ui 717/0(deco 6 + TextBox 1 새 시험 · 무작위 편집 대조 포함) · nexa-sql 작업공간 1,686/0/9 · clippy 1.99.1 + 1.100.0 ✓(두 저장소) · V1 `ext-decorations` 15/0(a 층 둘 · b 삽입 뒤 밀림 · c 편집 사건 뒤 재계산 · d 지우기/다시 · e 상한 2 + 로그 · f 설정 끔 · g 확장 끔) · 헤드리스 캡처 1장으로 모양 확인(TODO 채움 · FIXME/XXX 물결 · TODOS 무표시 · 캡처 삭제) · `nsql ext check extensions` = 7 패키지 0 문제 · check-3os --quick ✓.
+
+**미확인 · 남음** = ① 성능 지표(장식 0개에서 기존 지표 불변 · 새 지표 `deco.sync_5k_us`) = 재지 않음(perf.sh = Release lite 필요 → 사용자 요청 때 · D-577) ② 소프트 줄바꿈 행 · 어두운 테마 · Windows/Linux 모양 = 실기 ③ `extensions/sdk`의 `cargo clippy --target <호스트>` 6건 실패 = 이번 변경 전부터(SDK buf의 raw pointer · CI 대상 아님 · 관찰) ④ 다른 예제 wasm은 SDK가 바뀌었지만 다시 빌드 · 배치하지 않음(동작 불변 · 바이트가 바뀌면 색인 지문도 바뀌므로 필요할 때만) ⑤ 68 E2 뒤 절반(Rainbow를 이 장치로) = 하지 않음(§8 f).

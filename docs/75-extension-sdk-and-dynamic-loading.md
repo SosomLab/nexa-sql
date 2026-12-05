@@ -138,6 +138,15 @@
 
 **보류·위험** = 사건은 구독한 확장에만 · 디바운스(키 입력마다 wasm 호출이 늘면 편집기 지연 · 마스터 스위치 `extensions.events`) · 겹치는/좌표 밖 교체 요청은 **전부 거절**(부분 적용 없음) + 로그 · 상태 파일은 확장 전용 폴더 안(설정·프로필·볼트와 격리).
 
+### 3-6. ABI v1.4 — 장식(12-06 · T-166 ② · [131](131-ext-decorations.md) · ✅ 5284c0da · nexa-ui 52c5d57)
+
+- **판** = `abi:1` 유지 + 추가분(v1.1~1.3과 같은 관례 · 131 §8 h).
+- **import(새)** = `nx_editor_decorate(ptr) -> i32` — 길이 접두 JSON `{"key","style":"fill|underline|squiggly|outline","color","regions":[[a,b],…]}` · 반환 1 = 큐 · 0 = 거절 · 층 이름 = `<확장 id>:<key>`(영숫자 · `_` `-` `.` · 32자) · `regions` 빈 배열 = 층 삭제 · 색 = 이름표(`accent` · `warn` · `danger` · `ok` · `muted` · `comment` · `string` · `keyword` · `number` · `function` · `type` · 모르는 이름 = `accent` · 알파 생략 = 0x47) 또는 `#rrggbb[aa]` · 호출당 16 · 256 KB.
+- **능력** = `editor.decorate`(메타 `capabilities` · 선언 없이 import만 있으면 로드 거부 · 첫 사용 재확인 없음 = 설치 동의 창 편집기 칸에 "decorate" · 131 §8 d).
+- **사건의 예외** = 사건 처리기는 관찰 전용(§3-5)이지만 **장식 요청만 통과** · `edit` · `doc` activate 사건은 `editor.read` + `editor.decorate`를 함께 선언한 확장에 본문 스냅샷(1 MB 글자 이하)을 준다 · `caret` = 장식 요청은 받되 스냅샷 없음 · `doc` open · close = 장식 요청 버림(활성 문서가 아닐 수 있다).
+- **적용** = 호출이 끝난 뒤 `ext_apply_decos`(편집 요청보다 먼저) · 상한 넘침 = 그 확장의 전 층 합에서 남은 몫만큼 앞에서부터 · 확장 끔 · 지움 · dev 리로드 = 그 확장의 층을 전 탭에서 지움(`ext_prune_decos`).
+- **SDK 0.5** = `Editor::decorate(key, Deco, color, regions)` · `clear_decorations` · `deco_json` · 예제 `samples/highlight-todo`(패키지 `extensions/highlight-todo` 0.1.0).
+
 ## 4. SDK 구성(`extensions/sdk/`)
 
 ```
