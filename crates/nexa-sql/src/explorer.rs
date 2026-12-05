@@ -9852,11 +9852,16 @@ impl Explorer {
                 }
             }
             "tbledit" => {
-                if let NodeKind::Object(o) = self.nodes[i].kind.clone() {
-                    self.actions.push(ExplorerAction::EditTable {
-                        owner: o,
-                        server: None,
-                    });
+                // 테이블만 — 팔레트(`obj.edit_structure`)는 우클릭 메뉴와 달리 종류를 거르지 않고 여기로 온다.
+                //   뷰 · 시퀀스 노드에서 구조 편집기가 열리면 `ALTER TABLE` 계획이 그 객체 이름으로 만들어진다(12-06 · 132 조사).
+                match self.nodes[i].kind.clone() {
+                    NodeKind::Object(o) if o.kind == ObjectKind::Table => {
+                        self.actions.push(ExplorerAction::EditTable {
+                            owner: o,
+                            server: None,
+                        });
+                    }
+                    _ => {}
                 }
             }
             "tblnew" => {
