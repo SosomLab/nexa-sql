@@ -530,8 +530,16 @@ pub(crate) fn stage_traced(src: &Source, sum: &Summary, tr: &mut Trace) -> Resul
                 "verify extension.json - sha256 MISMATCH {got} ≠ {} (index)",
                 sum.sha256
             ));
+            // 원격 저장소는 색인과 메타를 따로 받고 서버가 파일마다 몇 분씩 캐시한다(raw.githubusercontent = max-age 300 ·
+            //   12-05 확인) — 저장소가 막 갱신됐으면 둘이 서로 다른 판일 수 있어 잠시 뒤 다시 하라고 알린다(설치는 그대로 거부).
+            let hint = match src {
+                Source::Url(_) => {
+                    " - if the repository was just updated, its files can be out of step for a few minutes; try again later"
+                }
+                Source::Dir(_) => " - run `nsql ext pack` on the package to refresh the index",
+            };
             return Err(format!(
-                "{}: extension.json does not match the index (sha256 {} ≠ {})",
+                "{}: extension.json does not match the index (sha256 {} ≠ {}){hint}",
                 sum.id, got, sum.sha256
             ));
         }
