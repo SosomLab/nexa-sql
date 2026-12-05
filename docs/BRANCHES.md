@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `ext-digest-hint` | 2026-12-05(macOS · c952ae53 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · `CHECK3OS_NEWER_ONLY=1` ✓ · 미push | 1 | 45b9c0f2 fix(ext) 색인 지문 불일치 오류에 원인 안내(원격 = 잠시 뒤 다시 · 로컬 = `nsql ext pack` · raw 캐시 max-age=300 · T-166) · [journal 12-05 §27](journal/2026-12-05.md) |
 | `t172-cli-test-win` | 2026-12-05(macOS · c1f25991 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · `CHECK3OS_NEWER_ONLY=1` ✓ · 미push | 1 | 0115f75d test(cli) project vars 시험의 폴더 대조를 경로 비교로(Windows 구분자) · [journal 12-05 §26](journal/2026-12-05.md) |
 | `t172-cli-vars` | 2026-12-05(macOS · bb2e8e6a 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · `CHECK3OS_NEWER_ONLY=1` ✓ · 미push | 1 | c1f25991 feat(cli) `nsql project vars` — 프로젝트 파일의 경로 변수를 명령줄에서 보고 정한다(공용 모듈 `nsql_settings::projvars` · V1 cli-project-vars 53/0 · T-172 ③ · D-583 ①) · [journal 12-05 §26](journal/2026-12-05.md) |
 | `t172-pathvars-table` | 2026-12-05(macOS · 1e9aa7cd 위) | 2026-12-05 → main ff 병합·삭제 · check-3os --quick ✓ · clippy 1.99.1 + 1.100.0 ✓ · 미push | 1 | 25f7b405 feat(project) 경로 변수 표 — 프로젝트 파일의 정의를 보고 넣고 지운다 · 설정 창에서 연다(`set_var_shared` · `remove_var_shared` · `var_name_ok` · `PrefsAction::OpenPathVars` · V1 project-pathvars 48/0 · T-172 ② · D-583 ①) · [journal 12-05 §25](journal/2026-12-05.md) |
