@@ -13,7 +13,9 @@ if ! command -v timeout >/dev/null 2>&1; then
       # `<&0` = 비대화형 bash는 백그라운드 명령의 stdin을 /dev/null로 바꾼다 → 파이프 입력(`printf … | timeout 60 nsql run … -`)이 버려졌다(11-30 맥 V1).
       "$@" <&0 &
       local p=$!
-      ( sleep "$secs"; kill -"$sig" "$p" 2>/dev/null ) &
+      # 감시 쪽의 출력은 버린다 — 그대로 두면 `sleep`이 호출자의 파이프(`timeout … | grep …`)를 쥐고 있어, 명령이 바로 끝나도
+      #   파이프 뒤쪽이 제한 시간을 다 기다린다(12-05 맥 · Oracle 시나리오의 조회 한 번이 60~120초).
+      ( sleep "$secs"; kill -"$sig" "$p" 2>/dev/null ) >/dev/null 2>&1 &
       local w=$!
       wait "$p"; local rc=$?
       kill "$w" 2>/dev/null; wait "$w" 2>/dev/null

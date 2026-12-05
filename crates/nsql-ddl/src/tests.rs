@@ -1128,3 +1128,71 @@ fn check_constraint_follows_column_rename() {
         .iter()
         .any(|c| matches!(c, Change::DropKey(_))));
 }
+
+/// T-525(12-05) Oracle: 내림차순 인덱스 컬럼의 이름 변경은 서버가 거절한다(19c 실서버 = `ORA-00900` · 숨은 함수 기반 컬럼) →
+/// 그 인덱스만 앞에서 지우고 뒤에서 새 이름으로 다시 만든다. 보통 인덱스 · 체크 제약은 그대로(서버가 따라간다).
+#[test]
+fn oracle_recreates_desc_index_around_column_rename() {
+    let orig = Table {
+        schema: "APP".into(),
+        name: "T".into(),
+        columns: vec![
+            col("ID", "NUMBER(10)", false),
+            col("NAME", "VARCHAR2(20)", true),
+            col("QTY", "NUMBER(10)", true),
+        ],
+        keys: vec![Key {
+            name: "T_CK".into(),
+            kind: KeyKind::Check,
+            cols: vec!["QTY".into()],
+            check: "QTY > 0".into(),
+            ..Key::default()
+        }],
+        indexes: vec![
+            Index {
+                name: "T_I1".into(),
+                cols: vec!["NAME".into(), "QTY".into()],
+                ..Index::default()
+            },
+            Index {
+                name: "T_I2".into(),
+                cols: vec!["QTY DESC".into()],
+                ..Index::default()
+            },
+            Index {
+                name: "T_I3".into(),
+                cols: vec!["NAME DESC".into()],
+                ..Index::default()
+            },
+        ],
+        ..Table::default()
+    };
+    // 편집기가 해 두는 것과 같게: 이름을 바꾸고 인덱스 · 제약의 컬럼 글도 옮겨 둔다.
+    let mut e = orig.editable();
+    e.columns[2].name = "AMOUNT".into();
+    e.keys[0].cols = vec!["AMOUNT".into()];
+    e.keys[0].check = "\"AMOUNT\" > 0".into();
+    e.indexes[0].cols = vec!["NAME".into(), "AMOUNT".into()];
+    e.indexes[1].cols = vec!["AMOUNT DESC".into()];
+    let ora = sqls(Dialect::Oracle, &orig, &e);
+    let pos = |needle: &str| {
+        ora.iter()
+            .position(|s| s.contains(needle))
+            .unwrap_or_else(|| panic!("{needle}: {ora:?}"))
+    };
+    let (drop, ren, add) = (pos("DROP INDEX"), pos("RENAME COLUMN"), pos("CREATE INDEX"));
+    assert!(drop < ren && ren < add, "{ora:?}");
+    assert!(
+        ora[drop].contains("T_I2") && ora[add].contains("T_I2") && ora[add].contains("AMOUNT DESC"),
+        "{ora:?}"
+    );
+    // 보통 인덱스 · 다른 컬럼의 내림차순 인덱스 · 체크 제약은 건드리지 않는다(문장 셋뿐).
+    assert_eq!(ora.len(), 3, "{ora:?}");
+    assert!(
+        !ora.iter()
+            .any(|s| s.contains("T_I1") || s.contains("T_I3") || s.contains("T_CK")),
+        "{ora:?}"
+    );
+    // 이름 변경이 없으면 보정도 없다.
+    assert!(sqls(Dialect::Oracle, &orig, &orig.editable()).is_empty());
+}

@@ -830,7 +830,10 @@ fn recreate_around_rename(
     // ★ MySQL도 체크 제약이 쓰는 컬럼의 이름 변경을 거절한다(#3959 "Check constraint … uses column …, hence column cannot be dropped or
     //   renamed" · MySQL 8.4 실서버 12-05) — MariaDB 11.4는 받아서 식까지 고치지만 두 서버를 가를 수 없어 같은 문장을 낸다(유효하다).
     //   필터 인덱스 보정은 SQL Server만.
-    if !matches!(d, Dialect::Mssql | Dialect::Mysql) {
+    // ★ Oracle(12-05 실서버 19c 확인): **내림차순(`DESC`) 인덱스 컬럼**은 서버가 숨은 함수 기반 컬럼으로 만들고, 그 컬럼의 이름 변경을
+    //   `ORA-00900`으로 거절한다(보통 인덱스 · 체크 제약 · 가상 컬럼이 쓰는 컬럼은 받는다 · 체크 제약 식은 서버가 따라 고친다) →
+    //   그런 인덱스만 앞에서 지우고 뒤에서 새 이름으로 다시 만든다. 체크 제약 보정은 하지 않는다.
+    if !matches!(d, Dialect::Mssql | Dialect::Mysql | Dialect::Oracle) {
         return None;
     }
     let renames: Vec<(&str, &str)> = changes
@@ -852,15 +855,23 @@ fn recreate_around_rename(
     let mut out = changes.to_vec();
     let mut touched = false;
     let no_indexes: Vec<Index> = Vec::new();
-    for o in if d == Dialect::Mssql {
+    for o in if matches!(d, Dialect::Mssql | Dialect::Oracle) {
         &orig.indexes
     } else {
         &no_indexes
     } {
-        let filter = parse_index_options(&o.options)
-            .map(|p| p.filter)
-            .unwrap_or_default();
-        if filter.is_empty() || rename_in_expr(&filter, &map) == filter {
+        let hit = if d == Dialect::Oracle {
+            o.cols.iter().any(|c| {
+                let (n, _, desc) = split_index_col(c);
+                desc && map(n).is_some()
+            })
+        } else {
+            let filter = parse_index_options(&o.options)
+                .map(|p| p.filter)
+                .unwrap_or_default();
+            !filter.is_empty() && rename_in_expr(&filter, &map) != filter
+        };
+        if !hit {
             continue;
         }
         let dropped = changes
@@ -899,7 +910,12 @@ fn recreate_around_rename(
         out.push(Change::AddIndex(now));
         touched = true;
     }
-    for o in &orig.keys {
+    let no_keys: Vec<Key> = Vec::new();
+    for o in if d == Dialect::Oracle {
+        &no_keys
+    } else {
+        &orig.keys
+    } {
         if o.kind != KeyKind::Check
             || keep.contains(&o.name)
             || rename_in_expr(&o.check, &map) == o.check

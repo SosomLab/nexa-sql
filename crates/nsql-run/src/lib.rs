@@ -3476,6 +3476,15 @@ impl Runner {
         let line_offset = prepared.line_offset;
         let started = Instant::now();
         let request = prepared.into_request();
+        // 진단(12-05 · Oracle 구조 편집기 적용 ORA-00900 추적): 드라이버로 가는 글의 앞머리와 수동 커밋 판정 입력.
+        static TRACE_SQL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *TRACE_SQL.get_or_init(|| std::env::var_os("NSQL_TRACE_RUN").is_some()) {
+            let head: String = request.sql.chars().take(120).collect();
+            eprintln!(
+                "[run] send autocommit={autocommit_eff} tx_open={} tx_user={} tx_begin={:?} dialect={dialect_now:?} sql={head:?}",
+                self.tx_open, self.tx_user, self.engine.caps.tx_begin
+            );
+        }
         if !request.params.is_empty() {
             emit(RunEvent::Binds {
                 index,
