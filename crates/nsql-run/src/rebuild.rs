@@ -186,7 +186,8 @@ impl Runner {
             sent: Vec::new(),
         };
         // ① 외래키 강제: 켜져 있으면 끈다 — 트랜잭션 **밖에서**(안에서는 효과가 없다) · 껐는지 다시 읽어 확인한다.
-        rep.fk_was_on = x.int("PRAGMA foreign_keys") == Some(1);
+        //    뷰만 바꾸는 묶음(`table` 빈 글 = 뷰 이름 변경)은 테이블을 지우지 않으므로 건드리지 않는다.
+        rep.fk_was_on = !script.table.is_empty() && x.int("PRAGMA foreign_keys") == Some(1);
         if rep.fk_was_on {
             let off = x.run("PRAGMA foreign_keys = OFF").is_ok()
                 && x.int("PRAGMA foreign_keys") == Some(0);
@@ -251,6 +252,19 @@ impl Runner {
                 .map(|_| ())
                 .map_err(|message| RebuildFail::Statement { step, message })
         };
+        // 뷰만 바꾸는 묶음(뷰 이름 변경 · 132 §6): 옛 뷰를 지우고 · 새 이름으로 만들고 · 열리는지 본다 — 옮길 행이 없다.
+        if s.table.is_empty() {
+            for v in &s.drop_views {
+                step(x, "drop view", v)?;
+            }
+            for r in &s.recreate {
+                step(x, "recreate", r)?;
+            }
+            return match s.view_checks.iter().find(|q| x.run(q).is_err()) {
+                Some(q) => Err(RebuildFail::ViewBroken(q.clone())),
+                None => Ok(0),
+            };
+        }
         let before = x.int(&format!("SELECT COUNT(*) FROM {}", s.table));
         step(x, "create", &s.create)?;
         step(x, "copy", &s.copy)?;
@@ -580,5 +594,39 @@ mod tests {
         );
         // 빈 테이블도 통과한다(0 = 0).
         assert_eq!(rebuild_verdict(Some(0), Some(0), 0, None), Ok(0));
+    }
+
+    /// 뷰만 바꾸는 묶음(뷰 이름 변경): 성공 = 새 이름만 남는다 · 다시 만들기가 실패하면 옛 뷰가 그대로 · 외래키 설정은 건드리지 않는다.
+    #[test]
+    fn view_swap_commits_or_restores() {
+        let mut r = runner();
+        seed(&mut r);
+        let swap = |create: &str| RebuildScript {
+            drop_views: vec!["DROP VIEW \"pv\"".into()],
+            recreate: vec![create.into()],
+            view_checks: vec!["SELECT 1 FROM \"pv2\" LIMIT 0".into()],
+            ..RebuildScript::default()
+        };
+        // 실패: 새 정의가 없는 컬럼을 쓴다 → 되돌림 · 옛 뷰 그대로.
+        let rep = r.sqlite_rebuild(&swap("CREATE VIEW \"pv2\" AS SELECT nope FROM p"));
+        assert!(
+            !rep.committed && rep.rolled_back && !rep.rollback_needed,
+            "{rep:?}"
+        );
+        assert!(!rep.fk_was_on && !rep.fk_restore_failed);
+        assert_eq!(int(&mut r, "SELECT COUNT(*) FROM pv"), 3);
+        assert_eq!(int(&mut r, "PRAGMA foreign_keys"), 1);
+        // 성공: 새 이름만 남는다.
+        let rep = r.sqlite_rebuild(&swap("CREATE VIEW \"pv2\" AS SELECT id, name FROM p"));
+        assert!(rep.committed && rep.fail.is_none(), "{rep:?}");
+        assert_eq!(int(&mut r, "SELECT COUNT(*) FROM pv2"), 3);
+        assert_eq!(
+            int(
+                &mut r,
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'pv'"
+            ),
+            0
+        );
+        assert_eq!(int(&mut r, "PRAGMA foreign_keys"), 1);
     }
 }

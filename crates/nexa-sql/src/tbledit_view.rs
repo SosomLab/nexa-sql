@@ -1104,7 +1104,9 @@ impl TableEditView {
     fn resolve_rebuild(&mut self) {
         self.rebuild = None;
         self.rebuild_refused = None;
-        if self.kind != nsql_ddl::EditKind::Table || self.is_new || self.dialect != Dialect::Sqlite
+        if self.kind == nsql_ddl::EditKind::Sequence
+            || self.is_new
+            || self.dialect != Dialect::Sqlite
         {
             return;
         }
@@ -1113,6 +1115,34 @@ impl TableEditView {
             .blocked
             .iter()
             .any(|b| b.reason == Reason::NeedsRebuild);
+        // 뷰(132 §6): 막힘 = 이름 변경뿐 → 지우고 새 이름으로 다시 만든다(원본 글의 이름 자리만 바꾼다).
+        if self.kind == nsql_ddl::EditKind::View {
+            match nsql_ddl::rebuild::decide_view(
+                self.rebuild_on,
+                needs,
+                self.rebuild_src.as_ref(),
+                &self.orig.name,
+                &self.edit.name,
+            ) {
+                None => {}
+                Some(Err(why)) => self.rebuild_refused = Some(why),
+                Some(Ok(rp)) => {
+                    self.plan.stmts = rp
+                        .statements()
+                        .into_iter()
+                        .map(|sql| nsql_ddl::Stmt {
+                            sql,
+                            risk: nsql_ddl::Risk::Warn,
+                        })
+                        .collect();
+                    self.plan
+                        .blocked
+                        .retain(|b| b.reason != Reason::NeedsRebuild);
+                    self.rebuild = Some(rp);
+                }
+            }
+            return;
+        }
         match nsql_ddl::rebuild::decide(
             self.rebuild_on,
             needs,
@@ -2962,7 +2992,12 @@ impl TableEditView {
             notes.push((Self::rebuild_refusal_text(why), true));
         }
         if self.rebuild.is_some() {
-            notes.push((t(Tbe2Msg::NoteRebuild.msg()).to_string(), true));
+            let m = if self.kind == nsql_ddl::EditKind::View {
+                Tbe2Msg::RebuildViewNote
+            } else {
+                Tbe2Msg::NoteRebuild
+            };
+            notes.push((t(m.msg()).to_string(), true));
         }
         // 잠긴 제약 줄을 고르고 있으면 까닭을 알린다(편집이 먹지 않는 이유 — 11-28 협업 소견).
         if self.section == Section::Keys && self.key_fixed(self.sel_row) {

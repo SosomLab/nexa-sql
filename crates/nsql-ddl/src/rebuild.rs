@@ -43,6 +43,8 @@ impl RebuildPlan {
         v.push(self.drop.clone());
         v.push(self.rename.clone());
         v.extend(self.recreate.iter().cloned());
+        // 뷰만 바꾸는 계획(`view_rename`)은 테이블 문장이 비어 있다.
+        v.retain(|s| !s.is_empty());
         v
     }
 }
@@ -60,6 +62,161 @@ pub enum RebuildRefusal {
     NoColumns,
     /// 테이블 이름도 함께 바꿨다 — 재생성은 원래 이름으로 되돌려 놓는다(이름 변경은 따로 적용).
     Renamed,
+}
+
+/// 뷰 이름 변경으로 갈지의 판정([`decide`]와 같은 규칙 · 계획기만 [`view_rename`]).
+pub fn decide_view(
+    enabled: bool,
+    needs_rebuild: bool,
+    src: Option<&RebuildSource>,
+    old: &str,
+    new: &str,
+) -> Option<Result<RebuildPlan, RebuildRefusal>> {
+    if !(enabled && needs_rebuild) {
+        return None;
+    }
+    Some(match src {
+        None => Err(RebuildRefusal::NoSource),
+        Some(src) => view_rename(old, new, src),
+    })
+}
+
+/// `CREATE VIEW` 글의 머리에서 뷰 이름(스키마 한정 포함)이 차지하는 글자 구간. 순수.
+/// 머리에 주석이 끼어 있거나 · `TEMP` 뷰이거나 · 꼴을 알아보지 못하면 거절(모르는 글을 고쳐 쓰지 않는다).
+fn view_name_span(sql: &str) -> Result<(usize, usize), RebuildRefusal> {
+    const BAD: RebuildRefusal = RebuildRefusal::Mismatch("view definition");
+    let c: Vec<(usize, char)> = sql.char_indices().collect();
+    let mut i = 0;
+    let ws = |i: &mut usize| {
+        while *i < c.len() && c[*i].1.is_whitespace() {
+            *i += 1;
+        }
+    };
+    // 낱말 하나(글자 · 숫자 · `_`) — 대문자로.
+    let word = |i: &mut usize| -> String {
+        let mut w = String::new();
+        while *i < c.len() && (c[*i].1.is_alphanumeric() || c[*i].1 == '_') {
+            w.push(c[*i].1.to_ascii_uppercase());
+            *i += 1;
+        }
+        w
+    };
+    // 이름 하나(따옴표 세 가지 · 맨 낱말) — 끝 자리를 돌려준다.
+    let name = |i: &mut usize| -> Result<(), RebuildRefusal> {
+        let Some(&(_, ch)) = c.get(*i) else {
+            return Err(BAD);
+        };
+        let close = match ch {
+            '"' => Some('"'),
+            '`' => Some('`'),
+            '[' => Some(']'),
+            _ => None,
+        };
+        match close {
+            Some(q) => {
+                *i += 1;
+                loop {
+                    let Some(&(_, x)) = c.get(*i) else {
+                        return Err(BAD);
+                    };
+                    *i += 1;
+                    if x == q {
+                        // 겹쳐 쓴 따옴표(`""`)는 이름의 일부.
+                        if q != ']' && c.get(*i).is_some_and(|n| n.1 == q) {
+                            *i += 1;
+                            continue;
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+            None => {
+                let before = *i;
+                while *i < c.len()
+                    && (c[*i].1.is_alphanumeric() || c[*i].1 == '_' || c[*i].1 == '$')
+                {
+                    *i += 1;
+                }
+                if *i == before {
+                    Err(BAD)
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    };
+    ws(&mut i);
+    if word(&mut i) != "CREATE" {
+        return Err(BAD);
+    }
+    ws(&mut i);
+    let mut w = word(&mut i);
+    if w == "TEMP" || w == "TEMPORARY" {
+        return Err(RebuildRefusal::Feature("TEMP"));
+    }
+    if w != "VIEW" {
+        return Err(BAD);
+    }
+    ws(&mut i);
+    // `IF NOT EXISTS`는 이름이 아니다(맨 낱말 `IF` 뒤에 `NOT`이 올 때만).
+    let save = i;
+    w = word(&mut i);
+    if w == "IF" {
+        ws(&mut i);
+        if word(&mut i) == "NOT" {
+            ws(&mut i);
+            if word(&mut i) != "EXISTS" {
+                return Err(BAD);
+            }
+            ws(&mut i);
+        } else {
+            i = save;
+        }
+    } else {
+        i = save;
+    }
+    let start = i;
+    name(&mut i)?;
+    if c.get(i).is_some_and(|x| x.1 == '.') {
+        i += 1;
+        name(&mut i)?;
+    }
+    // 이름 바로 뒤는 공백 · `(`(컬럼 목록)여야 한다 — 주석 등 다른 것이 붙어 있으면 모르는 꼴.
+    match c.get(i) {
+        Some(&(_, x)) if x.is_whitespace() || x == '(' => {}
+        _ => return Err(BAD),
+    }
+    let at = |k: usize| c.get(k).map_or(sql.len(), |x| x.0);
+    Ok((at(start), at(i)))
+}
+
+/// SQLite 뷰 이름 변경의 계획(132 §6 · SQLite에는 `ALTER VIEW … RENAME`이 없다): 옛 뷰를 지우고 **원본 글의 이름만 바꿔**
+/// 다시 만든다 — 실행기가 한 트랜잭션으로 돌리고 새 뷰가 열리는지 확인한다. 그 뷰에 기대는 다른 뷰 · 트리거가 있으면
+/// 거절(이름을 바꾸면 그것들이 조용히 깨진다).
+pub fn view_rename(
+    old: &str,
+    new: &str,
+    src: &RebuildSource,
+) -> Result<RebuildPlan, RebuildRefusal> {
+    let new = new.trim();
+    if new.is_empty() || src.create_sql.trim().is_empty() {
+        return Err(RebuildRefusal::NoSource);
+    }
+    if src.views.iter().any(|(_, sql)| mentions(sql, old)) {
+        return Err(RebuildRefusal::Feature("a dependent view"));
+    }
+    if src.triggers.iter().any(|sql| mentions(sql, old)) {
+        return Err(RebuildRefusal::Feature("a dependent trigger"));
+    }
+    let sql = src.create_sql.trim().trim_end_matches(';');
+    let (a, b) = view_name_span(sql)?;
+    let create = format!("{}{}{}", &sql[..a], ident_q(new), &sql[b..]);
+    Ok(RebuildPlan {
+        drop_views: vec![format!("DROP VIEW {}", ident_q(old))],
+        recreate: vec![create],
+        view_checks: vec![format!("SELECT 1 FROM {} LIMIT 0", ident_q(new))],
+        ..RebuildPlan::default()
+    })
 }
 
 /// 재생성으로 갈지의 판정(순수 · MC/DC 시험). `None` = 재생성을 시도하지 않는다(설정이 꺼졌거나 필요한 변경이 없다 →
@@ -684,6 +841,82 @@ mod tests {
         assert_eq!(
             decide(true, true, Some(&s), &o, &e),
             Some(Err(RebuildRefusal::Renamed))
+        );
+    }
+
+    /// 뷰 이름 변경: 원본 글의 이름 자리만 바뀐다(따옴표 · 스키마 한정 · IF NOT EXISTS · 컬럼 목록) · 본문은 그대로 ·
+    /// 기대는 뷰 · 트리거 · TEMP · 모르는 꼴은 거절.
+    #[test]
+    fn view_rename_rewrites_only_the_name() {
+        let src = |sql: &str| RebuildSource {
+            create_sql: sql.into(),
+            ..RebuildSource::default()
+        };
+        let made = |sql: &str| view_rename("v", "w", &src(sql)).map(|p| p.recreate[0].clone());
+        assert_eq!(
+            made("CREATE VIEW v AS SELECT v.id FROM t AS v;").as_deref(),
+            Ok("CREATE VIEW \"w\" AS SELECT v.id FROM t AS v")
+        );
+        assert_eq!(
+            made("create view if not exists main.\"v\"(a, b) as select 1, 2").as_deref(),
+            Ok("create view if not exists \"w\"(a, b) as select 1, 2")
+        );
+        assert_eq!(
+            made("CREATE VIEW [v] AS SELECT 1").as_deref(),
+            Ok("CREATE VIEW \"w\" AS SELECT 1")
+        );
+        // 이름이 `if`인 뷰(IF NOT EXISTS가 아니다).
+        assert_eq!(
+            view_rename("if", "w", &src("CREATE VIEW if AS SELECT 1"))
+                .map(|p| p.recreate[0].clone())
+                .as_deref(),
+            Ok("CREATE VIEW \"w\" AS SELECT 1")
+        );
+        let p = view_rename("v", "w", &src("CREATE VIEW v AS SELECT 1")).expect("plan");
+        assert_eq!(
+            p.statements(),
+            vec!["DROP VIEW \"v\"", "CREATE VIEW \"w\" AS SELECT 1"]
+        );
+        assert_eq!(p.view_checks, vec!["SELECT 1 FROM \"w\" LIMIT 0"]);
+        assert!(p.table.is_empty());
+        // 거절.
+        assert_eq!(
+            made("CREATE TEMP VIEW v AS SELECT 1"),
+            Err(RebuildRefusal::Feature("TEMP"))
+        );
+        assert_eq!(
+            made("CREATE VIEW /* x */ v AS SELECT 1"),
+            Err(RebuildRefusal::Mismatch("view definition"))
+        );
+        assert_eq!(
+            made("CREATE VIEW v-- x\n AS SELECT 1"),
+            Err(RebuildRefusal::Mismatch("view definition"))
+        );
+        let mut s = src("CREATE VIEW v AS SELECT 1");
+        s.views
+            .push(("u".into(), "CREATE VIEW u AS SELECT * FROM v".into()));
+        assert_eq!(
+            view_rename("v", "w", &s),
+            Err(RebuildRefusal::Feature("a dependent view"))
+        );
+        let mut s = src("CREATE VIEW v AS SELECT 1");
+        s.triggers
+            .push("CREATE TRIGGER tr INSTEAD OF INSERT ON v BEGIN SELECT 1; END".into());
+        assert_eq!(
+            view_rename("v", "w", &s),
+            Err(RebuildRefusal::Feature("a dependent trigger"))
+        );
+        // 판정: 설정 · 필요 · 원천.
+        let s = src("CREATE VIEW v AS SELECT 1");
+        assert!(matches!(
+            decide_view(true, true, Some(&s), "v", "w"),
+            Some(Ok(_))
+        ));
+        assert!(decide_view(false, true, Some(&s), "v", "w").is_none());
+        assert!(decide_view(true, false, Some(&s), "v", "w").is_none());
+        assert_eq!(
+            decide_view(true, true, None, "v", "w"),
+            Some(Err(RebuildRefusal::NoSource))
         );
     }
 

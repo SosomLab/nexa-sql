@@ -3,6 +3,7 @@
 #   ① 설정 켬 + 타입 변경 = 재생성 계획(문장 목록 · 막힘 없음) → 적용 → 새 타입 · 행 · 자식 행(ON DELETE CASCADE) · 인덱스 · 뷰 유지
 #   ② 편집기가 재현하지 못하는 기능(CHECK)이 있는 테이블 = 거절(막힘 유지 · 사유)
 #   ③ 다시 만든 뷰가 깨지는 변경(뷰가 쓰는 컬럼의 이름 변경 + 타입 변경) = 실행기가 전부 되돌림 → 원본 그대로 · 편집은 남는다
+#   ⑤ 뷰 이름 변경 = 지우고 새 이름으로 다시 만든다 · 다른 뷰가 기대면 거절
 #   ④ 설정 끔(기본) = 종전처럼 "재생성 필요"로 막힌다. 키·마우스 주입 0 · 판정 = `tbledit.dump:` 글 + 다른 접속(nsql CLI)의 조회.
 . "$(dirname "$0")/../lib/v1.sh"
 v1_home en
@@ -21,7 +22,9 @@ printf '%s\n' \
   "CREATE TABLE chk (id INTEGER, n INTEGER CHECK (n > 0));" \
   "CREATE TABLE t2 (id INTEGER, a TEXT);" \
   "CREATE VIEW t2_v AS SELECT a FROM t2;" \
-  "INSERT INTO t2 VALUES (1, 'k');" | "$V1_NSQL" run -c lite --no-prompt - >/dev/null 2>&1
+  "INSERT INTO t2 VALUES (1, 'k');" \
+  "CREATE VIEW dv AS SELECT id FROM t2;" \
+  "CREATE VIEW dv2 AS SELECT id FROM dv;" | "$V1_NSQL" run -c lite --no-prompt - >/dev/null 2>&1
 W=$(v1_m "$V1_OUT")
 C="@connected:@after"
 # ④ 먼저 설정 끔(기본): 타입 변경 = 막힘 · 문장 없음.
@@ -68,4 +71,18 @@ case "$sql" in *"a TEXT"*) v1_pass "db-t2-unchanged";; *) v1_failmsg "db-t2-unch
 expect_eq "db-t2-view-opens" "$(q "SELECT 'n=' || COUNT(*) FROM t2_v;" | grep -o 'n=[0-9][0-9]*')" "n=1"
 expect_eq "db-t2-no-temp" "$(q "SELECT 'n=' || COUNT(*) FROM sqlite_master WHERE name LIKE '%__nsql_new';" | grep -o 'n=[0-9][0-9]*')" "n=0"
 expect_eq "exit-0" "$(cat "$V1_OUT/on.exit")" "0"
+# ⑤ 뷰 이름 변경(132 §6 · SQLite에는 ALTER VIEW RENAME이 없다): 지우고 새 이름으로 다시 만든다 → 새 이름으로 다시 읽힌다 ·
+#    다른 뷰가 기대는 뷰는 거절(막힘 유지).
+v1_gui vw "$C:2500:tbledit.open_view:main.t2_v,$C:6300:tbledit.notice_ok,$C:7500:tbledit.name:t2_w,$C:7800:tbledit.dump:$W/v1.txt,\
+$C:8000:tbledit.apply_now,$C:11000:tbledit.dump:$W/v2.txt,\
+$C:11200:tbledit.open_view:main.dv,$C:12700:tbledit.name:dw,$C:13000:tbledit.dump:$W/v3.txt,$C:13300:file.exit" 40 lite
+expect "view-plan" "$V1_OUT/v1.txt" "rebuild|on"
+expect "view-drop" "$V1_OUT/v1.txt" 'stmt|Warn|DROP VIEW "t2_v"'
+expect "view-create" "$V1_OUT/v1.txt" 'stmt|Warn|CREATE VIEW "t2_w" AS SELECT a FROM t2'
+expect "view-reloaded" "$V1_OUT/v2.txt" "table=main.t2_w new=false loaded=true dirty=false can_apply=false"
+expect_eq "db-view-renamed" "$(q "SELECT 'n=' || GROUP_CONCAT(name) FROM sqlite_master WHERE name IN ('t2_v', 't2_w');" | grep -o 'n=[a-z0-9_,]*' | tail -1)" "n=t2_w"
+expect_eq "db-view-new-opens" "$(q "SELECT 'n=' || COUNT(*) FROM t2_w;" | grep -o 'n=[0-9][0-9]*')" "n=1"
+expect "view-dep-refused" "$V1_OUT/v3.txt" 'rebuild|refused|Feature("a dependent view")'
+expect "view-dep-blocked" "$V1_OUT/v3.txt" "blocked|NeedsRebuild|dv"
+expect_eq "view-exit-0" "$(cat "$V1_OUT/vw.exit")" "0"
 v1_done

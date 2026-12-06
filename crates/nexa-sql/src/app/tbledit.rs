@@ -65,10 +65,12 @@ pub(crate) struct TbRun {
 }
 
 /// 재생성 보고의 한 줄 글(순수 · 상태줄 · 기록 · 토스트 공용): 커밋 = 유지한 행 수 · 시작 거절 · 되돌림 · 되돌리기 실패.
-pub(crate) fn rebuild_report_text(rep: &nsql_run::rebuild::RebuildReport) -> String {
+pub(crate) fn rebuild_report_text(rep: &nsql_run::rebuild::RebuildReport, view: bool) -> String {
     use nsql_i18n::area::Tbe2Msg as M;
     use nsql_run::rebuild::{RebuildDenied as D, RebuildFail as F};
-    let mut s = if rep.committed {
+    let mut s = if rep.committed && view {
+        t(M::RebuildViewDone.msg()).to_string()
+    } else if rep.committed {
         tf(M::RebuildDone.msg(), &[&rep.rows.to_string()])
     } else if let Some(d) = rep.denied {
         let why = t(match d {
@@ -1392,7 +1394,11 @@ impl App {
         let Some(run) = self.tbledit_run.take() else {
             return;
         };
-        let msg = rebuild_report_text(rep);
+        let view = self
+            .tbledits
+            .get(&run.key)
+            .is_some_and(|tab| tab.view.kind() == nsql_ddl::EditKind::View);
+        let msg = rebuild_report_text(rep, view);
         self.log_win.push(nsql_log::LogEntry::new(
             if rep.committed {
                 nsql_log::LogKind::Info
@@ -2303,7 +2309,14 @@ mod tests {
             rows: 3,
             ..Default::default()
         };
-        assert_eq!(rebuild_report_text(&ok), "Table re-created · 3 row(s) kept");
+        assert_eq!(
+            rebuild_report_text(&ok, false),
+            "Table re-created · 3 row(s) kept"
+        );
+        assert_eq!(
+            rebuild_report_text(&ok, true),
+            "View re-created under the new name"
+        );
         let fail = RebuildReport {
             rolled_back: true,
             fail: Some(RebuildFail::RowCount {
@@ -2312,7 +2325,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let s = rebuild_report_text(&fail);
+        let s = rebuild_report_text(&fail, false);
         assert!(
             s.contains("rolled back") && s.contains("3 before, 2 after"),
             "{s}"
@@ -2323,7 +2336,7 @@ mod tests {
             fail: Some(RebuildFail::ViewBroken("v".into())),
             ..Default::default()
         };
-        let s = rebuild_report_text(&stuck);
+        let s = rebuild_report_text(&stuck, false);
         assert!(
             s.contains("run ROLLBACK") && s.contains("view v") && s.contains("PRAGMA foreign_keys"),
             "{s}"
@@ -2332,7 +2345,7 @@ mod tests {
             denied: Some(RebuildDenied::TxOpen),
             ..Default::default()
         };
-        assert!(rebuild_report_text(&denied).contains("not started: a transaction is open"));
+        assert!(rebuild_report_text(&denied, false).contains("not started: a transaction is open"));
     }
 
     #[test]

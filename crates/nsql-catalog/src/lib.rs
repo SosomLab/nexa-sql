@@ -1835,8 +1835,42 @@ pub fn sqlite_source_of(
     found.then_some(src)
 }
 
+/// `sqlite_master`의 줄들에서 **뷰** `view`를 지우고 다시 만드는 데 필요한 원천(뷰 이름 변경 · 132 §6). 순수.
+/// `create_sql` = 그 뷰의 글 · `views` = 다른 뷰 전부 · `triggers` = 데이터베이스의 트리거 전부(그 뷰에 기대는 것이 있는지는
+/// 계획기가 본다). 뷰가 없으면 `None`.
+pub fn sqlite_view_source_of(
+    rows: &[(String, String, String, String)],
+    view: &str,
+) -> Option<SqliteSource> {
+    let mut src = SqliteSource::default();
+    let mut found = false;
+    for (ty, name, _, sql) in rows {
+        if sql.trim().is_empty() {
+            continue;
+        }
+        match ty.as_str() {
+            "view" if name.eq_ignore_ascii_case(view) => {
+                src.create_sql.clone_from(sql);
+                found = true;
+            }
+            "view" => src.views.push((name.clone(), sql.clone())),
+            "trigger" => src.triggers.push(sql.clone()),
+            _ => {}
+        }
+    }
+    found.then_some(src)
+}
+
 /// SQLite 재생성 원천을 한 질의로(구조 편집기를 열 때만 · `main` 데이터베이스만 — 재생성 문장은 이름을 한정하지 않는다).
 fn sqlite_rebuild_source(s: &mut dyn Session, schema: &str, table: &str) -> Option<SqliteSource> {
+    sqlite_source_of(&sqlite_master_rows(s, schema)?, table)
+}
+
+/// `sqlite_master`의 글 있는 줄 전부(종류, 이름, 딸린 테이블, 글) — SQLite `main`이 아니면 `None`.
+fn sqlite_master_rows(
+    s: &mut dyn Session,
+    schema: &str,
+) -> Option<Vec<(String, String, String, String)>> {
     if s.dialect() != Dialect::Sqlite || !(schema.is_empty() || schema.eq_ignore_ascii_case("main"))
     {
         return None;
@@ -1846,12 +1880,12 @@ fn sqlite_rebuild_source(s: &mut dyn Session, schema: &str, table: &str) -> Opti
         "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid",
     )
     .ok()?;
-    let rows: Vec<(String, String, String, String)> = rs
-        .rows
-        .iter()
-        .map(|r| (col(r, 0), col(r, 1), col(r, 2), col(r, 3)))
-        .collect();
-    sqlite_source_of(&rows, table)
+    Some(
+        rs.rows
+            .iter()
+            .map(|r| (col(r, 0), col(r, 1), col(r, 2), col(r, 3)))
+            .collect(),
+    )
 }
 
 /// 파티션의 경계 절 글(nsql-ddl `Partition.bound`와 같은 꼴) — 사전의 방식 이름과 경계 값에서. 순수.
@@ -2768,6 +2802,9 @@ pub fn view_edit_load(
         })
         .unwrap_or_default();
     data.options = Some(vec![("check_option".to_string(), check)]);
+    // SQLite 뷰 이름 변경(지우고 다시 만들기)의 원천 — 테이블용 읽기는 뷰에서 `None`이라 여기서 따로 채운다.
+    data.rebuild_src =
+        sqlite_master_rows(s, schema).and_then(|rows| sqlite_view_source_of(&rows, view));
     Ok(data)
 }
 
@@ -5758,6 +5795,11 @@ mod tests {
         assert_eq!(s.triggers.len(), 1);
         assert_eq!(s.views.len(), 1);
         assert!(sqlite_source_of(&rows, "missing").is_none());
+        // 뷰의 원천: 자기 글 · 다른 뷰 · 트리거 전부(테이블 글은 뷰가 아니다).
+        let v = sqlite_view_source_of(&rows, "V").expect("view source");
+        assert_eq!(v.create_sql, "CREATE VIEW v AS SELECT 1");
+        assert!(v.views.is_empty() && v.triggers.len() == 1 && v.indexes.is_empty());
+        assert!(sqlite_view_source_of(&rows, "item").is_none());
     }
 
     /// SQLite 꼬리 옵션: 마지막 닫는 괄호 뒤만 본다(컬럼 이름 · 기본값 글 안의 낱말에 속지 않는다).

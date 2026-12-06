@@ -83,12 +83,12 @@ crate::area_msgs! {
             "서버에서 읽지 못했다 · 잠금"
         ],
         LblSqliteRebuild => [
-            "SQLite: re-create the table for changes ALTER TABLE cannot make",
-            "SQLite: ALTER TABLE로 못 하는 변경은 테이블을 다시 만들어 적용"
+            "SQLite: re-create the table (or view) for changes ALTER TABLE cannot make",
+            "SQLite: ALTER TABLE로 못 하는 변경은 테이블(뷰)을 다시 만들어 적용"
         ],
         DescSqliteRebuild => [
-            "Off = such changes stay blocked. On = the table editor builds a new table, copies the rows, drops the original and renames the new one in a single transaction. It commits only when the row count matches, no foreign key is violated and dependent views still open; otherwise everything is rolled back. Tables that use features the editor cannot reproduce (CHECK, COLLATE, AUTOINCREMENT, generated columns …) are refused.",
-            "끔 = 그런 변경은 막힌 채로 둔다. 켬 = 구조 편집기가 한 트랜잭션 안에서 새 테이블을 만들고 행을 옮긴 뒤 원본을 지우고 이름을 되돌린다. 행 수가 같고 외래 키 위반이 없고 기대는 뷰가 열릴 때만 커밋하고, 아니면 전부 되돌린다. 편집기가 재현하지 못하는 기능(CHECK · COLLATE · AUTOINCREMENT · 생성 컬럼 …)을 쓰는 테이블은 거절한다."
+            "Off = such changes stay blocked. On = the table editor builds a new table, copies the rows, drops the original and renames the new one in a single transaction. It commits only when the row count matches, no foreign key is violated and dependent views still open; otherwise everything is rolled back. Tables that use features the editor cannot reproduce (CHECK, COLLATE, AUTOINCREMENT, generated columns …) are refused. A view rename drops the view and re-creates it under the new name the same way; views that other views or triggers depend on are refused.",
+            "끔 = 그런 변경은 막힌 채로 둔다. 켬 = 구조 편집기가 한 트랜잭션 안에서 새 테이블을 만들고 행을 옮긴 뒤 원본을 지우고 이름을 되돌린다. 행 수가 같고 외래 키 위반이 없고 기대는 뷰가 열릴 때만 커밋하고, 아니면 전부 되돌린다. 편집기가 재현하지 못하는 기능(CHECK · COLLATE · AUTOINCREMENT · 생성 컬럼 …)을 쓰는 테이블은 거절한다. 뷰 이름 변경도 같은 방식으로 뷰를 지우고 새 이름으로 다시 만든다 · 다른 뷰나 트리거가 기대는 뷰는 거절한다."
         ],
         NoteRebuild => [
             "This change re-creates the table: one transaction · row count, foreign keys and dependent views are verified · any failure rolls everything back",
@@ -122,9 +122,17 @@ crate::area_msgs! {
             "Table re-created · {0} row(s) kept",
             "테이블을 다시 만들었다 · {0}행 유지"
         ],
+        RebuildViewDone => [
+            "View re-created under the new name",
+            "뷰를 새 이름으로 다시 만들었다"
+        ],
+        RebuildViewNote => [
+            "SQLite cannot rename a view: it is dropped and re-created under the new name in one transaction · any failure rolls everything back",
+            "SQLite는 뷰 이름을 바꾸지 못한다: 한 트랜잭션에서 지우고 새 이름으로 다시 만든다 · 실패하면 전부 되돌린다"
+        ],
         RebuildFailed => [
-            "Re-creation failed and was rolled back · the original table is unchanged: {0}",
-            "재생성이 실패해 전부 되돌렸다 · 원본 테이블은 그대로다: {0}"
+            "Re-creation failed and was rolled back · the original is unchanged: {0}",
+            "재생성이 실패해 전부 되돌렸다 · 원본은 그대로다: {0}"
         ],
         RebuildDenied => ["Re-creation was not started: {0}", "재생성을 시작하지 않았다: {0}"],
         RebuildRollbackNeeded => [
