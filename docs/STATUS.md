@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-07 새벽 · T-561 빌드 증분 후퇴 원인 확정 · 조치 b94fc311**([journal 12-07 §5](journal/2026-12-07.md) · [129 §5-1](129-performance-size-build-roadmap.md)) = 12-06 +20~45 %는 코드가 아니라 측정 폴더 deps에 쌓인 증분 오브젝트(`*.rcgu.o` 31만여 개 · rustc가 크레이트마다 훑음) · 조치 = perf.sh 빌드 단계 전 삭제 + `scripts/target-prune.sh`(기본 dry-run) · 보완 뒤 REGRESS 0 · **사용자 결정 대기** = ① 평소 `target/debug` 정리(`target-prune.sh --only debug --apply` · 오브젝트 269,867 · 추천 = 적용) ② 세션 마감 배치에 넣을지 ③ perf 기준선 갱신 여부.
+>
 > ★ **12-07 새벽 · AI 수정 2건(D-588 · T-562)**([journal 12-07 §4](journal/2026-12-07.md) · [110 §21-8](110-ai-assistant-plugin-design.md)) = ffbe2acd Claude CLI 모드 내장 파일 · 셸 도구 늘 차단(`--disallowedTools` · 파일 작업은 앱 도구로만 · 사용자 결정) · 78e2bcc8 `write_file` · `edit_file` 승인 카드 변경 전후 미리보기(자동 진행) · 시험 776/0/6 · V1 31/0 · check-3os --quick ✓ · 미push(사용자 "아침 7시까지 push") · 릴리스 없음 · 미확인 = 실제 CLI 턴 차단 · 옛 CLI 판 호환 · T-561 기준선 커밋 재측정 진행 중(개발).
 >
 > ★ **12-07 · 🚀 v0.13.0 공개(마이너 · Latest · lite · 드라이버 = drivers-v0.1.20 그대로)**([journal 12-07 §3](journal/2026-12-07.md)) = AI 파일 도구(29fbd4ef · `ai.edit_in_tabs` 기본 off) · 태그 1db61682 · release.yml 47670711304 ✓ · 게이트 verify full 실패 0 · perf quick REGRESS 1(팔레트 +15.1 % · 재측 PASS = 흔들림 · 기준선 불변) · 설치본 v0.12.1 대비 +0.08~0.15 % · 게시 = winget PR #498596 검수 대기(#498535 0.12.1 = MERGED) · choco 0.13.0 검수 대기(0.12.1 = 승인됨) · Homebrew ef652bb ✓ · linux-repo 0.13.0 ✓ · 다음 = winget · choco 검수 결과 · AI 파일 도구 실기(사용자) · CLI 모드 내장 파일 도구 처리 결정.
