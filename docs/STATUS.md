@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-06 저녁 · 수정 2건 · winget 병합**([journal 12-06 §21](journal/2026-12-06.md)) = cd840cf9 미니맵 띠 위 마우스 커서 = 화살표(동시 편집 칸마다) · d9a125a9 라이선스 창 Tab · Shift+Tab = Name ↔ E-mail(옮겨 간 칸 전체 선택 · 3-OS) · 시험 768/0/6 · check-3os --quick ✓ · 미push · 두 건 화면 눈 확인 = 사용자 실기 대기 · winget #498428 = ✅ MERGED · choco 0.12.0 검수 = 미조회.
+>
 > ★ **12-06 저녁 · 🚀 v0.12.0 공개(마이너 · Latest · lite) + drivers-v0.1.20**([journal 12-06 §20](journal/2026-12-06.md)) = 구조 편집기 2단계(옵션 · 시퀀스 · 뷰 · 파티션 · SQLite 재생성 = 기본 꺼짐) · Go to Anything 속도 · 경로 변수 · 보이지 않는 글자 · SQL Server 인증서 검증(드라이버 0.1.20) 등 · 앱 태그 e501c851 · release.yml 47634446759 ✓ · 공개 2026-12-06T10:02:51Z · 설치본 v0.11.1 대비 −10.6~−14.5 %(T-548 ✅) · 게시 = winget PR #498428(검수 대기) · choco 0.12.0(검수 대기) · Homebrew 64e3a8a ✓ · linux-repo 0.12.0 ✓ · 릴리스 게이트 perf = CLI ms 흔들림 판정 · **다음 세션 시작점** = ① winget #498428 · choco 0.12.0 검수 결과 확인 ② 사용자 확인 대기 = 빌드 증분 후퇴 원인 조사(T-561) · perf 기준선 갱신 · 132 §12 h · j · Oracle 실서버 허락 · 장식 실기 · 묵은 실기 8건 · T-172 실기 · T-157 검증 통과 길 실서버 ③ T-525 남은 조각(재생성 + 테이블 이름 변경 동시 · 화면 눈 확인)
 >
 > ★ **12-06 저녁 · push ✓ · v0.12.0 릴리스 진행 중**([journal 12-06 §19](journal/2026-12-06.md)) = main ccec2ee6..6bc26664 push(ci 47630137965 ✓ · integration 47630137970 ✓) · 사용자 결정 = 앱 **v0.12.0**(마이너 · lite만) + **drivers-v0.1.20**(드라이버 먼저 · SQL Server 인증서 검증) · 게시 = 모든 패키지 관리자(D-471) · 릴리스 게이트 verify full = 실패 0 · 영어 검사 ✓ · perf quick = 실행 중 · 노트 재료 = `target/release-gate/notes-changes-0.12.0.md`(협업) · 교훈 = `gh run list --commit`에는 전체 해시 · **다음 세션 시작점** = 개발 = perf quick 결과 → 버전 올림 커밋 → drivers 태그 → 앱 태그 → 게시 확인 → 협업 = 릴리스 결과 기록(claude-release-rules 현재값 줄 포함) · **사용자 확인 대기** = 빌드 증분 후퇴 원인 조사(T-561) · perf 기준선 갱신 · 132 §12 h · j · Oracle 실서버 허락 · 장식 실기 · 묵은 실기 8건 · T-172 실기
