@@ -335,7 +335,7 @@ impl App {
                     let owner = self
                         .objdetail
                         .owner_object()
-                        .filter(|o| o.kind == nsql_catalog::ObjectKind::Table)
+                        .filter(|o| super::tbledit::edit_entry(o.kind))
                         .map(|o| (o.schema.clone(), o.name.clone()));
                     if let Some((schema, name)) = owner {
                         let server = self.explorer.shown_key();

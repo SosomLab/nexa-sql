@@ -269,7 +269,7 @@ impl DetailPanel {
         self.edit_on
             && self
                 .owner_object()
-                .is_some_and(|o| o.kind == nsql_catalog::ObjectKind::Table)
+                .is_some_and(|o| crate::app::tbledit::edit_entry(o.kind))
     }
 
     pub(crate) fn set_focused(&mut self, on: bool) {

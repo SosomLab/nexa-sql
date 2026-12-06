@@ -5,9 +5,15 @@
 //! 않고 [`Blocked`]로 돌려준다 — **테이블 재생성(drop-recreate)은 하지 않는다**(D-318 · 데이터 보호 불변식의 DDL 판).
 //! 편집 모델의 각 항목은 `origin`(원본에서의 이름)으로 원본과 이어진다: `None` = 새 항목 · 이름이 달라졌으면 이름 바꾸기.
 
+mod caps;
 mod render;
 #[cfg(test)]
 mod tests;
+
+pub use caps::{
+    caps, DdlCaps, EditKind, OptChange, OptInput, OptKey, OptSpec, PartCaps, SeqCaps, ViewCaps,
+    ViewRename, MARIADB_SEQUENCES,
+};
 
 pub use render::{
     create_table, fold_new_name, ident, index_name, qualified, script, type_names,

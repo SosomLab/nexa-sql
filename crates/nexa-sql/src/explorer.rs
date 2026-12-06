@@ -9284,6 +9284,8 @@ impl Explorer {
                         // ★ 파일 → 표 적재(89 §3-3): 표만(뷰·MV는 제외).
                         if o.kind == ObjectKind::Table {
                             items.push(CtxItem::item("import", t(Msg::MnImportData)));
+                        }
+                        if crate::app::tbledit::edit_entry(o.kind) {
                             items.push(CtxItem::item("tbledit", t(Msg::MnEditStructure)));
                         }
                         if o.kind.has_source() {
@@ -9852,10 +9854,9 @@ impl Explorer {
                 }
             }
             "tbledit" => {
-                // 테이블만 — 팔레트(`obj.edit_structure`)는 우클릭 메뉴와 달리 종류를 거르지 않고 여기로 온다.
-                //   뷰 · 시퀀스 노드에서 구조 편집기가 열리면 `ALTER TABLE` 계획이 그 객체 이름으로 만들어진다(12-06 · 132 조사).
+                // 팔레트(`obj.edit_structure`)는 메뉴를 거치지 않고 여기로 온다 — 메뉴와 같은 판정으로 거른다(12-06 · 132 §3-1).
                 match self.nodes[i].kind.clone() {
-                    NodeKind::Object(o) if o.kind == ObjectKind::Table => {
+                    NodeKind::Object(o) if crate::app::tbledit::edit_entry(o.kind) => {
                         self.actions.push(ExplorerAction::EditTable {
                             owner: o,
                             server: None,

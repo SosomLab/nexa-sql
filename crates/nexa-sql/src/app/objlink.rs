@@ -1858,7 +1858,7 @@ impl App {
         if self.settings.flag("tbledit.enabled")
             && target
                 .as_ref()
-                .is_some_and(|t| t.kind == nsql_catalog::ObjectKind::Table && t.member.is_none())
+                .is_some_and(|t| super::tbledit::edit_entry(t.kind) && t.member.is_none())
         {
             v.push(("card.tbledit", t(Msg::MnEditStructure).to_string(), true));
         }

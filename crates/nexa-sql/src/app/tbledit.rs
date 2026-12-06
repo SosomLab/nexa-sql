@@ -77,6 +77,24 @@ pub(crate) fn applied_body<'a>(
     }
 }
 
+/// 탐색기 객체 종류 → 구조 편집기가 여는 종류(132 §3-1 · 그 밖 = 구조 편집기 대상이 아니다).
+pub(crate) fn edit_kind_of(kind: nsql_catalog::ObjectKind) -> Option<nsql_ddl::EditKind> {
+    use nsql_catalog::ObjectKind as K;
+    match kind {
+        K::Table => Some(nsql_ddl::EditKind::Table),
+        K::View => Some(nsql_ddl::EditKind::View),
+        K::Sequence => Some(nsql_ddl::EditKind::Sequence),
+        _ => None,
+    }
+}
+
+/// 그 종류의 객체에 "구조 편집" 진입(우클릭 · 상세 패널 · 카드 · 팔레트)을 보이는가 — **진입 자리 전부가 이 함수 하나를 쓴다**
+/// (자리마다 종류를 따로 견주다가 팔레트 경로만 빠졌던 것 = 12-06). 지금 열리는 것은 테이블뿐이다 — 뷰 · 시퀀스는
+/// 그 조각(132 §11 S-3 · S-4)이 들어올 때 여기서 연다.
+pub(crate) fn edit_entry(kind: nsql_catalog::ObjectKind) -> bool {
+    edit_kind_of(kind) == Some(nsql_ddl::EditKind::Table)
+}
+
 /// 코어 방언 → 구조 편집기 방언(그 밖 = 읽기 전용으로도 열지 않는다).
 pub(crate) fn tb_dialect(d: Dialect) -> Option<nsql_ddl::Dialect> {
     match d {
@@ -1548,6 +1566,48 @@ impl App {
 mod tests {
     use super::*;
     use nsql_catalog::{ColumnInfo, IndexDef, KeyDef, TableDetail};
+
+    /// 진입 판정(132 §3-1): 종류 사상은 테이블 · 뷰 · 시퀀스 셋뿐이고, 지금 진입이 열린 것은 테이블 하나다.
+    /// 뷰 · 시퀀스 노드에서 테이블 구조 편집기가 열리던 결함(12-06)의 회귀 시험.
+    #[test]
+    fn edit_entry_is_table_only_for_now() {
+        use nsql_catalog::ObjectKind as K;
+        assert_eq!(edit_kind_of(K::Table), Some(nsql_ddl::EditKind::Table));
+        assert_eq!(edit_kind_of(K::View), Some(nsql_ddl::EditKind::View));
+        assert_eq!(
+            edit_kind_of(K::Sequence),
+            Some(nsql_ddl::EditKind::Sequence)
+        );
+        for k in [
+            K::MaterializedView,
+            K::Procedure,
+            K::Function,
+            K::Package,
+            K::Trigger,
+            K::Index,
+            K::Synonym,
+            K::ExternalTable,
+            K::ForeignTable,
+        ] {
+            assert_eq!(edit_kind_of(k), None, "{k:?}");
+            assert!(!edit_entry(k), "{k:?}");
+        }
+        assert!(edit_entry(K::Table));
+        assert!(!edit_entry(K::View));
+        assert!(!edit_entry(K::Sequence));
+    }
+
+    /// 종류별 섹션: 테이블은 종전 넷 그대로 · 없는 섹션으로는 가지 않는다.
+    #[test]
+    fn sections_follow_kind() {
+        use crate::tbledit_view::Section as S;
+        assert_eq!(
+            S::of(nsql_ddl::EditKind::Table),
+            &[S::Columns, S::Keys, S::Indexes, S::History]
+        );
+        assert!(!S::of(nsql_ddl::EditKind::Sequence).contains(&S::Columns));
+        assert!(!S::of(nsql_ddl::EditKind::View).contains(&S::Keys));
+    }
 
     fn data() -> TableEditData {
         TableEditData {

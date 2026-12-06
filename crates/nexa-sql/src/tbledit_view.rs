@@ -39,6 +39,15 @@ impl Section {
             Self::History => "history",
         }
     }
+    /// 그 종류의 객체를 열었을 때 보이는 섹션(132 §3-1 · 순서 = 탭 버튼 순서). 2단계 조각이 종류별 섹션을 여기에 더한다.
+    pub(crate) fn of(kind: nsql_ddl::EditKind) -> &'static [Section] {
+        match kind {
+            nsql_ddl::EditKind::Table => &[Self::Columns, Self::Keys, Self::Indexes, Self::History],
+            // 뷰 = 컬럼(읽기 전용 + 코멘트) · 시퀀스 = 속성 — 그 조각(S-3 · S-4)에서 채운다. 그때까지는 기록만.
+            nsql_ddl::EditKind::View => &[Self::Columns, Self::History],
+            nsql_ddl::EditKind::Sequence => &[Self::History],
+        }
+    }
     fn label(self) -> Msg {
         match self {
             Self::Columns => Msg::TbeSecColumns,
@@ -323,6 +332,8 @@ fn text_mid(
 
 pub(crate) struct TableEditView {
     dialect: Dialect,
+    /// 연 객체의 종류 — 섹션 집합을 정한다(132 §3-1).
+    kind: nsql_ddl::EditKind,
     orig: Table,
     edit: Table,
     /// 새 테이블(원본 없음 · `CREATE TABLE`).
@@ -431,6 +442,7 @@ impl TableEditView {
         };
         let mut v = Self {
             dialect,
+            kind: nsql_ddl::EditKind::Table,
             edit: orig.editable(),
             orig,
             is_new,
@@ -1418,6 +1430,10 @@ impl TableEditView {
     }
 
     pub(crate) fn set_section(&mut self, s: Section) {
+        // 이 종류에 없는 섹션으로는 가지 않는다(기동 명령 `tbledit.section:<id>`도 이 길).
+        if !Section::of(self.kind).contains(&s) {
+            return;
+        }
         if self.section != s {
             self.commit_edit();
             self.section = s;
@@ -2385,28 +2401,24 @@ impl TableEditView {
         let mut bx = x0;
         let busy = self.busy.is_some();
         let ro = self.read_only.is_some() || busy;
-        let mut left: Vec<(Btn, String, bool, bool)> = [
-            Section::Columns,
-            Section::Keys,
-            Section::Indexes,
-            Section::History,
-        ]
-        .into_iter()
-        .map(|s| {
-            let n = match s {
-                Section::Columns => self.edit.columns.len(),
-                Section::Keys => self.edit.keys.len(),
-                Section::Indexes => self.edit.indexes.len(),
-                Section::History => self.history.len(),
-            };
-            (
-                Btn::Sec(s),
-                format!("{} ({n})", t(s.label())),
-                true,
-                self.section == s,
-            )
-        })
-        .collect();
+        let mut left: Vec<(Btn, String, bool, bool)> = Section::of(self.kind)
+            .iter()
+            .copied()
+            .map(|s| {
+                let n = match s {
+                    Section::Columns => self.edit.columns.len(),
+                    Section::Keys => self.edit.keys.len(),
+                    Section::Indexes => self.edit.indexes.len(),
+                    Section::History => self.history.len(),
+                };
+                (
+                    Btn::Sec(s),
+                    format!("{} ({n})", t(s.label())),
+                    true,
+                    self.section == s,
+                )
+            })
+            .collect();
         let has_row = self.sel_row < self.rows();
         let cols_sec = self.section == Section::Columns;
         // 기록 섹션은 읽기 전용(행 추가·삭제 없음).
