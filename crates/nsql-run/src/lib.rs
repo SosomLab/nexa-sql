@@ -13,6 +13,7 @@
 pub mod bulk;
 pub mod live;
 pub mod meta;
+pub mod rebuild;
 pub mod txlog;
 
 use nsql_core::{
