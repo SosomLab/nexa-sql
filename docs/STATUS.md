@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-06 · SQLite 재생성 결함 수정 00e903e8 · GUI 크기 분해**([journal 12-06 §17](journal/2026-12-06.md)) = 재생성 테이블에 카탈로그가 지은 제약 이름이 박혀 두 번째 재생성이 거절되던 것(acaa9776 · 미push 구간) → 원본 제약은 이름 없이 · V1 40/0 · 부모 PK 암시 참조 = 확인됨 · GUI `.text` 분해 = 본체 6.6 MiB(+0.2)가 +340 KB의 대부분 [추정](129 §4-1) · ⚠ 다음 `perf.sh`는 `--no-build` 없이(cargo-bloat가 lite를 다시 빌드함) · **미push** = 6e135fde · fef4c29a · 67cdfda9 · acaa9776 · 54454051 · 00e903e8 + 문서 · **사용자 확인 대기** = 위 줄과 같음
+>
 > ★ **12-06 · SQLite 뷰 이름 변경 ✅ 54454051 · perf quick 점검**([journal 12-06 §15 · §16](journal/2026-12-06.md)) = 뷰를 지우고 새 이름으로 다시 만들기(`tbledit.sqlite_rebuild` 켬일 때 · V1 37/0) · perf quick(헤드리스 · acaa9776) = REGRESS 1(팔레트 글자 늘이기 = 다시 재니 PASS · 흔들림) · BETTER 1 · PASS 22 · GUI 크기 +1.4 %(허용 ±2 %) · 기준선 갱신 안 함 · **미push** = 6e135fde · fef4c29a · 67cdfda9 · acaa9776 · 54454051 + 문서 · **사용자 확인 대기** = 132 §12 h · j · perf 기준선 갱신 여부 · Oracle 실서버 허락 · 장식 실기 · 묵은 실기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 다음 지시 대기(남은 조각 = 재생성 + 테이블 이름 변경 동시 · full 측정)
 >
 > ★ **12-06 · T-525 132 S-6 SQLite 재생성 ✅ fef4c29a · 67cdfda9 · acaa9776 = 2단계 S-0~S-6 전부 끝**([journal 12-06 §14](journal/2026-12-06.md) · [132 §11-7](132-table-editor-stage2.md)) = 설정 `tbledit.sqlite_rebuild`(기본 off) · 한 트랜잭션 · 행 수 · 외래 키 · 뷰 세 겹 검증 · 어긋나면 전부 되돌림 · 재현 못 하는 테이블(CHECK · COLLATE · AUTOINCREMENT …) 거절 · V1 `tbledit-sqlite-rebuild` 28/0 · 위키 · 94 §6-49 갱신 · **남음** = SQLite 뷰 이름 변경 · 재생성 + 이름 변경 동시 · 화면 눈 확인 · **미push** = 6e135fde · fef4c29a · 67cdfda9 · acaa9776 + 문서 · **사용자 확인 대기** = 132 §12 h(`tbledit.sqlite_rebuild` 기본 off) · j · Oracle 실서버 허락 · 장식 실기 · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = 사용자 지시 성능 · 용량 · 반응속도 점검(`perf.sh --level quick` 헤드리스)

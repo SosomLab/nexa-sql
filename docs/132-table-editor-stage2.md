@@ -158,7 +158,7 @@ Partitions 섹션 = 머리(방식 · 키 식 — 읽기 전용) + 파티션 행(
 
 ## 8. SQLite 재생성
 
-> **구현 = §11-7(12-06 · fef4c29a · 67cdfda9 · acaa9776 · 이 절보다 우선)** — 기대는 뷰는 `nsql-catalog`의 새 함수가 아니라 계획기 `mentions`(토큰)로 고르고 · 사후 검사 = 다시 만든 뷰마다 `SELECT 1 FROM <뷰> LIMIT 0` · 모델이 담지 못하는 원본(CHECK · COLLATE · AUTOINCREMENT · 생성 컬럼 …)은 충실도 관문 `fidelity`가 거절 · 테이블 이름 변경과 동시 = 거절 · `legacy_alter_table`은 건드리지 않음.
+> **구현 = §11-7(12-06 · fef4c29a · 67cdfda9 · acaa9776 · fix 00e903e8 = 원본 제약은 이름 없이 다시 만든다 · 이 절보다 우선)** — 기대는 뷰는 `nsql-catalog`의 새 함수가 아니라 계획기 `mentions`(토큰)로 고르고 · 사후 검사 = 다시 만든 뷰마다 `SELECT 1 FROM <뷰> LIMIT 0` · 모델이 담지 못하는 원본(CHECK · COLLATE · AUTOINCREMENT · 생성 컬럼 …)은 충실도 관문 `fidelity`가 거절 · 테이블 이름 변경과 동시 = 거절 · `legacy_alter_table`은 건드리지 않음.
 
 ### 8-1. 번복의 범위
 D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그대로 금지다(서버가 `ALTER`로 할 수 있고, 재생성은 권한 · 의존 객체 · 큰 테이블에서 위험하다). 설정 `tbledit.sqlite_rebuild`(Bool · **기본 꺼짐** = D-320 원안의 기본값)를 켰을 때만 지금 "재생성 필요"로 막던 변경이 계획에 들어간다.
@@ -296,7 +296,9 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 - **D-321과의 관계** = 이 경로만 "문장 하나씩 · 오류에서 멈춤" 대신 **전부 아니면 전무**(§8-3) — 다른 방언 · 재생성 아닌 SQLite 변경은 종전 그대로.
 - **검증(개발)** = 작업공간 1,736/0/9 · clippy 1.99.1 + 1.100.0 ✓ · 통합 59/0/1 · check-3os --quick ✓ · V1 tbledit 13종 전부 0 실패 · 새 `tbledit-sqlite-rebuild` 28/0 = 끔 = 막힘 / 켬 성공 = 타입 변경 · 3행 유지 · 자식 2행(ON DELETE CASCADE) · 인덱스 · 뷰 유지 · 임시 테이블 0 / CHECK 테이블 = 거절 / 뷰가 쓰는 컬럼 이름 변경 = 뷰 검사 실패 → 전부 되돌림 · 원본 그대로.
 - **SQLite 뷰 이름 변경(12-06 · 54454051 · 브랜치 `feat/tbledit-sqlite-view-rename` · 남음 ① 해소)** = 지우고 새 이름으로 다시 만들기 · 계획 = `nsql_ddl::rebuild::view_rename` · 판정 `decide_view`(원본 `CREATE VIEW` 글의 **이름 자리만** 바꾸고 본문은 그대로) · 거절 = 다른 뷰 · 트리거가 기대는 뷰 · TEMP 뷰 · 머리에 주석이 낀 꼴 · 실행 = `RebuildScript.table`이 빈 글이면 뷰만 바꾸는 묶음(한 트랜잭션 · 새 뷰가 열려야 커밋 · 외래 키 설정은 건드리지 않음) · 카탈로그 `view_edit_load` = SQLite main이면 그 뷰의 글 · 다른 뷰 · 트리거 전부를 원천으로(`sqlite_master` 한 질의 · 뷰 편집기를 열 때만) · 같은 설정 `tbledit.sqlite_rebuild`(라벨 · 설명에 뷰를 덧붙임) · 검증(개발) = 작업공간 1,738/0/9 · clippy 두 판 ✓ · 통합 59/0/1 · check-3os --quick ✓ · V1 tbledit 13종 0 실패(`tbledit-sqlite-rebuild` 37/0 = 이름 변경 뒤 새 이름으로 다시 읽힘 · 기대는 뷰는 거절).
-- **남음 · 미확인** = ① ~~SQLite 뷰 이름 변경~~ ✅ 54454051 ② 재생성 + 테이블 이름 변경 동시 ③ 화면(안내 줄 · 미리보기 글) 눈 확인 없음 · Windows/Linux ④ 부모 PK 암시 참조(`REFERENCES p` 컬럼 없음) 테이블의 재생성 시험 없음 · 큰 테이블 소요 · 크기 [미측정].
+- ★ **fix 00e903e8(12-06 · 브랜치 `fix/sqlite-rebuild-unnamed-keys` · acaa9776에서 들어간 결함 · 미push 구간 안에서 고침)** = 재생성한 테이블의 `CREATE` 글에 카탈로그가 지어 붙인 제약 이름(`CONSTRAINT "PRIMARY KEY"` · `CONSTRAINT FK_0`)이 박혀 원본에 없던 이름이 생기고, 같은 테이블의 **두 번째 재생성이 충실도 관문 "named constraint"로 거절**되던 것 → 계획기가 원본에서 온 제약(origin 있음)은 **이름 없이** 만든다 · 사용자가 새로 적은 이름은 유지 · 발견 = 개발이 남김 ④ 확인 중 · 검증(개발) = fmt · clippy 두 판 · 바뀐 네 크레이트 983/0 · V1 `tbledit-sqlite-rebuild` 40/0(적용 뒤 같은 탭에서 다시 재생성 계획 · DB 글에 CONSTRAINT 없음) · check-3os --quick ✓ · 다른 V1은 다시 돌리지 않음(순수 함수 한 곳 변경).
+- **남김 ④ 확인(12-06 · 개발 · 격리 홈 헤드리스 · 일회성 = 시나리오에 넣지 않음)** = 부모 PK 암시 참조(`REFERENCES p` 컬럼 없음) 테이블 재생성 → 규칙 ON DELETE CASCADE 유지 · 행 유지.
+- **남음 · 미확인** = ① ~~SQLite 뷰 이름 변경~~ ✅ 54454051 ② 재생성 + 테이블 이름 변경 동시 ③ 화면(안내 줄 · 미리보기 글) 눈 확인 없음 · Windows/Linux ④ ~~부모 PK 암시 참조(`REFERENCES p` 컬럼 없음) 테이블의 재생성 시험 없음~~ = 확인됨(12-06 · 위) · 큰 테이블 소요 · 크기 [미측정].
 
 ## 12. 사용자 확인이 필요한 결정(✅ 12-06 D-586 · a~g · i = 사용자 확정(전부 권장안) · h · j = 권장안으로 둠 · 사용자 확인 대기)
 

@@ -203,6 +203,7 @@ scripts/perf.sh --level full      # quick + 큰 파일(6 · 20 · 65 MB) · 누�
 | WASM(`wast` 0.48 · `wasmi` 0.37 · `wasmparser` 0.36) | ≈1.2 | — | `wast` = 글 형식(.wat) 파서 |
 | `nexa_ctl` 0.71 · `nsql_script` 0.52 · `nsql_catalog` 0.44 · `regex_automata` 0.37 · `rustybuzz` 0.26 | | | rustybuzz = D-394(코드 상주) |
 
+- ★ **12-06 다시 분해(개발 · cargo-bloat `--crates` · lite · GUI · mac x86_64 · 54454051 · `.text` 17.9 MiB · 위 표 = 12-03 7ee16fa8 · 중간안 프로필 전)** = `nexa_sql` 6.6 MiB(36.7 %) · std 2.5 · [Unknown] 1.9 · `parquet` 0.98 · `nexa_ctl` 0.72 · `aws_lc_sys` 0.68 · `nsql_script` 0.53 · `rust_xlsxwriter` 0.48 · `nsql_catalog` 0.44 · `wasmi` 0.43 · `nsql_io` 0.40 · `regex_automata` 0.34 · `rustls` 0.32 · `nsql_run` 0.30 · `rustybuzz` 0.20 · `wasmparser` 0.20 · `nsql_i18n` 0.18 (`wast`는 목록에 없음 = `wat` 끄기 12-04) → 본체 6.4 → 6.6 MiB(+0.2 MiB)가 12-04 기준선 대비 GUI +340 KB(perf 12-06 +1.4 %)의 대부분으로 **[추정]**(구조 편집기 2단계 · 같은 조건의 12-04 분해가 없어 정확한 몫은 못 가름) · ⚠ **주의** = cargo-bloat가 `target/lite/release`를 자기 설정(기호 포함 · 27.4 MiB)으로 다시 빌드한다 → 그 뒤 첫 `perf.sh`는 **`--no-build` 없이** 돌려야 한다(그대로 쓰면 크기 지표가 틀림).
 - [기록] v0.10.2 → v0.11.0 설치본 +10.3~16.0 %(unwind D-567 + 구조 편집기 · 몫은 가르지 못함) · v0.11.1 +0.04~0.12 %.
 - [기록] Linux unwind GUI 31.99 MB(11-28) > DR-17 "바이너리 ≤ 30 MB" — strip 여부 미확인 → 같은 HEAD로 Linux 재측(§6 남은 일).
 - mac에서 unwind 표 자체는 0.95 MB — Linux 증가분 2.64 MB와의 차이는 착지 패드 코드 몫으로 [추정].
