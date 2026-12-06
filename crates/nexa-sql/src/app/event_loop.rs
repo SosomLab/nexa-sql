@@ -1129,7 +1129,9 @@ impl ApplicationHandler<Wake> for App {
                         || self.status_menu.is_open()
                         || self.intel.is_open()
                         || self.editors.cur().popup_open();
-                    let over_text = !covered && text_area.contains(cur);
+                    // 미니맵 띠 위 = 화살표(본문이 아니라 스크롤 도구 · 사용자 12-06).
+                    let over_text =
+                        !covered && text_area.contains(cur) && !self.editors.over_minimap(cur);
                     // 스플리터 위/드래그 중 = ↔ · ↕ (그리드 헤더 경계보다 우선) · 열린 팝업(우클릭 메뉴) 아래의 스플리터는 커서를 바꾸지 않는다
                     // (사용자 10-13 · 라우팅과 같은 규칙 · 드래그 중만 예외).
                     let menus = self.open_menus() != 0;

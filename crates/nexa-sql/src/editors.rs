@@ -3128,6 +3128,19 @@ impl Editors {
         &self.split
     }
 
+    /// 점이 보이는 편집기의 미니맵 띠 위인가 — 마우스 커서 모양 판정용(미니맵 = 화살표 · 본문 = I-빔 · 사용자 12-06).
+    /// 동시 편집이면 칸마다 본다 · 미니맵이 꺼졌거나 자동 숨김이면 띠가 빈 사각형이라 거짓.
+    pub(crate) fn over_minimap(&self, p: Point) -> bool {
+        if self.is_split() {
+            self.split
+                .iter()
+                .filter_map(|&i| self.bufs.get(i))
+                .any(|b| b.minimap_rect().contains(p))
+        } else {
+            self.cur().minimap_rect().contains(p)
+        }
+    }
+
     pub(crate) fn set_project_folders(&mut self, folders: Vec<PathBuf>) {
         self.project_folders = folders;
     }
