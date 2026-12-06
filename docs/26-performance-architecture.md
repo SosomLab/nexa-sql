@@ -1157,6 +1157,7 @@ R5(refcursor) = 실서버 필요 · 미측정(종전과 같음).
 | ★ 그리드 편집 생성 컬럼 조회(12-02 · T-537 · [87 §17](87-grid-data-editing.md)) | 키 조회(`Cmd::Keys`) 1회에 질의 +1(`col_extras`) | 키 조회와 함께 **테이블당 1회**(결과는 키 캐시에 같이 든다 · 캐시가 있으면 0) · 새 트리거 없음(키 조회가 일어날 때만) | 없음(실패 = 빈 목록 = 잠그지 않음 · 종전 동작) | `nsql_catalog::generated_columns` · `KeyInfo.generated` |
 | ★ 구조 편집기 인덱스 코멘트 읽기(12-03 · T-525 13차 · [119 §10-16](119-table-editor-design.md)) | 질의 +1(`index_comments` · PG · SQL Server · MySQL만) | 구조 편집기 **열기 · 새로 고침 · 적용 직전 재확인**의 읽기 묶음(`table_edit_load`)마다 1회 · 새 트리거 없음 | 없음(실패 = `None` = 코멘트 칸 잠금) | `nsql_catalog::index_comments` · `TableEditData.index_comment` |
 | ★ 구조 편집기 SQL Server 컬럼 의존 조회(12-03 · T-525 14차 · [119 §10-17](119-table-editor-design.md)) | 질의 +1(`column_dependents` · SQL Server만 · 들어오는 FK · 사용자 통계 · 계산 열) | SQL Server 구조 편집기 **열기 · 새로 고침 · 적용 직전 재확인**마다 1회 · 새 트리거 없음 | 없음(실패 = 경고 없이 종전대로) | `nsql_catalog::column_dependents` |
+| ★ 구조 편집기 저장 옵션 읽기(12-06 · T-525 132 S-2 · [132 §11-2](132-table-editor-stage2.md)) | 질의 +1(`table_options` · 5방언) · **MySQL/MariaDB는 +2**(auto_increment = `SHOW CREATE TABLE` 글) | 구조 편집기 **열기 · 새로 고침 · 적용 직전 재확인**의 읽기 묶음(`table_edit_load`)마다 1회 · 새 트리거 없음 | 없음(실패 = `None` = 옵션 섹션 비움) | `nsql_catalog::table_options` · `TableEditData.options` |
 
 > 메모(11-14 · 2872aa63): AI `search_objects`의 코멘트 지연 적재(`ai_warm_comments` · 0건 + 코멘트 미적재 스키마)는 기존 메타 적재 큐(스키마 하나 · 탐색기 메타 세션)를 그대로 쓰는 것이라 **새 부하원 아님** — 표에 행을 더하지 않는다.
 

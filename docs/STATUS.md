@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-06 · T-525 132 S-2 저장 옵션 ✅ 9876d5da**([journal 12-06 §9](journal/2026-12-06.md) · [132 §11-2](132-table-editor-stage2.md)) = 옵션 섹션 · 방언별 문장(Oracle `MOVE … UPDATE INDEXES` · PG fillfactor · MySQL 엔진/행 형식/문자셋/AUTO_INCREMENT · SQL Server 압축) · V1 `tbledit-options` 12/0 · `tbledit-options-srv`(시험 컨테이너 3방언) 40/0 · 61 §3 함정(MySQL `information_schema` auto_increment = 통계 캐시) · **미확인** = Oracle 옵션 실서버(허락 필요) · MariaDB · Windows/Linux · **미push** = e168ed39 · fadd9fd0 · 9876d5da + 문서 · **사용자 확인 대기** = 132 §12 h · j · 장식 실기 · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = S-3 시퀀스
+>
 > ★ **12-06 · T-525 132 S-1 공통 바탕 ✅ fadd9fd0**([journal 12-06 §8](journal/2026-12-06.md) · [132 §11-1](132-table-editor-stage2.md)) = nsql-ddl 능력표 `caps.rs` · `EditKind` · 진입 판정 `edit_entry` 하나(진입 자리 넷 공용) · 동작 변화 없음 · V1 `tbledit` 32/0 · **미push** = e168ed39 · fadd9fd0 + 문서 · **사용자 확인 대기** = 132 §12 h · j · 장식 실기 · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = S-2 저장 옵션
 >
 > ★ **12-06 · 132 §12 사용자 결정 = [D-586](10-decision-record.md)(a~g · i 확정 = 전부 권장안)**([journal 12-06 §7](journal/2026-12-06.md)) · 132 본문 정정 4건(LONG 근거 · `legacy_alter_table` · MySQL 뷰 의존 미확인 · 문구 근거) · **미push** = e168ed39 + 문서 · **사용자 확인 대기** = 132 §12 **h**(`tbledit.sqlite_rebuild` 기본 꺼짐) · **j**(범위 밖 명시) = 권장안으로 둠 · 장식 실기(소프트 줄바꿈 · 어두운 테마 · Windows/Linux) · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = T-525 S-1 공통 바탕(132 §11)

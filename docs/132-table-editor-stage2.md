@@ -58,7 +58,7 @@
 
 | 함수 | 돌려주는 것 | 원천(방언별) |
 |---|---|---|
-| `table_options(schema, table)` | `Vec<(OptKey, String)>` | Oracle `all_tables`(tablespace · compression · logging · IOT 여부) / PostgreSQL `pg_class`(reltablespace · reloptions · relam · relpersistence) / MySQL · MariaDB `information_schema.tables`(engine · row_format · table_collation · auto_increment · create_options) / SQL Server `sys.partitions.data_compression` + `sys.indexes`·`sys.data_spaces`(파일 그룹 · 스킴) / SQLite `sqlite_master.sql` 꼬리(`WITHOUT ROWID` · `STRICT`) |
+| `table_options(schema, table)` | `Vec<(OptKey, String)>` | Oracle `all_tables`(tablespace · compression · logging · IOT 여부) / PostgreSQL `pg_class`(reltablespace · reloptions · relam · relpersistence) / MySQL · MariaDB `information_schema.tables`(engine · row_format · table_collation · create_options) + **auto_increment = `SHOW CREATE TABLE` 글**(S-2 정정 · `information_schema.tables.auto_increment`는 통계 캐시라 ALTER 뒤에도 옛 값 = 61 §3) / SQL Server `sys.partitions.data_compression` + `sys.indexes`·`sys.data_spaces`(파일 그룹 · 스킴) / SQLite `sqlite_master.sql` 꼬리(`WITHOUT ROWID` · `STRICT`) |
 | `sequence_props(schema, name)` | start · increment · min · max · cache · cycle · order(Oracle) · 타입(PG · SQL Server) · 마지막 값(읽기 전용) | Oracle `all_sequences` / PostgreSQL `pg_sequences` / SQL Server `sys.sequences`(**cache 포함**) / MariaDB `information_schema.sequences`(없으면 시퀀스 테이블 직접 조회) |
 | `partitioning(schema, table)` | 방식(range · list · hash · interval · key) · 키 식 · 파티션 목록(이름 · 경계 · 테이블스페이스) | Oracle `all_part_tables` · `all_part_key_columns` · `all_tab_partitions.high_value` / PostgreSQL `pg_partitioned_table` + `pg_get_partkeydef` + 자식의 `pg_get_expr(relpartbound)` / MySQL · MariaDB `information_schema.partitions` / SQL Server 파티션 함수 · 스킴 · 분할 열 · 경계값(`sys.partition_range_values`) |
 
@@ -89,11 +89,11 @@ enum OptChange { Cheap, Rewrites, CreateOnly, ReadOnly }
 
 | 방언 | 옵션 | 변경 등급 | 문장 |
 |---|---|---|---|
-| Oracle | 테이블스페이스 | Rewrites | `ALTER TABLE t MOVE TABLESPACE x` — **인덱스가 UNUSABLE이 된다** → 계획이 뒤에 그 테이블 인덱스의 `ALTER INDEX … REBUILD`를 붙인다 |
-| | 압축 | Rewrites(기존 행은 MOVE 때만) | `ALTER TABLE t COMPRESS / NOCOMPRESS`(새 행부터) |
+| Oracle | 테이블스페이스 | Rewrites | `ALTER TABLE t MOVE TABLESPACE x UPDATE INDEXES` 한 문장(**S-2 정정** · 인덱스 REBUILD 문장을 덧붙이지 않는다 — 제약이 만든 인덱스 이름을 추측하다 중간에 멈추면 UNUSABLE 인덱스가 남는다 · 12.2↑ · 그 아래 판은 문장 거절 = 무변경 · [실서버 미확인]) |
+| | 압축 | Cheap(새 행부터 · **S-2 정정**) | `ALTER TABLE t COMPRESS / NOCOMPRESS`(새 행부터) |
 | | 로깅 | Cheap | `ALTER TABLE t LOGGING / NOLOGGING` |
 | PostgreSQL | 테이블스페이스 | Rewrites(배타 잠금) | `ALTER TABLE t SET TABLESPACE x` |
-| | fillfactor 등 reloptions | Cheap(새 페이지부터) | `ALTER TABLE t SET (fillfactor = n)` · `RESET (…)` |
+| | fillfactor(**S-2 = fillfactor만** · 그 밖 reloptions 없음) | Cheap(새 페이지부터) | `ALTER TABLE t SET (fillfactor = n)` · 값을 비우면 `RESET (fillfactor)` |
 | | UNLOGGED | Rewrites | `ALTER TABLE t SET LOGGED / UNLOGGED` |
 | | 접근 방식(AM) | CreateOnly | 새 테이블 `USING …` |
 | MySQL · MariaDB | 엔진 | Rewrites | `ALTER TABLE t ENGINE = x` |
@@ -199,7 +199,7 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 | 새 설정 | `tbledit.sqlite_rebuild`(Bool · 기본 꺼짐) — 그 밖 새 키 없음(옵션 · 시퀀스 · 뷰 · 파티션은 `tbledit.enabled` 아래) |
 | 열지 않는 것 | 세 겹 검사(§8-3)는 설정으로 끌 수 없다 · 파티션 삭제 행 수 검사는 `tbledit.risk_check`를 따르되 운영은 강제(D-326 그대로) |
 | 부하원(39 §3) | 새 스레드 · 타이머 · 캐시 없음 — 읽기는 탭을 열 때 한 번 · 등재 = 카탈로그 질의 3종(끄는 키 = `tbledit.enabled`) |
-| 네트워크(26 §8) | 탭 열기 왕복 +1(옵션) · 파티션 테이블이면 +1 · 재접속 · 백그라운드 트래픽 없음 → §8 표에 한 줄 |
+| 네트워크(26 §8) | 탭 열기 왕복 +1(옵션 · MySQL은 +2 = `SHOW CREATE TABLE` · S-2 실제) · 파티션 테이블이면 +1 · 재접속 · 백그라운드 트래픽 없음 → §8 표에 한 줄 |
 | 문구 | 새 영역 파일 `area/tbe2.rs`(`area_msgs!`) — 큰 `Msg`에 더하지 않는다(D-581 · D-582) |
 | 지연 로딩 | 섹션 내용은 그 섹션을 처음 열 때 채운다(Partitions · Options) · 탭을 열지 않으면 비용 0 |
 | 크기 · 메모리 | [미측정] — 조각마다 `size.gui_bytes` 증가를 perf.sh로 적는다(목표 = 다섯 조각 합 +0.3 MB 이하 [추정 목표]) |
@@ -209,7 +209,8 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 | 층 | 무엇 |
 |---|---|
 | 순수 함수(`nsql-ddl`) | 옵션 · 시퀀스 · 뷰 · 파티션 diff/렌더 골든(5방언) · SQLite 재생성 계획 글 골든 · 인덱스/트리거 글의 이름 따라가기 |
-| MC/DC | `rebuild_allowed` · `rebuild_verdict` · `edit_kind_of` · 옵션 변경 등급 판정 |
+| MC/DC | `rebuild_allowed` · `rebuild_verdict` · 옵션 변경 등급 판정 |
+| 전수 | `edit_kind_of`(조건 하나 = 종류의 사상 → MC/DC 대상 아님 · 전 종류 열거 시험 · S-2 정정) |
 | 왕복(보수적 원칙) | 만든 DDL로 다시 만들어 카탈로그를 대조 — 로컬 SQLite는 단위 시험에서, 서버 방언은 통합 시험(`nsql-drivers` integration) |
 | V1 헤드리스 | `tbledit-options` · `tbledit-seq` · `tbledit-view` · `tbledit-part` · `tbledit-sqlite-rebuild`(성공 · 행 수 불일치 강제 · 외래키 위반 → 되돌림 확인 · 원본 그대로) |
 | 실서버 | 방언마다 임시 객체가 필요하다(`nsqlt_` 접두 · 이름 명시 삭제 · 전후 건수 대조) — **프로필별 허락을 그때 다시 묻는다**(D-584 ①의 허락은 그 작업에 한함) · 정리 trap에 `DROP VIEW` · `DROP SEQUENCE` · 남은 수 검사 추가 |
@@ -220,10 +221,10 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 |---|---|---|---|
 | S-0 ✅ | 팔레트 경로의 종류 검사(12-06 결함 수정) | 소 | — |
 | S-1 ✅ | 공통 바탕 = `EditKind` · 종류별 섹션 · 진입 판정 함수 하나 · 능력표 뼈대 · 문구 영역 — **12-06 fadd9fd0**(§11-1) | 중 | — |
-| S-2 | 저장 옵션(읽기 → 모델 · diff · 렌더 → Options 섹션) + 생성 DDL의 옵션 빈 곳 메우기 | 중 | S-1 |
+| S-2 ✅ | 저장 옵션(읽기 → 모델 · diff · 렌더 → Options 섹션) — **12-06 9876d5da**(§11-2) · 생성 DDL의 옵션 빈 곳 메우기는 떼어 S-5 선행으로 | 중 | S-1 |
 | S-3 | 시퀀스(읽기 · 모델 · Properties 섹션 · 새 시퀀스) + SQL Server `CACHE` · MariaDB 목록 | 중 | S-1 |
 | S-4 | 뷰(이름 · 코멘트 · 읽기 전용 컬럼 · [정의 열기]) | 소~중 | S-1 |
-| S-5 | 파티션 = 먼저 읽기 + 생성 DDL의 파티션 절(백업 원천) → 그다음 추가 · 삭제 · 새 테이블 | 대 | S-2 |
+| S-5 | (선행) 생성 DDL의 옵션 빈 곳 메우기(gen.rs의 PG `WITH` · `TABLESPACE` · SQL Server 압축 · `ON` = S-2에서 뗌) → 파티션 = 먼저 읽기 + 생성 DDL의 파티션 절(백업 원천) → 그다음 추가 · 삭제 · 새 테이블 | 대 | S-2 |
 | S-6 | SQLite 재생성(판정 함수 · 계획 · 묶음 실행 · 세 겹 · 기대는 뷰 찾기) | 대 | S-1 |
 
 조각마다 브랜치 하나 · V2 → V1 시나리오 → main. 실서버 판정은 조각이 끝난 뒤 묶어서 허락을 받는다.
@@ -234,6 +235,16 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 - **§3-3 초안과 달라진 점** ① `view_replace: ViewReplace` 대신 `view: ViewCaps{rename: ViewRename{Statement · StatementKeepsText · DropCreateInTx}, …}` — 뷰 정의는 소스 탭(D-586 a)이라 구조 편집기에 필요한 것은 이름 변경 길뿐 ② MySQL 표는 `sequences = None` · MariaDB는 호스트가 서버 판을 보고 `MARIADB_SEQUENCES`를 쓴다 ③ §3-1 진입 판정 `edit_kind_of(ObjectKind, Dialect)` 대신 둘로 나눔 = `edit_kind_of(ObjectKind)`(종류 사상) + `edit_entry(ObjectKind)`(지금 = 테이블만) · 방언 인자 없음(우클릭 메뉴 자리는 방언을 모른다 · 방언 가부는 여는 쪽 `caps(d).edits(kind)`).
 - **앱** = 진입 자리(탐색기 우클릭 · `menu_pick` · 상세 패널 · 상세 동작 · objlink 카드)가 `app::tbledit::edit_entry` 하나를 쓴다 · 뷰 상태에 `kind` 칸 + `Section::of(kind)` + `set_section` 가드.
 - **검증(개발)** = nsql-ddl 26/0 · `cargo test -p nexa-sql tbledit` 31/0 · explorer 37/0 · clippy 1.99.1 ✓ · V1 `tbledit`(SQLite · 헤드리스) 32/0 · check-3os --quick ✓ · **동작 변화 없음**. 미확인 = clippy 1.100(push 직전 검사에서) · 실서버 시나리오 재실행 안 함.
+
+### 11-2. S-2 구현 메모(12-06 · 9876d5da · 브랜치 `feat/tbledit-stage2-s2` · 앞 절보다 우선)
+
+- **nsql-ddl** = `Table.options: Vec<TableOption{key,value}>` · `option()`/`set_option()` · `Change::TableOption{key,from,to}` · diff = 편집 모델에 있는 열쇠만 · 대소문자/공백만 다른 값은 변경 아님 · render `table_options`(계획 8-1단계 = 코멘트 뒤 · 테이블 이름 변경 앞) · `create_options` · `risk_checks` = Rewrites면 `TableRows`(target = 열쇠 id).
+- **값 검증** = 엔진 · 문자셋 · 정렬 · 접근 방식 = 영숫자/`_`/`$` 낱말만 · fillfactor · AUTO_INCREMENT = 숫자만 · 압축 · 행 형식 = 목록 안 값만 → 아니면 Blocked(NotSupported) · 새 테이블 전용/읽기 전용 옵션을 기존 테이블에서 바꾸면 Blocked(NeedsRebuild).
+- **nsql-catalog** = `table_options`(`TableEditData.options: Option<Vec<(열쇠 id, 값)>>`) · 순수 `sqlite_table_flags` · `mysql_auto_increment`.
+- **앱** = `options_model(dialect, read)` · 뷰 `Section::Options`(id `options`) · 값 칸(1열)만 편집 · 행 추가/삭제 없음 · 덤프 줄 `row|n|표식|<속성>|<값>|<설명>` · 문구 영역 `nsql-i18n/src/area/tbe2.rs`(영역 6 · `Tbe2Msg` · S-1 "문구 영역"은 여기서 만듦).
+- **§3-2 · §4와 달라진 점** ① Oracle 테이블스페이스 = `MOVE TABLESPACE x UPDATE INDEXES` 한 문장 ② Oracle 압축 = Cheap ③ PostgreSQL = fillfactor만 · 비우면 `RESET` ④ MySQL auto_increment 원천 = `SHOW CREATE TABLE` 글(MySQL 8.4 시험 컨테이너에서 ALTER 뒤에도 `information_schema` 옛 값 3 = 실측 · 61 §3) ⑤ 화면 = 켬/끔 · 고르기 옵션의 값 칸도 글 칸(true/false · 목록 값 직접 입력 · Space 토글만 · 체크 상자/목록 꼴은 남음) ⑥ 생성 DDL의 옵션 빈 곳 메우기 = 이번에 안 함 → S-5 선행.
+- **검증(개발)** = 작업공간 1,703/0/9 · clippy 1.99.1 + 1.100.0 ✓ · check-3os --quick ✓ · V1 `tbledit-options`(SQLite) 12/0 · `tbledit-options-srv`(시험용 컨테이너 PG 17 · MySQL 8.4 · SQL Server 2022 · 임시 `nsqlt_opt` · 끝에 DROP · 행 2 유지 확인) 40/0 · 회귀 `tbledit` 32/0 · `tbledit-ixopts` 30/0 · `tbledit-ixrename` 29/0 · `tbledit-ixcomment` 41/0 · 컨테이너 셋 stop 확인.
+- **미확인** = Oracle 옵션 실서버(허락 필요) · MariaDB · Windows/Linux · 크기 영향(`size.gui_bytes`) 미측정.
 
 ## 12. 사용자 확인이 필요한 결정(✅ 12-06 D-586 · a~g · i = 사용자 확정(전부 권장안) · h · j = 권장안으로 둠 · 사용자 확인 대기)
 
