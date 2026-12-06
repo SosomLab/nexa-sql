@@ -219,7 +219,7 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 | 순서 | 조각 | 크기 | 선행 |
 |---|---|---|---|
 | S-0 ✅ | 팔레트 경로의 종류 검사(12-06 결함 수정) | 소 | — |
-| S-1 | 공통 바탕 = `EditKind` · 종류별 섹션 · 진입 판정 함수 하나 · 능력표 뼈대 · 문구 영역 | 중 | — |
+| S-1 ✅ | 공통 바탕 = `EditKind` · 종류별 섹션 · 진입 판정 함수 하나 · 능력표 뼈대 · 문구 영역 — **12-06 fadd9fd0**(§11-1) | 중 | — |
 | S-2 | 저장 옵션(읽기 → 모델 · diff · 렌더 → Options 섹션) + 생성 DDL의 옵션 빈 곳 메우기 | 중 | S-1 |
 | S-3 | 시퀀스(읽기 · 모델 · Properties 섹션 · 새 시퀀스) + SQL Server `CACHE` · MariaDB 목록 | 중 | S-1 |
 | S-4 | 뷰(이름 · 코멘트 · 읽기 전용 컬럼 · [정의 열기]) | 소~중 | S-1 |
@@ -227,6 +227,13 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 | S-6 | SQLite 재생성(판정 함수 · 계획 · 묶음 실행 · 세 겹 · 기대는 뷰 찾기) | 대 | S-1 |
 
 조각마다 브랜치 하나 · V2 → V1 시나리오 → main. 실서버 판정은 조각이 끝난 뒤 묶어서 허락을 받는다.
+
+### 11-1. S-1 구현 메모(12-06 · fadd9fd0 · 브랜치 `feat/tbledit-stage2-s1` · 앞 절보다 우선)
+
+- **능력표** = `nsql-ddl/src/caps.rs`(신규) — `caps(d) -> &DdlCaps { options: &[OptSpec{key,input,change}], sequences: Option<SeqCaps>, view: ViewCaps{rename,comment,column_comment}, partition: PartCaps{None · ReadOnly · Edit{rename}}, rebuild }` · `EditKind{Table,View,Sequence}` · `OptKey` 13개(`id()`) · `OptChange{Cheap,Rewrites,CreateOnly,ReadOnly}` · `MARIADB_SEQUENCES`. 시험 5(D-586 고정 = 재생성은 SQLite만 · SQL Server 파티션 ReadOnly · MySQL 기본 문자셋 Cheap · SQLite 옵션 CreateOnly).
+- **§3-3 초안과 달라진 점** ① `view_replace: ViewReplace` 대신 `view: ViewCaps{rename: ViewRename{Statement · StatementKeepsText · DropCreateInTx}, …}` — 뷰 정의는 소스 탭(D-586 a)이라 구조 편집기에 필요한 것은 이름 변경 길뿐 ② MySQL 표는 `sequences = None` · MariaDB는 호스트가 서버 판을 보고 `MARIADB_SEQUENCES`를 쓴다 ③ §3-1 진입 판정 `edit_kind_of(ObjectKind, Dialect)` 대신 둘로 나눔 = `edit_kind_of(ObjectKind)`(종류 사상) + `edit_entry(ObjectKind)`(지금 = 테이블만) · 방언 인자 없음(우클릭 메뉴 자리는 방언을 모른다 · 방언 가부는 여는 쪽 `caps(d).edits(kind)`).
+- **앱** = 진입 자리(탐색기 우클릭 · `menu_pick` · 상세 패널 · 상세 동작 · objlink 카드)가 `app::tbledit::edit_entry` 하나를 쓴다 · 뷰 상태에 `kind` 칸 + `Section::of(kind)` + `set_section` 가드.
+- **검증(개발)** = nsql-ddl 26/0 · `cargo test -p nexa-sql tbledit` 31/0 · explorer 37/0 · clippy 1.99.1 ✓ · V1 `tbledit`(SQLite · 헤드리스) 32/0 · check-3os --quick ✓ · **동작 변화 없음**. 미확인 = clippy 1.100(push 직전 검사에서) · 실서버 시나리오 재실행 안 함.
 
 ## 12. 사용자 확인이 필요한 결정(✅ 12-06 D-586 · a~g · i = 사용자 확정(전부 권장안) · h · j = 권장안으로 둠 · 사용자 확인 대기)
 
