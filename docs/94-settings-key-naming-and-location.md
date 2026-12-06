@@ -467,6 +467,14 @@
 
 명명 확인 = 기능 접두 `tbledit.`(6-43 · 6-44 · 6-45와 같음) · 119 §7 · 132 §9의 설계 이름 그대로(6-44 "아직 없는 설계 키"의 하나 = 이번에 등재) · 시간 값 없음(6-5 해당 없음) · **기본 off = D-320 원안**(132 §12 h · D-586 = 권장안으로 둠 · 사용자 확인 대기) · 라벨 "SQLite: re-create the table (or view) for changes ALTER TABLE cannot make" / "SQLite: ALTER TABLE로 못 하는 변경은 테이블(뷰)을 다시 만들어 적용"(뷰 = 54454051에서 덧붙임).
 
+### 6-50. 12-06 밤 새 키 1(AI 파일 도구 · T-562 · D-587 · [110 §21](110-ai-assistant-plugin-design.md) · [journal 12-07 §1](journal/2026-12-07.md))
+
+| 키 | 종류 | 기본 | 분류 | 뜻 |
+|---|---|---|---|---|
+| `ai.edit_in_tabs` | Bool | off | AI | off = AI가 편집 탭을 열거나 옮기지 않고 기준 폴더(프로젝트 파일 폴더 · 폴더 모드의 폴더 · 파일 모드의 그 파일 폴더) 안 파일을 디스크에서 직접 읽고 만들고 고친다(`read_file` · `write_file` · `edit_file`) · SQL이 아닌 파일을 탭으로 열거나 탭에서 고치는 호출과 `file.new` · `file.open` · `file.save_as`는 거절 · 만들거나 고친 파일은 대화에 링크 줄 · on = 종전처럼 탭으로 열어 고침(`write_file` · `edit_file` 거절) |
+
+명명 확인 = 기능 접두 `ai.`(6-x의 `ai.max_tokens` · `ai.steer`와 같음) · 시간 값 없음(6-5 해당 없음) · 기본 off = 사용자 지정(D-587) · 문구 = 영역 열거형 `area/ai_files.rs`(D-581 · D-582 규칙) · 라벨 "Edit files in editor tabs" / "직접 편집 탭에서 수정".
+
 ### 6-3. 설정 창 규칙(구현)
 - 카드 순서 = **그룹 → 카테고리 → 접두 묶음(그 접두가 처음 등재된 자리 순) → 등재 순**(`display_order`) — 검색 결과도 같은 순.
 - 키 이름 오른쪽 **복사 버튼**(글꼴 높이 · 클릭 = 키 복사 → ✓ → `ui.copy_feedback_ms` 뒤 원복 · Shift/Ctrl(⌘)+클릭 = 보이는 설정 전부 `# 카테고리 › 라벨` + `키=값` 형식으로).

@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `ai-file-tools` | 2026-12-06 밤(macOS · e9966a4f 위) | 2026-12-07 → main ff 병합·삭제 · fmt · clippy 두 판 ✓ · 시험 776/0/6 · V1 22/0 · check-3os --quick ✓ · 미push | 1 | 29fbd4ef feat(ai) 파일 도구 read_file · write_file · edit_file + 대화 파일 링크 + `ai.edit_in_tabs` · [journal 12-07 §1](journal/2026-12-07.md) |
 | `release-0.12.1` | 2026-12-06(macOS · ecc5197d 위) | 2026-12-06 → main ff 병합·삭제 · check-3os 전체 ✓ · push ✓(ecc5197d..e68c79ab) · CI ✓(ci 47655514149 · integration 47655514277) · 태그 v0.12.1 = e68c79ab | 1 | e68c79ab 버전 0.12.1(Cargo.toml · Cargo.lock · extensions/sdk/Cargo.lock) · [journal 12-06 §22](journal/2026-12-06.md) |
 | `fix-minimap-cursor` | 2026-12-06(macOS · ccdb9fe3 위) | 2026-12-06 → main ff 병합·삭제 · fmt · clippy 두 판 ✓ · 시험 768/0/6 · check-3os --quick ✓ · 미push | 2 | cd840cf9 fix(editor) 미니맵 띠 위 커서 = 화살표 · d9a125a9 feat(license) 라이선스 창 Tab · Shift+Tab = Name ↔ E-mail · [journal 12-06 §21](journal/2026-12-06.md) |
 | `release-0.12.0` | 2026-12-06(macOS · 47f2b9f7 위) | 2026-12-06 → main ff 병합·삭제 · check-3os 전체 ✓ · push ✓(6bc26664..76dfb81d) · CI ✓(ci 47632958946 · integration 47632958915) · 태그 drivers-v0.1.20 = 76dfb81d · v0.12.0 = e501c851(봇 색인) | 2 | 48293b60 DRIVER_VERSION 0.1.20 · 76dfb81d 버전 0.12.0 · [journal 12-06 §20](journal/2026-12-06.md) |

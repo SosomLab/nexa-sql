@@ -171,6 +171,7 @@
 | ★ AI CLI 미리 띄우기(11-12 · 86eeac21 · [110 §16-6](110-ai-assistant-plugin-design.md)) | CLI 모드 세션에서 작성 상자에 글을 치기 시작하면 CLI 프로세스(claude 또는 codex) 1개를 미리 띄움 · 세션당 1회 · 이미 살아 있거나 턴 중이면 안 띄움 · 요청은 보내지 않음(사용량 0) · 모의(`NSQL_AI_MOCK`)는 제외 | `ai.prewarm`(기본 on · off = 보낼 때 띄움) | on | on | on | `app/ai.rs` `ai_prewarm` |
 | ★ AI 자식 종료 대기 스레드 `ai-reap`(11-14 · a80ed442) | ■ · 세션 전환으로 `Host::stop()`이 CLI 자식(claude·codex)을 끊을 때 1개 · 일회성(`kill`은 UI 스레드에서 동기 · `wait()`만 이 스레드로 넘겨 UI 멈춤 제거) · 끝나면 종료 · 상주 0 | 없음(구조 · 자식이 있을 때만 생긴다) | — | — | — | `ai/host.rs` `stop` |
 | ★ AI 자식 작업 개체(Windows Job Object · 11-20 · T-479 · 028661f5) | CLI(claude) · Codex app-server · 모델 목록 조회 자식 **하나당 핸들 1**(`nsql_ext::procjob::KillJob` · 띄운 직후 `attach` · `reap`/`Drop`에서 닫음 · `KILL_ON_JOB_CLOSE`) · 스레드·폴링 0 · Unix = 빈 값(프로세스 그룹) | `ai.enabled`(off = AI 자식을 띄우지 않으니 핸들 0) | — | — | — | `nsql-ext/src/procjob.rs` · `ai/host.rs` |
+| ★ AI 파일 도구 디스크 I/O(12-06 밤 · 29fbd4ef · T-562 · [110 §21](110-ai-assistant-plugin-design.md)) | AI가 `read_file` · `write_file` · `edit_file`을 부를 때만 1회 동기 읽기 · 쓰기 · 기준 폴더 안만 · 상한 = 읽기 응답 256 KB · 쓰는 글 1 MB · 대상 파일 8 MB(넘으면 거절) · 쓰기는 승인 카드 뒤 · 스레드 · 상주 · 감시 0 | 없음(구조 · AI 도구 호출 때만 · 상한 = 코드 상수) · 탭 경로로 되돌림 = `ai.edit_in_tabs` on | — | — | — | `ai/files.rs` · `app/ai_files.rs` |
 
 ### 3-4. GFX(화면 · "GPU")
 

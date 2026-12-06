@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-07 · AI 파일 도구(29fbd4ef · D-587 · T-562)**([journal 12-07 §1](journal/2026-12-07.md) · [110 §21](110-ai-assistant-plugin-design.md)) = 사용자 "AI가 편집 탭을 열고 · 새 탭을 만들고 · 엉뚱한 SQL 탭을 고침" → 설정 `ai.edit_in_tabs`(기본 off) · 새 도구 `read_file` · `write_file` · `edit_file`(쓰기 = 승인 카드) · 기준 폴더 = 모드별 · 대화에 만듦/고침 링크 줄 · off면 SQL 아닌 파일의 탭 열기 · 편집 · `file.save_as` 거절 · 시험 776/0/6 · V1 22/0 · check-3os --quick ✓ · 미push · 남음 = 링크 줄 · 실제 AI 턴 실기(사용자) · CLI 내장 Write/Edit 끄기 · diff 미리보기(후속 후보).
+>
 > ★ **12-06 밤 · 🚀 v0.12.1 공개(패치 · Latest · lite · 드라이버 = drivers-v0.1.20 그대로)**([journal 12-06 §22](journal/2026-12-06.md)) = 미니맵 위 커서 화살표(cd840cf9) · 라이선스 창 Tab 이동(d9a125a9) · 버전 커밋 e68c79ab · release.yml 47655518925 ✓ · 2026-12-06T13:55:17Z · 게이트 축소(v0.12.0 게이트 뒤 변경 2건뿐 · 시험 768/0/6 · check-3os 전체 ✓ · perf 재측 없음) · 게시 = winget PR #498535 검수 대기(#498428 0.12.0 = MERGED) · choco 0.12.1 검수 대기(0.12.0 = 승인됨) · Homebrew a0cbf50 ✓ · linux-repo 0.12.1 ✓ · 다음 = winget · choco 검수 결과 · 두 수정 실기(사용자).
 >
 > ★ **12-06 저녁 · 수정 2건 · winget 병합**([journal 12-06 §21](journal/2026-12-06.md)) = cd840cf9 미니맵 띠 위 마우스 커서 = 화살표(동시 편집 칸마다) · d9a125a9 라이선스 창 Tab · Shift+Tab = Name ↔ E-mail(옮겨 간 칸 전체 선택 · 3-OS) · 시험 768/0/6 · check-3os --quick ✓ · 미push · 두 건 화면 눈 확인 = 사용자 실기 대기 · winget #498428 = ✅ MERGED · choco 0.12.0 검수 = 미조회.

@@ -402,6 +402,16 @@ Use this to move settings to another PC or to a reinstalled Nexa SQL.
 |---|---|---|
 | `grid.edit_refetch_batch` (Grid: rows re-read per statement after apply) | 50 | After applying grid edits with `grid.edit_refresh = rows`, the changed rows are re-read this many at a time in one statement instead of one round trip per row (1–200 · 1 = the old behaviour). The pre-check and the one-row guard on each change are not affected. See [Data Editing](Data-Editing.md). |
 
+## AI file tools — reading and writing files without editor tabs (12-06)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ai.edit_in_tabs` (Edit files in editor tabs) | off | off (default) = the assistant reads, creates and changes files in the background, without opening or switching editor tabs; the chat shows a link for each file it created or changed, and clicking the link opens the file in a tab. Files other than SQL are not opened or edited in tabs by the assistant. on = the assistant opens the file in an editor tab and edits it there, as before. |
+
+- Files are read and written only inside the base folder: the project file's folder (project mode), the opened folder (folder mode), or the current file's folder (file mode). Paths outside it, links that lead outside it and the `.git` folder are refused.
+- Writing or changing a file asks for your approval first. A file open in a tab with unsaved changes is never overwritten.
+- When you ask the assistant to save something to a file, it picks a folder and file name that fit the content (following the existing layout first) and answers with a link.
+
 ## Invisible characters shown as codes (12-02)
 
 | Key | Default | Meaning |

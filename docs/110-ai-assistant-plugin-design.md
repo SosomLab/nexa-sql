@@ -751,3 +751,47 @@ AI 도구 호출(run_query · set_setting · run_command …)
 - 표 칸을 접을 때 빈칸에서 접힌 조각 끝에 그 빈칸을 남긴다(`keep_break_spaces` · 폭 계산에서는 뺀다) → 다시 이을 때 낱말이 붙지 않는다.
 - 여러 화면 줄에 걸친 선택 = 표를 **행 단위**로 낸다(칸 = 탭 · 접힌 칸은 다시 이어서 · `table_row_span`/`table_row_text` · `selection_text`) · 한 줄 안의 선택은 종전대로(화면 줄 글).
 - 판정 = 단위 시험 · 클립보드 결과는 사용자 실기(자동 시험에 클립보드 금지).
+
+## 21. AI 파일 도구 — 탭을 거치지 않는 백그라운드 파일 I/O(2026-12-06 밤 · 사용자 요청 · 29fbd4ef · D-587 · T-562 · [journal 12-07 §1](journal/2026-12-07.md))
+
+### 21-1. 왜
+
+다른 PC의 AI 사용 기록에서 AI가 README 같은 파일을 고치려고 편집 탭을 열고 · 새 탭(Script_n)을 만들고 · 저장을 시도하고 · 탭이 바뀐 사이 엉뚱한 탭(사용자 SQL 탭)을 고쳤다. 원인 = 파일을 직접 읽고 쓰는 도구가 없어 `open_file` → `edit_editor`/`set_editor_text` → `run_command file.save_as` 길뿐이었다(`edit_editor`는 "활성 탭" 대상 · `file.save_as`는 파일 창이 떠서 AI가 끝낼 수 없음). 사용자 판단 = "SQL 편집 도구로서 본질적인 불편".
+
+### 21-2. 설정 · 모드
+
+- `ai.edit_in_tabs`(Bool · **기본 off** · 범주 AI · [94 §6-50](94-settings-key-naming-and-location.md)).
+- **off** = 파일은 디스크에서 직접 읽고 쓴다(`read_file` · `write_file` · `edit_file`) · 사전 검사(승인 카드 전)가 막는 것 = `open_file`의 SQL 아닌 경로 · 활성 탭이 SQL 아닌 파일일 때 `edit_editor`/`set_editor_text`(`new_tab` 제외) · `run_command file.new` · `file.open` · `file.save_as` · SQL 판정 = 확장자 sql pls plb pks pkb prc fnc trg(파일 창 필터와 같은 목록).
+- **on** = 종전처럼 탭으로 열어 고친다 · `write_file` · `edit_file`은 거절(탭에서 고치라는 안내) · `read_file`은 양쪽 다 된다.
+
+### 21-3. 도구 3
+
+| 도구 | 등급 | 뜻 |
+|---|---|---|
+| `read_file` | 읽기 | 기준 폴더 안 파일 읽기 · 줄 범위(`slice_lines`) · 응답 상한 256 KB |
+| `write_file` | 쓰기(AppWrite · 승인 카드) | 파일 만들기 · 전체 바꾸기 · 상한 1 MB(쓰는 글) |
+| `edit_file` | 쓰기(AppWrite · 승인 카드) | 일부 고치기 = 찾는 글이 **정확히 한 번** 일치하거나 `replace_all` · 파일 상한 8 MB |
+
+- **기준 폴더**(`ai_file_base`) = 프로젝트 모드 = 프로젝트 파일이 있는 폴더 · 폴더 모드 = 그 폴더 · 파일 모드 = 지금 탭 파일의 폴더(없으면 "기준 폴더 없음" 오류).
+- **경로 안전**(`ai/files.rs` `resolve`) = 기준 폴더 안만 · `..` · 심볼릭 링크로 밖에 나가는 경로 · `.git` 안은 거절.
+- **글 보존** = UTF-8만(`decode` · `encode`) · BOM · CRLF 유지.
+- **탭 보호** = 미저장 변경이 있는 탭의 파일은 덮어쓰지 않고 거절 · 깨끗한 탭은 `ext_check(true)`로 외부 변경 감시가 `file.external_change` 설정대로 따라간다.
+- 도구 표 `tools::TOOLS` 하나라 API · CLI(MCP `nexa-sql`) · Codex(`dynamicTools`) 공통.
+
+### 21-4. 대화의 파일 링크
+
+- 새 대화 줄 `Kind::File{created}`(text = 절대 경로 · `attachments[0]` = 상대 표기) · 이력 jsonl `kind="file"`(ok = created).
+- 화면 = "시각 만듦/고침 경로" 한 줄(경로에 밑줄 링크) → 누르면 `ViewAction::OpenFile` → `project_open_req(permanent)` = 편집 탭으로 연다(VS Code식) · 같은 턴의 같은 파일은 한 줄.
+
+### 21-5. 시스템 프롬프트
+
+`files_prompt(mode, base, tabs)` 절 = 모드 · 기준 폴더 · (off면) 탭 사용 금지 안내 · **기록 요청 규칙**("파일로 기록해 달라") = 기존 폴더 구조 · 이름 규칙 우선 → 없으면 요청과 응답의 내용 · 구조 · 계층에 맞는 폴더와 이름 · 종류별 파일 분리 · 답에는 한 줄 요약 + 링크.
+
+### 21-6. 바뀐 기존 동작
+
+`list_files` · `open_file`의 상대 경로 기준 = 종전 work_root(파일 모드에서 첫 파일 인자 폴더 또는 홈) → 파일 도구와 같은 기준 폴더 · 자체 시험 명령 `ai.tool:`도 사전 검사를 먼저 거친다.
+
+### 21-7. 판정 · 남은 것
+
+- 판정 = 순수 함수 6 · 기준 폴더 1 · 이력 왕복 1 · V1 `ai-file-tools` 22/0 · `ai-search-scope` 회귀 0.
+- 남은 것(T-562) — ① 링크 줄 그리기 · 클릭 = 사용자 실기(자동 시험 없음) ② 실제 AI 턴(API · CLI · Codex)에서 모델이 새 도구를 쓰는지 실기 ③ CLI 모드는 Claude CLI 내장 Write/Edit/Bash를 인자로 끄지 않음(권한 모드 + 승인 카드에만 의존 · cwd = 앱 cwd) = 후속 후보 ④ 미저장 탭 거절 · 심볼릭 링크는 단위 시험만 ⑤ 승인 카드에 변경 전후 미리보기(diff) 없음(§18-1 5의 `edit_editor` 카드와 다름) ⑥ 폴더 여러 개인 프로젝트는 프로젝트 파일 폴더 하나만 기준 ⑦ Windows · Linux 실기.
