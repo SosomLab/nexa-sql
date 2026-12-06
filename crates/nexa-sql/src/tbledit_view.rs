@@ -54,8 +54,8 @@ impl Section {
                 Self::Options,
                 Self::History,
             ],
-            // 뷰 = 컬럼(읽기 전용 + 코멘트) · 시퀀스 = 속성 — 그 조각(S-3 · S-4)에서 채운다. 그때까지는 기록만.
-            nsql_ddl::EditKind::View => &[Self::Columns, Self::History],
+            // 뷰 = 컬럼(코멘트만 고친다) · 옵션(읽기 전용 · 132 §6).
+            nsql_ddl::EditKind::View => &[Self::Columns, Self::Options, Self::History],
             // 시퀀스 = 속성(옵션 섹션의 그리드 · 132 §5).
             nsql_ddl::EditKind::Sequence => &[Self::Options, Self::History],
         }
@@ -97,6 +97,7 @@ fn opt_label(key: nsql_ddl::OptKey) -> Msg {
         K::SeqType => Tbe2Msg::SeqType.msg(),
         K::SeqLast => Tbe2Msg::SeqLast.msg(),
         K::SeqRestart => Tbe2Msg::SeqRestart.msg(),
+        K::ViewCheckOption => Tbe2Msg::OptCheckOption.msg(),
     }
 }
 
@@ -237,6 +238,8 @@ enum Btn {
     Refresh,
     Revert,
     Apply,
+    /// 뷰의 [정의 열기] — 소스 탭으로(132 §6).
+    OpenSource,
     NoticeOk,
     NoticeLicense,
 }
@@ -256,6 +259,8 @@ pub(crate) enum TbAction {
     NoticeAck,
     /// 라이선스 안내의 [라이선스…] — 라이선스 창을 연다(안내는 그대로).
     OpenLicense,
+    /// 뷰의 [정의 열기] — 정의 SQL을 소스 탭으로 연다.
+    OpenSource,
 }
 
 /// `A, B` → 이름 목록(빈 조각 제외 · 방언 접힘).
@@ -651,6 +656,11 @@ impl TableEditView {
             name: self.edit.name.clone(),
             ..Table::default()
         };
+    }
+
+    /// 서버의 이름이 바뀌었다(이름 변경을 적용한 뒤 · 다시 읽기 직전) — 원본의 이름만 고친다.
+    pub(crate) fn rename_orig(&mut self, name: &str) {
+        self.orig.name = name.to_string();
     }
 
     /// 편집할 수 없는 상태(읽기 전용 · 아직 안 읽힘 · 라이선스 안내가 떠 있음).
@@ -1258,6 +1268,7 @@ impl TableEditView {
             (nsql_ddl::OptKey::DefaultCharset | nsql_ddl::OptKey::DefaultCollation, _) => {
                 Tbe2Msg::NoteCharset.msg()
             }
+            (nsql_ddl::OptKey::ViewCheckOption, _) => Tbe2Msg::NoteViewOption.msg(),
             (nsql_ddl::OptKey::SeqLast, _) => Tbe2Msg::NoteSeqLast.msg(),
             (nsql_ddl::OptKey::SeqRestart, _) => Tbe2Msg::NoteSeqRestart.msg(),
             (_, nsql_ddl::OptChange::Cheap) if self.kind == nsql_ddl::EditKind::Sequence => {
@@ -1358,6 +1369,10 @@ impl TableEditView {
             return false;
         }
         match self.section {
+            // 뷰의 컬럼은 정의가 정한다 — 코멘트 칸만(그 방언이 뷰 컬럼 코멘트를 받을 때).
+            Section::Columns if self.kind == nsql_ddl::EditKind::View => {
+                col == 4 && nsql_ddl::caps(self.dialect()).view.column_comment
+            }
             Section::Columns => !self.col_cell_locked(row, col),
             // 잠긴 인덱스(표현 못 하는 속성) = 이름만.
             Section::Indexes => match col {
@@ -1533,7 +1548,7 @@ impl TableEditView {
         }
         match (self.section, col) {
             (Section::Columns, 2) => {
-                if self.col_cell_locked(row, 2) {
+                if self.col_cell_locked(row, 2) || self.kind == nsql_ddl::EditKind::View {
                     return false;
                 }
                 match self.edit.columns.get_mut(row) {
@@ -1605,7 +1620,7 @@ impl TableEditView {
 
     /// 새 행을 맨 끝에 더한다. 새 행으로 선택이 옮겨 간다.
     pub(crate) fn add_row(&mut self) -> bool {
-        if self.locked() {
+        if self.locked() || self.kind == nsql_ddl::EditKind::View {
             return false;
         }
         self.commit_edit();
@@ -1665,7 +1680,7 @@ impl TableEditView {
     }
 
     pub(crate) fn remove_row(&mut self, row: usize) -> bool {
-        if self.locked() || row >= self.rows() {
+        if self.locked() || row >= self.rows() || self.kind == nsql_ddl::EditKind::View {
             return false;
         }
         self.editing = None;
@@ -1688,7 +1703,10 @@ impl TableEditView {
 
     /// 컬럼 순서(위 = −1 · 아래 = +1) — 컬럼 섹션만. 방언이 못 옮기면 문장이 아니라 경고 줄이 된다.
     pub(crate) fn move_row(&mut self, row: usize, delta: i32) -> bool {
-        if self.locked() || self.section != Section::Columns {
+        if self.locked()
+            || self.section != Section::Columns
+            || self.kind == nsql_ddl::EditKind::View
+        {
             return false;
         }
         let Some(to) = row.checked_add_signed(delta as isize) else {
@@ -1801,6 +1819,8 @@ impl TableEditView {
             } else {
                 nsql_ddl::sequence_plan(self.dialect, &self.orig, &self.edit)
             }
+        } else if self.kind == nsql_ddl::EditKind::View {
+            nsql_ddl::view_plan(self.dialect, &self.orig, &self.edit)
         } else if self.is_new {
             Plan {
                 stmts: if self.edit.columns.is_empty() {
@@ -2094,6 +2114,7 @@ impl TableEditView {
                 self.actions.push(TbAction::Refresh);
             }
             Btn::Revert => self.revert(),
+            Btn::OpenSource => self.actions.push(TbAction::OpenSource),
             Btn::Apply => {
                 self.commit_edit();
                 if self.can_apply() {
@@ -2681,6 +2702,15 @@ impl TableEditView {
                 false,
             ),
         ];
+        let mut right = right.to_vec();
+        if self.kind == nsql_ddl::EditKind::View {
+            right.push((
+                Btn::OpenSource,
+                t(Tbe2Msg::BtnOpenSource.msg()).to_string(),
+                self.loaded && !busy,
+                false,
+            ));
+        }
         let mut rx = x0 + w;
         for (btn, label, on, primary) in right {
             let bw = dc.text_width(&label) + self.s(24.0);
@@ -3800,5 +3830,62 @@ mod tests {
         assert!(n.plan().stmts.is_empty());
         assert!(n.set_cell(1, 1, "10"));
         assert!(n.plan().stmts.is_empty());
+    }
+    /// 뷰(132 §6): 컬럼은 코멘트 칸만 · 행 추가/삭제/이동 없음 · 옵션은 읽기 전용 · [정의 열기] 동작.
+    #[test]
+    fn view_kind_edits_comments_only() {
+        let mut v = TableEditView::new(Dialect::Postgres, "public", "v1", false);
+        v.set_kind(nsql_ddl::EditKind::View);
+        let mut orig = Table {
+            schema: "public".into(),
+            name: "v1".into(),
+            ..Table::default()
+        };
+        for n in ["id", "name"] {
+            orig.columns.push(Column {
+                name: n.into(),
+                data_type: "integer".into(),
+                nullable: true,
+                ..Column::default()
+            });
+        }
+        orig.set_option(nsql_ddl::OptKey::ViewCheckOption, "NONE");
+        v.load(orig);
+        assert_eq!(v.section, Section::Columns);
+        for c in 0..4 {
+            assert!(!v.cell_editable(0, c), "col {c}");
+        }
+        assert!(v.cell_editable(0, 4));
+        assert!(!v.set_cell(0, 0, "id2"));
+        assert!(!v.toggle(0, 2));
+        assert!(!v.add_row());
+        assert!(!v.remove_row(0));
+        assert!(!v.move_row(0, 1));
+        assert!(v.set_cell(1, 4, "display name"));
+        let sqls: Vec<&str> = v.plan().stmts.iter().map(|s| s.sql.as_str()).collect();
+        assert_eq!(sqls, ["COMMENT ON COLUMN public.v1.name IS 'display name'"]);
+        // 옵션 = 읽기 전용.
+        v.set_section(Section::Options);
+        assert_eq!(v.rows(), 1);
+        assert_eq!(v.cell_text(0, 1), "NONE");
+        assert!(!v.cell_editable(0, 1));
+        // 키 · 인덱스 섹션은 없다.
+        v.set_section(Section::Keys);
+        assert_eq!(v.section, Section::Options);
+        // MySQL 뷰 = 컬럼 코멘트도 잠금.
+        let mut m = TableEditView::new(Dialect::Mysql, "db", "v1", false);
+        m.set_kind(nsql_ddl::EditKind::View);
+        let mut o = Table {
+            schema: "db".into(),
+            name: "v1".into(),
+            ..Table::default()
+        };
+        o.columns.push(Column {
+            name: "id".into(),
+            data_type: "int".into(),
+            ..Column::default()
+        });
+        m.load(o);
+        assert!(!m.cell_editable(0, 4));
     }
 }

@@ -316,6 +316,18 @@ fn mssql_comment(
     from: &str,
     to: &str,
 ) -> Option<String> {
+    mssql_comment_on("TABLE", schema, table, level2, from, to)
+}
+
+/// 위와 같되 1단계 객체 종류를 정한다(`TABLE` · `VIEW`).
+fn mssql_comment_on(
+    level1: &str,
+    schema: &str,
+    table: &str,
+    level2: Option<(&str, &str)>,
+    from: &str,
+    to: &str,
+) -> Option<String> {
     let proc_ = match (from.is_empty(), to.is_empty()) {
         (true, true) => return None,
         (true, false) => "sp_addextendedproperty",
@@ -327,7 +339,7 @@ fn mssql_comment(
         s.push_str(&format!(", @value = {}", nlit(to)));
     }
     s.push_str(&format!(
-        ", @level0type = N'SCHEMA', @level0name = {}, @level1type = N'TABLE', @level1name = {}",
+        ", @level0type = N'SCHEMA', @level0name = {}, @level1type = N'{level1}', @level1name = {}",
         nlit(if schema.is_empty() { "dbo" } else { schema }),
         nlit(table)
     ));
@@ -1506,4 +1518,146 @@ pub fn create_sequence(d: Dialect, t: &Table) -> Vec<Stmt> {
         });
     }
     out
+}
+
+// ── 뷰(132 §6) — 정의 SQL은 소스 탭이 고친다(D-586 a). 여기는 이름 · 코멘트 · 컬럼 코멘트만.
+
+/// 기존 뷰의 변경 → 문장(그릇 = [`Table`] · 컬럼은 이름으로 잇는다). 컬럼의 이름 · 타입 변경은 문장이 되지 않는다(막음).
+/// 순서 = 컬럼 코멘트 → 뷰 코멘트 → 이름(맨 끝 — 앞 문장은 옛 이름을 쓴다).
+#[must_use]
+pub fn view_plan(d: Dialect, orig: &Table, edit: &Table) -> Plan {
+    use crate::ViewRename;
+    let caps = crate::caps(d).view;
+    let vq = qualified(d, &orig.schema, &orig.name);
+    let mut o = Out {
+        plan: Plan::default(),
+    };
+    for c in &edit.columns {
+        let from = c
+            .origin
+            .as_deref()
+            .and_then(|n| orig.columns.iter().find(|x| x.name == n));
+        let Some(from) = from else {
+            // 뷰의 컬럼은 정의가 정한다 — 더하거나 이름을 바꾼 줄은 문장이 되지 않는다.
+            o.block(&c.name, Reason::NotSupported);
+            continue;
+        };
+        if from.name != c.name || from.data_type != c.data_type {
+            o.block(&from.name, Reason::NotSupported);
+            continue;
+        }
+        if from.comment == c.comment {
+            continue;
+        }
+        if !caps.column_comment {
+            o.block(&c.name, Reason::NotSupported);
+            continue;
+        }
+        match d {
+            Dialect::Mssql => {
+                if let Some(s) = mssql_comment_on(
+                    "VIEW",
+                    &orig.schema,
+                    &orig.name,
+                    Some(("COLUMN", &c.name)),
+                    &from.comment,
+                    &c.comment,
+                ) {
+                    o.push(s, Risk::Safe);
+                }
+            }
+            _ => o.push(
+                format!(
+                    "COMMENT ON COLUMN {vq}.{} IS {}",
+                    ident(d, &c.name),
+                    if c.comment.is_empty() && d == Dialect::Postgres {
+                        "NULL".to_string()
+                    } else {
+                        lit(&c.comment)
+                    }
+                ),
+                Risk::Safe,
+            ),
+        }
+    }
+    if orig.comment != edit.comment {
+        if !caps.comment {
+            o.block(&orig.name, Reason::NotSupported);
+        } else {
+            match d {
+                // Oracle은 뷰 코멘트도 `COMMENT ON TABLE`이다.
+                Dialect::Oracle => o.push(
+                    format!("COMMENT ON TABLE {vq} IS {}", lit(&edit.comment)),
+                    Risk::Safe,
+                ),
+                Dialect::Postgres => o.push(
+                    format!(
+                        "COMMENT ON VIEW {vq} IS {}",
+                        if edit.comment.is_empty() {
+                            "NULL".to_string()
+                        } else {
+                            lit(&edit.comment)
+                        }
+                    ),
+                    Risk::Safe,
+                ),
+                Dialect::Mssql => {
+                    if let Some(s) = mssql_comment_on(
+                        "VIEW",
+                        &orig.schema,
+                        &orig.name,
+                        None,
+                        &orig.comment,
+                        &edit.comment,
+                    ) {
+                        o.push(s, Risk::Safe);
+                    }
+                }
+                Dialect::Mysql | Dialect::Sqlite => o.block(&orig.name, Reason::NotSupported),
+            }
+        }
+    }
+    if orig.name != edit.name && !edit.name.trim().is_empty() {
+        match (caps.rename, d) {
+            // 지우고 다시 만드는 길은 한 트랜잭션 묶음 실행이 있어야 한다(132 S-6에서 함께) — 그때까지 막는다.
+            (ViewRename::DropCreateInTx, _) => o.block(&orig.name, Reason::NeedsRebuild),
+            (_, Dialect::Oracle) => o.push(
+                format!(
+                    "RENAME {} TO {}",
+                    ident(d, &orig.name),
+                    ident(d, &edit.name)
+                ),
+                Risk::Warn,
+            ),
+            (_, Dialect::Mysql) => o.push(
+                format!(
+                    "RENAME TABLE {vq} TO {}",
+                    qualified(d, &orig.schema, &edit.name)
+                ),
+                Risk::Warn,
+            ),
+            // 정의 글 안의 이름은 그대로 남는다 · 이 뷰에 기대는 객체가 깨질 수 있다 = 경고.
+            (_, Dialect::Mssql) => o.push(
+                format!(
+                    "EXEC sp_rename {}, {}",
+                    nlit(&format!(
+                        "{}.{}",
+                        brack(if orig.schema.is_empty() {
+                            "dbo"
+                        } else {
+                            &orig.schema
+                        }),
+                        brack(&orig.name)
+                    )),
+                    nlit(&edit.name)
+                ),
+                Risk::Warn,
+            ),
+            _ => o.push(
+                format!("ALTER VIEW {vq} RENAME TO {}", ident(d, &edit.name)),
+                Risk::Warn,
+            ),
+        }
+    }
+    o.plan
 }

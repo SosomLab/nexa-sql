@@ -43,6 +43,9 @@ pub(crate) struct TbTab {
     checks: Vec<(CheckKind, String)>,
     /// 편집 모델 밖에서 컬럼에 기대는 것(SQL Server · 컬럼 이름 → 무엇) — 미리보기 머리의 사전 경고가 쓴다.
     col_deps: Vec<(String, String)>,
+    /// 방금 적용한 계획이 이름을 바꿨을 때의 옛 이름 — 새 이름으로 다시 읽다가 실패하면(고친 스크립트가 이름 변경을 뺐다)
+    /// 이 이름으로 한 번 더 읽는다. 읽기에 성공하면 비운다.
+    renamed_from: Option<String>,
 }
 
 /// 적용 중인 문장 열(한 번에 하나 · 세션 하나).
@@ -89,13 +92,10 @@ pub(crate) fn edit_kind_of(kind: nsql_catalog::ObjectKind) -> Option<nsql_ddl::E
 }
 
 /// 그 종류의 객체에 "구조 편집" 진입(우클릭 · 상세 패널 · 카드 · 팔레트)을 보이는가 — **진입 자리 전부가 이 함수 하나를 쓴다**
-/// (자리마다 종류를 따로 견주다가 팔레트 경로만 빠졌던 것 = 12-06). 지금 열리는 것 = 테이블 · 시퀀스(132 S-3) — 뷰는
-/// 그 조각(S-4)이 들어올 때 여기서 연다. 방언이 그 종류를 못 다루면 여는 쪽이 상태줄로 알린다(`caps(d).edits`).
+/// (자리마다 종류를 따로 견주다가 팔레트 경로만 빠졌던 것 = 12-06). 열리는 것 = 테이블 · 시퀀스 · 뷰(132 S-3 · S-4).
+/// 방언이 그 종류를 못 다루면 여는 쪽이 상태줄로 알린다(`caps(d).edits`).
 pub(crate) fn edit_entry(kind: nsql_catalog::ObjectKind) -> bool {
-    matches!(
-        edit_kind_of(kind),
-        Some(nsql_ddl::EditKind::Table | nsql_ddl::EditKind::Sequence)
-    )
+    edit_kind_of(kind).is_some()
 }
 
 /// 탭 제목(종류별 · 이름 없는 새 객체는 "새 …").
@@ -104,6 +104,7 @@ fn tab_title(kind: nsql_ddl::EditKind, unnamed_new: bool, name: &str) -> String 
     match (kind, unnamed_new) {
         (nsql_ddl::EditKind::Sequence, true) => t(Tbe2Msg::TitleSeqNew.msg()).to_string(),
         (nsql_ddl::EditKind::Sequence, false) => tf(Tbe2Msg::TitleSeq.msg(), &[name]),
+        (nsql_ddl::EditKind::View, _) => tf(Tbe2Msg::TitleView.msg(), &[name]),
         (_, true) => t(Msg::TbeTitleNew).to_string(),
         (_, false) => tf(Msg::TbeTitle, &[name]),
     }
@@ -744,6 +745,7 @@ impl App {
                     pending: TbPending::None,
                     checks: Vec::new(),
                     col_deps: Vec::new(),
+                    renamed_from: None,
                 },
             );
         }
@@ -825,7 +827,7 @@ impl App {
         tab.checks = checks.iter().map(|c| (c.kind, c.target.clone())).collect();
         let (schema, name) = (tab.view.orig().schema.clone(), tab.view.orig().name.clone());
         let server = tab.server.clone();
-        let seq = tab.view.kind() == nsql_ddl::EditKind::Sequence;
+        let seq = tab.view.kind();
         self.explorer.request_table_edit(
             server.as_ref(),
             &schema,
@@ -865,6 +867,12 @@ impl App {
         let data = match r {
             Ok(d) => d,
             Err(e) => {
+                // 새 이름으로 못 읽었다 = 고친 스크립트가 이름 변경을 뺐을 수 있다 → 옛 이름으로 한 번 더.
+                if let Some(old) = tab.renamed_from.take() {
+                    tab.view.rename_orig(&old);
+                    self.tbledit_request(&key, why, Vec::new());
+                    return;
+                }
                 let msg = tf(Msg::StTbeReadFailed, &[table, &e]);
                 if why == TbPending::PreApply && self.tbledit_apply_key.as_deref() == Some(&key) {
                     // 확인을 못 했다 = 적용하지 않는다(미리보기 창에 까닭 · [적용]은 꺼진 채).
@@ -878,6 +886,7 @@ impl App {
                 return;
             }
         };
+        tab.renamed_from = None;
         let kind = tab.view.kind();
         // 시퀀스(132 §5): 그릇은 같은 모델 — 이름 · 코멘트 · 속성 목록만 채운다(컬럼 · 제약 없음).
         let mut model = if kind == nsql_ddl::EditKind::Sequence {
@@ -1048,6 +1057,24 @@ impl App {
                     }
                 }
                 TbAction::OpenLicense => self.open_license = true,
+                // 뷰의 [정의 열기](132 §6 · D-586 a): 정의 SQL은 소스 탭이 고친다 — 그 탭을 연다.
+                TbAction::OpenSource => {
+                    if let Some(tab) = self.tbledits.get(&key) {
+                        let o = nsql_catalog::ObjectInfo {
+                            db: String::new(),
+                            schema: tab.view.orig().schema.clone(),
+                            name: tab.view.orig().name.clone(),
+                            kind: nsql_catalog::ObjectKind::View,
+                            status: String::new(),
+                            modified: String::new(),
+                            extra: String::new(),
+                        };
+                        let server = tab.server.clone();
+                        if !self.explorer.open_source_for(server.as_ref(), &o) {
+                            self.explorer.open_source_of(&o);
+                        }
+                    }
+                }
                 TbAction::Refresh => self.tbledit_request(&key, TbPending::Load, Vec::new()),
                 TbAction::Apply => self.tbledit_apply_request(&key),
             }
@@ -1351,6 +1378,16 @@ impl App {
                 //   사용자가 스크립트를 어떻게 고쳤는지(이름을 바꿨는지 · 일부를 미뤘는지) 알 수 없어, 남겨 두면 원치 않는 변경이
                 //   다음 적용에 딸려 나간다(COL2를 COL3으로 고쳐 적용했더니 COL2가 "추가할 것"으로 남던 것). 고친 순간부터 기준은
                 //   화면이 아니라 그 스크립트다. 오류로 멈춘 경우만 남은 편집을 지킨다(`tbledit.on_failure`).
+                // ★ 이름을 바꾼 계획이 끝까지 성공했으면 **새 이름으로** 읽는다(12-06 · 종전 = 옛 이름으로 읽어 "찾지 못함" →
+                //   적용이 끝났는데도 미저장으로 남았다 · 테이블 · 시퀀스 · 뷰 공통). 옛 이름은 한 번의 되읽기용으로 둔다.
+                let (old, new) = (
+                    tab.view.orig().name.clone(),
+                    tab.view.edited().name.trim().to_string(),
+                );
+                if ok && !new.is_empty() && new != old {
+                    tab.view.rename_orig(&new);
+                    tab.renamed_from = Some(old);
+                }
                 self.tbledit_request(&run.key, TbPending::Reload { ok }, Vec::new());
             }
         }
@@ -1538,6 +1575,11 @@ impl App {
             self.tbledit_open_as(nsql_ddl::EditKind::Sequence, schema, name, None);
             return true;
         }
+        if let Some(target) = rest.strip_prefix("open_view:") {
+            let (schema, name) = target.split_once('.').unwrap_or(("", target));
+            self.tbledit_open_as(nsql_ddl::EditKind::View, schema, name, None);
+            return true;
+        }
         if let Some(schema) = rest.strip_prefix("new_seq:") {
             self.tbledit_new_seq(schema, None);
             return true;
@@ -1663,7 +1705,7 @@ mod tests {
     use super::*;
     use nsql_catalog::{ColumnInfo, IndexDef, KeyDef, TableDetail};
 
-    /// 진입 판정(132 §3-1): 종류 사상은 테이블 · 뷰 · 시퀀스 셋뿐이고, 진입이 열린 것은 테이블 · 시퀀스다(뷰 = S-4).
+    /// 진입 판정(132 §3-1): 종류 사상은 테이블 · 뷰 · 시퀀스 셋뿐이고 셋 다 진입이 열려 있다.
     /// 뷰 · 시퀀스 노드에서 **테이블** 구조 편집기가 열리던 결함(12-06)의 회귀 시험 — 종류는 `edit_kind_of`가 가른다.
     #[test]
     fn edit_entry_follows_opened_kinds() {
@@ -1689,7 +1731,7 @@ mod tests {
             assert!(!edit_entry(k), "{k:?}");
         }
         assert!(edit_entry(K::Table));
-        assert!(!edit_entry(K::View));
+        assert!(edit_entry(K::View));
         assert!(edit_entry(K::Sequence));
     }
 

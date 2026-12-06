@@ -45,6 +45,8 @@ pub enum OptKey {
     SeqType,
     /// 마지막으로 내준 값(읽기 전용 · 위험 판정에 쓴다).
     SeqLast,
+    /// 뷰의 `WITH CHECK OPTION`(읽기 전용 표시 · 132 §6).
+    ViewCheckOption,
     /// 다음 값 다시 잡기(쓰기 전용 — 서버에서 읽는 값이 없다 · 비어 있으면 건드리지 않는다).
     SeqRestart,
 }
@@ -75,6 +77,7 @@ impl OptKey {
             Self::SeqType => "data_type",
             Self::SeqLast => "last_value",
             Self::SeqRestart => "restart",
+            Self::ViewCheckOption => "check_option",
         }
     }
 }
@@ -157,7 +160,7 @@ impl DdlCaps {
         match kind {
             EditKind::Table => self.options,
             EditKind::Sequence => self.sequences,
-            EditKind::View => &[],
+            EditKind::View => VIEW_OPTIONS,
         }
     }
 
@@ -169,6 +172,13 @@ impl DdlCaps {
         }
     }
 }
+
+/// 뷰의 옵션 표(방언 공통) — 정의에 딸린 값이라 읽어 보이기만 한다(바꾸려면 정의 SQL을 소스 탭에서 고친다).
+const VIEW_OPTIONS: &[OptSpec] = &[opt(
+    OptKey::ViewCheckOption,
+    OptInput::Text,
+    OptChange::ReadOnly,
+)];
 
 const fn opt(key: OptKey, input: OptInput, change: OptChange) -> OptSpec {
     OptSpec { key, input, change }
@@ -361,6 +371,7 @@ mod tests {
             OptKey::SeqType,
             OptKey::SeqLast,
             OptKey::SeqRestart,
+            OptKey::ViewCheckOption,
         ];
         for (i, a) in keys.iter().enumerate() {
             assert!(keys[i + 1..].iter().all(|b| b.id() != a.id()));

@@ -2449,6 +2449,46 @@ pub fn table_edit_load(
     })
 }
 
+/// 뷰 구조 편집기(132 §6)가 한 번에 읽는 것 — 컬럼 · 코멘트는 테이블과 같은 길([`table_edit_load`]) · 옵션은 뷰의
+/// `WITH CHECK OPTION` 하나(`check_option` = `NONE` · `LOCAL` · `CASCADED` · `YES` · 못 읽으면 빈 글)로 갈아 끼운다.
+pub fn view_edit_load(
+    s: &mut dyn Session,
+    schema: &str,
+    view: &str,
+) -> Result<TableEditData, DbError> {
+    let mut data = table_edit_load(s, schema, view, &[])?;
+    let dialect = s.dialect();
+    let sql = match dialect {
+        Dialect::Oracle => Some(format!(
+            "SELECT CASE WHEN COUNT(*) > 0 THEN 'YES' ELSE 'NONE' END FROM all_constraints WHERE owner = {} AND table_name = {} AND constraint_type = 'V'",
+            lit(schema),
+            lit(view)
+        )),
+        Dialect::Postgres | Dialect::Mysql => Some(format!(
+            "SELECT check_option FROM information_schema.views WHERE table_schema = {} AND table_name = {}",
+            lit(schema),
+            lit(view)
+        )),
+        Dialect::Mssql => {
+            let obj = lit(&format!("{}.{}", quote_ident(dialect, schema), quote_ident(dialect, view)));
+            Some(format!(
+                "SELECT CASE WHEN with_check_option = 1 THEN 'YES' ELSE 'NONE' END FROM sys.views WHERE object_id = OBJECT_ID({obj})"
+            ))
+        }
+        _ => None,
+    };
+    let check = sql
+        .and_then(|q| query(s, &q).ok())
+        .and_then(|rs| {
+            rs.rows
+                .first()
+                .map(|r| col(r, 0).trim().to_ascii_uppercase())
+        })
+        .unwrap_or_default();
+    data.options = Some(vec![("check_option".to_string(), check)]);
+    Ok(data)
+}
+
 /// 시퀀스 구조 편집기(132 §5)가 한 번에 읽는 것 — 속성(`options` · 열쇠 = nsql-ddl `OptKey::id()`)과 코멘트(`detail.comment`).
 /// 그릇은 [`TableEditData`](컬럼 · 제약은 비어 있다). 시퀀스가 없거나 보이지 않으면 오류.
 pub fn sequence_edit_load(

@@ -63,6 +63,13 @@ crate::area_msgs! {
             "Can be set for a new sequence only",
             "새 시퀀스에서만 정할 수 있다"
         ],
+        TitleView => ["View: {0}", "뷰: {0}"],
+        BtnOpenSource => ["Open Definition", "정의 열기"],
+        OptCheckOption => ["WITH CHECK OPTION", "WITH CHECK OPTION"],
+        NoteViewOption => [
+            "Part of the view definition · edit it in the definition (source) tab",
+            "뷰 정의의 일부 · 정의(소스) 탭에서 고친다"
+        ],
         NoteUnread => [
             "Could not be read from the server · locked",
             "서버에서 읽지 못했다 · 잠금"

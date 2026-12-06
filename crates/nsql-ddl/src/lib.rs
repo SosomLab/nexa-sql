@@ -13,7 +13,7 @@ mod tests;
 pub use caps::{
     caps, DdlCaps, EditKind, OptChange, OptInput, OptKey, OptSpec, PartCaps, ViewCaps, ViewRename,
 };
-pub use render::{create_sequence, sequence_plan};
+pub use render::{create_sequence, sequence_plan, view_plan};
 
 pub use render::{
     create_table, fold_new_name, ident, index_name, qualified, script, type_names,

@@ -2360,11 +2360,11 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
         schema: &str,
         table: &str,
         checks: Vec<String>,
-        seq: bool,
+        kind: nsql_ddl::EditKind,
     ) {
         let i = server.and_then(|s| self.find(s)).unwrap_or(self.shown);
         if let Some(p) = self.panes.get_mut(i) {
-            p.ex.request_table_edit(schema, table, checks, seq);
+            p.ex.request_table_edit(schema, table, checks, kind);
         }
     }
 

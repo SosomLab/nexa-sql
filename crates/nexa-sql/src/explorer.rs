@@ -485,8 +485,8 @@ enum Req {
         schema: String,
         table: String,
         checks: Vec<String>,
-        /// 시퀀스 속성을 읽는다(132 §5 · 그릇은 같은 `TableEditData`).
-        seq: bool,
+        /// 무엇을 읽는가(132 — 시퀀스 속성 · 뷰 · 그릇은 같은 `TableEditData`).
+        kind: nsql_ddl::EditKind,
     },
     /// ★ 루틴 인자(T-317 · `EXEC proc |` 완성) — 백그라운드 세션 · 카탈로그 `sub_items(Arguments)`.
     Args {
@@ -2208,17 +2208,24 @@ fn meta_thread(
                 schema,
                 table,
                 checks,
-                seq,
+                kind,
             } => {
                 if gen != cur_gen {
                     continue;
                 }
                 let r = with_session(&mut session, |s| {
-                    if seq {
-                        nsql_catalog::sequence_edit_load(s, &schema, &table).map_err(err_s)
-                    } else {
-                        nsql_catalog::table_edit_load(s, &schema, &table, &checks).map_err(err_s)
+                    match kind {
+                        nsql_ddl::EditKind::Sequence => {
+                            nsql_catalog::sequence_edit_load(s, &schema, &table)
+                        }
+                        nsql_ddl::EditKind::View => {
+                            nsql_catalog::view_edit_load(s, &schema, &table)
+                        }
+                        nsql_ddl::EditKind::Table => {
+                            nsql_catalog::table_edit_load(s, &schema, &table, &checks)
+                        }
                     }
+                    .map_err(err_s)
                 });
                 Resp::TableEdit {
                     gen,
@@ -4369,7 +4376,7 @@ impl Explorer {
         schema: &str,
         table: &str,
         checks: Vec<String>,
-        seq: bool,
+        kind: nsql_ddl::EditKind,
     ) {
         self.last_used = Instant::now();
         self.suspended = false;
@@ -4378,7 +4385,7 @@ impl Explorer {
             schema: schema.to_string(),
             table: table.to_string(),
             checks,
-            seq,
+            kind,
         });
     }
 

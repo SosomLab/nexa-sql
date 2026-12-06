@@ -1630,3 +1630,102 @@ fn create_sequence_carries_set_properties_only() {
     assert_eq!(out[0].sql, "CREATE SEQUENCE s.q CYCLE");
     assert_eq!(out[1].sql, "COMMENT ON SEQUENCE s.q IS 'c'");
 }
+
+// ── 뷰(132 §6)
+
+fn view_model(schema: &str) -> Table {
+    Table {
+        schema: schema.to_string(),
+        name: "V1".to_string(),
+        columns: vec![
+            Column {
+                name: "ID".into(),
+                data_type: "NUMBER".into(),
+                ..Column::default()
+            },
+            Column {
+                name: "NAME".into(),
+                data_type: "VARCHAR2(20)".into(),
+                comment: "old".into(),
+                ..Column::default()
+            },
+        ],
+        ..Table::default()
+    }
+}
+
+fn view_sqls(d: Dialect, orig: &Table, edit: &Table) -> Vec<String> {
+    view_plan(d, orig, edit)
+        .stmts
+        .into_iter()
+        .map(|s| s.sql)
+        .collect()
+}
+
+/// 컬럼 코멘트 → 뷰 코멘트 → 이름 순 · 방언별 글.
+#[test]
+fn view_comments_and_rename_by_dialect() {
+    let orig = view_model("APP");
+    let mut e = orig.editable();
+    e.columns[1].comment = "new".into();
+    e.comment = "report".into();
+    e.name = "V2".into();
+    assert_eq!(
+        view_sqls(Dialect::Oracle, &orig, &e),
+        vec![
+            "COMMENT ON COLUMN APP.V1.NAME IS 'new'",
+            "COMMENT ON TABLE APP.V1 IS 'report'",
+            "RENAME V1 TO V2",
+        ]
+    );
+    assert_eq!(
+        view_sqls(Dialect::Postgres, &orig, &e),
+        vec![
+            "COMMENT ON COLUMN \"APP\".\"V1\".\"NAME\" IS 'new'",
+            "COMMENT ON VIEW \"APP\".\"V1\" IS 'report'",
+            "ALTER VIEW \"APP\".\"V1\" RENAME TO \"V2\"",
+        ]
+    );
+    let ms = view_sqls(Dialect::Mssql, &orig, &e);
+    assert_eq!(ms.len(), 3);
+    assert!(ms[0].contains("sp_updateextendedproperty") && ms[0].contains("@level1type = N'VIEW'"));
+    assert!(ms[1].contains("sp_addextendedproperty") && ms[1].contains("@level1type = N'VIEW'"));
+    assert_eq!(ms[2], "EXEC sp_rename N'[APP].[V1]', N'V2'");
+    // 이름 변경 = 경고(기대는 객체 · 정의 글 안의 이름).
+    assert_eq!(view_plan(Dialect::Mssql, &orig, &e).risk(), Risk::Warn);
+    // 변경이 없으면 문장도 없다.
+    assert!(view_plan(Dialect::Oracle, &orig, &orig.editable())
+        .stmts
+        .is_empty());
+}
+
+/// 문장이 되지 않는 것: 컬럼 이름 · 타입 · 새 컬럼 · MySQL 코멘트 · SQLite 이름 변경.
+#[test]
+fn view_blocks() {
+    let orig = view_model("s");
+    let mut e = orig.editable();
+    e.columns[0].name = "ID2".into();
+    e.columns[1].data_type = "TEXT".into();
+    e.columns.push(Column {
+        name: "X".into(),
+        ..Column::default()
+    });
+    let p = view_plan(Dialect::Postgres, &orig, &e);
+    assert!(p.stmts.is_empty());
+    assert_eq!(p.blocked.len(), 3);
+    let mut c = orig.editable();
+    c.comment = "x".into();
+    c.columns[0].comment = "y".into();
+    let p = view_plan(Dialect::Mysql, &orig, &c);
+    assert!(p.stmts.is_empty());
+    assert_eq!(p.blocked.len(), 2);
+    let mut r = orig.editable();
+    r.name = "V9".into();
+    assert_eq!(
+        view_sqls(Dialect::Mysql, &orig, &r),
+        vec!["RENAME TABLE s.V1 TO s.V9"]
+    );
+    let p = view_plan(Dialect::Sqlite, &orig, &r);
+    assert!(p.stmts.is_empty());
+    assert_eq!(p.blocked[0].reason, Reason::NeedsRebuild);
+}
