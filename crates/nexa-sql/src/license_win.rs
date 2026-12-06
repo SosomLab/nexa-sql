@@ -172,6 +172,16 @@ impl LicenseWin {
         if let Some((n, w)) = &self.note {
             s.push_str(&format!("note={}:{n}\n", if *w { "warn" } else { "ok" }));
         }
+        s.push_str(&format!(
+            "focus={}\n",
+            if self.tb_name.is_focused() {
+                "name"
+            } else if self.tb_email.is_focused() {
+                "email"
+            } else {
+                "-"
+            }
+        ));
         s
     }
 
@@ -220,6 +230,31 @@ impl LicenseWin {
             Some(&mut self.tb_email)
         } else {
             None
+        }
+    }
+
+    /// Tab 이동 — 지금 칸(0 = Name · 1 = E-mail · 없음)에서 다음 칸으로 옮기고, 옮겨 간 칸의 글을 전부 고른다
+    /// (바로 덮어쓸 수 있게 · OS 입력 칸의 관례). 조합 중이던 글자는 떠나는 칸에서 걷는다.
+    fn tab_focus(&mut self, back: bool, inv: &mut Invalidations) {
+        let cur = if self.tb_name.is_focused() {
+            Some(0)
+        } else if self.tb_email.is_focused() {
+            Some(1)
+        } else {
+            None
+        };
+        let next = tab_next(cur, 2, back);
+        for (i, tb) in [&mut self.tb_name, &mut self.tb_email]
+            .into_iter()
+            .enumerate()
+        {
+            if i != next {
+                tb.set_preedit("", inv);
+            }
+            tb.set_focused(i == next);
+            if i == next {
+                tb.on_event(&InputEvent::SelectAll, inv);
+            }
         }
     }
 
@@ -376,6 +411,12 @@ impl LicenseWin {
             WindowEvent::KeyboardInput { event: kev, .. } if kev.state == ElementState::Pressed => {
                 if matches!(kev.logical_key.as_ref(), Key::Named(NamedKey::Escape)) {
                     return LicAction::Close;
+                }
+                // Tab · Shift+Tab = 입력 칸 사이 이동(Name ↔ E-mail · 3-OS 공통 = winit 논리 키 · 사용자 12-06).
+                if matches!(kev.logical_key.as_ref(), Key::Named(NamedKey::Tab)) {
+                    self.tab_focus(self.shift, &mut inv);
+                    self.redraw();
+                    return LicAction::None;
                 }
                 if let Key::Character(_) = kev.logical_key.as_ref() {
                     if self.primary && crate::input::shortcut_letter(kev) == Some('a') {
@@ -572,5 +613,50 @@ impl LicenseWin {
         let _ = buf.present();
         self.surface = Some(surface);
         self.last = view;
+    }
+}
+
+/// Tab 이동의 다음 칸 — `cur`(지금 포커스 칸 · 없으면 None) · 칸 수 `n` · `back` = Shift+Tab.
+/// 포커스가 없으면 앞으로는 첫 칸, 뒤로는 마지막 칸 · 끝에서는 돌아간다.
+fn tab_next(cur: Option<usize>, n: usize, back: bool) -> usize {
+    match (cur, back) {
+        (None, false) => 0,
+        (None, true) => n - 1,
+        (Some(i), false) => (i + 1) % n,
+        (Some(i), true) => (i + n - 1) % n,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_next_cycles_both_ways() {
+        // 포커스 유무 × 방향 = 네 갈래 전부.
+        assert_eq!(tab_next(None, 2, false), 0);
+        assert_eq!(tab_next(None, 2, true), 1);
+        assert_eq!(tab_next(Some(0), 2, false), 1);
+        assert_eq!(tab_next(Some(1), 2, false), 0);
+        assert_eq!(tab_next(Some(0), 2, true), 1);
+        assert_eq!(tab_next(Some(1), 2, true), 0);
+    }
+
+    #[test]
+    fn tab_moves_focus_and_selects_all() {
+        let mut w = LicenseWin::new();
+        let mut inv = Invalidations::default();
+        w.tb_name.set_text("Name");
+        w.tb_email.set_text("a@example.com");
+        w.tb_name.set_focused(true);
+        w.tab_focus(false, &mut inv);
+        assert!(!w.tb_name.is_focused() && w.tb_email.is_focused());
+        // 옮겨 간 칸은 전체 선택 — 글자를 치면 통째로 바뀐다.
+        w.tb_email
+            .on_event(&InputEvent::Char { c: 'x', now_ms: 0 }, &mut inv);
+        assert_eq!(w.tb_email.text(), "x");
+        w.tab_focus(true, &mut inv);
+        assert!(w.tb_name.is_focused() && !w.tb_email.is_focused());
+        assert!(w.dump().contains("focus=name"));
     }
 }
