@@ -4,7 +4,15 @@
 use super::{jget, jstr, AiEvent, Usage};
 use nsql_settings::json::{parse as json_parse, Json};
 
-/// 실행 인자(110 §5 · §7): `--bare`(사용자 홈 훅·MCP 무시) · 파일 도구는 주지 않는다 · 권한 모드 · MCP 설정(있으면) · 재개.
+/// ★ CLI 내장 도구 중 막는 것(사용자 12-07 "CLI 모드 내장 파일 도구도 막아줘"): 파일을 읽고 쓰는 도구와 셸. 파일 작업은 앱 도구
+/// (`read_file` · `write_file` · `edit_file` · `list_files` · `search_files`)로만 간다 — 기준 폴더 제한 · 미저장 탭 보호 · 승인 카드 ·
+/// 대화의 파일 링크가 거기에 있다. 내장 도구는 앱 프로세스의 작업 폴더에서 돌고 그 보호를 하나도 거치지 않는다.
+/// 웹 도구(WebSearch · WebFetch)와 앱 MCP 도구는 그대로다.
+pub(crate) const DENIED_BUILTIN_TOOLS: &str =
+    "Read,Write,Edit,MultiEdit,NotebookEdit,Glob,Grep,Bash,BashOutput,KillShell";
+
+/// 실행 인자(110 §5 · §7): `--bare`(사용자 홈 훅·MCP 무시) · 내장 파일 도구 · 셸은 막는다([`DENIED_BUILTIN_TOOLS`]) · 권한 모드 ·
+/// MCP 설정(있으면) · 재개.
 pub(crate) fn args(
     model: &str,
     effort: &str,
@@ -26,6 +34,9 @@ pub(crate) fn args(
         model.to_string(),
         "--permission-mode".into(),
         permission_mode.to_string(),
+        // 목록은 쉼표로 이은 인자 하나(옵션이 여러 값을 받으므로 뒤 인자를 삼키지 않게).
+        "--disallowedTools".into(),
+        DENIED_BUILTIN_TOOLS.into(),
     ];
     if bare {
         a.push("--bare".into());
@@ -323,6 +334,17 @@ mod tests {
         );
         let s = a.join(" ");
         assert!(s.contains("-p --output-format stream-json --input-format stream-json"));
+        // 내장 파일 도구 · 셸은 늘 막는다(MCP 설정이 없어도) · 목록은 인자 하나.
+        assert!(
+            s.contains("--disallowedTools Read,Write,Edit,MultiEdit,NotebookEdit,Glob,Grep,Bash")
+        );
+        let bare_min = args("m", "", "default", None, None, false, "");
+        let at = bare_min
+            .iter()
+            .position(|x| x == "--disallowedTools")
+            .expect("deny flag");
+        assert_eq!(bare_min[at + 1], DENIED_BUILTIN_TOOLS);
+        assert!(!DENIED_BUILTIN_TOOLS.contains(' ') && !DENIED_BUILTIN_TOOLS.contains("mcp__"));
         assert!(
             s.contains("--bare")
                 && s.contains("--resume s1")
