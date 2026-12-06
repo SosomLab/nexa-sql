@@ -1784,6 +1784,139 @@ pub struct TableEditData {
     /// ★ 컬럼의 덧붙은 속성(이름, 글자 묶음 — `I` 자동 증가(identity) · `G` 생성(계산) 컬럼 · `M` MySQL에서 정의를 통째로 다시
     /// 써야 지켜지는 속성이 있다) — 편집기가 그 컬럼의 일부 칸을 잠그는 데 쓴다. `None` = 읽지 못했다(종전대로 잠그지 않는다).
     pub col_extra: Option<Vec<(String, String)>>,
+    /// ★ 테이블 수준 저장 옵션(132 §4 · 열쇠 = nsql-ddl `OptKey::id()` · 값 = 글 · 체크 칸은 `true`/`false`). `None` = 읽지
+    /// 못했다 → 편집기는 옵션 섹션을 잠근다(모르는 값을 덮어쓰지 않게).
+    pub options: Option<Vec<(String, String)>>,
+}
+
+/// SQLite `CREATE TABLE` 글의 꼬리 옵션(`WITHOUT ROWID` · `STRICT`) — 마지막 닫는 괄호 뒤만 본다. 순수.
+pub fn sqlite_table_flags(create_sql: &str) -> (bool, bool) {
+    let tail = create_sql
+        .rfind(')')
+        .map_or("", |i| &create_sql[i + 1..])
+        .to_ascii_uppercase();
+    let words: Vec<&str> = tail
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let without_rowid = words.windows(2).any(|w| w == ["WITHOUT", "ROWID"]);
+    (without_rowid, words.contains(&"STRICT"))
+}
+
+/// MySQL `SHOW CREATE TABLE` 글의 `AUTO_INCREMENT=n`(닫는 괄호 뒤 꼬리에서만 · 없으면 빈 글). 순수.
+/// `information_schema.tables.auto_increment`는 통계 캐시(`information_schema_stats_expiry` · 기본 하루)라 방금 바꾼 값이
+/// 안 보인다(12-06 MySQL 8.4 컨테이너 = `ALTER … AUTO_INCREMENT = 500` 뒤에도 3) → 이 글에서 읽는다.
+pub fn mysql_auto_increment(create_sql: &str) -> String {
+    let tail = create_sql.rfind(')').map_or("", |i| &create_sql[i + 1..]);
+    let upper = tail.to_ascii_uppercase();
+    let Some(i) = upper.find("AUTO_INCREMENT=") else {
+        return String::new();
+    };
+    tail[i + "AUTO_INCREMENT=".len()..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect()
+}
+
+/// 테이블 수준 저장 옵션을 한 질의로(132 §3-2 · 구조 편집기를 열 때만). 그 방언이 아는 옵션을 **전부** 돌려준다(값이 없으면
+/// 빈 글). 질의 실패 · 테이블을 못 찾음 = `None`.
+pub(crate) fn table_options(
+    s: &mut dyn Session,
+    schema: &str,
+    table: &str,
+) -> Option<Vec<(String, String)>> {
+    let dialect = s.dialect();
+    let yes = |b: bool| if b { "true" } else { "false" }.to_string();
+    let sql = match dialect {
+        Dialect::Oracle => format!(
+            "SELECT tablespace_name, compression, logging FROM all_tables WHERE owner = {} AND table_name = {}",
+            lit(schema),
+            lit(table)
+        ),
+        Dialect::Postgres => format!(
+            "SELECT COALESCE(ts.spcname, ''), COALESCE((SELECT o.option_value FROM pg_options_to_table(c.reloptions) o WHERE o.option_name = 'fillfactor'), ''), c.relpersistence::text, COALESCE(am.amname, '') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace LEFT JOIN pg_am am ON am.oid = c.relam WHERE n.nspname = {} AND c.relname = {}",
+            lit(schema),
+            lit(table)
+        ),
+        Dialect::Mysql => format!(
+            "SELECT t.engine, t.row_format, ccsa.character_set_name, t.table_collation FROM information_schema.tables t LEFT JOIN information_schema.collation_character_set_applicability ccsa ON ccsa.collation_name = t.table_collation WHERE t.table_schema = {} AND t.table_name = {}",
+            lit(schema),
+            lit(table)
+        ),
+        Dialect::Mssql => {
+            let obj = lit(&format!("{}.{}", quote_ident(dialect, schema), quote_ident(dialect, table)));
+            format!(
+                "SELECT TOP 1 p.data_compression_desc, ds.name FROM sys.indexes i JOIN sys.partitions p ON p.object_id = i.object_id AND p.index_id = i.index_id JOIN sys.data_spaces ds ON ds.data_space_id = i.data_space_id WHERE i.object_id = OBJECT_ID({obj}) AND i.index_id IN (0, 1) ORDER BY p.partition_number"
+            )
+        }
+        Dialect::Sqlite => format!(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = {}",
+            lit(table)
+        ),
+        _ => return None,
+    };
+    let rs = query(s, &sql).ok()?;
+    let r = rs.rows.first()?;
+    let kv = |k: &str, v: String| (k.to_string(), v);
+    Some(match dialect {
+        Dialect::Oracle => vec![
+            kv("tablespace", col(r, 0)),
+            kv(
+                "compression",
+                yes(col(r, 1).eq_ignore_ascii_case("ENABLED")),
+            ),
+            // 파티션 테이블은 테이블 수준 값이 비어 있다 — 모르는 것을 "꺼짐"으로 보이지 않는다.
+            kv(
+                "logging",
+                match col(r, 2).to_ascii_uppercase().as_str() {
+                    "YES" => yes(true),
+                    "NO" => yes(false),
+                    _ => String::new(),
+                },
+            ),
+        ],
+        Dialect::Postgres => vec![
+            kv("tablespace", col(r, 0)),
+            kv("fillfactor", col(r, 1)),
+            kv("logging", yes(col(r, 2) != "u")),
+            kv("access_method", col(r, 3)),
+        ],
+        Dialect::Mysql => {
+            let head = [col(r, 0), col(r, 1), col(r, 2), col(r, 3)];
+            // 다음 AUTO_INCREMENT 값은 사전이 아니라 `SHOW CREATE TABLE` 글에서(위 함수의 까닭) — 못 읽으면 빈 글.
+            let auto = query(
+                s,
+                &format!(
+                    "SHOW CREATE TABLE {}.{}",
+                    quote_ident(dialect, schema),
+                    quote_ident(dialect, table)
+                ),
+            )
+            .ok()
+            .and_then(|rs| rs.rows.first().map(|r| mysql_auto_increment(&col(r, 1))))
+            .unwrap_or_default();
+            let [engine, row_format, charset, collation] = head;
+            vec![
+                kv("engine", engine),
+                kv("row_format", row_format.to_ascii_uppercase()),
+                kv("default_charset", charset),
+                kv("default_collation", collation),
+                kv("auto_increment", auto),
+            ]
+        }
+        Dialect::Mssql => vec![
+            kv("compression", col(r, 0).to_ascii_uppercase()),
+            kv("filegroup", col(r, 1)),
+        ],
+        Dialect::Sqlite => {
+            let (without_rowid, strict) = sqlite_table_flags(&col(r, 0));
+            vec![
+                kv("without_rowid", yes(without_rowid)),
+                kv("strict", yes(strict)),
+            ]
+        }
+        _ => return None,
+    })
 }
 
 /// 컬럼의 자동 증가 · 생성 컬럼 여부를 한 질의로(방언별 사전 · T-525 · 11-29) — 속성이 있는 컬럼만 돌려준다.
@@ -2302,6 +2435,7 @@ pub fn table_edit_load(
     let col_extra = col_extras(s, schema, table);
     let index_comment = index_comments(s, schema, table);
     let col_deps = column_dependents(s, schema, table);
+    let options = table_options(s, schema, table);
     Ok(TableEditData {
         cols,
         detail,
@@ -2311,6 +2445,7 @@ pub fn table_edit_load(
         index_comment,
         col_deps,
         col_extra,
+        options,
     })
 }
 
@@ -5144,6 +5279,46 @@ mod tests {
     }
 
     use super::*;
+
+    /// SQLite 꼬리 옵션: 마지막 닫는 괄호 뒤만 본다(컬럼 이름 · 기본값 글 안의 낱말에 속지 않는다).
+    #[test]
+    fn sqlite_table_flags_read_tail_only() {
+        assert_eq!(
+            sqlite_table_flags("CREATE TABLE t (id INT)"),
+            (false, false)
+        );
+        assert_eq!(
+            sqlite_table_flags("CREATE TABLE t (id INT PRIMARY KEY) WITHOUT ROWID"),
+            (true, false)
+        );
+        assert_eq!(
+            sqlite_table_flags("CREATE TABLE t (id INT PRIMARY KEY) strict , without  rowid"),
+            (true, true)
+        );
+        assert_eq!(
+            sqlite_table_flags("CREATE TABLE t (strict TEXT DEFAULT 'WITHOUT ROWID')"),
+            (false, false)
+        );
+        assert_eq!(sqlite_table_flags(""), (false, false));
+    }
+
+    #[test]
+    fn mysql_auto_increment_reads_tail_only() {
+        assert_eq!(
+            mysql_auto_increment(
+                "CREATE TABLE `t` (\n  `id` int NOT NULL AUTO_INCREMENT,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB AUTO_INCREMENT=500 DEFAULT CHARSET=utf8mb4"
+            ),
+            "500"
+        );
+        // 값이 1이면 서버가 꼬리에 싣지 않는다 · 컬럼의 AUTO_INCREMENT 낱말은 값이 아니다.
+        assert_eq!(
+            mysql_auto_increment(
+                "CREATE TABLE `t` (`id` int NOT NULL AUTO_INCREMENT) ENGINE=InnoDB"
+            ),
+            ""
+        );
+        assert_eq!(mysql_auto_increment(""), "");
+    }
 
     /// T-530: 옛 SQLite가 타입에 붙여 내는 생성 선언 꼬리를 뗀다 · 보통 타입은 그대로.
     #[test]

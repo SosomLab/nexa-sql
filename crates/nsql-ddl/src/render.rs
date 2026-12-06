@@ -718,6 +718,8 @@ pub(crate) fn plan(d: Dialect, t: &Table, changes: &[Change]) -> Plan {
             _ => {}
         }
     }
+    // 8-1) 저장 옵션(132 §4) — 바뀐 옵션 하나에 문장 하나. 다시 쓰는 옵션은 다른 변경이 끝난 뒤에 온다.
+    table_options(d, t, &tq, changes, &mut o);
     // 9) 테이블 이름(맨 끝 — 앞의 문장은 모두 옛 이름을 쓴다).
     for c in changes {
         if let Change::RenameTable { to } = c {
@@ -951,6 +953,215 @@ fn alter_columns(d: Dialect, t: &Table, tq: &str, changes: &[Change], o: &mut Ou
     }
 }
 
+/// 옵션 값으로 받아도 되는 낱말(엔진 · 문자셋 · 정렬 이름) — 영숫자 · `_` · `$`뿐. 그 밖은 문장에 넣지 않는다.
+fn word(v: &str) -> Option<&str> {
+    let v = v.trim();
+    (!v.is_empty()
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+    .then_some(v)
+}
+
+/// 양의 정수 글.
+fn digits(v: &str) -> Option<&str> {
+    let v = v.trim();
+    (!v.is_empty() && v.len() <= 19 && v.chars().all(|c| c.is_ascii_digit())).then_some(v)
+}
+
+fn truthy(v: &str) -> bool {
+    v.trim().eq_ignore_ascii_case("true")
+}
+
+/// 고르기 목록 안의 값(대소문자 무시 → 목록의 표기로).
+fn choice(spec: &crate::OptSpec, v: &str) -> Option<&'static str> {
+    match spec.input {
+        crate::OptInput::Choice(list) => list
+            .iter()
+            .copied()
+            .find(|c| c.eq_ignore_ascii_case(v.trim())),
+        _ => None,
+    }
+}
+
+/// 기존 테이블의 저장 옵션 변경 → 문장. 새 테이블에서만 정할 수 있는 옵션 · 읽기 전용 옵션은 막고(재생성 필요),
+/// 받을 수 없는 값은 막는다(지원 안 함). MySQL의 기본 문자셋 · 정렬은 한 문장으로 묶는다.
+fn table_options(d: Dialect, t: &Table, tq: &str, changes: &[Change], o: &mut Out) {
+    use crate::{OptChange, OptKey};
+    let caps = crate::caps(d);
+    let mut charset: Option<&str> = None;
+    let mut collation: Option<&str> = None;
+    for c in changes {
+        let Change::TableOption { key, to, .. } = c else {
+            continue;
+        };
+        let what = format!("{} · {}", t.name, key.id());
+        let Some(spec) = caps.option(*key) else {
+            o.block(&what, Reason::NotSupported);
+            continue;
+        };
+        if matches!(spec.change, OptChange::CreateOnly | OptChange::ReadOnly) {
+            o.block(&what, Reason::NeedsRebuild);
+            continue;
+        }
+        let risk = if spec.change == OptChange::Rewrites {
+            Risk::Warn
+        } else {
+            Risk::Safe
+        };
+        let sql = match (d, key) {
+            // 인덱스를 쓸 수 있는 채로 옮긴다(12.2↑ · 그 아래 판은 이 문장을 거절한다 = 아무것도 바뀌지 않는다).
+            (Dialect::Oracle, OptKey::Tablespace) if !to.trim().is_empty() => Some(format!(
+                "ALTER TABLE {tq} MOVE TABLESPACE {} UPDATE INDEXES",
+                ident(d, to.trim())
+            )),
+            (Dialect::Oracle, OptKey::Compression) => Some(format!(
+                "ALTER TABLE {tq} {}",
+                if truthy(to) { "COMPRESS" } else { "NOCOMPRESS" }
+            )),
+            (Dialect::Oracle, OptKey::Logging) => Some(format!(
+                "ALTER TABLE {tq} {}",
+                if truthy(to) { "LOGGING" } else { "NOLOGGING" }
+            )),
+            (Dialect::Postgres, OptKey::Tablespace) if !to.trim().is_empty() => Some(format!(
+                "ALTER TABLE {tq} SET TABLESPACE {}",
+                ident(d, to.trim())
+            )),
+            (Dialect::Postgres, OptKey::FillFactor) => {
+                if to.trim().is_empty() {
+                    Some(format!("ALTER TABLE {tq} RESET (fillfactor)"))
+                } else {
+                    digits(to).map(|n| format!("ALTER TABLE {tq} SET (fillfactor = {n})"))
+                }
+            }
+            (Dialect::Postgres, OptKey::Logging) => Some(format!(
+                "ALTER TABLE {tq} SET {}",
+                if truthy(to) { "LOGGED" } else { "UNLOGGED" }
+            )),
+            (Dialect::Mssql, OptKey::Compression) => choice(spec, to)
+                .map(|v| format!("ALTER TABLE {tq} REBUILD WITH (DATA_COMPRESSION = {v})")),
+            (Dialect::Mysql, OptKey::Engine) => {
+                word(to).map(|v| format!("ALTER TABLE {tq} ENGINE = {v}"))
+            }
+            (Dialect::Mysql, OptKey::RowFormat) => {
+                choice(spec, to).map(|v| format!("ALTER TABLE {tq} ROW_FORMAT = {v}"))
+            }
+            (Dialect::Mysql, OptKey::AutoIncrement) => {
+                digits(to).map(|n| format!("ALTER TABLE {tq} AUTO_INCREMENT = {n}"))
+            }
+            (Dialect::Mysql, OptKey::DefaultCharset) => match word(to) {
+                Some(v) => {
+                    charset = Some(v);
+                    continue;
+                }
+                None => None,
+            },
+            (Dialect::Mysql, OptKey::DefaultCollation) => match word(to) {
+                Some(v) => {
+                    collation = Some(v);
+                    continue;
+                }
+                None => None,
+            },
+            _ => None,
+        };
+        match sql {
+            Some(s) => o.push(s, risk),
+            None => o.block(&what, Reason::NotSupported),
+        }
+    }
+    // 기본 문자셋 · 정렬 — 앞으로 더하는 컬럼의 기본값만 바꾼다(`CONVERT TO` 아님 · D-586 f).
+    let tail = match (charset, collation) {
+        (Some(cs), Some(co)) => Some(format!("DEFAULT CHARACTER SET {cs} COLLATE {co}")),
+        (Some(cs), None) => Some(format!("DEFAULT CHARACTER SET {cs}")),
+        (None, Some(co)) => Some(format!("DEFAULT COLLATE {co}")),
+        (None, None) => None,
+    };
+    if let Some(tail) = tail {
+        o.push(format!("ALTER TABLE {tq} {tail}"), Risk::Safe);
+    }
+}
+
+/// 새 테이블의 옵션 절: (`CREATE` 뒤 낱말 · 닫는 괄호 뒤 꼬리). 받을 수 없는 값은 싣지 않는다.
+fn create_options(d: Dialect, t: &Table) -> (&'static str, String) {
+    use crate::OptKey as K;
+    let caps = crate::caps(d);
+    let has = |k: K| caps.option(k).is_some();
+    let val = |k: K| t.option(k).trim();
+    let mut head = "";
+    let mut tail = String::new();
+    match d {
+        Dialect::Oracle => {
+            if !val(K::Tablespace).is_empty() {
+                tail.push_str(&format!(" TABLESPACE {}", ident(d, val(K::Tablespace))));
+            }
+            if truthy(val(K::Compression)) {
+                tail.push_str(" COMPRESS");
+            }
+            if val(K::Logging).eq_ignore_ascii_case("false") {
+                tail.push_str(" NOLOGGING");
+            }
+        }
+        Dialect::Postgres => {
+            if val(K::Logging).eq_ignore_ascii_case("false") {
+                head = "UNLOGGED ";
+            }
+            if let Some(am) = word(val(K::AccessMethod)) {
+                tail.push_str(&format!(" USING {am}"));
+            }
+            if let Some(n) = digits(val(K::FillFactor)) {
+                tail.push_str(&format!(" WITH (fillfactor = {n})"));
+            }
+            if !val(K::Tablespace).is_empty() {
+                tail.push_str(&format!(" TABLESPACE {}", ident(d, val(K::Tablespace))));
+            }
+        }
+        Dialect::Mssql => {
+            if !val(K::Filegroup).is_empty() {
+                tail.push_str(&format!(" ON {}", brack(val(K::Filegroup))));
+            }
+            let comp = caps
+                .option(K::Compression)
+                .and_then(|s| choice(s, val(K::Compression)));
+            if let Some(v) = comp.filter(|v| *v != "NONE") {
+                tail.push_str(&format!(" WITH (DATA_COMPRESSION = {v})"));
+            }
+        }
+        Dialect::Mysql => {
+            if let Some(v) = word(val(K::Engine)) {
+                tail.push_str(&format!(" ENGINE = {v}"));
+            }
+            let rf = caps
+                .option(K::RowFormat)
+                .and_then(|s| choice(s, val(K::RowFormat)));
+            if let Some(v) = rf.filter(|v| *v != "DEFAULT") {
+                tail.push_str(&format!(" ROW_FORMAT = {v}"));
+            }
+            if let Some(v) = word(val(K::DefaultCharset)) {
+                tail.push_str(&format!(" DEFAULT CHARACTER SET {v}"));
+            }
+            if let Some(v) = word(val(K::DefaultCollation)) {
+                tail.push_str(&format!(" COLLATE {v}"));
+            }
+            if let Some(n) = digits(val(K::AutoIncrement)) {
+                tail.push_str(&format!(" AUTO_INCREMENT = {n}"));
+            }
+        }
+        Dialect::Sqlite => {
+            let mut parts = Vec::new();
+            if has(K::WithoutRowid) && truthy(val(K::WithoutRowid)) {
+                parts.push("WITHOUT ROWID");
+            }
+            if has(K::Strict) && truthy(val(K::Strict)) {
+                parts.push("STRICT");
+            }
+            if !parts.is_empty() {
+                tail.push_str(&format!(" {}", parts.join(", ")));
+            }
+        }
+    }
+    (head, tail)
+}
+
 /// 새 테이블: `CREATE TABLE` 한 문장 + 인덱스 + 코멘트.
 #[must_use]
 pub fn create_table(d: Dialect, t: &Table) -> Vec<Stmt> {
@@ -970,7 +1181,8 @@ pub fn create_table(d: Dialect, t: &Table) -> Vec<Stmt> {
             lines.push(format!("    {}", key_clause(d, k)));
         }
     }
-    let mut sql = format!("CREATE TABLE {tq} (\n{}\n)", lines.join(",\n"));
+    let (head, tail) = create_options(d, t);
+    let mut sql = format!("CREATE {head}TABLE {tq} (\n{}\n){tail}", lines.join(",\n"));
     if d == Dialect::Mysql && !t.comment.is_empty() {
         sql.push_str(&format!(" COMMENT = {}", lit(&t.comment)));
     }

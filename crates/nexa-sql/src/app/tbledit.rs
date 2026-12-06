@@ -129,6 +129,29 @@ fn index_comment_of(d: &TableEditData, name: &str) -> String {
 
 /// 카탈로그가 읽은 것 → 편집 모델. 제약에 딸린 인덱스(기본 키·유니크와 같은 이름 · MySQL `PRIMARY`)는 인덱스 목록에서 뺀다
 /// (제약을 지우면 함께 사라지는 것을 따로 지우게 두지 않는다). 순수.
+/// 읽어 온 저장 옵션(열쇠 글 · 값) → 모델의 옵션 목록(132 §4). 그 방언의 능력표에 있는 열쇠만 · 표의 순서대로 · 읽은 값이
+/// 없는 열쇠는 빈 글. 읽지 못했으면(`None`) 빈 목록 = 편집기가 옵션 섹션을 잠근다.
+pub(crate) fn options_model(
+    dialect: nsql_ddl::Dialect,
+    read: Option<&[(String, String)]>,
+) -> Vec<nsql_ddl::TableOption> {
+    let Some(read) = read else {
+        return Vec::new();
+    };
+    nsql_ddl::caps(dialect)
+        .options
+        .iter()
+        .map(|spec| nsql_ddl::TableOption {
+            key: spec.key,
+            value: read
+                .iter()
+                .find(|(k, _)| k == spec.key.id())
+                .map(|(_, v)| v.trim().to_string())
+                .unwrap_or_default(),
+        })
+        .collect()
+}
+
 pub(crate) fn to_model(schema: &str, table: &str, d: &TableEditData) -> nsql_ddl::Table {
     let mut cols: Vec<&nsql_catalog::ColumnInfo> = d.cols.iter().collect();
     cols.sort_by_key(|c| c.position);
@@ -253,6 +276,7 @@ pub(crate) fn to_model(schema: &str, table: &str, d: &TableEditData) -> nsql_ddl
         columns,
         keys,
         indexes,
+        options: Vec::new(),
     }
 }
 
@@ -801,7 +825,8 @@ impl App {
                 return;
             }
         };
-        let model = to_model(schema, table, &data);
+        let mut model = to_model(schema, table, &data);
+        model.options = options_model(tab.view.dialect(), data.options.as_deref());
         match why {
             TbPending::None => {}
             TbPending::Load | TbPending::Reload { ok: true } => {
@@ -1597,13 +1622,38 @@ mod tests {
         assert!(!edit_entry(K::Sequence));
     }
 
-    /// 종류별 섹션: 테이블은 종전 넷 그대로 · 없는 섹션으로는 가지 않는다.
+    /// 읽은 옵션 → 모델: 능력표의 열쇠 전부 · 표 순서 · 모르는 열쇠는 버림 · 못 읽었으면 빈 목록(= 섹션 잠금).
+    #[test]
+    fn options_model_follows_caps() {
+        let read = vec![
+            ("row_format".to_string(), "DYNAMIC".to_string()),
+            ("engine".to_string(), " InnoDB ".to_string()),
+            ("bogus".to_string(), "x".to_string()),
+        ];
+        let m = options_model(nsql_ddl::Dialect::Mysql, Some(&read));
+        let keys: Vec<_> = m.iter().map(|o| o.key.id()).collect();
+        assert_eq!(
+            keys,
+            [
+                "engine",
+                "row_format",
+                "default_charset",
+                "default_collation",
+                "auto_increment"
+            ]
+        );
+        assert_eq!(m[0].value, "InnoDB");
+        assert_eq!(m[2].value, "");
+        assert!(options_model(nsql_ddl::Dialect::Mysql, None).is_empty());
+    }
+
+    /// 종류별 섹션: 테이블 = 컬럼 · 키 · 인덱스 · 옵션 · 기록 · 없는 섹션으로는 가지 않는다.
     #[test]
     fn sections_follow_kind() {
         use crate::tbledit_view::Section as S;
         assert_eq!(
             S::of(nsql_ddl::EditKind::Table),
-            &[S::Columns, S::Keys, S::Indexes, S::History]
+            &[S::Columns, S::Keys, S::Indexes, S::Options, S::History]
         );
         assert!(!S::of(nsql_ddl::EditKind::Sequence).contains(&S::Columns));
         assert!(!S::of(nsql_ddl::EditKind::View).contains(&S::Keys));
@@ -1656,6 +1706,7 @@ mod tests {
             index_comment: None,
             col_deps: None,
             col_extra: None,
+            options: None,
         }
     }
 

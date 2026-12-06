@@ -10,6 +10,7 @@ use nexa_ctl::geom::{Point, Rect};
 use nexa_ctl::theme::Theme;
 use nexa_ctl::{Control, InputEvent, Invalidations, Key, TextBox, Widget};
 use nsql_ddl::{Column, Dialect, Index, KeyKind, Plan, Reason, Table};
+use nsql_i18n::area::Tbe2Msg;
 use nsql_i18n::{t, tf, Msg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +18,8 @@ pub(crate) enum Section {
     Columns,
     Keys,
     Indexes,
+    /// 테이블 수준 저장 옵션(132 §4 · 행 = 옵션 하나 · 속성 · 값 · 설명).
+    Options,
     /// 이 탭에서 적용한 스크립트들(읽기 전용 · 119 F-15).
     History,
 }
@@ -27,6 +30,7 @@ impl Section {
             "columns" => Some(Self::Columns),
             "keys" => Some(Self::Keys),
             "indexes" => Some(Self::Indexes),
+            "options" => Some(Self::Options),
             "history" => Some(Self::History),
             _ => None,
         }
@@ -36,13 +40,20 @@ impl Section {
             Self::Columns => "columns",
             Self::Keys => "keys",
             Self::Indexes => "indexes",
+            Self::Options => "options",
             Self::History => "history",
         }
     }
     /// 그 종류의 객체를 열었을 때 보이는 섹션(132 §3-1 · 순서 = 탭 버튼 순서). 2단계 조각이 종류별 섹션을 여기에 더한다.
     pub(crate) fn of(kind: nsql_ddl::EditKind) -> &'static [Section] {
         match kind {
-            nsql_ddl::EditKind::Table => &[Self::Columns, Self::Keys, Self::Indexes, Self::History],
+            nsql_ddl::EditKind::Table => &[
+                Self::Columns,
+                Self::Keys,
+                Self::Indexes,
+                Self::Options,
+                Self::History,
+            ],
             // 뷰 = 컬럼(읽기 전용 + 코멘트) · 시퀀스 = 속성 — 그 조각(S-3 · S-4)에서 채운다. 그때까지는 기록만.
             nsql_ddl::EditKind::View => &[Self::Columns, Self::History],
             nsql_ddl::EditKind::Sequence => &[Self::History],
@@ -53,8 +64,29 @@ impl Section {
             Self::Columns => Msg::TbeSecColumns,
             Self::Keys => Msg::TbeSecKeys,
             Self::Indexes => Msg::TbeSecIndexes,
+            Self::Options => Tbe2Msg::SecOptions.msg(),
             Self::History => Msg::TbeSecHistory,
         }
+    }
+}
+
+/// 저장 옵션의 화면 이름.
+fn opt_label(key: nsql_ddl::OptKey) -> Msg {
+    use nsql_ddl::OptKey as K;
+    match key {
+        K::Tablespace => Tbe2Msg::OptTablespace.msg(),
+        K::Compression => Tbe2Msg::OptCompression.msg(),
+        K::Logging => Tbe2Msg::OptLogging.msg(),
+        K::FillFactor => Tbe2Msg::OptFillFactor.msg(),
+        K::AccessMethod => Tbe2Msg::OptAccessMethod.msg(),
+        K::Engine => Tbe2Msg::OptEngine.msg(),
+        K::RowFormat => Tbe2Msg::OptRowFormat.msg(),
+        K::DefaultCharset => Tbe2Msg::OptDefaultCharset.msg(),
+        K::DefaultCollation => Tbe2Msg::OptDefaultCollation.msg(),
+        K::AutoIncrement => Tbe2Msg::OptAutoIncrement.msg(),
+        K::Filegroup => Tbe2Msg::OptFilegroup.msg(),
+        K::WithoutRowid => Tbe2Msg::OptWithoutRowid.msg(),
+        K::Strict => Tbe2Msg::OptStrict.msg(),
     }
 }
 
@@ -111,6 +143,23 @@ const COLS_KEYS: &[ColSpec] = &[
     ColSpec {
         title: Msg::TbeColDefinition,
         weight: 40,
+        check: false,
+    },
+];
+const COLS_OPTIONS: &[ColSpec] = &[
+    ColSpec {
+        title: Tbe2Msg::ColProperty.msg(),
+        weight: 26,
+        check: false,
+    },
+    ColSpec {
+        title: Tbe2Msg::ColValue.msg(),
+        weight: 24,
+        check: false,
+    },
+    ColSpec {
+        title: Tbe2Msg::ColNote.msg(),
+        weight: 50,
         check: false,
     },
 ];
@@ -1131,6 +1180,7 @@ impl TableEditView {
             Section::Columns => COLS_COLUMNS,
             Section::Keys => COLS_KEYS,
             Section::Indexes => COLS_INDEXES,
+            Section::Options => COLS_OPTIONS,
             Section::History => COLS_HISTORY,
         }
     }
@@ -1140,7 +1190,47 @@ impl TableEditView {
             Section::Columns => self.edit.columns.len(),
             Section::Keys => self.edit.keys.len(),
             Section::Indexes => self.edit.indexes.len(),
+            Section::Options => self.opt_specs().len(),
             Section::History => self.history.len(),
+        }
+    }
+
+    /// 이 방언이 아는 저장 옵션(능력표 순서 = 옵션 섹션의 행).
+    fn opt_specs(&self) -> &'static [nsql_ddl::OptSpec] {
+        nsql_ddl::caps(self.dialect()).options
+    }
+
+    /// 옵션 값을 서버에서 읽었는가(새 테이블은 읽을 것이 없다 = 고칠 수 있다). 읽지 못했으면 섹션 전체를 잠근다 —
+    /// 모르는 값을 덮어쓰지 않는다.
+    fn opts_known(&self) -> bool {
+        self.is_new || !self.orig.options.is_empty()
+    }
+
+    /// 옵션 행의 값 칸을 고칠 수 있는가: 읽기 전용 옵션은 늘 잠금 · 새 테이블 전용 옵션은 새 테이블에서만.
+    fn opt_editable(&self, row: usize) -> bool {
+        let Some(spec) = self.opt_specs().get(row) else {
+            return false;
+        };
+        self.opts_known()
+            && match spec.change {
+                nsql_ddl::OptChange::ReadOnly => false,
+                nsql_ddl::OptChange::CreateOnly => self.is_new,
+                nsql_ddl::OptChange::Cheap | nsql_ddl::OptChange::Rewrites => true,
+            }
+    }
+
+    fn opt_note(&self, spec: &nsql_ddl::OptSpec) -> Msg {
+        if !self.opts_known() {
+            return Tbe2Msg::NoteUnread.msg();
+        }
+        match (spec.key, spec.change) {
+            (nsql_ddl::OptKey::DefaultCharset | nsql_ddl::OptKey::DefaultCollation, _) => {
+                Tbe2Msg::NoteCharset.msg()
+            }
+            (_, nsql_ddl::OptChange::Cheap) => Tbe2Msg::NoteCheap.msg(),
+            (_, nsql_ddl::OptChange::Rewrites) => Tbe2Msg::NoteRewrites.msg(),
+            (_, nsql_ddl::OptChange::CreateOnly) => Tbe2Msg::NoteCreateOnly.msg(),
+            (_, nsql_ddl::OptChange::ReadOnly) => Tbe2Msg::NoteReadOnly.msg(),
         }
     }
 
@@ -1190,6 +1280,15 @@ impl TableEditView {
                 .and_then(|h| h.get(col))
                 .cloned()
                 .unwrap_or_default(),
+            Section::Options => {
+                self.opt_specs()
+                    .get(row)
+                    .map_or_else(String::new, |spec| match col {
+                        0 => t(opt_label(spec.key)).to_string(),
+                        1 => self.edit.option(spec.key).to_string(),
+                        _ => t(self.opt_note(spec)).to_string(),
+                    })
+            }
             Section::Indexes => {
                 self.edit
                     .indexes
@@ -1235,6 +1334,7 @@ impl TableEditView {
                 _ => self.index_lock(row).is_none(),
             },
             Section::History => false,
+            Section::Options => col == 1 && self.opt_editable(row),
             Section::Keys => {
                 let Some(k) = self.edit.keys.get(row) else {
                     return false;
@@ -1336,6 +1436,15 @@ impl TableEditView {
                 }
             }
             Section::History => return false,
+            Section::Options => {
+                let Some(spec) = self.opt_specs().get(row) else {
+                    return false;
+                };
+                if col != 1 || !self.opt_editable(row) {
+                    return false;
+                }
+                self.edit.set_option(spec.key, text.trim());
+            }
             Section::Indexes => match col {
                 0 => {
                     let Some(i) = self.edit.indexes.get_mut(row) else {
@@ -1392,6 +1501,18 @@ impl TableEditView {
                     Some(c) => c.nullable = !c.nullable,
                     None => return false,
                 }
+            }
+            // 켬/끔 옵션은 Space · 클릭으로 뒤집는다(값 글 = true / false).
+            (Section::Options, 1) => {
+                let Some(spec) = self.opt_specs().get(row) else {
+                    return false;
+                };
+                if spec.input != nsql_ddl::OptInput::Bool || !self.opt_editable(row) {
+                    return false;
+                }
+                let now = self.edit.option(spec.key).eq_ignore_ascii_case("true");
+                self.edit
+                    .set_option(spec.key, if now { "false" } else { "true" });
             }
             (Section::Indexes, 1) => {
                 let Some(now) = self.edit.indexes.get(row).map(|i| i.unique) else {
@@ -1485,7 +1606,7 @@ impl TableEditView {
                     },
                 );
             }
-            Section::History => return false,
+            Section::History | Section::Options => return false,
             Section::Indexes => {
                 // 이름 = 틀에서(설정 `tbledit.index_name`) — 컬럼을 적으면 따라 바뀐다(직접 고치기 전까지).
                 let name = self.index_auto(None, &[], false);
@@ -1516,7 +1637,7 @@ impl TableEditView {
             Section::Keys => {
                 self.edit.keys.remove(row);
             }
-            Section::History => return false,
+            Section::History | Section::Options => return false,
             Section::Indexes => {
                 self.edit.indexes.remove(row);
             }
@@ -1696,6 +1817,19 @@ impl TableEditView {
                 None => "",
             },
             Section::History => "",
+            Section::Options => match self.opt_specs().get(row) {
+                Some(spec)
+                    if !self.is_new
+                        && !self
+                            .orig
+                            .option(spec.key)
+                            .trim()
+                            .eq_ignore_ascii_case(self.edit.option(spec.key).trim()) =>
+                {
+                    "*"
+                }
+                _ => "",
+            },
             Section::Indexes => match self.edit.indexes.get(row) {
                 Some(i) => match i
                     .origin
@@ -2409,6 +2543,7 @@ impl TableEditView {
                     Section::Columns => self.edit.columns.len(),
                     Section::Keys => self.edit.keys.len(),
                     Section::Indexes => self.edit.indexes.len(),
+                    Section::Options => self.opt_specs().len(),
                     Section::History => self.history.len(),
                 };
                 (
@@ -2422,7 +2557,7 @@ impl TableEditView {
         let has_row = self.sel_row < self.rows();
         let cols_sec = self.section == Section::Columns;
         // 기록 섹션은 읽기 전용(행 추가·삭제 없음).
-        let ro = ro || self.section == Section::History;
+        let ro = ro || matches!(self.section, Section::History | Section::Options);
         left.push((Btn::Add, t(Msg::TbeBtnAdd).to_string(), !ro, false));
         left.push((
             Btn::Remove,
@@ -2951,6 +3086,7 @@ mod tests {
                 comment: String::new(),
                 options: String::new(),
             }],
+            options: Vec::new(),
         });
         v
     }
@@ -3501,5 +3637,68 @@ mod tests {
         // 새로 더한 제약은 잠금과 무관.
         assert!(v.add_row());
         assert!(v.cell_editable(1, 2));
+    }
+    /// 옵션 섹션(132 §4): 읽은 값을 보이고 · 값 칸만 고치고 · 새 테이블 전용 옵션은 잠그고 · 못 읽었으면 전부 잠근다.
+    #[test]
+    fn options_section_edits_values_only() {
+        use nsql_ddl::OptKey as K;
+        let mut v = TableEditView::new(Dialect::Postgres, "public", "t", false);
+        let mut orig = Table {
+            schema: "public".into(),
+            name: "t".into(),
+            ..Table::default()
+        };
+        orig.columns.push(Column {
+            name: "id".into(),
+            data_type: "integer".into(),
+            ..Column::default()
+        });
+        for (k, val) in [
+            (K::Tablespace, ""),
+            (K::FillFactor, ""),
+            (K::Logging, "true"),
+            (K::AccessMethod, "heap"),
+        ] {
+            orig.set_option(k, val);
+        }
+        v.load(orig.clone());
+        v.set_section(Section::Options);
+        assert_eq!(v.rows(), 4);
+        assert_eq!(v.cell_text(3, 1), "heap");
+        // 속성 · 설명 칸은 못 고친다 · 접근 방식은 새 테이블 전용.
+        assert!(!v.cell_editable(1, 0));
+        assert!(!v.cell_editable(1, 2));
+        assert!(v.cell_editable(1, 1));
+        assert!(!v.cell_editable(3, 1));
+        assert!(!v.set_cell(3, 1, "columnar"));
+        // 행 추가 · 삭제 없음.
+        assert!(!v.add_row());
+        assert!(!v.remove_row(0));
+        // fillfactor = 80 → 문장 하나 · 바뀐 줄 표식.
+        assert!(v.set_cell(1, 1, " 80 "));
+        assert_eq!(v.row_mark(1), "*");
+        assert_eq!(v.row_mark(0), "");
+        let sqls: Vec<&str> = v.plan().stmts.iter().map(|s| s.sql.as_str()).collect();
+        assert_eq!(sqls, ["ALTER TABLE public.t SET (fillfactor = 80)"]);
+        // 켬/끔 옵션은 토글 · 글 옵션은 토글 안 됨.
+        assert!(v.toggle(2, 1));
+        assert_eq!(v.cell_text(2, 1), "false");
+        assert!(!v.toggle(1, 1));
+        assert!(v
+            .plan()
+            .stmts
+            .iter()
+            .any(|s| s.sql.ends_with("SET UNLOGGED")));
+        // 옵션을 읽지 못한 테이블 = 전부 잠금.
+        let mut bare = orig;
+        bare.options.clear();
+        v.load(bare);
+        v.set_section(Section::Options);
+        assert!(!v.cell_editable(1, 1));
+        assert!(!v.set_cell(1, 1, "80"));
+        // 새 테이블 = 새 테이블 전용 옵션도 연다.
+        let mut n = TableEditView::new(Dialect::Postgres, "public", "", true);
+        n.set_section(Section::Options);
+        assert!(n.cell_editable(3, 1));
     }
 }

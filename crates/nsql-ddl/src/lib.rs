@@ -299,9 +299,38 @@ pub struct Table {
     pub columns: Vec<Column>,
     pub keys: Vec<Key>,
     pub indexes: Vec<Index>,
+    /// 테이블 수준 저장 옵션(132 §4 · 서버에서 읽은 것만 — 읽지 않은 옵션은 문장에 싣지 않는다).
+    pub options: Vec<TableOption>,
+}
+
+/// 저장 옵션 하나. 값 = 글 그대로(체크 칸은 `"true"` / `"false"` · 빈 글 = 정하지 않음).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableOption {
+    pub key: OptKey,
+    pub value: String,
 }
 
 impl Table {
+    /// 그 옵션의 값(없으면 빈 글).
+    #[must_use]
+    pub fn option(&self, key: OptKey) -> &str {
+        self.options
+            .iter()
+            .find(|o| o.key == key)
+            .map_or("", |o| o.value.as_str())
+    }
+
+    /// 옵션 값을 넣는다(있으면 바꾸고 없으면 더한다).
+    pub fn set_option(&mut self, key: OptKey, value: &str) {
+        match self.options.iter_mut().find(|o| o.key == key) {
+            Some(o) => o.value = value.to_string(),
+            None => self.options.push(TableOption {
+                key,
+                value: value.to_string(),
+            }),
+        }
+    }
+
     /// 서버에서 읽은 모델을 편집 시작점으로: 모든 항목의 `origin`을 자기 이름으로 채운 사본.
     #[must_use]
     pub fn editable(&self) -> Table {
@@ -364,6 +393,12 @@ pub enum Change {
     TableComment {
         to: String,
         from: String,
+    },
+    /// 저장 옵션 하나의 값이 달라졌다(132 §4 · 문장은 이 옵션 하나만 싣는다).
+    TableOption {
+        key: OptKey,
+        from: String,
+        to: String,
     },
     AddKey(Key),
     DropKey(Key),
@@ -538,6 +573,11 @@ fn lis_keep(seq: &[usize]) -> Vec<bool> {
     keep
 }
 
+/// 옵션 값 비교 — 앞뒤 공백 · 대소문자는 무시한다(서버는 `InnoDB`로 돌려주고 사람은 `innodb`로 친다).
+fn opt_eq(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
 /// 원본 ↔ 편집 모델의 차이. 순서는 뜻이 없다(실행 순서는 [`plan`]이 정한다).
 #[must_use]
 pub fn diff(orig: &Table, edit: &Table) -> Vec<Change> {
@@ -697,6 +737,17 @@ pub fn diff(orig: &Table, edit: &Table) -> Vec<Change> {
             to: edit.comment.clone(),
             from: orig.comment.clone(),
         });
+    }
+    // ── 저장 옵션(편집 모델에 있는 열쇠만 본다 — 화면에 없는 옵션은 건드리지 않는다).
+    for o in &edit.options {
+        let from = orig.option(o.key);
+        if !opt_eq(from, &o.value) {
+            out.push(Change::TableOption {
+                key: o.key,
+                from: from.to_string(),
+                to: o.value.clone(),
+            });
+        }
     }
     if orig.name != edit.name {
         out.push(Change::RenameTable {
@@ -985,6 +1036,16 @@ pub fn risk_checks(d: Dialect, orig: &Table, changes: &[Change]) -> Vec<RiskChec
                 out.push(RiskCheck {
                     kind: CheckKind::TableRows,
                     target: col.name.clone(),
+                    sql: format!("SELECT COUNT(*) FROM {t}"),
+                });
+            }
+            // 테이블 전체를 다시 쓰는 옵션 = 행 수를 보인다("N행을 다시 씁니다" · 132 §4 · D-586 e).
+            Change::TableOption { key, .. }
+                if caps(d).option(*key).map(|o| o.change) == Some(OptChange::Rewrites) =>
+            {
+                out.push(RiskCheck {
+                    kind: CheckKind::TableRows,
+                    target: key.id().to_string(),
                     sql: format!("SELECT COUNT(*) FROM {t}"),
                 });
             }

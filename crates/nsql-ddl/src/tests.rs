@@ -110,6 +110,7 @@ fn base() -> Table {
             comment: String::new(),
             options: String::new(),
         }],
+        options: Vec::new(),
     }
 }
 
@@ -1195,4 +1196,250 @@ fn oracle_recreates_desc_index_around_column_rename() {
     );
     // 이름 변경이 없으면 보정도 없다.
     assert!(sqls(Dialect::Oracle, &orig, &orig.editable()).is_empty());
+}
+
+// ── 저장 옵션(132 §4)
+
+fn opt_table(schema: &str, opts: &[(OptKey, &str)]) -> Table {
+    let mut t = Table {
+        schema: schema.to_string(),
+        name: "T1".to_string(),
+        ..Table::default()
+    };
+    for (k, v) in opts {
+        t.set_option(*k, v);
+    }
+    t
+}
+
+fn opt_sqls(d: Dialect, orig: &Table, edit: &Table) -> Vec<String> {
+    plan(d, orig, &diff(orig, edit))
+        .stmts
+        .into_iter()
+        .map(|s| s.sql)
+        .collect()
+}
+
+/// 바뀐 옵션 하나에 문장 하나 — 안 바뀐 옵션 · 화면에 없는 옵션은 문장에 싣지 않는다.
+#[test]
+fn table_option_changes_render_one_statement_each() {
+    // PostgreSQL: fillfactor만 바꾼다(테이블스페이스는 그대로).
+    let orig = opt_table(
+        "public",
+        &[(OptKey::Tablespace, "pg_default"), (OptKey::FillFactor, "")],
+    );
+    let mut edit = orig.editable();
+    edit.name = "T1".into();
+    edit.set_option(OptKey::FillFactor, "80");
+    assert_eq!(
+        opt_sqls(Dialect::Postgres, &orig, &edit),
+        vec!["ALTER TABLE public.\"T1\" SET (fillfactor = 80)"]
+    );
+    // 값을 비우면 RESET.
+    let mut back = edit.editable();
+    back.set_option(OptKey::FillFactor, "");
+    assert_eq!(
+        opt_sqls(Dialect::Postgres, &edit, &back),
+        vec!["ALTER TABLE public.\"T1\" RESET (fillfactor)"]
+    );
+    // 대소문자 · 공백만 다른 값은 변경이 아니다.
+    let o2 = opt_table("", &[(OptKey::Engine, "InnoDB")]);
+    let mut e2 = o2.editable();
+    e2.set_option(OptKey::Engine, " innodb ");
+    assert!(diff(&o2, &e2).is_empty());
+}
+
+/// 다시 쓰는 옵션 = 경고 등급 + 행 수 검사 · 가벼운 옵션 = 안전 · 검사 없음.
+#[test]
+fn rewriting_options_warn_and_count_rows() {
+    let orig = opt_table(
+        "",
+        &[(OptKey::Engine, "MyISAM"), (OptKey::AutoIncrement, "10")],
+    );
+    let mut edit = orig.editable();
+    edit.set_option(OptKey::Engine, "InnoDB");
+    edit.set_option(OptKey::AutoIncrement, "500");
+    let ch = diff(&orig, &edit);
+    let p = plan(Dialect::Mysql, &orig, &ch);
+    let by = |needle: &str| {
+        p.stmts
+            .iter()
+            .find(|s| s.sql.contains(needle))
+            .map(|s| s.risk)
+    };
+    assert_eq!(by("ENGINE = InnoDB"), Some(Risk::Warn));
+    assert_eq!(by("AUTO_INCREMENT = 500"), Some(Risk::Safe));
+    let checks = risk_checks(Dialect::Mysql, &orig, &ch);
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0].kind, CheckKind::TableRows);
+    assert_eq!(checks[0].target, "engine");
+    assert_eq!(checks[0].sql, "SELECT COUNT(*) FROM T1");
+}
+
+/// 방언별 문장 꼴(골든).
+#[test]
+fn table_option_statements_by_dialect() {
+    let one = |d: Dialect, k: OptKey, from: &str, to: &str| {
+        let orig = opt_table("S", &[(k, from)]);
+        let mut edit = orig.editable();
+        edit.set_option(k, to);
+        opt_sqls(d, &orig, &edit)
+    };
+    assert_eq!(
+        one(Dialect::Oracle, OptKey::Tablespace, "USERS", "DATA01"),
+        vec!["ALTER TABLE S.T1 MOVE TABLESPACE DATA01 UPDATE INDEXES"]
+    );
+    assert_eq!(
+        one(Dialect::Oracle, OptKey::Compression, "false", "true"),
+        vec!["ALTER TABLE S.T1 COMPRESS"]
+    );
+    assert_eq!(
+        one(Dialect::Oracle, OptKey::Logging, "true", "false"),
+        vec!["ALTER TABLE S.T1 NOLOGGING"]
+    );
+    assert_eq!(
+        one(Dialect::Postgres, OptKey::Logging, "true", "false"),
+        vec!["ALTER TABLE \"S\".\"T1\" SET UNLOGGED"]
+    );
+    assert_eq!(
+        one(Dialect::Postgres, OptKey::Tablespace, "pg_default", "fast"),
+        vec!["ALTER TABLE \"S\".\"T1\" SET TABLESPACE fast"]
+    );
+    assert_eq!(
+        one(Dialect::Mssql, OptKey::Compression, "NONE", "page"),
+        vec!["ALTER TABLE S.T1 REBUILD WITH (DATA_COMPRESSION = PAGE)"]
+    );
+    assert_eq!(
+        one(Dialect::Mysql, OptKey::RowFormat, "DYNAMIC", "compressed"),
+        vec!["ALTER TABLE S.T1 ROW_FORMAT = COMPRESSED"]
+    );
+}
+
+/// MySQL 기본 문자셋 · 정렬은 한 문장으로 묶이고 `CONVERT TO`는 쓰지 않는다(D-586 f).
+#[test]
+fn mysql_default_charset_and_collation_merge() {
+    let orig = opt_table(
+        "",
+        &[
+            (OptKey::DefaultCharset, "latin1"),
+            (OptKey::DefaultCollation, "latin1_swedish_ci"),
+        ],
+    );
+    let mut edit = orig.editable();
+    edit.set_option(OptKey::DefaultCharset, "utf8mb4");
+    edit.set_option(OptKey::DefaultCollation, "utf8mb4_unicode_ci");
+    let sqls = opt_sqls(Dialect::Mysql, &orig, &edit);
+    assert_eq!(
+        sqls,
+        vec!["ALTER TABLE T1 DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"]
+    );
+    assert!(!sqls[0].contains("CONVERT"));
+    let mut only = orig.editable();
+    only.set_option(OptKey::DefaultCollation, "latin1_bin");
+    assert_eq!(
+        opt_sqls(Dialect::Mysql, &orig, &only),
+        vec!["ALTER TABLE T1 DEFAULT COLLATE latin1_bin"]
+    );
+}
+
+/// 문장으로 풀지 않는 것: 새 테이블 전용 옵션 · 받을 수 없는 값 · 그 방언에 없는 옵션.
+#[test]
+fn table_option_blocks() {
+    let blocked = |d: Dialect, k: OptKey, from: &str, to: &str| {
+        let orig = opt_table("", &[(k, from)]);
+        let mut edit = orig.editable();
+        edit.set_option(k, to);
+        let p = plan(d, &orig, &diff(&orig, &edit));
+        assert!(p.stmts.is_empty(), "{d:?} {k:?}: {:?}", p.stmts);
+        p.blocked[0].reason
+    };
+    assert_eq!(
+        blocked(Dialect::Sqlite, OptKey::Strict, "false", "true"),
+        Reason::NeedsRebuild
+    );
+    assert_eq!(
+        blocked(Dialect::Postgres, OptKey::AccessMethod, "heap", "columnar"),
+        Reason::NeedsRebuild
+    );
+    assert_eq!(
+        blocked(Dialect::Mssql, OptKey::Filegroup, "PRIMARY", "FG2"),
+        Reason::NeedsRebuild
+    );
+    // 낱말이 아닌 값은 문장에 넣지 않는다.
+    assert_eq!(
+        blocked(Dialect::Mysql, OptKey::Engine, "InnoDB", "x; DROP TABLE t"),
+        Reason::NotSupported
+    );
+    assert_eq!(
+        blocked(Dialect::Postgres, OptKey::FillFactor, "", "abc"),
+        Reason::NotSupported
+    );
+    assert_eq!(
+        blocked(Dialect::Mssql, OptKey::Compression, "NONE", "ZIP"),
+        Reason::NotSupported
+    );
+    assert_eq!(
+        blocked(Dialect::Oracle, OptKey::Engine, "", "InnoDB"),
+        Reason::NotSupported
+    );
+}
+
+/// 새 테이블의 옵션 절(방언별 자리).
+#[test]
+fn create_table_carries_options() {
+    let mk = |opts: &[(OptKey, &str)]| {
+        let mut t = opt_table("", opts);
+        t.columns.push(Column {
+            name: "ID".into(),
+            data_type: "INT".into(),
+            nullable: false,
+            ..Column::default()
+        });
+        t
+    };
+    let first = |d: Dialect, opts: &[(OptKey, &str)]| create_table(d, &mk(opts))[0].sql.clone();
+    assert!(first(
+        Dialect::Oracle,
+        &[
+            (OptKey::Tablespace, "DATA01"),
+            (OptKey::Compression, "true"),
+            (OptKey::Logging, "false")
+        ]
+    )
+    .ends_with("\n) TABLESPACE DATA01 COMPRESS NOLOGGING"));
+    let pg = first(
+        Dialect::Postgres,
+        &[
+            (OptKey::Logging, "false"),
+            (OptKey::FillFactor, "70"),
+            (OptKey::Tablespace, "fast"),
+        ],
+    );
+    assert!(pg.starts_with("CREATE UNLOGGED TABLE "), "{pg}");
+    assert!(
+        pg.ends_with("\n) WITH (fillfactor = 70) TABLESPACE fast"),
+        "{pg}"
+    );
+    assert!(first(
+        Dialect::Mssql,
+        &[(OptKey::Filegroup, "FG2"), (OptKey::Compression, "ROW")]
+    )
+    .ends_with("\n) ON [FG2] WITH (DATA_COMPRESSION = ROW)"));
+    assert!(first(
+        Dialect::Mysql,
+        &[
+            (OptKey::Engine, "InnoDB"),
+            (OptKey::RowFormat, "DEFAULT"),
+            (OptKey::DefaultCharset, "utf8mb4")
+        ]
+    )
+    .ends_with("\n) ENGINE = InnoDB DEFAULT CHARACTER SET utf8mb4"));
+    assert!(first(
+        Dialect::Sqlite,
+        &[(OptKey::WithoutRowid, "true"), (OptKey::Strict, "true")]
+    )
+    .ends_with("\n) WITHOUT ROWID, STRICT"));
+    // 옵션이 없으면 종전 글 그대로.
+    assert!(first(Dialect::Postgres, &[]).ends_with("\n)"));
+    assert!(first(Dialect::Postgres, &[]).starts_with("CREATE TABLE "));
 }

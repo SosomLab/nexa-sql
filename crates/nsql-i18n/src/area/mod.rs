@@ -13,11 +13,13 @@ mod pathvars;
 mod set_ext;
 mod set_mssql;
 mod set_project;
+mod tbe2;
 pub use cli_project::CliProjectMsg;
 pub use pathvars::PathVarsMsg;
 pub use set_ext::SetExtMsg;
 pub use set_mssql::SetMssqlMsg;
 pub use set_project::SetProjectMsg;
+pub use tbe2::Tbe2Msg;
 
 /// 등록된 영역 전부: (영역 번호, 이름, `[영어, 한국어]` 표). 번호 중복 · 빈 영어 칸은 시험이 잡는다.
 pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
@@ -26,6 +28,7 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
     (PathVarsMsg::AREA, "pathvars", PathVarsMsg::ROWS),
     (CliProjectMsg::AREA, "cli_project", CliProjectMsg::ROWS),
     (SetExtMsg::AREA, "set_ext", SetExtMsg::ROWS),
+    (Tbe2Msg::AREA, "tbe2", Tbe2Msg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];
