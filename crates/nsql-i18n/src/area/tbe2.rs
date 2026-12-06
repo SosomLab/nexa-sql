@@ -70,6 +70,14 @@ crate::area_msgs! {
             "Part of the view definition · edit it in the definition (source) tab",
             "뷰 정의의 일부 · 정의(소스) 탭에서 고친다"
         ],
+        SecPartitions => ["Partitions", "파티션"],
+        ColPartName => ["Partition", "파티션"],
+        ColPartBound => ["Bound", "경계"],
+        OptPartitionBy => ["Partition by", "파티션 방식 · 키"],
+        NotePartitionBy => [
+            "Method and key, e.g. RANGE (created_at) · can be set for a new table only",
+            "방식과 키 — 예: RANGE (created_at) · 새 테이블에서만 정할 수 있다"
+        ],
         NoteUnread => [
             "Could not be read from the server · locked",
             "서버에서 읽지 못했다 · 잠금"

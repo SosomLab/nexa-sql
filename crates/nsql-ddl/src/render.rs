@@ -730,6 +730,8 @@ pub(crate) fn plan(d: Dialect, t: &Table, changes: &[Change]) -> Plan {
             _ => {}
         }
     }
+    // 8-0) 파티션(132 §7) — 이름 변경 → 추가 → 삭제(삭제가 맨 뒤 = 앞 문장이 실패하면 데이터는 그대로 남는다).
+    partitions(d, t, &tq, changes, &mut o);
     // 8-1) 저장 옵션(132 §4) — 바뀐 옵션 하나에 문장 하나. 다시 쓰는 옵션은 다른 변경이 끝난 뒤에 온다.
     table_options(d, t, &tq, changes, &mut o);
     // 9) 테이블 이름(맨 끝 — 앞의 문장은 모두 옛 이름을 쓴다).
@@ -965,6 +967,135 @@ fn alter_columns(d: Dialect, t: &Table, tq: &str, changes: &[Change], o: &mut Ou
     }
 }
 
+/// 파티션 변경 → 문장(132 §7 · D-586 c · d). 읽기만 하는 방언(SQL Server) · 파티션이 없는 방언은 전부 막는다.
+fn partitions(d: Dialect, t: &Table, tq: &str, changes: &[Change], o: &mut Out) {
+    use crate::PartCaps;
+    let caps = crate::caps(d).partition;
+    let blocked = |c: &Change| match c {
+        Change::AddPartition(p) => Some(p.name.clone()),
+        Change::DropPartition { name } => Some(name.clone()),
+        Change::RenamePartition { from, .. } => Some(from.clone()),
+        _ => None,
+    };
+    let PartCaps::Edit { rename } = caps else {
+        for c in changes {
+            if let Some(name) = blocked(c) {
+                o.block(&name, Reason::NotSupported);
+            }
+        }
+        return;
+    };
+    for c in changes {
+        if let Change::RenamePartition { from, to } = c {
+            match (d, rename) {
+                (Dialect::Oracle, true) => o.push(
+                    format!(
+                        "ALTER TABLE {tq} RENAME PARTITION {} TO {}",
+                        ident(d, from),
+                        ident(d, to)
+                    ),
+                    Risk::Safe,
+                ),
+                (Dialect::Postgres, true) => o.push(
+                    format!(
+                        "ALTER TABLE {} RENAME TO {}",
+                        qualified(d, &t.schema, from),
+                        ident(d, to)
+                    ),
+                    Risk::Safe,
+                ),
+                _ => o.block(from, Reason::NotSupported),
+            }
+        }
+    }
+    for c in changes {
+        if let Change::AddPartition(p) = c {
+            if p.name.trim().is_empty() {
+                continue;
+            }
+            let bound = p.bound.trim();
+            let sep = if bound.is_empty() { "" } else { " " };
+            let sql = match d {
+                Dialect::Postgres => format!(
+                    "CREATE TABLE {} PARTITION OF {tq}{sep}{bound}",
+                    qualified(d, &t.schema, &p.name)
+                ),
+                Dialect::Mysql => format!(
+                    "ALTER TABLE {tq} ADD PARTITION (PARTITION {}{sep}{bound})",
+                    ident(d, &p.name)
+                ),
+                _ => format!(
+                    "ALTER TABLE {tq} ADD PARTITION {}{sep}{bound}",
+                    ident(d, &p.name)
+                ),
+            };
+            o.push(sql, Risk::Safe);
+        }
+    }
+    for c in changes {
+        if let Change::DropPartition { name } = c {
+            let sql = match d {
+                Dialect::Postgres => format!("DROP TABLE {}", qualified(d, &t.schema, name)),
+                // 전역 인덱스를 쓸 수 있는 채로 둔다(없으면 삭제 뒤 UNUSABLE이 된다).
+                Dialect::Oracle => format!(
+                    "ALTER TABLE {tq} DROP PARTITION {} UPDATE INDEXES",
+                    ident(d, name)
+                ),
+                _ => format!("ALTER TABLE {tq} DROP PARTITION {}", ident(d, name)),
+            };
+            o.push(sql, Risk::Danger);
+        }
+    }
+}
+
+/// 새 테이블의 파티션 절과 뒤따르는 문장(132 §7): Oracle · MySQL = `PARTITION BY 방식 (파티션들)`을 한 문장 안에 ·
+/// PostgreSQL = 부모의 `PARTITION BY` + 파티션마다 `CREATE TABLE … PARTITION OF`. 방식이 비어 있으면 아무것도 없다.
+fn create_partitions(d: Dialect, t: &Table, tq: &str) -> (String, Vec<String>) {
+    use crate::{OptKey, PartCaps};
+    let by = t.option(OptKey::PartitionBy).trim();
+    if by.is_empty() || !matches!(crate::caps(d).partition, PartCaps::Edit { .. }) {
+        return (String::new(), Vec::new());
+    }
+    let parts: Vec<&crate::Partition> = t
+        .partitions
+        .iter()
+        .filter(|p| !p.name.trim().is_empty())
+        .collect();
+    let one = |p: &crate::Partition| {
+        let bound = p.bound.trim();
+        let sep = if bound.is_empty() { "" } else { " " };
+        format!("PARTITION {}{sep}{bound}", ident(d, &p.name))
+    };
+    match d {
+        Dialect::Postgres => (
+            format!(" PARTITION BY {by}"),
+            parts
+                .iter()
+                .map(|p| {
+                    let bound = p.bound.trim();
+                    let sep = if bound.is_empty() { "" } else { " " };
+                    format!(
+                        "CREATE TABLE {} PARTITION OF {tq}{sep}{bound}",
+                        qualified(d, &t.schema, &p.name)
+                    )
+                })
+                .collect(),
+        ),
+        _ if parts.is_empty() => (format!(" PARTITION BY {by}"), Vec::new()),
+        _ => (
+            format!(
+                " PARTITION BY {by} (\n    {}\n)",
+                parts
+                    .iter()
+                    .map(|p| one(p))
+                    .collect::<Vec<_>>()
+                    .join(",\n    ")
+            ),
+            Vec::new(),
+        ),
+    }
+}
+
 /// 옵션 값으로 받아도 되는 낱말(엔진 · 문자셋 · 정렬 이름) — 영숫자 · `_` · `$`뿐. 그 밖은 문장에 넣지 않는다.
 fn word(v: &str) -> Option<&str> {
     let v = v.trim();
@@ -1194,14 +1325,30 @@ pub fn create_table(d: Dialect, t: &Table) -> Vec<Stmt> {
         }
     }
     let (head, tail) = create_options(d, t);
-    let mut sql = format!("CREATE {head}TABLE {tq} (\n{}\n){tail}", lines.join(",\n"));
+    let (part_tail, part_stmts) = create_partitions(d, t, &tq);
+    // 파티션 절의 자리: PostgreSQL = 닫는 괄호 바로 뒤(저장 옵션 앞) · Oracle · MySQL = 테이블 옵션 뒤.
+    let mut sql = if d == Dialect::Postgres {
+        format!(
+            "CREATE {head}TABLE {tq} (\n{}\n){part_tail}{tail}",
+            lines.join(",\n")
+        )
+    } else {
+        format!("CREATE {head}TABLE {tq} (\n{}\n){tail}", lines.join(",\n"))
+    };
     if d == Dialect::Mysql && !t.comment.is_empty() {
         sql.push_str(&format!(" COMMENT = {}", lit(&t.comment)));
+    }
+    // Oracle · MySQL의 파티션 절은 그 방언의 테이블 옵션(코멘트 포함) 뒤 = 문장의 맨 끝.
+    if d != Dialect::Postgres {
+        sql.push_str(&part_tail);
     }
     let mut o = Out {
         plan: Plan::default(),
     };
     o.push(sql, Risk::Safe);
+    for st in part_stmts {
+        o.push(st, Risk::Safe);
+    }
     for i in &t.indexes {
         o.push(index_create(d, t, &tq, i), Risk::Safe);
         // 인덱스 코멘트(MySQL 계열은 위 문장 안 · Oracle · SQLite에는 없다 = 싣지 않는다).

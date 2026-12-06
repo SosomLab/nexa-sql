@@ -111,6 +111,7 @@ fn base() -> Table {
             options: String::new(),
         }],
         options: Vec::new(),
+        partitions: Vec::new(),
     }
 }
 
@@ -1271,7 +1272,7 @@ fn rewriting_options_warn_and_count_rows() {
     assert_eq!(by("AUTO_INCREMENT = 500"), Some(Risk::Safe));
     let checks = risk_checks(Dialect::Mysql, &orig, &ch);
     assert_eq!(checks.len(), 1);
-    assert_eq!(checks[0].kind, CheckKind::TableRows);
+    assert_eq!(checks[0].kind, CheckKind::RewriteRows);
     assert_eq!(checks[0].target, "engine");
     assert_eq!(checks[0].sql, "SELECT COUNT(*) FROM T1");
 }
@@ -1728,4 +1729,196 @@ fn view_blocks() {
     let p = view_plan(Dialect::Sqlite, &orig, &r);
     assert!(p.stmts.is_empty());
     assert_eq!(p.blocked[0].reason, Reason::NeedsRebuild);
+}
+
+// ── 파티션(132 §7)
+
+fn part_table(schema: &str, by: &str, parts: &[(&str, &str)]) -> Table {
+    let mut t = Table {
+        schema: schema.to_string(),
+        name: "SALES".to_string(),
+        columns: vec![Column {
+            name: "YR".into(),
+            data_type: "INT".into(),
+            ..Column::default()
+        }],
+        ..Table::default()
+    };
+    t.set_option(OptKey::PartitionBy, by);
+    for (n, b) in parts {
+        t.partitions.push(Partition {
+            name: (*n).to_string(),
+            bound: (*b).to_string(),
+            origin: None,
+        });
+    }
+    t
+}
+
+/// 추가 · 삭제 · 이름 변경의 방언별 글과 순서(이름 → 추가 → 삭제) · 삭제 = 위험 + 실제 행 수 검사.
+#[test]
+fn partition_changes_by_dialect() {
+    let orig = part_table(
+        "APP",
+        "RANGE (YR)",
+        &[
+            ("P2019", "VALUES LESS THAN (2020)"),
+            ("P2020", "VALUES LESS THAN (2021)"),
+        ],
+    );
+    let mut e = orig.editable();
+    e.partitions.remove(0);
+    e.partitions[0].name = "P20".into();
+    e.partitions.push(Partition {
+        name: "P2021".into(),
+        bound: "VALUES LESS THAN (2022)".into(),
+        origin: None,
+    });
+    let ch = diff(&orig, &e);
+    let p = plan(Dialect::Oracle, &orig, &ch);
+    let got: Vec<(Risk, &str)> = p.stmts.iter().map(|s| (s.risk, s.sql.as_str())).collect();
+    assert_eq!(
+        got,
+        vec![
+            (
+                Risk::Safe,
+                "ALTER TABLE APP.SALES RENAME PARTITION P2020 TO P20"
+            ),
+            (
+                Risk::Safe,
+                "ALTER TABLE APP.SALES ADD PARTITION P2021 VALUES LESS THAN (2022)"
+            ),
+            (
+                Risk::Danger,
+                "ALTER TABLE APP.SALES DROP PARTITION P2019 UPDATE INDEXES"
+            ),
+        ]
+    );
+    let checks = risk_checks(Dialect::Oracle, &orig, &ch);
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0].kind, CheckKind::PartitionRows);
+    assert_eq!(
+        checks[0].sql,
+        "SELECT COUNT(*) FROM APP.SALES PARTITION (P2019)"
+    );
+    // MySQL: 이름 변경 없음(막음) · 추가는 괄호 안.
+    let p = plan(Dialect::Mysql, &orig, &ch);
+    let sqls: Vec<&str> = p.stmts.iter().map(|s| s.sql.as_str()).collect();
+    assert_eq!(
+        sqls,
+        vec![
+            "ALTER TABLE APP.SALES ADD PARTITION (PARTITION P2021 VALUES LESS THAN (2022))",
+            "ALTER TABLE APP.SALES DROP PARTITION P2019",
+        ]
+    );
+    assert_eq!(p.blocked.len(), 1);
+    // SQL Server = 읽기만(전부 막음) · 행 수도 묻지 않는다.
+    let p = plan(Dialect::Mssql, &orig, &ch);
+    assert!(p.stmts.is_empty());
+    assert_eq!(p.blocked.len(), 3);
+    assert!(risk_checks(Dialect::Mssql, &orig, &ch).is_empty());
+}
+
+/// PostgreSQL: 파티션 = 자식 테이블(추가 = CREATE … PARTITION OF · 삭제 = DROP TABLE · 행 수는 자식에서).
+#[test]
+fn postgres_partitions_are_child_tables() {
+    let orig = part_table(
+        "s",
+        "RANGE (yr)",
+        &[("sales_a", "FOR VALUES FROM (2000) TO (2010)")],
+    );
+    let mut e = orig.editable();
+    e.partitions[0].name = "sales_old".into();
+    e.partitions.push(Partition {
+        name: "sales_b".into(),
+        bound: "FOR VALUES FROM (2010) TO (2020)".into(),
+        origin: None,
+    });
+    let sqls: Vec<String> = plan(Dialect::Postgres, &orig, &diff(&orig, &e))
+        .stmts
+        .into_iter()
+        .map(|s| s.sql)
+        .collect();
+    assert_eq!(
+        sqls,
+        vec![
+            "ALTER TABLE s.sales_a RENAME TO sales_old",
+            "CREATE TABLE s.sales_b PARTITION OF s.\"SALES\" FOR VALUES FROM (2010) TO (2020)",
+        ]
+    );
+    let mut d = orig.editable();
+    d.partitions.clear();
+    let ch = diff(&orig, &d);
+    assert_eq!(
+        plan(Dialect::Postgres, &orig, &ch).stmts[0].sql,
+        "DROP TABLE s.sales_a"
+    );
+    assert_eq!(
+        risk_checks(Dialect::Postgres, &orig, &ch)[0].sql,
+        "SELECT COUNT(*) FROM s.sales_a"
+    );
+    // 기존 테이블의 파티션 방식은 못 바꾼다(재생성).
+    let mut by = orig.editable();
+    by.set_option(OptKey::PartitionBy, "LIST (yr)");
+    let p = plan(Dialect::Postgres, &orig, &diff(&orig, &by));
+    assert!(p.stmts.is_empty());
+    assert_eq!(p.blocked[0].reason, Reason::NeedsRebuild);
+}
+
+/// 새 테이블의 파티션 절.
+#[test]
+fn create_table_with_partitions() {
+    let t = part_table(
+        "",
+        "RANGE (YR)",
+        &[
+            ("P1", "VALUES LESS THAN (2020)"),
+            ("P2", "VALUES LESS THAN (MAXVALUE)"),
+        ],
+    );
+    let ora = create_table(Dialect::Oracle, &t);
+    assert_eq!(ora.len(), 1);
+    assert!(
+        ora[0].sql.ends_with(
+            ") PARTITION BY RANGE (YR) (\n    PARTITION P1 VALUES LESS THAN (2020),\n    PARTITION P2 VALUES LESS THAN (MAXVALUE)\n)"
+        ),
+        "{}",
+        ora[0].sql
+    );
+    let my = create_table(Dialect::Mysql, &t);
+    assert!(
+        my[0]
+            .sql
+            .contains(") PARTITION BY RANGE (YR) (\n    PARTITION P1"),
+        "{}",
+        my[0].sql
+    );
+    let mut pg = part_table(
+        "s",
+        "RANGE (yr)",
+        &[("sales_a", "FOR VALUES FROM (1) TO (10)")],
+    );
+    pg.set_option(OptKey::FillFactor, "");
+    let out = create_table(Dialect::Postgres, &pg);
+    assert_eq!(out.len(), 2);
+    assert!(
+        out[0].sql.ends_with(") PARTITION BY RANGE (yr)"),
+        "{}",
+        out[0].sql
+    );
+    assert_eq!(
+        out[1].sql,
+        "CREATE TABLE s.sales_a PARTITION OF s.\"SALES\" FOR VALUES FROM (1) TO (10)"
+    );
+    // 방식이 비어 있으면 파티션 줄이 있어도 아무것도 싣지 않는다 · SQL Server · SQLite는 싣지 않는다.
+    let none = part_table("", "", &[("P1", "VALUES LESS THAN (1)")]);
+    assert!(!create_table(Dialect::Oracle, &none)[0]
+        .sql
+        .contains("PARTITION"));
+    assert!(!create_table(Dialect::Mssql, &t)[0]
+        .sql
+        .contains("PARTITION"));
+    assert!(!create_table(Dialect::Sqlite, &t)[0]
+        .sql
+        .contains("PARTITION"));
 }

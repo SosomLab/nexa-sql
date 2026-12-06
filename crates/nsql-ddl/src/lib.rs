@@ -301,6 +301,18 @@ pub struct Table {
     pub indexes: Vec<Index>,
     /// 테이블 수준 저장 옵션(132 §4 · 서버에서 읽은 것만 — 읽지 않은 옵션은 문장에 싣지 않는다).
     pub options: Vec<TableOption>,
+    /// 파티션 목록(132 §7 · 방식과 키는 옵션 [`OptKey::PartitionBy`]) — 파티션 테이블이 아니면 비어 있다.
+    pub partitions: Vec<Partition>,
+}
+
+/// 파티션 하나. `bound` = 경계 절을 **글 그대로**(`VALUES LESS THAN (2020)` · `FOR VALUES FROM (1) TO (10)` · 해시 = 빈 글) —
+/// 해석하지 않는다(서버가 돌려준 식 · 사용자가 친 식).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Partition {
+    pub name: String,
+    pub bound: String,
+    /// 원본에서의 이름(`None` = 새 파티션).
+    pub origin: Option<String>,
 }
 
 /// 저장 옵션 하나. 값 = 글 그대로(체크 칸은 `"true"` / `"false"` · 빈 글 = 정하지 않음).
@@ -340,6 +352,9 @@ impl Table {
         }
         for k in &mut t.keys {
             k.origin = Some(k.name.clone());
+        }
+        for p in &mut t.partitions {
+            p.origin = Some(p.name.clone());
         }
         for i in &mut t.indexes {
             i.origin = Some(i.name.clone());
@@ -393,6 +408,16 @@ pub enum Change {
     TableComment {
         to: String,
         from: String,
+    },
+    /// 파티션 추가(132 §7).
+    AddPartition(Partition),
+    /// 파티션 삭제 — **그 파티션의 행이 전부 사라진다**(위험).
+    DropPartition {
+        name: String,
+    },
+    RenamePartition {
+        from: String,
+        to: String,
     },
     /// 저장 옵션 하나의 값이 달라졌다(132 §4 · 문장은 이 옵션 하나만 싣는다).
     TableOption {
@@ -482,6 +507,10 @@ pub enum CheckKind {
     TableRows,
     /// PK/유니크로 묶으려는 컬럼 조합의 중복 묶음 수.
     DuplicateKeys,
+    /// 지우려는 파티션에 든 행 수(132 §7 — 통계가 아니라 실제 `COUNT(*)`).
+    PartitionRows,
+    /// 테이블 전체를 다시 쓰는 옵션 변경이 건드리는 행 수(132 §4).
+    RewriteRows,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -737,6 +766,32 @@ pub fn diff(orig: &Table, edit: &Table) -> Vec<Change> {
             to: edit.comment.clone(),
             from: orig.comment.clone(),
         });
+    }
+    // ── 파티션(이름으로 잇는다 · 기존 파티션의 경계는 바꾸지 못한다 — 화면이 잠근다).
+    for o in &orig.partitions {
+        if !edit
+            .partitions
+            .iter()
+            .any(|p| p.origin.as_deref() == Some(o.name.as_str()))
+        {
+            out.push(Change::DropPartition {
+                name: o.name.clone(),
+            });
+        }
+    }
+    for p in &edit.partitions {
+        match p
+            .origin
+            .as_deref()
+            .filter(|n| orig.partitions.iter().any(|o| o.name == *n))
+        {
+            None => out.push(Change::AddPartition(p.clone())),
+            Some(from) if from != p.name => out.push(Change::RenamePartition {
+                from: from.to_string(),
+                to: p.name.clone(),
+            }),
+            Some(_) => {}
+        }
     }
     // ── 저장 옵션(편집 모델에 있는 열쇠만 본다 — 화면에 없는 옵션은 건드리지 않는다).
     for o in &edit.options {
@@ -1039,12 +1094,33 @@ pub fn risk_checks(d: Dialect, orig: &Table, changes: &[Change]) -> Vec<RiskChec
                     sql: format!("SELECT COUNT(*) FROM {t}"),
                 });
             }
+            // 파티션 삭제 = 그 파티션의 실제 행 수(132 §7 · 서버가 못 세는 방언은 묻지 않는다).
+            Change::DropPartition { name } => {
+                let sql = match d {
+                    Dialect::Oracle | Dialect::Mysql => Some(format!(
+                        "SELECT COUNT(*) FROM {t} PARTITION ({})",
+                        ident(d, name)
+                    )),
+                    Dialect::Postgres => Some(format!(
+                        "SELECT COUNT(*) FROM {}",
+                        qualified(d, &orig.schema, name)
+                    )),
+                    Dialect::Mssql | Dialect::Sqlite => None,
+                };
+                if let Some(sql) = sql {
+                    out.push(RiskCheck {
+                        kind: CheckKind::PartitionRows,
+                        target: name.clone(),
+                        sql,
+                    });
+                }
+            }
             // 테이블 전체를 다시 쓰는 옵션 = 행 수를 보인다("N행을 다시 씁니다" · 132 §4 · D-586 e).
             Change::TableOption { key, .. }
                 if caps(d).option(*key).map(|o| o.change) == Some(OptChange::Rewrites) =>
             {
                 out.push(RiskCheck {
-                    kind: CheckKind::TableRows,
+                    kind: CheckKind::RewriteRows,
                     target: key.id().to_string(),
                     sql: format!("SELECT COUNT(*) FROM {t}"),
                 });

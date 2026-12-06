@@ -45,6 +45,8 @@ pub enum OptKey {
     SeqType,
     /// 마지막으로 내준 값(읽기 전용 · 위험 판정에 쓴다).
     SeqLast,
+    /// 파티션 방식과 키(`RANGE (yr)` — 서버가 돌려준 글 그대로 · 새 테이블에서만 정한다 · 132 §7).
+    PartitionBy,
     /// 뷰의 `WITH CHECK OPTION`(읽기 전용 표시 · 132 §6).
     ViewCheckOption,
     /// 다음 값 다시 잡기(쓰기 전용 — 서버에서 읽는 값이 없다 · 비어 있으면 건드리지 않는다).
@@ -78,6 +80,7 @@ impl OptKey {
             Self::SeqLast => "last_value",
             Self::SeqRestart => "restart",
             Self::ViewCheckOption => "check_option",
+            Self::PartitionBy => "partition_by",
         }
     }
 }
@@ -189,6 +192,7 @@ const ORACLE: DdlCaps = DdlCaps {
         opt(OptKey::Tablespace, OptInput::Text, OptChange::Rewrites),
         opt(OptKey::Compression, OptInput::Bool, OptChange::Cheap),
         opt(OptKey::Logging, OptInput::Bool, OptChange::Cheap),
+        opt(OptKey::PartitionBy, OptInput::Text, OptChange::CreateOnly),
     ],
     sequences: &[
         opt(OptKey::SeqIncrement, OptInput::Text, OptChange::Cheap),
@@ -215,6 +219,7 @@ const POSTGRES: DdlCaps = DdlCaps {
         opt(OptKey::FillFactor, OptInput::Text, OptChange::Cheap),
         opt(OptKey::Logging, OptInput::Bool, OptChange::Rewrites),
         opt(OptKey::AccessMethod, OptInput::Text, OptChange::CreateOnly),
+        opt(OptKey::PartitionBy, OptInput::Text, OptChange::CreateOnly),
     ],
     sequences: &[
         opt(
@@ -247,6 +252,7 @@ const MSSQL: DdlCaps = DdlCaps {
             OptChange::Rewrites,
         ),
         opt(OptKey::Filegroup, OptInput::Text, OptChange::CreateOnly),
+        opt(OptKey::PartitionBy, OptInput::Text, OptChange::ReadOnly),
     ],
     sequences: &[
         opt(OptKey::SeqType, OptInput::Text, OptChange::CreateOnly),
@@ -279,6 +285,7 @@ const MYSQL: DdlCaps = DdlCaps {
         opt(OptKey::DefaultCharset, OptInput::Text, OptChange::Cheap),
         opt(OptKey::DefaultCollation, OptInput::Text, OptChange::Cheap),
         opt(OptKey::AutoIncrement, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::PartitionBy, OptInput::Text, OptChange::CreateOnly),
     ],
     sequences: &[],
     view: ViewCaps {
@@ -372,6 +379,7 @@ mod tests {
             OptKey::SeqLast,
             OptKey::SeqRestart,
             OptKey::ViewCheckOption,
+            OptKey::PartitionBy,
         ];
         for (i, a) in keys.iter().enumerate() {
             assert!(keys[i + 1..].iter().all(|b| b.id() != a.id()));

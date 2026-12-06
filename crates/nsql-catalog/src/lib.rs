@@ -1787,6 +1787,182 @@ pub struct TableEditData {
     /// ★ 테이블 수준 저장 옵션(132 §4 · 열쇠 = nsql-ddl `OptKey::id()` · 값 = 글 · 체크 칸은 `true`/`false`). `None` = 읽지
     /// 못했다 → 편집기는 옵션 섹션을 잠근다(모르는 값을 덮어쓰지 않게).
     pub options: Option<Vec<(String, String)>>,
+    /// ★ 파티션(132 §7): 방식과 키 글(`RANGE (yr)`) + 파티션 목록(이름, 경계 절 글). `None` = 파티션 테이블이 아니거나
+    /// 그 방언에 파티션이 없거나 읽지 못했다.
+    pub partitions: Option<(String, Vec<(String, String)>)>,
+}
+
+/// 파티션의 경계 절 글(nsql-ddl `Partition.bound`와 같은 꼴) — 사전의 방식 이름과 경계 값에서. 순수.
+/// Oracle · MySQL: 범위 = `VALUES LESS THAN (값)`(MySQL의 `MAXVALUE`는 괄호 없이도 같지만 괄호를 붙여도 받는다) ·
+/// 목록 = Oracle `VALUES (값)` · MySQL `VALUES IN (값)` · 해시 · 키 = 빈 글.
+pub fn partition_bound(dialect: Dialect, method: &str, value: &str) -> String {
+    let m = method.trim().to_ascii_uppercase();
+    let v = value.trim();
+    if v.is_empty() {
+        return String::new();
+    }
+    if m.starts_with("RANGE") {
+        format!("VALUES LESS THAN ({v})")
+    } else if m.starts_with("LIST") {
+        match dialect {
+            Dialect::Mysql => format!("VALUES IN ({v})"),
+            _ => format!("VALUES ({v})"),
+        }
+    } else {
+        String::new()
+    }
+}
+
+/// 테이블의 파티션 방식 · 키 · 목록(132 §3-2 · 구조 편집기를 열 때만). 파티션 테이블이 아니면 `None`.
+pub(crate) fn table_partitions(
+    s: &mut dyn Session,
+    schema: &str,
+    table: &str,
+) -> Option<(String, Vec<(String, String)>)> {
+    let dialect = s.dialect();
+    match dialect {
+        Dialect::Postgres => {
+            let by = query(
+                s,
+                &format!(
+                    "SELECT COALESCE(pg_get_partkeydef(c.oid), '') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = {} AND c.relname = {} AND c.relkind = 'p'",
+                    lit(schema),
+                    lit(table)
+                ),
+            )
+            .ok()?
+            .rows
+            .first()
+            .map(|r| col(r, 0))
+            .filter(|b| !b.is_empty())?;
+            let parts = query(
+                s,
+                &format!(
+                    "SELECT ch.relname, pg_get_expr(ch.relpartbound, ch.oid) FROM pg_inherits i JOIN pg_class ch ON ch.oid = i.inhrelid JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace pn ON pn.oid = p.relnamespace WHERE pn.nspname = {} AND p.relname = {} AND ch.relispartition ORDER BY ch.relname",
+                    lit(schema),
+                    lit(table)
+                ),
+            )
+            .ok()?;
+            Some((
+                by,
+                parts.rows.iter().map(|r| (col(r, 0), col(r, 1))).collect(),
+            ))
+        }
+        Dialect::Mysql => {
+            let rs = query(
+                s,
+                &format!(
+                    "SELECT partition_name, partition_method, partition_expression, partition_description FROM information_schema.partitions WHERE table_schema = {} AND table_name = {} AND partition_name IS NOT NULL ORDER BY partition_ordinal_position",
+                    lit(schema),
+                    lit(table)
+                ),
+            )
+            .ok()?;
+            let first = rs.rows.first()?;
+            let method = col(first, 1);
+            let by = format!("{} ({})", method, col(first, 2));
+            Some((
+                by,
+                rs.rows
+                    .iter()
+                    .map(|r| (col(r, 0), partition_bound(dialect, &method, &col(r, 3))))
+                    .collect(),
+            ))
+        }
+        Dialect::Oracle => {
+            let method = query(
+                s,
+                &format!(
+                    "SELECT partitioning_type FROM all_part_tables WHERE owner = {} AND table_name = {}",
+                    lit(schema),
+                    lit(table)
+                ),
+            )
+            .ok()?
+            .rows
+            .first()
+            .map(|r| col(r, 0))
+            .filter(|m| !m.is_empty())?;
+            let keys = query(
+                s,
+                &format!(
+                    "SELECT column_name FROM all_part_key_columns WHERE owner = {} AND name = {} AND object_type = 'TABLE' ORDER BY column_position",
+                    lit(schema),
+                    lit(table)
+                ),
+            )
+            .ok()?;
+            let key_list: Vec<String> = keys.rows.iter().map(|r| col(r, 0)).collect();
+            // `high_value`는 LONG 칸 — 이어 붙이거나 조건에 쓸 수 없다 → 칸 그대로 읽어 여기서 절로 만든다.
+            let parts = query(
+                s,
+                &format!(
+                    "SELECT partition_name, high_value FROM all_tab_partitions WHERE table_owner = {} AND table_name = {} ORDER BY partition_position",
+                    lit(schema),
+                    lit(table)
+                ),
+            )
+            .ok()?;
+            Some((
+                format!("{method} ({})", key_list.join(", ")),
+                parts
+                    .rows
+                    .iter()
+                    .map(|r| (col(r, 0), partition_bound(dialect, &method, &col(r, 1))))
+                    .collect(),
+            ))
+        }
+        Dialect::Mssql => {
+            let obj = lit(&format!(
+                "{}.{}",
+                quote_ident(dialect, schema),
+                quote_ident(dialect, table)
+            ));
+            let head = query(
+                s,
+                &format!(
+                    "SELECT ps.name, pf.name, CASE WHEN pf.boundary_value_on_right = 1 THEN 'RIGHT' ELSE 'LEFT' END, c.name, pf.function_id FROM sys.indexes i JOIN sys.partition_schemes ps ON ps.data_space_id = i.data_space_id JOIN sys.partition_functions pf ON pf.function_id = ps.function_id JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.partition_ordinal = 1 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id WHERE i.object_id = OBJECT_ID({obj}) AND i.index_id IN (0, 1)"
+                ),
+            )
+            .ok()?;
+            let h = head.rows.first()?;
+            let side = col(h, 2);
+            let by = format!(
+                "RANGE {side} ({}) · scheme {} · function {}",
+                col(h, 3),
+                col(h, 0),
+                col(h, 1)
+            );
+            let parts = query(
+                s,
+                &format!(
+                    "SELECT CAST(p.partition_number AS varchar(12)), COALESCE(CONVERT(nvarchar(200), rv.value), '') FROM sys.partitions p LEFT JOIN sys.partition_range_values rv ON rv.function_id = {} AND rv.boundary_id = p.partition_number WHERE p.object_id = OBJECT_ID({obj}) AND p.index_id IN (0, 1) ORDER BY p.partition_number",
+                    col(h, 4)
+                ),
+            )
+            .ok()?;
+            // 경계 = 이 파티션의 위쪽 끝(LEFT = 그 값까지 · RIGHT = 그 값 앞까지) · 마지막 파티션은 끝이 없다.
+            let op = if side == "RIGHT" { "<" } else { "<=" };
+            Some((
+                by,
+                parts
+                    .rows
+                    .iter()
+                    .map(|r| {
+                        let v = col(r, 1);
+                        let bound = if v.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{op} {v}")
+                        };
+                        (col(r, 0), bound)
+                    })
+                    .collect(),
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// SQLite `CREATE TABLE` 글의 꼬리 옵션(`WITHOUT ROWID` · `STRICT`) — 마지막 닫는 괄호 뒤만 본다. 순수.
@@ -2435,7 +2611,12 @@ pub fn table_edit_load(
     let col_extra = col_extras(s, schema, table);
     let index_comment = index_comments(s, schema, table);
     let col_deps = column_dependents(s, schema, table);
-    let options = table_options(s, schema, table);
+    let mut options = table_options(s, schema, table);
+    let partitions = table_partitions(s, schema, table);
+    // 파티션 방식 · 키는 옵션 줄로도 보인다(`partition_by` · 읽기 전용 표시 · 새 테이블에서만 정한다).
+    if let (Some(o), Some((by, _))) = (options.as_mut(), partitions.as_ref()) {
+        o.push(("partition_by".to_string(), by.clone()));
+    }
     Ok(TableEditData {
         cols,
         detail,
@@ -2446,6 +2627,7 @@ pub fn table_edit_load(
         col_deps,
         col_extra,
         options,
+        partitions,
     })
 }
 
@@ -5433,6 +5615,32 @@ mod tests {
             (false, false)
         );
         assert_eq!(sqlite_table_flags(""), (false, false));
+    }
+
+    #[test]
+    fn partition_bound_texts() {
+        assert_eq!(
+            partition_bound(
+                Dialect::Oracle,
+                "RANGE",
+                "TO_DATE(' 2020-01-01', 'SYYYY-MM-DD')"
+            ),
+            "VALUES LESS THAN (TO_DATE(' 2020-01-01', 'SYYYY-MM-DD'))"
+        );
+        assert_eq!(
+            partition_bound(Dialect::Mysql, "RANGE COLUMNS", "MAXVALUE"),
+            "VALUES LESS THAN (MAXVALUE)"
+        );
+        assert_eq!(
+            partition_bound(Dialect::Oracle, "LIST", "'A', 'B'"),
+            "VALUES ('A', 'B')"
+        );
+        assert_eq!(
+            partition_bound(Dialect::Mysql, "list", "1,2"),
+            "VALUES IN (1,2)"
+        );
+        assert_eq!(partition_bound(Dialect::Mysql, "HASH", ""), "");
+        assert_eq!(partition_bound(Dialect::Oracle, "HASH", "x"), "");
     }
 
     #[test]

@@ -20,6 +20,8 @@ pub(crate) enum Section {
     Indexes,
     /// 테이블 수준 저장 옵션(132 §4 · 행 = 옵션 하나 · 속성 · 값 · 설명).
     Options,
+    /// 파티션 목록(132 §7 · 이름 · 경계) — 파티션 테이블과 새 테이블에서만 보인다.
+    Partitions,
     /// 이 탭에서 적용한 스크립트들(읽기 전용 · 119 F-15).
     History,
 }
@@ -31,6 +33,7 @@ impl Section {
             "keys" => Some(Self::Keys),
             "indexes" => Some(Self::Indexes),
             "options" => Some(Self::Options),
+            "partitions" => Some(Self::Partitions),
             "history" => Some(Self::History),
             _ => None,
         }
@@ -41,6 +44,7 @@ impl Section {
             Self::Keys => "keys",
             Self::Indexes => "indexes",
             Self::Options => "options",
+            Self::Partitions => "partitions",
             Self::History => "history",
         }
     }
@@ -52,6 +56,7 @@ impl Section {
                 Self::Keys,
                 Self::Indexes,
                 Self::Options,
+                Self::Partitions,
                 Self::History,
             ],
             // 뷰 = 컬럼(코멘트만 고친다) · 옵션(읽기 전용 · 132 §6).
@@ -66,6 +71,7 @@ impl Section {
             Self::Keys => Msg::TbeSecKeys,
             Self::Indexes => Msg::TbeSecIndexes,
             Self::Options => Tbe2Msg::SecOptions.msg(),
+            Self::Partitions => Tbe2Msg::SecPartitions.msg(),
             Self::History => Msg::TbeSecHistory,
         }
     }
@@ -98,6 +104,7 @@ fn opt_label(key: nsql_ddl::OptKey) -> Msg {
         K::SeqLast => Tbe2Msg::SeqLast.msg(),
         K::SeqRestart => Tbe2Msg::SeqRestart.msg(),
         K::ViewCheckOption => Tbe2Msg::OptCheckOption.msg(),
+        K::PartitionBy => Tbe2Msg::OptPartitionBy.msg(),
     }
 }
 
@@ -171,6 +178,18 @@ const COLS_OPTIONS: &[ColSpec] = &[
     ColSpec {
         title: Tbe2Msg::ColNote.msg(),
         weight: 50,
+        check: false,
+    },
+];
+const COLS_PARTITIONS: &[ColSpec] = &[
+    ColSpec {
+        title: Tbe2Msg::ColPartName.msg(),
+        weight: 30,
+        check: false,
+    },
+    ColSpec {
+        title: Tbe2Msg::ColPartBound.msg(),
+        weight: 70,
         check: false,
     },
 ];
@@ -1201,6 +1220,7 @@ impl TableEditView {
             Section::Keys => COLS_KEYS,
             Section::Indexes => COLS_INDEXES,
             Section::Options => COLS_OPTIONS,
+            Section::Partitions => COLS_PARTITIONS,
             Section::History => COLS_HISTORY,
         }
     }
@@ -1211,7 +1231,32 @@ impl TableEditView {
             Section::Keys => self.edit.keys.len(),
             Section::Indexes => self.edit.indexes.len(),
             Section::Options => self.opt_specs().len(),
+            Section::Partitions => self.edit.partitions.len(),
             Section::History => self.history.len(),
+        }
+    }
+
+    /// 지금 보이는 섹션들: 종류의 섹션 가운데 파티션 섹션은 그 방언에 파티션이 있고 · 새 테이블이거나 파티션 테이블일 때만.
+    pub(crate) fn sections(&self) -> Vec<Section> {
+        let part = nsql_ddl::caps(self.dialect()).partition != nsql_ddl::PartCaps::None
+            && (self.is_new
+                || !self
+                    .orig
+                    .option(nsql_ddl::OptKey::PartitionBy)
+                    .trim()
+                    .is_empty());
+        Section::of(self.kind)
+            .iter()
+            .copied()
+            .filter(|s| *s != Section::Partitions || part)
+            .collect()
+    }
+
+    /// 파티션을 고칠 수 있는 방언인가(추가 · 삭제) · 이름을 바꿀 수 있는가.
+    fn part_caps(&self) -> (bool, bool) {
+        match nsql_ddl::caps(self.dialect()).partition {
+            nsql_ddl::PartCaps::Edit { rename } => (true, rename),
+            _ => (false, false),
         }
     }
 
@@ -1269,6 +1314,9 @@ impl TableEditView {
                 Tbe2Msg::NoteCharset.msg()
             }
             (nsql_ddl::OptKey::ViewCheckOption, _) => Tbe2Msg::NoteViewOption.msg(),
+            (nsql_ddl::OptKey::PartitionBy, nsql_ddl::OptChange::CreateOnly) => {
+                Tbe2Msg::NotePartitionBy.msg()
+            }
             (nsql_ddl::OptKey::SeqLast, _) => Tbe2Msg::NoteSeqLast.msg(),
             (nsql_ddl::OptKey::SeqRestart, _) => Tbe2Msg::NoteSeqRestart.msg(),
             (_, nsql_ddl::OptChange::Cheap) if self.kind == nsql_ddl::EditKind::Sequence => {
@@ -1330,6 +1378,15 @@ impl TableEditView {
                 .and_then(|h| h.get(col))
                 .cloned()
                 .unwrap_or_default(),
+            Section::Partitions => {
+                self.edit
+                    .partitions
+                    .get(row)
+                    .map_or_else(String::new, |p| match col {
+                        0 => p.name.clone(),
+                        _ => p.bound.clone(),
+                    })
+            }
             Section::Options => {
                 self.opt_specs()
                     .get(row)
@@ -1389,6 +1446,15 @@ impl TableEditView {
             },
             Section::History => false,
             Section::Options => col == 1 && self.opt_editable(row),
+            // 파티션: 새 줄은 이름 · 경계 · 서버에 있는 줄은 이름만(그 방언이 이름 변경을 받을 때) — 경계는 못 바꾼다.
+            Section::Partitions => {
+                let (edit, rename) = self.part_caps();
+                match self.edit.partitions.get(row) {
+                    Some(p) if edit && p.origin.is_none() => true,
+                    Some(_) => edit && rename && col == 0,
+                    None => false,
+                }
+            }
             Section::Keys => {
                 let Some(k) = self.edit.keys.get(row) else {
                     return false;
@@ -1490,6 +1556,15 @@ impl TableEditView {
                 }
             }
             Section::History => return false,
+            Section::Partitions => {
+                let Some(p) = self.edit.partitions.get_mut(row) else {
+                    return false;
+                };
+                match col {
+                    0 => p.name = nsql_ddl::fold_new_name(d, text),
+                    _ => p.bound = text.trim().to_string(),
+                }
+            }
             Section::Options => {
                 let Some(spec) = self.opt_specs().get(row) else {
                     return false;
@@ -1606,7 +1681,7 @@ impl TableEditView {
 
     pub(crate) fn set_section(&mut self, s: Section) {
         // 이 종류에 없는 섹션으로는 가지 않는다(기동 명령 `tbledit.section:<id>`도 이 길).
-        if !Section::of(self.kind).contains(&s) {
+        if !self.sections().contains(&s) {
             return;
         }
         if self.section != s {
@@ -1661,6 +1736,18 @@ impl TableEditView {
                 );
             }
             Section::History | Section::Options => return false,
+            Section::Partitions => {
+                if !self.part_caps().0 {
+                    return false;
+                }
+                // 파티션은 늘 맨 끝에(범위 파티션은 경계 순서가 뜻이다 · 가운데에 끼우는 것은 분할 = 범위 밖).
+                let at = self.edit.partitions.len();
+                self.edit.partitions.push(nsql_ddl::Partition::default());
+                self.sel_row = at;
+                self.sel_col = 0;
+                self.recalc();
+                return true;
+            }
             Section::Indexes => {
                 // 이름 = 틀에서(설정 `tbledit.index_name`) — 컬럼을 적으면 따라 바뀐다(직접 고치기 전까지).
                 let name = self.index_auto(None, &[], false);
@@ -1692,6 +1779,12 @@ impl TableEditView {
                 self.edit.keys.remove(row);
             }
             Section::History | Section::Options => return false,
+            Section::Partitions => {
+                if !self.part_caps().0 {
+                    return false;
+                }
+                self.edit.partitions.remove(row);
+            }
             Section::Indexes => {
                 self.edit.indexes.remove(row);
             }
@@ -1890,6 +1983,14 @@ impl TableEditView {
                 None => "",
             },
             Section::History => "",
+            Section::Partitions => match self.edit.partitions.get(row) {
+                Some(p) => match p.origin.as_deref() {
+                    None => "+",
+                    Some(o) if o != p.name => "*",
+                    Some(_) => "",
+                },
+                None => "",
+            },
             Section::Options => match self.opt_specs().get(row) {
                 Some(spec)
                     if !self.is_new
@@ -2609,15 +2710,16 @@ impl TableEditView {
         let mut bx = x0;
         let busy = self.busy.is_some();
         let ro = self.read_only.is_some() || busy;
-        let mut left: Vec<(Btn, String, bool, bool)> = Section::of(self.kind)
-            .iter()
-            .copied()
+        let mut left: Vec<(Btn, String, bool, bool)> = self
+            .sections()
+            .into_iter()
             .map(|s| {
                 let n = match s {
                     Section::Columns => self.edit.columns.len(),
                     Section::Keys => self.edit.keys.len(),
                     Section::Indexes => self.edit.indexes.len(),
                     Section::Options => self.opt_specs().len(),
+                    Section::Partitions => self.edit.partitions.len(),
                     Section::History => self.history.len(),
                 };
                 (
@@ -3170,6 +3272,7 @@ mod tests {
                 options: String::new(),
             }],
             options: Vec::new(),
+            partitions: Vec::new(),
         });
         v
     }
@@ -3746,7 +3849,10 @@ mod tests {
         }
         v.load(orig.clone());
         v.set_section(Section::Options);
-        assert_eq!(v.rows(), 4);
+        // 능력표의 다섯 줄(테이블스페이스 · fillfactor · 로깅 · 접근 방식 · 파티션 방식).
+        assert_eq!(v.rows(), 5);
+        // 파티션 테이블이 아니면 파티션 섹션이 없다.
+        assert!(!v.sections().contains(&Section::Partitions));
         assert_eq!(v.cell_text(3, 1), "heap");
         // 속성 · 설명 칸은 못 고친다 · 접근 방식은 새 테이블 전용.
         assert!(!v.cell_editable(1, 0));
@@ -3887,5 +3993,89 @@ mod tests {
         });
         m.load(o);
         assert!(!m.cell_editable(0, 4));
+    }
+    /// 파티션(132 §7): 파티션 테이블에서만 섹션이 보인다 · 서버의 줄은 이름만 · 새 줄은 이름 · 경계 · 삭제 = 위험 ·
+    /// SQL Server = 읽기만 · 새 테이블 = 방식을 옵션에 적고 파티션 줄을 더한다.
+    #[test]
+    fn partitions_section_adds_drops_and_renames() {
+        use nsql_ddl::OptKey as K;
+        let part = |n: &str, b: &str| nsql_ddl::Partition {
+            name: n.into(),
+            bound: b.into(),
+            origin: None,
+        };
+        let mk = |by: &str| {
+            let mut t = Table {
+                schema: "public".into(),
+                name: "sales".into(),
+                ..Table::default()
+            };
+            t.columns.push(Column {
+                name: "yr".into(),
+                data_type: "integer".into(),
+                ..Column::default()
+            });
+            t.set_option(K::PartitionBy, by);
+            t.partitions
+                .push(part("sales_a", "FOR VALUES FROM (2000) TO (2010)"));
+            t
+        };
+        let mut v = TableEditView::new(Dialect::Postgres, "public", "sales", false);
+        v.load(mk("RANGE (yr)"));
+        assert!(v.sections().contains(&Section::Partitions));
+        v.set_section(Section::Partitions);
+        assert_eq!(v.rows(), 1);
+        // 서버의 파티션: 이름은 고치고 경계는 못 고친다.
+        assert!(v.cell_editable(0, 0));
+        assert!(!v.cell_editable(0, 1));
+        // 새 파티션.
+        assert!(v.add_row());
+        assert!(v.set_cell(1, 0, "sales_b"));
+        assert!(v.set_cell(1, 1, "FOR VALUES FROM (2010) TO (2020)"));
+        assert_eq!(v.row_mark(1), "+");
+        let sqls: Vec<&str> = v.plan().stmts.iter().map(|s| s.sql.as_str()).collect();
+        assert_eq!(
+            sqls,
+            ["CREATE TABLE public.sales_b PARTITION OF public.sales FOR VALUES FROM (2010) TO (2020)"]
+        );
+        // 삭제 = 위험 등급.
+        assert!(v.remove_row(0));
+        assert_eq!(v.plan().risk(), nsql_ddl::Risk::Danger);
+        // 방식은 기존 테이블에서 잠금.
+        v.set_section(Section::Options);
+        assert!(!v.cell_editable(4, 1));
+        // SQL Server = 읽기만(추가 · 삭제 · 이름 전부 거절).
+        let mut m = TableEditView::new(Dialect::Mssql, "dbo", "sales", false);
+        m.load(mk("RANGE RIGHT (yr) · scheme ps · function pf"));
+        m.set_section(Section::Partitions);
+        assert_eq!(m.section, Section::Partitions);
+        assert!(!m.cell_editable(0, 0));
+        assert!(!m.add_row());
+        assert!(!m.remove_row(0));
+        // SQLite = 섹션 자체가 없다.
+        let mut l = TableEditView::new(Dialect::Sqlite, "main", "", true);
+        assert!(!l.sections().contains(&Section::Partitions));
+        l.set_section(Section::Partitions);
+        assert_eq!(l.section, Section::Columns);
+        // 새 테이블: 방식을 적고 파티션 줄을 더하면 CREATE에 실린다.
+        let mut n = TableEditView::new(Dialect::Mysql, "db", "", true);
+        assert!(n.sections().contains(&Section::Partitions));
+        n.edit.name = "sales".into();
+        assert!(n.add_row());
+        assert!(n.set_cell(0, 0, "yr"));
+        assert!(n.set_cell(0, 1, "int"));
+        n.set_section(Section::Options);
+        assert!(n.set_cell(5, 1, "RANGE (yr)"));
+        n.set_section(Section::Partitions);
+        assert!(n.add_row());
+        assert!(n.set_cell(0, 0, "p0"));
+        assert!(n.set_cell(0, 1, "VALUES LESS THAN (2020)"));
+        let sql = &n.plan().stmts[0].sql;
+        assert!(
+            sql.ends_with(
+                ") PARTITION BY RANGE (yr) (\n    PARTITION p0 VALUES LESS THAN (2020)\n)"
+            ),
+            "{sql}"
+        );
     }
 }

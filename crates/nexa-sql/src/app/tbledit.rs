@@ -293,6 +293,17 @@ pub(crate) fn to_model(schema: &str, table: &str, d: &TableEditData) -> nsql_ddl
         keys,
         indexes,
         options: Vec::new(),
+        // 파티션(132 §7): 읽은 순서 그대로 · 이름과 경계 절 글.
+        partitions: d
+            .partitions
+            .iter()
+            .flat_map(|(_, parts)| parts.iter())
+            .map(|(name, bound)| nsql_ddl::Partition {
+                name: name.clone(),
+                bound: bound.clone(),
+                origin: None,
+            })
+            .collect(),
     }
 }
 
@@ -535,6 +546,12 @@ pub(crate) fn preview_header(
             }
             (CheckKind::TableRows, Some(n)) => s.push_str(&format!(
                 "-- {target}: table has {n} row(s) - adding NOT NULL without a default will fail\n"
+            )),
+            (CheckKind::PartitionRows, Some(n)) => s.push_str(&format!(
+                "-- partition {target}: {n} row(s) - DROP PARTITION deletes them (the backup holds the definition only, not the rows)\n"
+            )),
+            (CheckKind::RewriteRows, Some(n)) => s.push_str(&format!(
+                "-- {target}: the table has {n} row(s) - this change rewrites all of them and may lock the table\n"
             )),
             (CheckKind::DuplicateKeys, Some(n)) => {
                 s.push_str(&format!(
@@ -1756,7 +1773,8 @@ mod tests {
                 "row_format",
                 "default_charset",
                 "default_collation",
-                "auto_increment"
+                "auto_increment",
+                "partition_by"
             ]
         );
         assert_eq!(m[0].value, "InnoDB");
@@ -1787,7 +1805,14 @@ mod tests {
         use crate::tbledit_view::Section as S;
         assert_eq!(
             S::of(nsql_ddl::EditKind::Table),
-            &[S::Columns, S::Keys, S::Indexes, S::Options, S::History]
+            &[
+                S::Columns,
+                S::Keys,
+                S::Indexes,
+                S::Options,
+                S::Partitions,
+                S::History
+            ]
         );
         assert!(!S::of(nsql_ddl::EditKind::Sequence).contains(&S::Columns));
         assert!(!S::of(nsql_ddl::EditKind::View).contains(&S::Keys));
@@ -1841,6 +1866,7 @@ mod tests {
             col_deps: None,
             col_extra: None,
             options: None,
+            partitions: None,
         }
     }
 
