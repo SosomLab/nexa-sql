@@ -34,6 +34,35 @@ crate::area_msgs! {
             "Default for columns added later · existing columns and data are not converted",
             "앞으로 더하는 컬럼의 기본값 · 기존 컬럼과 데이터는 변환하지 않는다"
         ],
+        SecProperties => ["Properties", "속성"],
+        TitleSeq => ["Sequence: {0}", "시퀀스: {0}"],
+        TitleSeqNew => ["New sequence", "새 시퀀스"],
+        MnNewSequence => ["New Sequence…", "새 시퀀스…"],
+        SeqIncrement => ["Increment", "증가값"],
+        SeqMin => ["Minimum value", "최솟값"],
+        SeqMax => ["Maximum value", "최댓값"],
+        SeqCache => ["Cache size (0 = no cache)", "캐시 크기(0 = 캐시 없음)"],
+        SeqCycle => ["Cycle", "순환"],
+        SeqOrder => ["Order", "순서 보장(ORDER)"],
+        SeqType => ["Data type", "데이터 타입"],
+        SeqLast => ["Last value", "마지막 값"],
+        SeqRestart => ["Restart with", "다음 값 다시 잡기"],
+        NoteSeqNext => [
+            "Applies to values generated from now on",
+            "앞으로 만드는 값부터 적용"
+        ],
+        NoteSeqLast => [
+            "Read from the server · read only",
+            "서버에서 읽은 값 · 읽기 전용"
+        ],
+        NoteSeqRestart => [
+            "Sets the next value · values already handed out may repeat (duplicate keys) · empty = unchanged",
+            "다음 값을 다시 잡는다 · 이미 내준 값이 다시 나올 수 있다(중복 키) · 비우면 그대로"
+        ],
+        NoteSeqCreateOnly => [
+            "Can be set for a new sequence only",
+            "새 시퀀스에서만 정할 수 있다"
+        ],
         NoteUnread => [
             "Could not be read from the server · locked",
             "서버에서 읽지 못했다 · 잠금"

@@ -2040,6 +2040,12 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
                             server: p.key.clone(),
                         });
                     }
+                    ExplorerAction::NewSequence { schema, .. } => {
+                        out.push(ExplorerAction::NewSequence {
+                            schema,
+                            server: p.key.clone(),
+                        });
+                    }
                     ExplorerAction::TableEditData {
                         schema, table, r, ..
                     } => {
@@ -2354,10 +2360,11 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
         schema: &str,
         table: &str,
         checks: Vec<String>,
+        seq: bool,
     ) {
         let i = server.and_then(|s| self.find(s)).unwrap_or(self.shown);
         if let Some(p) = self.panes.get_mut(i) {
-            p.ex.request_table_edit(schema, table, checks);
+            p.ex.request_table_edit(schema, table, checks, seq);
         }
     }
 

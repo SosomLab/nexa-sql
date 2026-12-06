@@ -1309,3 +1309,201 @@ pub fn type_names(d: Dialect) -> &'static [&'static str] {
         Dialect::Sqlite => &["TEXT", "INTEGER", "REAL", "NUMERIC", "BLOB"],
     }
 }
+
+// ── 시퀀스(132 §5) — 그릇은 [`Table`](이름 · 코멘트 · 옵션 목록만 쓴다).
+
+/// 부호 있는 정수 글(시퀀스의 증가값 · 경계 · 다시 잡을 값).
+fn signed(v: &str) -> Option<&str> {
+    let v = v.trim();
+    let body = v.strip_prefix('-').unwrap_or(v);
+    (!body.is_empty() && body.len() <= 38 && body.chars().all(|c| c.is_ascii_digit())).then_some(v)
+}
+
+/// 시퀀스 속성 하나의 절(`INCREMENT BY 5`). `None` = 받을 수 없는 값.
+fn seq_clause(d: Dialect, key: crate::OptKey, to: &str, creating: bool) -> Option<String> {
+    use crate::OptKey as K;
+    // 띄어 쓰는 부정형(PostgreSQL · SQL Server) 대 붙여 쓰는 부정형(Oracle).
+    let no = |word: &str| match d {
+        Dialect::Oracle => format!("NO{word}"),
+        _ => format!("NO {word}"),
+    };
+    let v = to.trim();
+    match key {
+        K::SeqIncrement => signed(v).map(|n| format!("INCREMENT BY {n}")),
+        K::SeqMin if v.is_empty() => Some(no("MINVALUE")),
+        K::SeqMin => signed(v).map(|n| format!("MINVALUE {n}")),
+        K::SeqMax if v.is_empty() => Some(no("MAXVALUE")),
+        K::SeqMax => signed(v).map(|n| format!("MAXVALUE {n}")),
+        K::SeqCache => match (d, digits(v)) {
+            // 0 = 캐시 없음. Oracle은 1도 캐시 없음과 같다(CACHE의 최소 = 2) · PostgreSQL의 최소는 1(= 캐시 없음).
+            (Dialect::Oracle, Some("0" | "1")) => Some("NOCACHE".to_string()),
+            (Dialect::Postgres, Some("0")) => Some("CACHE 1".to_string()),
+            (Dialect::Mssql, Some("0")) => Some("NO CACHE".to_string()),
+            (_, Some(n)) => Some(format!("CACHE {n}")),
+            (Dialect::Mssql, None) if v.is_empty() => Some("CACHE".to_string()),
+            _ => None,
+        },
+        K::SeqCycle => Some(if truthy(v) {
+            "CYCLE".to_string()
+        } else {
+            no("CYCLE")
+        }),
+        K::SeqOrder if d == Dialect::Oracle => Some(if truthy(v) {
+            "ORDER".to_string()
+        } else {
+            "NOORDER".to_string()
+        }),
+        K::SeqType => {
+            let ok = !v.is_empty()
+                && v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ' ' | '(' | ')' | ','));
+            ok.then(|| format!("AS {v}"))
+        }
+        K::SeqRestart => signed(v).map(|n| match (creating, d) {
+            (true, _) => format!("START WITH {n}"),
+            (false, Dialect::Oracle) => format!("RESTART START WITH {n}"),
+            (false, _) => format!("RESTART WITH {n}"),
+        }),
+        _ => None,
+    }
+}
+
+/// 기존 시퀀스의 변경 → 문장. 속성 변경은 **한 문장에 묶는다**(경계와 증가값이 서로 기대므로 따로 보내면 중간 상태에서
+/// 거절될 수 있다) · 코멘트 · 이름 변경은 따로(이름이 맨 끝). 위험 = 다음 값을 다시 잡거나 최댓값을 마지막 값 아래로
+/// 내리면 경고(중복 키 가능).
+#[must_use]
+pub fn sequence_plan(d: Dialect, orig: &Table, edit: &Table) -> Plan {
+    use crate::{OptChange, OptKey as K};
+    let sq = qualified(d, &orig.schema, &orig.name);
+    let specs = crate::caps(d).sequences;
+    let mut o = Out {
+        plan: Plan::default(),
+    };
+    let mut clauses: Vec<String> = Vec::new();
+    let mut risk = Risk::Safe;
+    let last: Option<i128> = orig.option(K::SeqLast).trim().parse().ok();
+    for e in &edit.options {
+        let from = orig.option(e.key);
+        if from.trim().eq_ignore_ascii_case(e.value.trim()) {
+            continue;
+        }
+        let what = format!("{} · {}", orig.name, e.key.id());
+        let Some(spec) = specs.iter().find(|s| s.key == e.key) else {
+            o.block(&what, Reason::NotSupported);
+            continue;
+        };
+        match spec.change {
+            OptChange::ReadOnly => continue,
+            OptChange::CreateOnly => {
+                o.block(&what, Reason::NeedsRebuild);
+                continue;
+            }
+            OptChange::Cheap | OptChange::Rewrites => {}
+        }
+        // 다시 잡을 값을 비운 것은 "건드리지 않음"이다(서버에서 읽는 값이 없다).
+        if e.key == K::SeqRestart && e.value.trim().is_empty() {
+            continue;
+        }
+        match seq_clause(d, e.key, &e.value, false) {
+            Some(c) => {
+                let lowers_max = e.key == K::SeqMax
+                    && matches!((e.value.trim().parse::<i128>(), last), (Ok(m), Some(l)) if m < l);
+                if e.key == K::SeqRestart || lowers_max {
+                    risk = Risk::Warn;
+                }
+                clauses.push(c);
+            }
+            None => o.block(&what, Reason::NotSupported),
+        }
+    }
+    if !clauses.is_empty() {
+        o.push(format!("ALTER SEQUENCE {sq} {}", clauses.join(" ")), risk);
+    }
+    if orig.comment != edit.comment {
+        match d {
+            Dialect::Postgres => o.push(
+                format!(
+                    "COMMENT ON SEQUENCE {sq} IS {}",
+                    if edit.comment.is_empty() {
+                        "NULL".to_string()
+                    } else {
+                        lit(&edit.comment)
+                    }
+                ),
+                Risk::Safe,
+            ),
+            _ => o.block(&orig.name, Reason::NotSupported),
+        }
+    }
+    if orig.name != edit.name && !edit.name.trim().is_empty() {
+        let sql = match d {
+            // Oracle `RENAME`은 자기 스키마의 객체만 — 스키마를 붙이지 않는다(다른 스키마면 서버가 거절한다).
+            Dialect::Oracle => format!(
+                "RENAME {} TO {}",
+                ident(d, &orig.name),
+                ident(d, &edit.name)
+            ),
+            Dialect::Mssql => format!(
+                "EXEC sp_rename {}, {}",
+                nlit(&format!(
+                    "{}.{}",
+                    brack(if orig.schema.is_empty() {
+                        "dbo"
+                    } else {
+                        &orig.schema
+                    }),
+                    brack(&orig.name)
+                )),
+                nlit(&edit.name)
+            ),
+            _ => format!("ALTER SEQUENCE {sq} RENAME TO {}", ident(d, &edit.name)),
+        };
+        if crate::caps(d).sequences.is_empty() {
+            o.block(&orig.name, Reason::NotSupported);
+        } else {
+            o.push(sql, Risk::Safe);
+        }
+    }
+    o.plan
+}
+
+/// 새 시퀀스: `CREATE SEQUENCE` 한 문장(값을 적은 속성만 · 다시 잡을 값 = 시작 값) + 코멘트(PostgreSQL).
+#[must_use]
+pub fn create_sequence(d: Dialect, t: &Table) -> Vec<Stmt> {
+    use crate::{OptChange, OptKey as K};
+    let sq = qualified(d, &t.schema, &t.name);
+    let mut sql = format!("CREATE SEQUENCE {sq}");
+    // 타입 → 시작 값 → 나머지(표 순서).
+    let order = |k: K| match k {
+        K::SeqType => 0,
+        K::SeqRestart => 1,
+        _ => 2,
+    };
+    let mut specs: Vec<&crate::OptSpec> = crate::caps(d).sequences.iter().collect();
+    specs.sort_by_key(|s| order(s.key));
+    for spec in specs {
+        let v = t.option(spec.key).trim();
+        if v.is_empty() || spec.change == OptChange::ReadOnly {
+            continue;
+        }
+        // 꺼진 켬/끔 속성은 기본값이다 — 싣지 않는다.
+        if spec.input == crate::OptInput::Bool && !truthy(v) {
+            continue;
+        }
+        if let Some(c) = seq_clause(d, spec.key, v, true) {
+            sql.push(' ');
+            sql.push_str(&c);
+        }
+    }
+    let mut out = vec![Stmt {
+        sql,
+        risk: Risk::Safe,
+    }];
+    if d == Dialect::Postgres && !t.comment.is_empty() {
+        out.push(Stmt {
+            sql: format!("COMMENT ON SEQUENCE {sq} IS {}", lit(&t.comment)),
+            risk: Risk::Safe,
+        });
+    }
+    out
+}

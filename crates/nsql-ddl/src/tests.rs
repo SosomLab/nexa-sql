@@ -1443,3 +1443,190 @@ fn create_table_carries_options() {
     assert!(first(Dialect::Postgres, &[]).ends_with("\n)"));
     assert!(first(Dialect::Postgres, &[]).starts_with("CREATE TABLE "));
 }
+
+// ── 시퀀스(132 §5)
+
+fn seq(schema: &str, name: &str, opts: &[(OptKey, &str)]) -> Table {
+    let mut t = Table {
+        schema: schema.to_string(),
+        name: name.to_string(),
+        ..Table::default()
+    };
+    for (k, v) in opts {
+        t.set_option(*k, v);
+    }
+    t
+}
+
+fn seq_sqls(d: Dialect, orig: &Table, edit: &Table) -> Vec<(Risk, String)> {
+    sequence_plan(d, orig, edit)
+        .stmts
+        .into_iter()
+        .map(|s| (s.risk, s.sql))
+        .collect()
+}
+
+/// 바뀐 속성만 · 한 문장에 묶어서 · 안 바뀐 속성과 읽기 전용(마지막 값)은 싣지 않는다.
+#[test]
+fn sequence_changes_merge_into_one_statement() {
+    let orig = seq(
+        "APP",
+        "S1",
+        &[
+            (OptKey::SeqIncrement, "1"),
+            (OptKey::SeqMin, "1"),
+            (OptKey::SeqMax, "9999"),
+            (OptKey::SeqCache, "20"),
+            (OptKey::SeqCycle, "false"),
+            (OptKey::SeqOrder, "false"),
+            (OptKey::SeqLast, "41"),
+            (OptKey::SeqRestart, ""),
+        ],
+    );
+    let mut edit = orig.editable();
+    edit.set_option(OptKey::SeqIncrement, "5");
+    edit.set_option(OptKey::SeqCache, "0");
+    edit.set_option(OptKey::SeqCycle, "true");
+    edit.set_option(OptKey::SeqLast, "999");
+    assert_eq!(
+        seq_sqls(Dialect::Oracle, &orig, &edit),
+        vec![(
+            Risk::Safe,
+            "ALTER SEQUENCE APP.S1 INCREMENT BY 5 NOCACHE CYCLE".to_string()
+        )]
+    );
+    // 변경이 없으면 문장도 없다.
+    assert!(seq_sqls(Dialect::Oracle, &orig, &orig.editable()).is_empty());
+}
+
+/// 다음 값 다시 잡기 · 최댓값을 마지막 값 아래로 = 경고 · 방언별 글.
+#[test]
+fn sequence_restart_and_lowered_max_warn() {
+    let orig = seq(
+        "s",
+        "q",
+        &[
+            (OptKey::SeqMax, "1000"),
+            (OptKey::SeqLast, "500"),
+            (OptKey::SeqRestart, ""),
+        ],
+    );
+    let mut r = orig.editable();
+    r.set_option(OptKey::SeqRestart, "100");
+    assert_eq!(
+        seq_sqls(Dialect::Postgres, &orig, &r),
+        vec![(
+            Risk::Warn,
+            "ALTER SEQUENCE s.q RESTART WITH 100".to_string()
+        )]
+    );
+    assert_eq!(
+        seq_sqls(Dialect::Oracle, &orig, &r)[0].1,
+        "ALTER SEQUENCE \"s\".\"q\" RESTART START WITH 100"
+    );
+    let mut m = orig.editable();
+    m.set_option(OptKey::SeqMax, "400");
+    assert_eq!(seq_sqls(Dialect::Mssql, &orig, &m)[0].0, Risk::Warn);
+    let mut up = orig.editable();
+    up.set_option(OptKey::SeqMax, "2000");
+    assert_eq!(
+        seq_sqls(Dialect::Mssql, &orig, &up),
+        vec![(Risk::Safe, "ALTER SEQUENCE s.q MAXVALUE 2000".to_string())]
+    );
+    // 경계를 비우면 "없음".
+    let mut none = orig.editable();
+    none.set_option(OptKey::SeqMax, "");
+    assert_eq!(
+        seq_sqls(Dialect::Postgres, &orig, &none)[0].1,
+        "ALTER SEQUENCE s.q NO MAXVALUE"
+    );
+    assert_eq!(
+        seq_sqls(Dialect::Oracle, &orig, &none)[0].1,
+        "ALTER SEQUENCE \"s\".\"q\" NOMAXVALUE"
+    );
+}
+
+/// 이름 · 코멘트 · 막히는 것.
+#[test]
+fn sequence_rename_comment_and_blocks() {
+    let orig = seq(
+        "s",
+        "q",
+        &[(OptKey::SeqType, "bigint"), (OptKey::SeqIncrement, "1")],
+    );
+    let mut e = orig.editable();
+    e.name = "q2".into();
+    e.comment = "order numbers".into();
+    assert_eq!(
+        seq_sqls(Dialect::Postgres, &orig, &e),
+        vec![
+            (
+                Risk::Safe,
+                "COMMENT ON SEQUENCE s.q IS 'order numbers'".to_string()
+            ),
+            (Risk::Safe, "ALTER SEQUENCE s.q RENAME TO q2".to_string()),
+        ]
+    );
+    assert_eq!(
+        seq_sqls(Dialect::Mssql, &orig, &{
+            let mut x = orig.editable();
+            x.name = "q2".into();
+            x
+        }),
+        vec![(Risk::Safe, "EXEC sp_rename N'[s].[q]', N'q2'".to_string())]
+    );
+    // SQL Server: 타입은 새 시퀀스에서만 · 코멘트 없음.
+    let mut t = orig.editable();
+    t.set_option(OptKey::SeqType, "int");
+    t.comment = "x".into();
+    let p = sequence_plan(Dialect::Mssql, &orig, &t);
+    assert!(p.stmts.is_empty());
+    assert_eq!(p.blocked.len(), 2);
+    assert_eq!(p.blocked[0].reason, Reason::NeedsRebuild);
+    // 숫자가 아닌 값은 문장에 넣지 않는다.
+    let mut bad = orig.editable();
+    bad.set_option(OptKey::SeqIncrement, "1; DROP TABLE t");
+    let p = sequence_plan(Dialect::Postgres, &orig, &bad);
+    assert!(p.stmts.is_empty());
+    assert_eq!(p.blocked[0].reason, Reason::NotSupported);
+    // PostgreSQL은 타입을 바꿀 수 있다.
+    let mut ty = orig.editable();
+    ty.set_option(OptKey::SeqType, "integer");
+    assert_eq!(
+        seq_sqls(Dialect::Postgres, &orig, &ty)[0].1,
+        "ALTER SEQUENCE s.q AS integer"
+    );
+}
+
+/// 새 시퀀스: 적은 속성만 · 시작 값 = 다시 잡을 값 칸 · 꺼진 켬/끔은 싣지 않는다.
+#[test]
+fn create_sequence_carries_set_properties_only() {
+    let s = seq(
+        "s",
+        "q",
+        &[
+            (OptKey::SeqType, "bigint"),
+            (OptKey::SeqIncrement, "10"),
+            (OptKey::SeqMin, ""),
+            (OptKey::SeqCache, "50"),
+            (OptKey::SeqCycle, "false"),
+            (OptKey::SeqRestart, "1000"),
+            (OptKey::SeqLast, "7"),
+        ],
+    );
+    let out = create_sequence(Dialect::Postgres, &s);
+    assert_eq!(out.len(), 1);
+    assert_eq!(
+        out[0].sql,
+        "CREATE SEQUENCE s.q AS bigint START WITH 1000 INCREMENT BY 10 CACHE 50"
+    );
+    assert_eq!(
+        create_sequence(Dialect::Oracle, &seq("APP", "S1", &[]))[0].sql,
+        "CREATE SEQUENCE APP.S1"
+    );
+    let mut c = seq("s", "q", &[(OptKey::SeqCycle, "true")]);
+    c.comment = "c".into();
+    let out = create_sequence(Dialect::Postgres, &c);
+    assert_eq!(out[0].sql, "CREATE SEQUENCE s.q CYCLE");
+    assert_eq!(out[1].sql, "COMMENT ON SEQUENCE s.q IS 'c'");
+}

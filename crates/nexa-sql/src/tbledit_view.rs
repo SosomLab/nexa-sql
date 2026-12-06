@@ -56,7 +56,8 @@ impl Section {
             ],
             // 뷰 = 컬럼(읽기 전용 + 코멘트) · 시퀀스 = 속성 — 그 조각(S-3 · S-4)에서 채운다. 그때까지는 기록만.
             nsql_ddl::EditKind::View => &[Self::Columns, Self::History],
-            nsql_ddl::EditKind::Sequence => &[Self::History],
+            // 시퀀스 = 속성(옵션 섹션의 그리드 · 132 §5).
+            nsql_ddl::EditKind::Sequence => &[Self::Options, Self::History],
         }
     }
     fn label(self) -> Msg {
@@ -87,6 +88,15 @@ fn opt_label(key: nsql_ddl::OptKey) -> Msg {
         K::Filegroup => Tbe2Msg::OptFilegroup.msg(),
         K::WithoutRowid => Tbe2Msg::OptWithoutRowid.msg(),
         K::Strict => Tbe2Msg::OptStrict.msg(),
+        K::SeqIncrement => Tbe2Msg::SeqIncrement.msg(),
+        K::SeqMin => Tbe2Msg::SeqMin.msg(),
+        K::SeqMax => Tbe2Msg::SeqMax.msg(),
+        K::SeqCache => Tbe2Msg::SeqCache.msg(),
+        K::SeqCycle => Tbe2Msg::SeqCycle.msg(),
+        K::SeqOrder => Tbe2Msg::SeqOrder.msg(),
+        K::SeqType => Tbe2Msg::SeqType.msg(),
+        K::SeqLast => Tbe2Msg::SeqLast.msg(),
+        K::SeqRestart => Tbe2Msg::SeqRestart.msg(),
     }
 }
 
@@ -1046,7 +1056,7 @@ impl TableEditView {
             && self.loaded
             && !self.plan.stmts.is_empty()
             && !self.edit.name.trim().is_empty()
-            && !self.edit.columns.is_empty()
+            && (self.kind != nsql_ddl::EditKind::Table || !self.edit.columns.is_empty())
             && self
                 .edit
                 .columns
@@ -1197,7 +1207,28 @@ impl TableEditView {
 
     /// 이 방언이 아는 저장 옵션(능력표 순서 = 옵션 섹션의 행).
     fn opt_specs(&self) -> &'static [nsql_ddl::OptSpec] {
-        nsql_ddl::caps(self.dialect()).options
+        nsql_ddl::caps(self.dialect()).options_of(self.kind)
+    }
+
+    pub(crate) fn kind(&self) -> nsql_ddl::EditKind {
+        self.kind
+    }
+
+    /// 연 객체의 종류를 정한다(탭을 만들 때 한 번) — 첫 섹션 = 그 종류의 첫 섹션.
+    pub(crate) fn set_kind(&mut self, kind: nsql_ddl::EditKind) {
+        self.kind = kind;
+        if let Some(first) = Section::of(kind).first() {
+            self.section = *first;
+        }
+        self.recalc();
+    }
+
+    /// 섹션 탭의 이름 — 시퀀스의 옵션 섹션은 "속성".
+    fn sec_label(&self, s: Section) -> Msg {
+        match (self.kind, s) {
+            (nsql_ddl::EditKind::Sequence, Section::Options) => Tbe2Msg::SecProperties.msg(),
+            _ => s.label(),
+        }
     }
 
     /// 옵션 값을 서버에서 읽었는가(새 테이블은 읽을 것이 없다 = 고칠 수 있다). 읽지 못했으면 섹션 전체를 잠근다 —
@@ -1226,6 +1257,14 @@ impl TableEditView {
         match (spec.key, spec.change) {
             (nsql_ddl::OptKey::DefaultCharset | nsql_ddl::OptKey::DefaultCollation, _) => {
                 Tbe2Msg::NoteCharset.msg()
+            }
+            (nsql_ddl::OptKey::SeqLast, _) => Tbe2Msg::NoteSeqLast.msg(),
+            (nsql_ddl::OptKey::SeqRestart, _) => Tbe2Msg::NoteSeqRestart.msg(),
+            (_, nsql_ddl::OptChange::Cheap) if self.kind == nsql_ddl::EditKind::Sequence => {
+                Tbe2Msg::NoteSeqNext.msg()
+            }
+            (_, nsql_ddl::OptChange::CreateOnly) if self.kind == nsql_ddl::EditKind::Sequence => {
+                Tbe2Msg::NoteSeqCreateOnly.msg()
             }
             (_, nsql_ddl::OptChange::Cheap) => Tbe2Msg::NoteCheap.msg(),
             (_, nsql_ddl::OptChange::Rewrites) => Tbe2Msg::NoteRewrites.msg(),
@@ -1748,7 +1787,21 @@ impl TableEditView {
             }
             self.redo.clear();
         }
-        self.plan = if self.is_new {
+        self.plan = if self.kind == nsql_ddl::EditKind::Sequence {
+            // 시퀀스(132 §5): 그릇의 이름 · 코멘트 · 속성만 본다.
+            if self.is_new {
+                Plan {
+                    stmts: if self.edit.name.trim().is_empty() {
+                        Vec::new()
+                    } else {
+                        nsql_ddl::create_sequence(self.dialect, &self.edit)
+                    },
+                    blocked: Vec::new(),
+                }
+            } else {
+                nsql_ddl::sequence_plan(self.dialect, &self.orig, &self.edit)
+            }
+        } else if self.is_new {
             Plan {
                 stmts: if self.edit.columns.is_empty() {
                     Vec::new()
@@ -2548,7 +2601,7 @@ impl TableEditView {
                 };
                 (
                     Btn::Sec(s),
-                    format!("{} ({n})", t(s.label())),
+                    format!("{} ({n})", t(self.sec_label(s))),
                     true,
                     self.section == s,
                 )
@@ -3700,5 +3753,52 @@ mod tests {
         let mut n = TableEditView::new(Dialect::Postgres, "public", "", true);
         n.set_section(Section::Options);
         assert!(n.cell_editable(3, 1));
+    }
+    /// 시퀀스(132 §5): 속성 섹션 하나 · 바뀐 속성만 한 문장 · 마지막 값은 읽기 전용 · 새 시퀀스는 이름만 있어도 적용된다.
+    #[test]
+    fn sequence_kind_edits_properties() {
+        use nsql_ddl::OptKey as K;
+        let mut v = TableEditView::new(Dialect::Postgres, "public", "q", false);
+        v.set_kind(nsql_ddl::EditKind::Sequence);
+        let mut orig = Table {
+            schema: "public".into(),
+            name: "q".into(),
+            ..Table::default()
+        };
+        for (k, val) in [
+            (K::SeqType, "bigint"),
+            (K::SeqIncrement, "1"),
+            (K::SeqMin, "1"),
+            (K::SeqMax, "9223372036854775807"),
+            (K::SeqCache, "1"),
+            (K::SeqCycle, "false"),
+            (K::SeqLast, "41"),
+            (K::SeqRestart, ""),
+        ] {
+            orig.set_option(k, val);
+        }
+        v.load(orig);
+        assert_eq!(v.section, Section::Options);
+        assert_eq!(v.rows(), 8);
+        assert!(!v.is_dirty());
+        // 컬럼 섹션으로는 가지 않는다.
+        v.set_section(Section::Columns);
+        assert_eq!(v.section, Section::Options);
+        // 마지막 값(6행)은 읽기 전용.
+        assert!(!v.cell_editable(6, 1));
+        assert!(v.set_cell(1, 1, "5"));
+        assert!(v.toggle(5, 1));
+        let sqls: Vec<&str> = v.plan().stmts.iter().map(|s| s.sql.as_str()).collect();
+        assert_eq!(sqls, ["ALTER SEQUENCE public.q INCREMENT BY 5 CYCLE"]);
+        assert!(v.can_apply());
+        // 다시 잡기 = 경고.
+        assert!(v.set_cell(7, 1, "100"));
+        assert_eq!(v.plan().risk(), nsql_ddl::Risk::Warn);
+        // 새 시퀀스: 이름을 적기 전에는 문장이 없다.
+        let mut n = TableEditView::new(Dialect::Postgres, "public", "", true);
+        n.set_kind(nsql_ddl::EditKind::Sequence);
+        assert!(n.plan().stmts.is_empty());
+        assert!(n.set_cell(1, 1, "10"));
+        assert!(n.plan().stmts.is_empty());
     }
 }

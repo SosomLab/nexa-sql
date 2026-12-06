@@ -2449,6 +2449,99 @@ pub fn table_edit_load(
     })
 }
 
+/// 시퀀스 구조 편집기(132 §5)가 한 번에 읽는 것 — 속성(`options` · 열쇠 = nsql-ddl `OptKey::id()`)과 코멘트(`detail.comment`).
+/// 그릇은 [`TableEditData`](컬럼 · 제약은 비어 있다). 시퀀스가 없거나 보이지 않으면 오류.
+pub fn sequence_edit_load(
+    s: &mut dyn Session,
+    schema: &str,
+    name: &str,
+) -> Result<TableEditData, DbError> {
+    let dialect = s.dialect();
+    let sql = match dialect {
+        Dialect::Oracle => format!(
+            "SELECT increment_by, min_value, max_value, cache_size, cycle_flag, order_flag, last_number FROM all_sequences WHERE sequence_owner = {} AND sequence_name = {}",
+            lit(schema),
+            lit(name)
+        ),
+        Dialect::Postgres => format!(
+            "SELECT s.increment_by::text, s.min_value::text, s.max_value::text, s.cache_size::text, s.cycle::text, s.data_type::text, COALESCE(s.last_value::text, ''), COALESCE(obj_description(c.oid, 'pg_class'), '') FROM pg_sequences s JOIN pg_namespace n ON n.nspname = s.schemaname JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = s.sequencename WHERE s.schemaname = {} AND s.sequencename = {}",
+            lit(schema),
+            lit(name)
+        ),
+        Dialect::Mssql => {
+            let obj = lit(&format!("{}.{}", quote_ident(dialect, schema), quote_ident(dialect, name)));
+            format!(
+                "SELECT CAST(increment AS varchar(40)), CAST(minimum_value AS varchar(40)), CAST(maximum_value AS varchar(40)), CASE WHEN is_cached = 0 THEN '0' ELSE COALESCE(CAST(cache_size AS varchar(20)), '') END, CAST(is_cycling AS int), TYPE_NAME(user_type_id), COALESCE(CAST(current_value AS varchar(40)), '') FROM sys.sequences WHERE object_id = OBJECT_ID({obj})"
+            )
+        }
+        _ => {
+            return Err(DbError {
+                code: None,
+                message: "sequences are not supported for this database".to_string(),
+                position: None,
+            })
+        }
+    };
+    let rs = query(s, &sql)?;
+    let Some(r) = rs.rows.first() else {
+        return Err(DbError {
+            code: None,
+            message: format!("sequence {schema}.{name} not found or not visible"),
+            position: None,
+        });
+    };
+    let yes = |v: String| {
+        let on = matches!(
+            v.trim().to_ascii_uppercase().as_str(),
+            "Y" | "1" | "TRUE" | "T"
+        );
+        if on { "true" } else { "false" }.to_string()
+    };
+    let kv = |k: &str, v: String| (k.to_string(), v.trim().to_string());
+    let mut comment = None;
+    let options = match dialect {
+        Dialect::Oracle => vec![
+            kv("increment", col(r, 0)),
+            kv("min_value", col(r, 1)),
+            kv("max_value", col(r, 2)),
+            kv("cache", col(r, 3)),
+            kv("cycle", yes(col(r, 4))),
+            kv("order", yes(col(r, 5))),
+            // `last_number` = 다음에 디스크에서 꺼낼 값(캐시를 쓰면 실제로 내준 값보다 앞선다) — 위험 판정에는 더 보수적이다.
+            kv("last_value", col(r, 6)),
+        ],
+        Dialect::Postgres => {
+            comment = Some(col(r, 7)).filter(|c| !c.is_empty());
+            vec![
+                kv("increment", col(r, 0)),
+                kv("min_value", col(r, 1)),
+                kv("max_value", col(r, 2)),
+                kv("cache", col(r, 3)),
+                kv("cycle", yes(col(r, 4))),
+                kv("data_type", col(r, 5)),
+                kv("last_value", col(r, 6)),
+            ]
+        }
+        _ => vec![
+            kv("increment", col(r, 0)),
+            kv("min_value", col(r, 1)),
+            kv("max_value", col(r, 2)),
+            kv("cache", col(r, 3)),
+            kv("cycle", yes(col(r, 4))),
+            kv("data_type", col(r, 5)),
+            kv("last_value", col(r, 6)),
+        ],
+    };
+    Ok(TableEditData {
+        detail: TableDetail {
+            comment,
+            ..TableDetail::default()
+        },
+        options: Some(options),
+        ..TableEditData::default()
+    })
+}
+
 /// ★ 데이터베이스 용량(사용자 10-01 · SQL Server Databases 층 · 101 §4-1): 서버의 DB마다 (이름, 데이터 파일 바이트, 로그 파일 바이트).
 ///   SQL Server = `sys.master_files`(모든 DB · 페이지 8 KB · `VIEW ANY DEFINITION` 필요) → 권한 없으면 `sys.database_files`(현재 DB 하나).
 ///   MySQL = 스키마가 DB라 `object_sizes`가 맡는다 · 그 밖 방언 = 빈 목록(트리에 DB 층이 없다). 지연 로딩(우클릭 "용량 확인"에서만).

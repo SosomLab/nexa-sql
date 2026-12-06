@@ -89,10 +89,24 @@ pub(crate) fn edit_kind_of(kind: nsql_catalog::ObjectKind) -> Option<nsql_ddl::E
 }
 
 /// 그 종류의 객체에 "구조 편집" 진입(우클릭 · 상세 패널 · 카드 · 팔레트)을 보이는가 — **진입 자리 전부가 이 함수 하나를 쓴다**
-/// (자리마다 종류를 따로 견주다가 팔레트 경로만 빠졌던 것 = 12-06). 지금 열리는 것은 테이블뿐이다 — 뷰 · 시퀀스는
-/// 그 조각(132 §11 S-3 · S-4)이 들어올 때 여기서 연다.
+/// (자리마다 종류를 따로 견주다가 팔레트 경로만 빠졌던 것 = 12-06). 지금 열리는 것 = 테이블 · 시퀀스(132 S-3) — 뷰는
+/// 그 조각(S-4)이 들어올 때 여기서 연다. 방언이 그 종류를 못 다루면 여는 쪽이 상태줄로 알린다(`caps(d).edits`).
 pub(crate) fn edit_entry(kind: nsql_catalog::ObjectKind) -> bool {
-    edit_kind_of(kind) == Some(nsql_ddl::EditKind::Table)
+    matches!(
+        edit_kind_of(kind),
+        Some(nsql_ddl::EditKind::Table | nsql_ddl::EditKind::Sequence)
+    )
+}
+
+/// 탭 제목(종류별 · 이름 없는 새 객체는 "새 …").
+fn tab_title(kind: nsql_ddl::EditKind, unnamed_new: bool, name: &str) -> String {
+    use nsql_i18n::area::Tbe2Msg;
+    match (kind, unnamed_new) {
+        (nsql_ddl::EditKind::Sequence, true) => t(Tbe2Msg::TitleSeqNew.msg()).to_string(),
+        (nsql_ddl::EditKind::Sequence, false) => tf(Tbe2Msg::TitleSeq.msg(), &[name]),
+        (_, true) => t(Msg::TbeTitleNew).to_string(),
+        (_, false) => tf(Msg::TbeTitle, &[name]),
+    }
 }
 
 /// 코어 방언 → 구조 편집기 방언(그 밖 = 읽기 전용으로도 열지 않는다).
@@ -133,13 +147,14 @@ fn index_comment_of(d: &TableEditData, name: &str) -> String {
 /// 없는 열쇠는 빈 글. 읽지 못했으면(`None`) 빈 목록 = 편집기가 옵션 섹션을 잠근다.
 pub(crate) fn options_model(
     dialect: nsql_ddl::Dialect,
+    kind: nsql_ddl::EditKind,
     read: Option<&[(String, String)]>,
 ) -> Vec<nsql_ddl::TableOption> {
     let Some(read) = read else {
         return Vec::new();
     };
     nsql_ddl::caps(dialect)
-        .options
+        .options_of(kind)
         .iter()
         .map(|spec| nsql_ddl::TableOption {
             key: spec.key,
@@ -654,6 +669,7 @@ impl App {
     /// 탭을 열고(있으면 그 탭으로) 상태를 만든다. 지원하지 않는 방언 = 상태줄 안내만.
     fn tbledit_open_tab(
         &mut self,
+        kind: nsql_ddl::EditKind,
         schema: &str,
         name: &str,
         server: Option<ConnectSpec>,
@@ -664,10 +680,20 @@ impl App {
             self.redraw();
             return None;
         }
-        let Some(d) = self.tbledit_dialect(server.as_ref()).and_then(tb_dialect) else {
+        let d = self
+            .tbledit_dialect(server.as_ref())
+            .and_then(tb_dialect)
+            .filter(|d| nsql_ddl::caps(*d).edits(kind));
+        let Some(d) = d else {
             self.sess.status = t(Msg::StTbeUnsupported).into();
             self.redraw();
             return None;
+        };
+        // 탭 열쇠의 종류 칸 — 테이블은 종전 열쇠 그대로(열려 있던 탭 · 시나리오와 맞물린다).
+        let kind_tag = match kind {
+            nsql_ddl::EditKind::Table => "",
+            nsql_ddl::EditKind::Sequence => "seq/",
+            nsql_ddl::EditKind::View => "view/",
         };
         let host = server
             .as_ref()
@@ -677,18 +703,15 @@ impl App {
             self.tbledit_seq += 1;
             format!("{KEY_PREFIX}new:{}", self.tbledit_seq)
         } else {
-            format!("{KEY_PREFIX}{host}/{schema}.{name}")
+            format!("{KEY_PREFIX}{host}/{kind_tag}{schema}.{name}")
         };
-        let title = if is_new {
-            t(Msg::TbeTitleNew).to_string()
-        } else {
-            tf(Msg::TbeTitle, &[name])
-        };
+        let title = tab_title(kind, is_new, name);
         if !self.editors.open_view_tab(&key, &title) && !self.tab_room() {
             return None;
         }
         if !self.tbledits.contains_key(&key) {
             let mut view = TableEditView::new(d, schema, name, is_new);
+            view.set_kind(kind);
             let sess_prod = self
                 .sess
                 .spec
@@ -748,7 +771,35 @@ impl App {
 
     /// 탐색기 ▸ 구조 편집…(팔레트 `obj.edit_structure`도 여기로).
     pub(crate) fn tbledit_open(&mut self, schema: &str, name: &str, server: Option<ConnectSpec>) {
-        let Some(key) = self.tbledit_open_tab(schema, name, server, false) else {
+        self.tbledit_open_as(nsql_ddl::EditKind::Table, schema, name, server);
+    }
+
+    /// 탐색기 객체 종류로 연다(진입 자리 공용 · 구조 편집 대상이 아닌 종류는 아무 일도 없다).
+    pub(crate) fn tbledit_open_kind(
+        &mut self,
+        kind: nsql_catalog::ObjectKind,
+        schema: &str,
+        name: &str,
+        server: Option<ConnectSpec>,
+    ) {
+        if let Some(k) = edit_kind_of(kind).filter(|_| edit_entry(kind)) {
+            self.tbledit_open_as(k, schema, name, server);
+        }
+    }
+
+    /// 탐색기 Sequences 폴더 ▸ 새 시퀀스…
+    pub(crate) fn tbledit_new_seq(&mut self, schema: &str, server: Option<ConnectSpec>) {
+        self.tbledit_open_tab(nsql_ddl::EditKind::Sequence, schema, "", server, true);
+    }
+
+    fn tbledit_open_as(
+        &mut self,
+        kind: nsql_ddl::EditKind,
+        schema: &str,
+        name: &str,
+        server: Option<ConnectSpec>,
+    ) {
+        let Some(key) = self.tbledit_open_tab(kind, schema, name, server, false) else {
             return;
         };
         let fresh = self
@@ -762,7 +813,7 @@ impl App {
 
     /// 탐색기 Tables 폴더 ▸ 새 테이블…
     pub(crate) fn tbledit_new(&mut self, schema: &str, server: Option<ConnectSpec>) {
-        self.tbledit_open_tab(schema, "", server, true);
+        self.tbledit_open_tab(nsql_ddl::EditKind::Table, schema, "", server, true);
     }
 
     /// 서버에 구조(+ 검사 질의)를 청한다 — 답은 [`Self::tbledit_data`]로 온다.
@@ -774,11 +825,13 @@ impl App {
         tab.checks = checks.iter().map(|c| (c.kind, c.target.clone())).collect();
         let (schema, name) = (tab.view.orig().schema.clone(), tab.view.orig().name.clone());
         let server = tab.server.clone();
+        let seq = tab.view.kind() == nsql_ddl::EditKind::Sequence;
         self.explorer.request_table_edit(
             server.as_ref(),
             &schema,
             &name,
             checks.into_iter().map(|c| c.sql).collect(),
+            seq,
         );
         self.tbledit_busy_sync(key);
     }
@@ -825,8 +878,19 @@ impl App {
                 return;
             }
         };
-        let mut model = to_model(schema, table, &data);
-        model.options = options_model(tab.view.dialect(), data.options.as_deref());
+        let kind = tab.view.kind();
+        // 시퀀스(132 §5): 그릇은 같은 모델 — 이름 · 코멘트 · 속성 목록만 채운다(컬럼 · 제약 없음).
+        let mut model = if kind == nsql_ddl::EditKind::Sequence {
+            nsql_ddl::Table {
+                schema: schema.to_string(),
+                name: table.to_string(),
+                comment: data.detail.comment.clone().unwrap_or_default(),
+                ..nsql_ddl::Table::default()
+            }
+        } else {
+            to_model(schema, table, &data)
+        };
+        model.options = options_model(tab.view.dialect(), kind, data.options.as_deref());
         match why {
             TbPending::None => {}
             TbPending::Load | TbPending::Reload { ok: true } => {
@@ -950,11 +1014,7 @@ impl App {
             return;
         };
         let name = &tab.view.edited().name;
-        let title = if tab.view.is_new() && name.is_empty() {
-            t(Msg::TbeTitleNew).to_string()
-        } else {
-            tf(Msg::TbeTitle, &[name])
-        };
+        let title = tab_title(tab.view.kind(), tab.view.is_new() && name.is_empty(), name);
         self.editors.set_view_title(key, &title);
         self.editors.set_view_dirty(key, tab.view.is_dirty());
     }
@@ -1047,7 +1107,9 @@ impl App {
                 .as_ref()
                 .is_some_and(|s| s.env == Some(nsql_script::ConnEnv::Prod)),
         );
-        let checks = if prod || self.settings.flag("tbledit.risk_check") {
+        // 시퀀스는 세어 볼 행이 없다 — 위험(다시 잡기 · 최댓값 내리기)은 문장의 등급으로만 보인다.
+        let is_table = tab.view.kind() == nsql_ddl::EditKind::Table;
+        let checks = if is_table && (prod || self.settings.flag("tbledit.risk_check")) {
             nsql_ddl::risk_checks(d, &orig, &nsql_ddl::diff(&orig, tab.view.edited()))
         } else {
             Vec::new()
@@ -1471,6 +1533,15 @@ impl App {
             self.tbledit_new(schema, None);
             return true;
         }
+        if let Some(target) = rest.strip_prefix("open_seq:") {
+            let (schema, name) = target.split_once('.').unwrap_or(("", target));
+            self.tbledit_open_as(nsql_ddl::EditKind::Sequence, schema, name, None);
+            return true;
+        }
+        if let Some(schema) = rest.strip_prefix("new_seq:") {
+            self.tbledit_new_seq(schema, None);
+            return true;
+        }
         let Some(key) = self.tbledit_key() else {
             return true;
         };
@@ -1592,10 +1663,10 @@ mod tests {
     use super::*;
     use nsql_catalog::{ColumnInfo, IndexDef, KeyDef, TableDetail};
 
-    /// 진입 판정(132 §3-1): 종류 사상은 테이블 · 뷰 · 시퀀스 셋뿐이고, 지금 진입이 열린 것은 테이블 하나다.
-    /// 뷰 · 시퀀스 노드에서 테이블 구조 편집기가 열리던 결함(12-06)의 회귀 시험.
+    /// 진입 판정(132 §3-1): 종류 사상은 테이블 · 뷰 · 시퀀스 셋뿐이고, 진입이 열린 것은 테이블 · 시퀀스다(뷰 = S-4).
+    /// 뷰 · 시퀀스 노드에서 **테이블** 구조 편집기가 열리던 결함(12-06)의 회귀 시험 — 종류는 `edit_kind_of`가 가른다.
     #[test]
-    fn edit_entry_is_table_only_for_now() {
+    fn edit_entry_follows_opened_kinds() {
         use nsql_catalog::ObjectKind as K;
         assert_eq!(edit_kind_of(K::Table), Some(nsql_ddl::EditKind::Table));
         assert_eq!(edit_kind_of(K::View), Some(nsql_ddl::EditKind::View));
@@ -1619,7 +1690,7 @@ mod tests {
         }
         assert!(edit_entry(K::Table));
         assert!(!edit_entry(K::View));
-        assert!(!edit_entry(K::Sequence));
+        assert!(edit_entry(K::Sequence));
     }
 
     /// 읽은 옵션 → 모델: 능력표의 열쇠 전부 · 표 순서 · 모르는 열쇠는 버림 · 못 읽었으면 빈 목록(= 섹션 잠금).
@@ -1630,7 +1701,11 @@ mod tests {
             ("engine".to_string(), " InnoDB ".to_string()),
             ("bogus".to_string(), "x".to_string()),
         ];
-        let m = options_model(nsql_ddl::Dialect::Mysql, Some(&read));
+        let m = options_model(
+            nsql_ddl::Dialect::Mysql,
+            nsql_ddl::EditKind::Table,
+            Some(&read),
+        );
         let keys: Vec<_> = m.iter().map(|o| o.key.id()).collect();
         assert_eq!(
             keys,
@@ -1644,7 +1719,24 @@ mod tests {
         );
         assert_eq!(m[0].value, "InnoDB");
         assert_eq!(m[2].value, "");
-        assert!(options_model(nsql_ddl::Dialect::Mysql, None).is_empty());
+        assert!(
+            options_model(nsql_ddl::Dialect::Mysql, nsql_ddl::EditKind::Table, None).is_empty()
+        );
+        // 시퀀스는 시퀀스 표를 쓴다 · MySQL에는 시퀀스가 없다.
+        let seq = vec![("increment".to_string(), "5".to_string())];
+        let m = options_model(
+            nsql_ddl::Dialect::Postgres,
+            nsql_ddl::EditKind::Sequence,
+            Some(&seq),
+        );
+        assert_eq!(m[0].key.id(), "data_type");
+        assert_eq!(m[1].value, "5");
+        assert!(options_model(
+            nsql_ddl::Dialect::Mysql,
+            nsql_ddl::EditKind::Sequence,
+            Some(&seq)
+        )
+        .is_empty());
     }
 
     /// 종류별 섹션: 테이블 = 컬럼 · 키 · 인덱스 · 옵션 · 기록 · 없는 섹션으로는 가지 않는다.

@@ -336,10 +336,10 @@ impl App {
                         .objdetail
                         .owner_object()
                         .filter(|o| super::tbledit::edit_entry(o.kind))
-                        .map(|o| (o.schema.clone(), o.name.clone()));
-                    if let Some((schema, name)) = owner {
+                        .map(|o| (o.kind, o.schema.clone(), o.name.clone()));
+                    if let Some((kind, schema, name)) = owner {
                         let server = self.explorer.shown_key();
-                        self.tbledit_open(&schema, &name, server);
+                        self.tbledit_open_kind(kind, &schema, &name, server);
                     }
                 }
                 objdetail::DetailAction::Collapsed(on) => {
@@ -670,7 +670,11 @@ impl App {
                 }
                 // ★ 테이블 구조 편집기(119 · 11-27).
                 ExplorerAction::EditTable { owner, server } => {
-                    self.tbledit_open(&owner.schema, &owner.name, server);
+                    self.tbledit_open_kind(owner.kind, &owner.schema, &owner.name, server);
+                    changed = true;
+                }
+                ExplorerAction::NewSequence { schema, server } => {
+                    self.tbledit_new_seq(&schema, server);
                     changed = true;
                 }
                 ExplorerAction::NewTable { schema, server } => {

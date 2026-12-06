@@ -485,6 +485,8 @@ enum Req {
         schema: String,
         table: String,
         checks: Vec<String>,
+        /// 시퀀스 속성을 읽는다(132 §5 · 그릇은 같은 `TableEditData`).
+        seq: bool,
     },
     /// ★ 루틴 인자(T-317 · `EXEC proc |` 완성) — 백그라운드 세션 · 카탈로그 `sub_items(Arguments)`.
     Args {
@@ -976,6 +978,11 @@ pub(crate) enum ExplorerAction {
     },
     /// ★ Tables 폴더 ▸ 새 테이블…
     NewTable {
+        schema: String,
+        server: Option<ConnectSpec>,
+    },
+    /// ★ Sequences 폴더 ▸ 새 시퀀스…(132 §5)
+    NewSequence {
         schema: String,
         server: Option<ConnectSpec>,
     },
@@ -2201,12 +2208,17 @@ fn meta_thread(
                 schema,
                 table,
                 checks,
+                seq,
             } => {
                 if gen != cur_gen {
                     continue;
                 }
                 let r = with_session(&mut session, |s| {
-                    nsql_catalog::table_edit_load(s, &schema, &table, &checks).map_err(err_s)
+                    if seq {
+                        nsql_catalog::sequence_edit_load(s, &schema, &table).map_err(err_s)
+                    } else {
+                        nsql_catalog::table_edit_load(s, &schema, &table, &checks).map_err(err_s)
+                    }
                 });
                 Resp::TableEdit {
                     gen,
@@ -4352,7 +4364,13 @@ impl Explorer {
     }
 
     /// ★ 테이블 구조 편집기의 읽기(119 · 11-27) — 급한 세션(사용자가 탭을 열고 기다린다 · 적용 직전 재확인도 이 길).
-    pub(crate) fn request_table_edit(&mut self, schema: &str, table: &str, checks: Vec<String>) {
+    pub(crate) fn request_table_edit(
+        &mut self,
+        schema: &str,
+        table: &str,
+        checks: Vec<String>,
+        seq: bool,
+    ) {
         self.last_used = Instant::now();
         self.suspended = false;
         let _ = self.tx.send(Req::TableEdit {
@@ -4360,6 +4378,7 @@ impl Explorer {
             schema: schema.to_string(),
             table: table.to_string(),
             checks,
+            seq,
         });
     }
 
@@ -9386,6 +9405,18 @@ impl Explorer {
                         items.push(CtxItem::item("copy", t(Msg::ExpCopyName)));
                         items.push(CtxItem::item("refresh", t(Msg::ExpRefresh)));
                     }
+                    NodeKind::Folder {
+                        kind: ObjectKind::Sequence,
+                        ..
+                    } if crate::app::tbledit::edit_entry(ObjectKind::Sequence) => {
+                        items.push(CtxItem::item(
+                            "seqnew",
+                            t(nsql_i18n::area::Tbe2Msg::MnNewSequence.msg()),
+                        ));
+                        items.push(CtxItem::Separator);
+                        items.push(CtxItem::item("copy", t(Msg::ExpCopyName)));
+                        items.push(CtxItem::item("refresh", t(Msg::ExpRefresh)));
+                    }
                     // 폴더(종류 · 하위 · 묶음)도 이름 복사(사용자 10-15 "모든 대상") — 전체 이름 = 주인 + 폴더 라벨.
                     _ => {
                         items.push(CtxItem::item("copy", t(Msg::ExpCopyName)));
@@ -9868,6 +9899,14 @@ impl Explorer {
             "tblnew" => {
                 if let NodeKind::Folder { schema, .. } = self.nodes[i].kind.clone() {
                     self.actions.push(ExplorerAction::NewTable {
+                        schema,
+                        server: None,
+                    });
+                }
+            }
+            "seqnew" => {
+                if let NodeKind::Folder { schema, .. } = self.nodes[i].kind.clone() {
+                    self.actions.push(ExplorerAction::NewSequence {
                         schema,
                         server: None,
                     });

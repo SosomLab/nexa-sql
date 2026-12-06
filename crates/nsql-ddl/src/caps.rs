@@ -33,6 +33,20 @@ pub enum OptKey {
     Filegroup,
     WithoutRowid,
     Strict,
+    // ── 시퀀스 속성(132 §5 — 시퀀스도 "이름 · 코멘트 · 옵션 목록"으로 다룬다 · 그릇 = [`crate::Table`]).
+    SeqIncrement,
+    SeqMin,
+    SeqMax,
+    /// 캐시 크기(0 = 캐시 없음).
+    SeqCache,
+    SeqCycle,
+    /// Oracle `ORDER`.
+    SeqOrder,
+    SeqType,
+    /// 마지막으로 내준 값(읽기 전용 · 위험 판정에 쓴다).
+    SeqLast,
+    /// 다음 값 다시 잡기(쓰기 전용 — 서버에서 읽는 값이 없다 · 비어 있으면 건드리지 않는다).
+    SeqRestart,
 }
 
 impl OptKey {
@@ -52,6 +66,15 @@ impl OptKey {
             Self::Filegroup => "filegroup",
             Self::WithoutRowid => "without_rowid",
             Self::Strict => "strict",
+            Self::SeqIncrement => "increment",
+            Self::SeqMin => "min_value",
+            Self::SeqMax => "max_value",
+            Self::SeqCache => "cache",
+            Self::SeqCycle => "cycle",
+            Self::SeqOrder => "order",
+            Self::SeqType => "data_type",
+            Self::SeqLast => "last_value",
+            Self::SeqRestart => "restart",
         }
     }
 }
@@ -82,19 +105,6 @@ pub struct OptSpec {
     pub key: OptKey,
     pub input: OptInput,
     pub change: OptChange,
-}
-
-/// 시퀀스 능력(`None` = 그 방언에 시퀀스 편집이 없다).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SeqCaps {
-    /// `ORDER` / `NOORDER`.
-    pub order: bool,
-    /// 데이터 타입을 정할 수 있는가(새 시퀀스).
-    pub typed: bool,
-    /// 기존 시퀀스의 타입을 바꿀 수 있는가.
-    pub alter_type: bool,
-    /// `COMMENT ON SEQUENCE`.
-    pub comment: bool,
 }
 
 /// 뷰 이름을 바꾸는 길.
@@ -129,7 +139,8 @@ pub enum PartCaps {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DdlCaps {
     pub options: &'static [OptSpec],
-    pub sequences: Option<SeqCaps>,
+    /// 시퀀스 속성(빈 표 = 그 방언에 시퀀스 편집이 없다 · 132 §5).
+    pub sequences: &'static [OptSpec],
     pub view: ViewCaps,
     pub partition: PartCaps,
     /// 테이블 재생성으로 "재생성 필요" 변경을 풀 수 있는가(SQLite만 · 설정 `tbledit.sqlite_rebuild`가 켜졌을 때).
@@ -141,11 +152,20 @@ impl DdlCaps {
         self.options.iter().find(|o| o.key == key)
     }
 
+    /// 그 종류의 객체가 갖는 옵션 표(테이블 = 저장 옵션 · 시퀀스 = 속성 · 뷰 = 없음).
+    pub fn options_of(&self, kind: EditKind) -> &'static [OptSpec] {
+        match kind {
+            EditKind::Table => self.options,
+            EditKind::Sequence => self.sequences,
+            EditKind::View => &[],
+        }
+    }
+
     /// 이 방언에서 그 종류의 객체를 구조 편집기로 열 수 있는가.
     pub fn edits(&self, kind: EditKind) -> bool {
         match kind {
             EditKind::Table | EditKind::View => true,
-            EditKind::Sequence => self.sequences.is_some(),
+            EditKind::Sequence => !self.sequences.is_empty(),
         }
     }
 }
@@ -160,12 +180,16 @@ const ORACLE: DdlCaps = DdlCaps {
         opt(OptKey::Compression, OptInput::Bool, OptChange::Cheap),
         opt(OptKey::Logging, OptInput::Bool, OptChange::Cheap),
     ],
-    sequences: Some(SeqCaps {
-        order: true,
-        typed: false,
-        alter_type: false,
-        comment: false,
-    }),
+    sequences: &[
+        opt(OptKey::SeqIncrement, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::SeqMin, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::SeqMax, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::SeqCache, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::SeqCycle, OptInput::Bool, OptChange::Cheap),
+        opt(OptKey::SeqOrder, OptInput::Bool, OptChange::Cheap),
+        opt(OptKey::SeqLast, OptInput::Text, OptChange::ReadOnly),
+        opt(OptKey::SeqRestart, OptInput::Text, OptChange::Cheap),
+    ],
     view: ViewCaps {
         rename: ViewRename::Statement,
         comment: true,
@@ -182,12 +206,20 @@ const POSTGRES: DdlCaps = DdlCaps {
         opt(OptKey::Logging, OptInput::Bool, OptChange::Rewrites),
         opt(OptKey::AccessMethod, OptInput::Text, OptChange::CreateOnly),
     ],
-    sequences: Some(SeqCaps {
-        order: false,
-        typed: true,
-        alter_type: true,
-        comment: true,
-    }),
+    sequences: &[
+        opt(
+            OptKey::SeqType,
+            OptInput::Choice(&["smallint", "integer", "bigint"]),
+            OptChange::Cheap,
+        ),
+        opt(OptKey::SeqIncrement, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::SeqMin, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::SeqMax, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::SeqCache, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::SeqCycle, OptInput::Bool, OptChange::Cheap),
+        opt(OptKey::SeqLast, OptInput::Text, OptChange::ReadOnly),
+        opt(OptKey::SeqRestart, OptInput::Text, OptChange::Cheap),
+    ],
     view: ViewCaps {
         rename: ViewRename::Statement,
         comment: true,
@@ -206,12 +238,16 @@ const MSSQL: DdlCaps = DdlCaps {
         ),
         opt(OptKey::Filegroup, OptInput::Text, OptChange::CreateOnly),
     ],
-    sequences: Some(SeqCaps {
-        order: false,
-        typed: true,
-        alter_type: false,
-        comment: false,
-    }),
+    sequences: &[
+        opt(OptKey::SeqType, OptInput::Text, OptChange::CreateOnly),
+        opt(OptKey::SeqIncrement, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::SeqMin, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::SeqMax, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::SeqCache, OptInput::Text, OptChange::Cheap),
+        opt(OptKey::SeqCycle, OptInput::Bool, OptChange::Cheap),
+        opt(OptKey::SeqLast, OptInput::Text, OptChange::ReadOnly),
+        opt(OptKey::SeqRestart, OptInput::Text, OptChange::Cheap),
+    ],
     view: ViewCaps {
         rename: ViewRename::StatementKeepsText,
         comment: true,
@@ -221,7 +257,7 @@ const MSSQL: DdlCaps = DdlCaps {
     rebuild: false,
 };
 
-/// MySQL · MariaDB 공통. 시퀀스는 MariaDB(10.3↑)에만 있다 — 호스트가 서버 판을 보고 [`MARIADB_SEQUENCES`]를 쓴다.
+/// MySQL · MariaDB 공통. 시퀀스는 MariaDB(10.3↑)에만 있다 — 아직 넣지 않았다(탐색기가 MariaDB 시퀀스를 목록에 내지 않는다).
 const MYSQL: DdlCaps = DdlCaps {
     options: &[
         opt(OptKey::Engine, OptInput::Text, OptChange::Rewrites),
@@ -234,7 +270,7 @@ const MYSQL: DdlCaps = DdlCaps {
         opt(OptKey::DefaultCollation, OptInput::Text, OptChange::Cheap),
         opt(OptKey::AutoIncrement, OptInput::Text, OptChange::Cheap),
     ],
-    sequences: None,
+    sequences: &[],
     view: ViewCaps {
         rename: ViewRename::Statement,
         comment: false,
@@ -244,20 +280,12 @@ const MYSQL: DdlCaps = DdlCaps {
     rebuild: false,
 };
 
-/// MariaDB의 시퀀스 능력([`Dialect::Mysql`]의 표에는 없다 · 서버가 MariaDB 10.3↑일 때 호스트가 쓴다).
-pub const MARIADB_SEQUENCES: SeqCaps = SeqCaps {
-    order: false,
-    typed: false,
-    alter_type: false,
-    comment: false,
-};
-
 const SQLITE: DdlCaps = DdlCaps {
     options: &[
         opt(OptKey::WithoutRowid, OptInput::Bool, OptChange::CreateOnly),
         opt(OptKey::Strict, OptInput::Bool, OptChange::CreateOnly),
     ],
-    sequences: None,
+    sequences: &[],
     view: ViewCaps {
         rename: ViewRename::DropCreateInTx,
         comment: false,
@@ -293,13 +321,16 @@ mod tests {
     #[test]
     fn option_keys_are_unique_per_dialect() {
         for d in ALL {
-            let o = caps(d).options;
-            for (i, a) in o.iter().enumerate() {
-                assert!(
-                    o[i + 1..].iter().all(|b| b.key != a.key),
-                    "{d:?}: {:?} 중복",
-                    a.key
-                );
+            for o in [caps(d).options, caps(d).sequences] {
+                for (i, a) in o.iter().enumerate() {
+                    assert!(
+                        o[i + 1..].iter().all(|b| b.key != a.key),
+                        "{d:?}: {:?} 중복",
+                        a.key
+                    );
+                }
+            }
+            for a in caps(d).options {
                 assert_eq!(caps(d).option(a.key), Some(a));
             }
         }
@@ -321,6 +352,15 @@ mod tests {
             OptKey::Filegroup,
             OptKey::WithoutRowid,
             OptKey::Strict,
+            OptKey::SeqIncrement,
+            OptKey::SeqMin,
+            OptKey::SeqMax,
+            OptKey::SeqCache,
+            OptKey::SeqCycle,
+            OptKey::SeqOrder,
+            OptKey::SeqType,
+            OptKey::SeqLast,
+            OptKey::SeqRestart,
         ];
         for (i, a) in keys.iter().enumerate() {
             assert!(keys[i + 1..].iter().all(|b| b.id() != a.id()));
