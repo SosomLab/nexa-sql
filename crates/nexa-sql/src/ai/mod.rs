@@ -13,6 +13,7 @@ pub(crate) mod codex;
 pub(crate) mod diff;
 #[cfg(test)]
 mod e2e;
+pub(crate) mod files;
 pub(crate) mod guard;
 pub(crate) mod hooks;
 pub(crate) mod host;
@@ -527,6 +528,9 @@ pub(crate) enum Kind {
     Error,
     /// 안내(시스템 · 모드 바뀜 · 비용 등).
     Note,
+    /// ★ 파일 도구가 만들거나 고친 파일(12-06) — `text` = 절대 경로 · `attachments[0]` = 화면에 보일 상대 표기 ·
+    /// 대화에 링크 한 줄로 그리고 누르면 탭으로 연다.
+    File { created: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -810,6 +814,7 @@ impl Session {
                 Kind::Approval { tool } => ("approval", tool.clone(), true),
                 Kind::Error => ("error", String::new(), false),
                 Kind::Note => ("note", String::new(), true),
+                Kind::File { created } => ("file", String::new(), *created),
             };
             let row = Json::Obj(vec![
                 ("kind".into(), Json::Str(kind.into())),
@@ -882,6 +887,7 @@ impl Session {
                 "tool_result" => Kind::ToolResult { name, ok },
                 "approval" => Kind::Approval { tool: name },
                 "error" => Kind::Error,
+                "file" => Kind::File { created: ok },
                 _ => Kind::Note,
             };
             let mut m = ChatMsg::new(kind, g("text"));
@@ -1132,6 +1138,22 @@ pub(crate) fn history_prune(keep_days: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_link_message_survives_history_round_trip() {
+        let mut s = Session::new(Mode::Api, "p", "m", "e");
+        for created in [true, false] {
+            let mut m = ChatMsg::new(Kind::File { created }, "/base/notes/a.md");
+            m.attachments = vec!["notes/a.md".into()];
+            s.messages.push(m);
+        }
+        let back = Session::from_jsonl(&s.to_jsonl()).expect("parse");
+        assert_eq!(back.messages.len(), 2);
+        assert_eq!(back.messages[0].kind, Kind::File { created: true });
+        assert_eq!(back.messages[1].kind, Kind::File { created: false });
+        assert_eq!(back.messages[0].text, "/base/notes/a.md");
+        assert_eq!(back.messages[0].attachments, vec!["notes/a.md".to_string()]);
+    }
 
     #[test]
     fn price_table_first_match_and_fallback() {

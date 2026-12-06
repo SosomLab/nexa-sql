@@ -247,6 +247,36 @@ pub(crate) const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "read_file",
+        desc: "Read a text file from disk in the background (no editor tab is opened or switched). Path is relative to the base folder (see 'Files' in the system prompt) or absolute inside it. Use from_line / to_line for a part of a large file. Use this - not open_file - whenever you only need the contents.",
+        write: false,
+        props: &[
+            ("path", "string", "File path (relative to the base folder)", true),
+            ("from_line", "integer", "First line, 1-based (optional)", false),
+            ("to_line", "integer", "Last line, inclusive (optional)", false),
+        ],
+    },
+    Tool {
+        name: "write_file",
+        desc: "Create a file, or replace the whole contents of an existing one, directly on disk in the background (no editor tab is opened, nothing is focused). Missing folders are created. The chat shows the user a link to the file; do not open it yourself. Use this to save notes, reports, records and new SQL scripts as files. To change part of an existing file use edit_file. A file that is open in a tab with unsaved changes is not overwritten.",
+        write: true,
+        props: &[
+            ("path", "string", "File path (relative to the base folder)", true),
+            ("text", "string", "The whole new contents", true),
+        ],
+    },
+    Tool {
+        name: "edit_file",
+        desc: "Change part of an existing file directly on disk in the background (no editor tab): old_text is replaced by new_text. old_text must match the file exactly and occur once (add surrounding lines to make it unique) unless replace_all=true. read_file first. The chat shows the user a link to the file. A file that is open in a tab with unsaved changes is not changed.",
+        write: true,
+        props: &[
+            ("path", "string", "File path (relative to the base folder)", true),
+            ("old_text", "string", "Exact text to replace", true),
+            ("new_text", "string", "Replacement text (empty = delete)", true),
+            ("replace_all", "boolean", "Replace every occurrence (default false)", false),
+        ],
+    },
+    Tool {
         name: "list_extensions",
         desc: "Installed/built-in extensions with id, name, version, kind and enabled state.",
         write: false,
@@ -485,7 +515,8 @@ pub(crate) fn mcp_tools() -> Json {
 }
 
 /// 시스템 프롬프트(두 모드 공통 · 110 §6-2).
-pub(crate) fn system_prompt(dialect: &str, profile: &str, agent: &str) -> String {
+/// `files` = 파일 작업 안내 절(모드 · 기준 폴더 · 탭 사용 여부 — 호스트가 지금 상태로 만든다 · [`files_prompt`]).
+pub(crate) fn system_prompt(dialect: &str, profile: &str, agent: &str, files: &str) -> String {
     format!(
         "You are the assistant inside Nexa SQL, a desktop SQL client. The user works in a SQL editor with a result grid. \
 Current session: profile '{profile}', dialect {dialect}. Use the provided tools to read the editor, inspect database objects, \
@@ -499,10 +530,30 @@ a header row, at most 6 columns and about 20 rows, short cell text; the app rend
 Use a bullet list only for items that have a single attribute.\n\n\
 Skills (application-layer playbooks). Nexa SQL itself holds the connection state and cached metadata: when a request matches a skill, \
 first call the `skill` tool with that name and follow it; table and column comments (descriptions) are in the cached metadata too - find them with search_objects / describe_object before any data-dictionary SQL; prefer app tools (session_info, list_profiles, meta_stats, search_objects, describe_object, \
-get_result, list_tabs, list_files, list_extensions) over querying the DBMS, and query the database only when the skill says so or the user asks for server-side data.\n{skills}{agent_text}",
+get_result, list_tabs, list_files, list_extensions) over querying the DBMS, and query the database only when the skill says so or the user asks for server-side data.\n\n{files}\n{skills}{agent_text}",
         skills = super::skills::index_text(),
         agent_text = super::agents::prompt_text(agent)
     )
+}
+
+/// 시스템 프롬프트의 파일 작업 절. `mode` = project | folder | file · `base` = 기준 폴더(없으면 `None` = 파일 모드에서 저장 안 된
+/// 문서) · `tabs` = 설정 `ai.edit_in_tabs`.
+pub(crate) fn files_prompt(mode: &str, base: Option<&str>, tabs: bool) -> String {
+    let place = match base {
+        Some(b) => format!(
+            "Files: work mode = {mode}; base folder = {b}. Relative paths in list_files, read_file, write_file and edit_file are under this folder, and files are only written inside it."
+        ),
+        None => format!(
+            "Files: work mode = {mode}; there is no base folder yet (the active document is not saved to a file). File tools cannot write until the user saves the document or opens a folder or project - say so instead of guessing a location."
+        ),
+    };
+    let how = if tabs {
+        "To change a file, open it with open_file and edit it in the tab (edit_editor / set_editor_text); read_file reads without opening a tab."
+    } else {
+        "Work on files in the background: read_file, write_file and edit_file never open, switch or focus editor tabs. Do not use open_file, switch_tab, set_editor_text mode=new_tab or run_command file.* to create, read or change files - the user is editing SQL in those tabs. Editor tools (get_editor_text, edit_editor, set_editor_text, format_sql) are only for the SQL in the tab the user is working on. After write_file / edit_file the chat shows the user a clickable link to each file; mention the path but do not open it."
+    };
+    let record = "When the user asks you to record, save or write something up as a file (notes, a report, the request and what was done, a reusable query), save it with write_file: follow the folder structure and naming rules that already exist under the base folder (look with list_files first); if there are none, choose folder and file names that match the content, structure and hierarchy of the request and the answer; keep different kinds of output in separate files (for example a write-up in .md and the re-runnable statements in .sql). Then give a one-line summary - the link lets the user open the details.";
+    format!("{place} {how} {record}\n")
 }
 
 /// ★ 줄 단위 편집 연산(도구 `edit_editor` · 순수 · 사용자 11-12 "정렬, Permute 등 편집 기능"): 줄 묶음 → 바뀐 줄 묶음.

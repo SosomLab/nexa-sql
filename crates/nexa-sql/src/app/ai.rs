@@ -749,7 +749,7 @@ impl App {
     fn ai_run(&self) -> Option<&Session> {
         self.ai_run_idx().and_then(|i| self.ai.sessions.get(i))
     }
-    fn ai_run_mut(&mut self) -> Option<&mut Session> {
+    pub(crate) fn ai_run_mut(&mut self) -> Option<&mut Session> {
         let i = self.ai_run_idx()?;
         self.ai.sessions.get_mut(i)
     }
@@ -1272,6 +1272,7 @@ impl App {
                 ViewAction::InsertEditor(s) => self.ai_insert_editor(&s),
                 ViewAction::ReplaceEditor(s) => self.ai_replace_code(&s),
                 ViewAction::GotoLine(n) => self.ai_goto_line(n),
+                ViewAction::OpenFile(p) => self.ai_open_file_link(&p),
                 ViewAction::ProfileUse(arg) => {
                     if let Some(i) = arg.strip_prefix("edit:") {
                         if let Some(p) = i
@@ -2017,6 +2018,7 @@ impl App {
             &format!("{:?}", self.sess.dialect),
             &self.sess.profile,
             &agent,
+            &self.ai_files_prompt(),
         );
         if std::env::var_os("NSQL_AI_MOCK").is_some() {
             let prices = self.ai_prices();
@@ -2442,6 +2444,7 @@ impl App {
             &format!("{:?}", self.sess.dialect),
             &self.sess.profile,
             &agent,
+            &self.ai_files_prompt(),
         );
         let r = if provider == Provider::Codex {
             // 보내기와 같은 모델 보정(계정이 못 쓰는 모델 → 계정 첫 모델 · 안내는 보낼 때).
@@ -3507,6 +3510,9 @@ impl App {
                     .unwrap_or_default();
                 tf(Msg::AiDoBookmark, &[&g("action"), &target])
             }
+            "write_file" | "edit_file" => self
+                .ai_file_card(name, &g("path"))
+                .unwrap_or_else(|| tf(Msg::AiDoOther, &[name])),
             "switch_tab" | "open_file" => {
                 let target = [g("title"), g("path"), g("index"), g("id")]
                     .into_iter()
@@ -3525,6 +3531,20 @@ impl App {
     fn ai_precheck(&self, name: &str, input: &str) -> Option<String> {
         let v = json_parse(input).unwrap_or(Json::Obj(Vec::new()));
         let g = |k: &str| ai::jstr(&v, k);
+        // ★ 파일 도구(12-06): 경로 범위 · 미저장 탭 · 설정을 카드 전에 본다 · "직접 편집 탭에서 수정"이 꺼져 있으면 SQL이 아닌
+        //   파일을 탭으로 열거나 탭에서 고치는 호출 · 탭으로 파일을 만들고 저장하는 명령을 여기서 돌려보낸다.
+        if matches!(name, "read_file" | "write_file" | "edit_file") {
+            return self.ai_file_precheck(name, &v);
+        }
+        let tab_arg = match name {
+            "open_file" => g("path"),
+            "set_editor_text" => g("mode"),
+            "run_command" => g("id"),
+            _ => String::new(),
+        };
+        if let Some(why) = self.ai_tab_tool_block(name, &tab_arg) {
+            return Some(why);
+        }
         match name {
             "delete_var" => {
                 let key = g("name").trim().trim_start_matches(':').to_string();
@@ -4351,11 +4371,13 @@ impl App {
                     None => err(format!("no tab '{want}' (use list_tabs)")),
                 }
             }
+            "read_file" | "write_file" | "edit_file" => self.ai_file_tool(name, &v),
             "list_files" => {
                 let limit = gi("limit", 50).clamp(1, 500) as usize;
-                match self.work_root() {
+                // 기준 폴더 = 파일 도구와 같은 규칙(모드별 · 12-06) — 목록에서 본 상대 경로를 그대로 read_file / write_file에 쓴다.
+                match self.ai_file_base().1 {
                     Some(rootdir) => ok(ai_list_files(&rootdir, &g("query"), limit).join("\n")),
-                    None => err("no project or folder is open".into()),
+                    None => err("no base folder: the active document is not saved to a file, and no folder or project is open".into()),
                 }
             }
             // ★ 북마크 · 파일 내용 검색 · 객체 탐색기 이동(사용자 11-14 "관련해서 필요한 API 및 MCP 구성") — 도구 표 하나가
@@ -4733,7 +4755,7 @@ impl App {
                 let path = if path.is_absolute() {
                     path
                 } else {
-                    match self.work_root() {
+                    match self.ai_file_base().1.or_else(|| self.work_root()) {
                         Some(r) => r.join(&path),
                         None => path,
                     }
@@ -5898,7 +5920,16 @@ impl App {
                         .map(|(k, v)| format!("\"{}\":\"{}\"", esc(k.trim()), esc(v)))
                         .collect();
                     let json = format!("{{{}}}", body.join(","));
-                    self.ai_exec_tool(name, &json, tx);
+                    // 사전 검사는 실제 경로와 같이 먼저 본다(승인 카드만 건너뛴다 · 12-06 파일 도구 판정용).
+                    match self.ai_precheck(name, &json) {
+                        Some(why) => {
+                            let _ = tx.send(ToolReply {
+                                output: why,
+                                ok: false,
+                            });
+                        }
+                        None => self.ai_exec_tool(name, &json, tx),
+                    }
                 }
             }
             return true;

@@ -4,6 +4,7 @@
 
 pub(crate) mod ai;
 mod ai_editor;
+mod ai_files;
 mod bookmarks;
 pub(crate) mod commands;
 pub(crate) mod compare;

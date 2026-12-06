@@ -8,12 +8,14 @@
 //! 영역 번호(`u8`)는 한 번 쓰면 바꾸지 않는다(로그 · 덤프에 찍힌다) · 255는 시험용.
 //! 영역 = 기능 하나(창 · 패널 · 명령 묶음) — 쓰는 파일이 열 개를 넘으면 더 쪼갠다.
 
+mod ai_files;
 mod cli_project;
 mod pathvars;
 mod set_ext;
 mod set_mssql;
 mod set_project;
 mod tbe2;
+pub use ai_files::AiFilesMsg;
 pub use cli_project::CliProjectMsg;
 pub use pathvars::PathVarsMsg;
 pub use set_ext::SetExtMsg;
@@ -29,6 +31,7 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
     (CliProjectMsg::AREA, "cli_project", CliProjectMsg::ROWS),
     (SetExtMsg::AREA, "set_ext", SetExtMsg::ROWS),
     (Tbe2Msg::AREA, "tbe2", Tbe2Msg::ROWS),
+    (AiFilesMsg::AREA, "ai_files", AiFilesMsg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

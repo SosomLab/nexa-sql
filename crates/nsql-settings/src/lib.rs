@@ -6848,6 +6848,16 @@ pub const REGISTRY: &[Entry] = &[
         kind: SettingKind::Bool,
         default: "on",
     },
+    // ★ AI 파일 작업 = 기본은 탭을 거치지 않는 백그라운드 파일 I/O + 바뀐 파일 링크(사용자 12-06 "편집 탭을 사용하느라 탭 이동 ·
+    //   포커스 이동 등 SQL 편집 도구로서 본질적인 불편") · 켬 = 종전처럼 탭으로 열어 고친다.
+    Entry {
+        key: "ai.edit_in_tabs",
+        cat: Msg::CatAi,
+        label: nsql_i18n::area::AiFilesMsg::LblEditInTabs.msg(),
+        desc: nsql_i18n::area::AiFilesMsg::DescEditInTabs.msg(),
+        kind: SettingKind::Bool,
+        default: "off",
+    },
     Entry {
         key: "ai.steer",
         cat: Msg::CatAi,

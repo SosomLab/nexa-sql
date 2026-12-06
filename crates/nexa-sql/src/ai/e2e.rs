@@ -239,7 +239,7 @@ fn claude_api_tool_round_trip() {
             }
         });
     println!("api model={model} effort={:?}", p.effort);
-    let system = super::tools::system_prompt("Oracle", "e2e", "assistant");
+    let system = super::tools::system_prompt("Oracle", "e2e", "assistant", "");
     let launch = || super::host::ApiLaunch {
         base_url: p.base_url.clone(),
         auth: super::claude_api::ApiAuth::Key(key.clone()),

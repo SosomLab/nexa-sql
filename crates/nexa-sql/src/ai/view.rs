@@ -84,6 +84,8 @@ pub(crate) enum ViewAction {
     InsertEditor(String),
     ReplaceEditor(String),
     GotoLine(usize),
+    /// 파일 링크(절대 경로) → 편집 탭으로 열기.
+    OpenFile(String),
     /// 코드 블록 [실행](메시지 번호 · 블록 번호 · SQL) — 결과는 그 블록 아래에(사용자 11-11).
     RunCode {
         msg: usize,
@@ -139,6 +141,8 @@ enum LineKind {
     Result,
     ResultErr,
     Dim,
+    /// 파일 도구가 만들거나 고친 파일의 링크 줄(누르면 탭으로).
+    File,
     Error,
     Role,
     Blank,
@@ -168,6 +172,8 @@ enum Btn {
     ReplaceCode(usize),
     /// 답 글의 줄 번호 → 편집기 그 줄로.
     GotoLine(usize),
+    /// 파일 링크(`file_links` 번호) → 탭으로 열기.
+    OpenFile(usize),
     /// 코드 상자 줄바꿈 토글(전체 코드 상자 공통 · 사용자 11-12).
     WrapCode,
     InsertCode(usize),
@@ -222,6 +228,8 @@ pub(crate) struct AiView {
     page: Page,
     composer: TextBox,
     actions: Vec<ViewAction>,
+    /// 이번 그리기에서 나온 파일 링크의 절대 경로(`Btn::OpenFile` 번호 = 이 목록의 자리 · 그릴 때마다 `buttons`와 함께 다시 만든다).
+    file_links: Vec<String>,
     hover: Option<usize>,
     pressed: Option<usize>,
     buttons: Vec<(Btn, Rect)>,
@@ -360,6 +368,7 @@ impl Default for AiView {
             hover: None,
             pressed: None,
             buttons: Vec::new(),
+            file_links: Vec::new(),
             lines: Vec::new(),
             lens: Vec::new(),
             mcodes: Vec::new(),
@@ -473,6 +482,7 @@ impl AiView {
         self.hover = None;
         self.pressed = None;
         self.buttons.clear();
+        self.file_links.clear();
         // ★ 포커스는 그 페이지의 상자 하나만(11-14 결함): 프로필 폼으로 갈 때 작성 상자의 포커스를 풀지 않아, 폼에서 친 글자
         //   (**API 키 포함**)가 포커스된 상자 전부 = 작성 상자에도 평문으로 들어갔다(협업 V1 관찰). 페이지를 바꾸면 전부 풀고
         //   대화 페이지만 작성 상자에 준다.
@@ -1842,6 +1852,11 @@ impl AiView {
                 }
             }
             Btn::GotoLine(n) => self.actions.push(ViewAction::GotoLine(n)),
+            Btn::OpenFile(i) => {
+                if let Some(p) = self.file_links.get(i) {
+                    self.actions.push(ViewAction::OpenFile(p.clone()));
+                }
+            }
             Btn::WrapCode => {
                 self.code_wrap = !self.code_wrap;
                 self.clear_lines();
@@ -2135,6 +2150,18 @@ impl AiView {
                 let mut codes: Vec<String> = Vec::new();
                 let lines = if hidden {
                     Vec::new()
+                } else if let Kind::File { created } = m.kind {
+                    // 파일 링크 한 줄(상세 · 기본 표시 공통) — 글 = 시각 + 만듦/고침 + 상대 경로.
+                    let label = t(if created {
+                        nsql_i18n::area::AiFilesMsg::FileCreated.msg()
+                    } else {
+                        nsql_i18n::area::AiFilesMsg::FileChanged.msg()
+                    });
+                    let shown = m.attachments.first().unwrap_or(&m.text);
+                    vec![Line {
+                        text: format!("{} {label}  {shown}", super::wall_time(m.at)),
+                        kind: LineKind::File,
+                    }]
                 } else if brief {
                     let text = match &m.kind {
                         Kind::ToolCall { name, input } => tool_brief(name, input),
@@ -2221,6 +2248,7 @@ impl AiView {
         }
         dc.fill_rect(b, th.field_bg);
         self.buttons.clear();
+        self.file_links.clear();
         self.surface = dc.surface_size();
         if self.page != Page::Chat {
             self.paint_profiles(dc, th, info);
@@ -2580,6 +2608,30 @@ impl AiView {
                             dc.select_font(FontSlot::Base, false);
                         }
                         LineKind::Dim => dc.text(x, yy, tr, &l.text, th.text_dim),
+                        LineKind::File => {
+                            // 앞머리(시각 · 만듦/고침)는 흐리게 · 경로만 강조색 밑줄 링크.
+                            let shown = msg.attachments.first().unwrap_or(&msg.text);
+                            let cut = l.text.len().saturating_sub(shown.len());
+                            let (head, link) = if l.text.ends_with(shown.as_str()) {
+                                l.text.split_at(cut)
+                            } else {
+                                ("", l.text.as_str())
+                            };
+                            dc.text(x, yy, tr, head, th.text_dim);
+                            let x0 = x + dc.text_width(head);
+                            let w0 = dc.text_width(link).min((tr.x + tr.w - x0).max(0));
+                            dc.text(x0, yy, tr, link, th.accent);
+                            let r = Rect::new(x0, yy, w0, line_h);
+                            if r.y >= tr.y && r.y + r.h <= tr.y + tr.h {
+                                dc.fill_rect(
+                                    Rect::new(x0, yy + line_h - self.s(2.0), w0, 1),
+                                    th.accent,
+                                );
+                                self.file_links.push(msg.text.clone());
+                                self.buttons
+                                    .push((Btn::OpenFile(self.file_links.len() - 1), r));
+                            }
+                        }
                         LineKind::Error => dc.text(x, yy, tr, &l.text, th.warn),
                         LineKind::Role => {
                             dc.select_font(FontSlot::Base, true);
@@ -3596,6 +3648,7 @@ impl AiView {
                     Btn::WrapCode => Some(Msg::AiWrapCode),
                     Btn::ReplaceCode(_) => Some(Msg::AiReplaceStmt),
                     Btn::GotoLine(_) => Some(Msg::AiGotoLineTip),
+                    Btn::OpenFile(_) => Some(nsql_i18n::area::AiFilesMsg::FileOpenTip.msg()),
                     Btn::InsertCode(_) => Some(Msg::AiInsertEditor),
                     Btn::RunCode(_) => Some(Msg::AiRunCode),
                     Btn::GridCode(_) => Some(Msg::AiRunGrid),
@@ -3791,6 +3844,9 @@ impl AiView {
                 Kind::Approval { tool } => format!("approval:{tool}"),
                 Kind::Error => "error".to_string(),
                 Kind::Note => "note".to_string(),
+                Kind::File { created } => {
+                    format!("file:{}", if *created { "created" } else { "changed" })
+                }
             };
             let first = m.text.lines().next().unwrap_or("");
             s.push_str(&format!("  [{k}] {first}\n"));
@@ -3831,6 +3887,8 @@ fn layout_msg(
         Kind::Approval { tool } => (tf(Msg::AiApprovalTitle, &[tool]), LineKind::Text),
         Kind::Error => (t(Msg::AiErrorTitle).to_string(), LineKind::Error),
         Kind::Note => (String::new(), LineKind::Dim),
+        // 파일 링크 줄은 `rebuild_lines`가 따로 만든다(여기로 오지 않는다).
+        Kind::File { .. } => (String::new(), LineKind::Dim),
     };
     if !role.is_empty() {
         let kind = if matches!(m.kind, Kind::User | Kind::Assistant | Kind::Approval { .. }) {
