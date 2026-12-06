@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `feat/tbledit-stage2-s5` | 2026-12-06(macOS · 2cab86b6 위) | 2026-12-06 → main ff 병합·삭제 · check-3os --quick ✓ · clippy 1.99.1 + 1.100.0 ✓ · 미push | 1 | 6e135fde feat(tbledit) 파티션 — 읽기 · 추가 · 삭제 · 이름 변경 · 새 테이블(132 S-5 · 작업공간 1,719/0/9 · V1 `tbledit-part` 24/0 · 통합 59/0/1) + 기록(132 §11-6 · 26 · 61 · 위키 · journal 12-06 §13 · 협업 작성) |
 | `feat/tbledit-stage2-s5a` | 2026-12-06(macOS · 8fe64498 위) | 2026-12-06 → main ff 병합·삭제 · clippy 1.99.1 + 1.100.0 ✓ · **push ✓**(c04099e6..ccec2ee6 · ci 47595712889 ✓ · integration 47595712879 ✓) | 1 | ccec2ee6 fix(catalog) 생성 DDL이 저장 옵션 · 파티션 절을 잃지 않는다 — PostgreSQL · SQL Server(132 S-5 선행 · 통합 59/0/1 · 작업공간 1,714/0/9) + 기록(132 §11-5 · 100 §5-3 · journal 12-06 §12 · 협업 작성) |
 | `feat/tbledit-stage2-s4` | 2026-12-06(macOS · c67a09da 위) | 2026-12-06 → main ff 병합·삭제 · check-3os --quick ✓ · clippy 1.99.1 + 1.100.0 ✓ · push ✓(12-06 · ccec2ee6까지) | 1 | 297adbd2 feat(tbledit) 뷰 구조 편집 — 코멘트 · 이름 변경 · 정의 열기 + 이름 변경 뒤 새 이름으로 다시 읽기(132 S-4 · 작업공간 1,711/0/9 · V1 `tbledit-view` 35/0) + 기록(132 §11-4 · 119 · 61 · 위키 · journal 12-06 §11 · 협업 작성) |
 | `feat/tbledit-stage2-s3` | 2026-12-06(macOS · 3f0f1afe 위) | 2026-12-06 → main ff 병합·삭제 · check-3os --quick ✓ · clippy 1.99.1 + 1.100.0 ✓ · push ✓(12-06 · ccec2ee6까지) | 1 | b9c1c3fd feat(tbledit) 시퀀스 구조 편집 — 속성 읽기 · 한 문장 ALTER · 새 시퀀스(132 S-3 · 작업공간 1,708/0/9 · V1 `tbledit-seq` 29/0) + 기록(132 §11-3 · 26 · 위키 Table-Editor · journal 12-06 §10 · 협업 작성) |

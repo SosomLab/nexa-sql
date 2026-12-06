@@ -139,7 +139,8 @@ Oracle · PostgreSQL · SQL Server · MySQL/MariaDB · SQLite에서 동작합니
 - **잠긴 인덱스** — 편집기가 그대로 다시 만들 수 없는 인덱스는 이름 바꾸기와 삭제만 되고 컬럼 칸이 흐리게 나옵니다. 다음이 있는 인덱스입니다: 식(함수 기반) 컬럼(Oracle은 식 그대로, PostgreSQL · SQLite는 `(expression)`으로 보임) · 포함 컬럼(`INCLUDE`) · 필터(부분 인덱스) · 보통이 아닌 인덱스 종류(비트맵 · hash · GIN · clustered 등) · 앞머리 길이(MySQL) · 기본과 다른 NULL 순서나 연산자 클래스(PostgreSQL) · 컬럼과 다른 콜레이션(PostgreSQL · SQLite) · 그 밖의 상태 · 저장 속성(SQL Server의 비활성 · `IGNORE_DUP_KEY` · fill factor / Oracle의 숨김 · 압축 · 파티션). 잠긴 인덱스를 고르면 그리드 아래 한 줄이 편집기가 지키지 못하는 것을 알려 줍니다 — 예: "편집기가 지키지 못하는 것: 포함 컬럼(INCLUDE)". 그런 인덱스는 SQL 편집기에서 직접 고치십시오. 인덱스 속성을 읽지 못한 경우에는 서버에서 읽은 인덱스가 모두 이름 바꾸기 · 삭제 전용입니다.
 - **인덱스에서 읽지 않는 것** — 테이블스페이스 · PostgreSQL `NULLS NOT DISTINCT` · SQL Server 데이터 압축은 읽지 않고 그런 인덱스는 잠기지도 않으므로, 편집기가 그 인덱스를 다시 만들면 기본값으로 돌아갑니다. SQLite가 `UNIQUE` · `PRIMARY KEY` 제약 때문에 스스로 만든 인덱스(`sqlite_autoindex_…`)는 인덱스 목록에 나오지 않습니다. SQLite가 그런 인덱스의 삭제를 허용하지 않기 때문입니다.
 - **뷰** — 이름과 코멘트(뷰 · 컬럼 · Oracle · PostgreSQL · SQL Server)만 바꿀 수 있고 컬럼 · 타입 · 정의는 바꾸지 않습니다. `WITH CHECK OPTION`은 옵션 섹션에 읽기 전용으로 보입니다. 뷰 이름 변경은 그 뷰를 쓰는 객체가 깨질 수 있어 경고로 표시합니다(그런 객체의 수는 보이지 않습니다). SQLite 뷰는 여기서 이름을 바꿀 수 없습니다.
-- 이 버전에 없는 것: 파티션 · MariaDB 시퀀스.
+- **파티션**(Oracle · PostgreSQL · MySQL · MariaDB) — 파티션 테이블과 새 테이블에서 파티션 섹션이 보입니다. 한 행이 파티션 이름과 경계이고, 방식 · 키는 옵션 섹션의 **파티션 방식 · 키** 행(예: `RANGE (yr)`)이며 테이블을 만들 때만 정합니다. 파티션 추가(늘 맨 끝) · 삭제 · 이름 변경(Oracle · PostgreSQL)을 할 수 있습니다. 파티션을 지우면 그 행도 지워지므로 위험으로 표시하고 미리보기에 그 파티션의 행 수를 보입니다. 객체 백업에는 정의만 담기고 행은 담기지 않습니다. SQL Server 파티션은 읽기 전용으로 보이고, SQLite에는 파티션이 없습니다.
+- 이 버전에 없는 것: 파티션 분할 · 병합 · 교환 · SQL Server 파티션 편집 · MariaDB 시퀀스.
 
 ## 설정
 

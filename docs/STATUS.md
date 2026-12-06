@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-06 · T-525 132 S-5 파티션 ✅ 6e135fde**([journal 12-06 §13](journal/2026-12-06.md) · [132 §11-6](132-table-editor-stage2.md)) = 파티션 섹션(추가 · 삭제 · 이름 변경 · 새 테이블 `PARTITION BY` · Oracle · PG · MySQL · SQL Server 읽기만) · 삭제 = 위험 + 그 파티션 행 수 안내 · S-2 문구 결함 수정 · V1 `tbledit-part`(시험 컨테이너) 24/0 · 위키 갱신 · 61 §3 교훈(zsh 낱말 나눔) · **미확인** = Oracle 실서버(S-2~S-5 · 허락 필요) · SQL Server 파티션 읽기 · **미push** = 6e135fde + 문서 · **사용자 확인 대기** = 132 §12 h · j · 장식 실기 · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = S-6 SQLite 재생성
+>
 > ★ **12-06 · T-525 132 S-5 선행 ✅ ccec2ee6 + push ✓ · CI 전부 통과**([journal 12-06 §12](journal/2026-12-06.md) · [132 §11-5](132-table-editor-stage2.md)) = 생성 DDL(소스 · Generate DDL · 객체 백업)이 PostgreSQL 파티션 · `WITH` · `TABLESPACE` · SQL Server `ON` · 압축 · 시퀀스 `CACHE`를 잃던 것 메움(100 §5-3) · 통합 59/0/1 · **push** = nexa-sql `c04099e6..ccec2ee6`(14 · ci 47595712889 ✓ · integration 47595712879 ✓) · nexa-ui 없음 · **미push** = 이 기록 커밋만 · **사용자 확인 대기** = 132 §12 h · j · Oracle 실서버 시험 허락(S-2~S-4) · 장식 실기 · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = S-5 파티션 본체
 >
 > ★ **12-06 · T-525 132 S-4 뷰 ✅ + 이름 변경 뒤 다시 읽기 결함 수정 297adbd2**([journal 12-06 §11](journal/2026-12-06.md) · [132 §11-4](132-table-editor-stage2.md)) = 뷰 이름 · 코멘트 편집 · [정의 열기] → 소스 탭 · 테이블 이름 변경 뒤 탭이 미적용으로 남던 기존 결함 수정 · V1 `tbledit-view`(시험 컨테이너 3방언) 35/0 · 위키 `Table-Editor` 갱신 · 61 §3 교훈(컨테이너 정지 뒤 env 남은 셸의 시험 = 가짜 실패) · **미확인** = Oracle 실서버(S-2~S-4 · 허락 필요) · **미push** = e168ed39 · fadd9fd0 · 9876d5da · b9c1c3fd · 297adbd2 + 문서 · **사용자 확인 대기** = 132 §12 h · j · 장식 실기 · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = S-5 선행(생성 DDL 옵션 · 파티션 절) → S-5 파티션

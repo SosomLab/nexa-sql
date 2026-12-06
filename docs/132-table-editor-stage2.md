@@ -138,7 +138,7 @@ enum OptChange { Cheap, Rewrites, CreateOnly, ReadOnly }
 ## 7. 파티션
 
 ### 7-1. 읽기와 표시
-Partitions 섹션 = 머리(방식 · 키 식 — 읽기 전용) + 파티션 행(이름 · 경계 · 테이블스페이스 · 행 수[통계 값]).
+Partitions 섹션 = 머리(방식 · 키 식 — 읽기 전용) + 파티션 행(이름 · 경계 · 테이블스페이스 · 행 수[통계 값]). — **S-5 정정** = 행은 **이름 · 경계 둘**(테이블스페이스 · 통계 행 수 칸 없음) · 방식 · 키는 옵션 섹션의 `partition_by` 줄(§11-6).
 
 ### 7-2. 넣는 연산
 
@@ -152,7 +152,8 @@ Partitions 섹션 = 머리(방식 · 키 식 — 읽기 전용) + 파티션 행(
 - **파티션 삭제 = 그 파티션의 행이 전부 사라진다** → 위험 등급 **위험** · 사전 검사 = 그 파티션의 실제 행 수(`COUNT(*)` — Oracle `PARTITION (p)` · PostgreSQL 자식 테이블 · MySQL `PARTITION (p)`) · 미리보기에 "N행 삭제" · 운영 프로필은 종전 2단 확인. 객체 백업은 DDL만 담는다는 점을 재확인 문구에 밝힌다(데이터는 백업되지 않는다).
 - Oracle 전역 인덱스: `DROP PARTITION` 뒤 UNUSABLE이 된다 → 문장에 `UPDATE INDEXES`를 붙인다.
 - 기존 일반 테이블 → 파티션 테이블은 넣지 않는다(재생성 = D-318의 남은 범위).
-- 모델: `Table.partitioning: Option<Partitioning { method, key, parts: Vec<Partition { name, bound, tablespace, origin }> }>` · 변이 AddPartition · DropPartition · RenamePartition.
+- 모델: ~~`Table.partitioning: Option<Partitioning { method, key, parts: Vec<Partition { name, bound, tablespace, origin }> }>`~~ → **S-5 정정 = `Table.partitions: Vec<Partition{name, bound, origin}>` + 방식 · 키는 옵션 `OptKey::PartitionBy`(`partition_by` · 글 그대로 예 `RANGE (yr)`)** — 옵션 장치(읽기 · 잠금 · 새 테이블 지정)를 그대로 쓴다 · 변이 AddPartition · DropPartition · RenamePartition.
+- 운영 프로필 2단 확인 = 종전 위험 등급 장치 그대로(파티션용으로 따로 만든 것 없음 · S-5).
 - 경계 칸은 **글 그대로** 다룬다(서버가 돌려준 식 · 사용자가 친 식을 해석하지 않는다).
 
 ## 8. SQLite 재생성
@@ -225,7 +226,7 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 | S-2 ✅ | 저장 옵션(읽기 → 모델 · diff · 렌더 → Options 섹션) — **12-06 9876d5da**(§11-2) · 생성 DDL의 옵션 빈 곳 메우기는 떼어 S-5 선행으로 | 중 | S-1 |
 | S-3 ✅ | 시퀀스(읽기 · 모델 · Properties 섹션 · 새 시퀀스) — **12-06 b9c1c3fd**(§11-3) · SQL Server `CACHE`는 편집기 읽기에 들어감(생성 DDL `gen.rs`의 CACHE 빈 곳은 S-5 선행과 함께) · MariaDB 목록 · 시퀀스 = 나중 | 중 | S-1 |
 | S-4 ✅ | 뷰(이름 · 코멘트 · 읽기 전용 컬럼 · [정의 열기]) — **12-06 297adbd2**(§11-4) · 남음 = 이름 변경 경고의 의존 객체 수 · SQLite 뷰 이름 변경(S-6) | 소~중 | S-1 |
-| S-5 | (선행 ✅ 12-06 ccec2ee6 · §11-5) 생성 DDL의 옵션 빈 곳 메우기(gen.rs의 PG `WITH` · `TABLESPACE` · SQL Server 압축 · `ON` = S-2에서 뗌) → 파티션 = 먼저 읽기 + 생성 DDL의 파티션 절(백업 원천) → 그다음 추가 · 삭제 · 새 테이블 | 대 | S-2 |
+| S-5 ✅ | (선행 ✅ 12-06 ccec2ee6 · §11-5 · **본체 ✅ 12-06 6e135fde · §11-6**) 생성 DDL의 옵션 빈 곳 메우기(gen.rs의 PG `WITH` · `TABLESPACE` · SQL Server 압축 · `ON` = S-2에서 뗌) → 파티션 = 먼저 읽기 + 생성 DDL의 파티션 절(백업 원천) → 그다음 추가 · 삭제 · 새 테이블 | 대 | S-2 |
 | S-6 | SQLite 재생성(판정 함수 · 계획 · 묶음 실행 · 세 겹 · 기대는 뷰 찾기) | 대 | S-1 |
 
 조각마다 브랜치 하나 · V2 → V1 시나리오 → main. 실서버 판정은 조각이 끝난 뒤 묶어서 허락을 받는다.
@@ -272,6 +273,17 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 - **gen.rs** = `close_table_body(…, tail, out)`(닫는 괄호 뒤 절) · PostgreSQL `pg_table_storage` → `PgStorage{head, tail, partition_of, children}` · 순수 `pg_storage_tail(part_key, reloptions, tablespace)` = ` PARTITION BY … WITH (…) TABLESPACE …` · `UNLOGGED` · 파티션 테이블 = 뒤에 파티션마다 `CREATE TABLE <자식> PARTITION OF <부모> <경계>;` · 파티션 하나의 DDL = `PARTITION OF` 한 문장(컬럼 줄 없음) · SQL Server `mssql_table_tail` → 순수 `mssql_tail(space, type, is_default, part_col, compression)` = ` ON [스킴]([열])` / 기본이 아닌 ` ON [그룹]` / ` WITH (DATA_COMPRESSION = ROW|PAGE)`(첫 파티션 값) · 시퀀스 DDL에 `CACHE n` / `NO CACHE` · 사전 질의 실패 = 종전 출력 그대로.
 - **검증(개발)** = 통합 시험(시험 컨테이너 PG 17 · MySQL 8.4 · MariaDB 11.4 · SQL Server 2022) 59/0/1 — 새 둘 = `pg_generated_ddl_keeps_storage_and_partitions`(지우고 생성 DDL 전체로 되살린 뒤 행이 맞는 파티션에) · `mssql_generated_ddl_keeps_compression_and_sequence_cache`(되살린 뒤 PAGE · 시퀀스 NO CACHE) · 단위 `storage_tails` · 작업공간 1,714/0/9 · clippy 1.99.1 + 1.100.0 ✓ · 컨테이너 넷 stop.
 - **미확인 · 한계** = SQL Server 파티션 스킴 · 파일 그룹 절 = 순수 함수 시험만(스킴이 있는 실제 테이블 없음) · 파티션별로 다른 압축 = 첫 파티션 값만 · PG 파티션 하나만 뽑은 DDL은 그 파티션에만 있는 인덱스 · 제약을 싣지 않음 · PG 접근 방식(`USING`) 미포함 · MariaDB 시퀀스 목록 = 여전히 안 함.
+
+### 11-6. S-5 파티션 구현 메모(12-06 · 6e135fde · 브랜치 `feat/tbledit-stage2-s5` · 앞 절보다 우선)
+
+- **모델** = `Table.partitions: Vec<Partition{name,bound,origin}>` + 방식 · 키 = `OptKey::PartitionBy`(`partition_by` · 글 그대로) · 능력표 = Oracle · PostgreSQL · MySQL = CreateOnly · SQL Server = ReadOnly.
+- **변경** = `Change::AddPartition(Partition)` · `DropPartition{name}` · `RenamePartition{from,to}` · 계획 8-0단계(저장 옵션 앞) · 순서 = 이름 → 추가 → 삭제 · 삭제 = `Risk::Danger`.
+- **문장** = Oracle `ADD PARTITION p <경계>` · `DROP PARTITION p UPDATE INDEXES` · `RENAME PARTITION a TO b` / PostgreSQL `CREATE TABLE s.p PARTITION OF t <경계>` · `DROP TABLE s.p` · `ALTER TABLE s.p RENAME TO q` / MySQL `ADD PARTITION (PARTITION p <경계>)` · `DROP PARTITION p` · 이름 변경 = Blocked / SQL Server · SQLite = 전부 Blocked(NotSupported). 새 테이블 = Oracle · MySQL 문장 맨 끝 ` PARTITION BY <방식> (\n PARTITION …)` · PostgreSQL `) PARTITION BY <방식>` + 파티션마다 CREATE.
+- **위험 검사** = `CheckKind::PartitionRows`(Oracle · MySQL `SELECT COUNT(*) FROM t PARTITION (p)` · PostgreSQL `FROM s.p`) → 미리보기 머리 "-- partition p: N row(s) - DROP PARTITION deletes them (the backup holds the definition only, not the rows)" · ★ **fix** `CheckKind::RewriteRows` — S-2의 다시 쓰는 옵션이 `TableRows`를 써서 "adding NOT NULL without a default will fail" 문구가 나오던 것 → "-- <옵션>: the table has N row(s) - this change rewrites all of them and may lock the table".
+- **nsql-catalog** = `TableEditData.partitions: Option<(by, Vec<(이름, 경계)>)>` · `table_partitions` · 순수 `partition_bound(dialect, method, value)`(범위 = `VALUES LESS THAN (v)` · 목록 = Oracle `VALUES (v)` · MySQL `VALUES IN (v)`) · `options`에 `partition_by` 줄을 덧붙임 · SQL Server by 글 = `RANGE LEFT|RIGHT (열) · scheme <s> · function <f>` · 파티션 이름 = 번호 · 경계 = `<= v` / `< v`.
+- **화면** = `Section::Partitions`(id `partitions`) · `sections()`가 동적으로 거름(그 방언에 파티션이 있고 · 새 테이블이거나 `partition_by`가 비어 있지 않을 때) · 서버의 줄 = 이름만 편집(이름 변경 능력이 있을 때) · 새 줄 = 이름 · 경계 · 추가는 늘 맨 끝 · 덤프 `row|n|표식|<이름>|<경계>`.
+- **검증(개발)** = 작업공간 1,719/0/9 · clippy 1.99.1 + 1.100.0 ✓ · check-3os --quick ✓ · 통합 시험 59/0/1 · V1 `tbledit-part`(시험 컨테이너 PG 17 · MySQL 8.4 · 임시 `nsqlt_pt` · 끝에 DROP) 24/0 = 적용 뒤 다른 접속에서 지운 파티션의 2행만 사라짐(3 → 1) · 새 파티션이 2025년 행을 받음 · 회귀 tbledit 32 · options 14 · options-srv 40 · seq 29 · view 35 · ixopts 30 · ixrename 29 · ixcomment 41 전부 0 실패 · 컨테이너 넷 stop.
+- **미확인** = Oracle 실서버 · SQL Server 파티션 읽기(실제 파티션 테이블 없음 · 단위 시험만) · PostgreSQL 다른 스키마의 자식 파티션(부모 스키마로 가정) · 미리보기 창의 행 수 안내 글 자체는 시나리오가 판정하지 않음 · Windows/Linux · 크기.
 
 ## 12. 사용자 확인이 필요한 결정(✅ 12-06 D-586 · a~g · i = 사용자 확정(전부 권장안) · h · j = 권장안으로 둠 · 사용자 확인 대기)
 
