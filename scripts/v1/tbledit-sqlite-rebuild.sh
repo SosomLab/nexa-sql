@@ -35,7 +35,7 @@ expect_not "off-no-stmt" "$V1_OUT/off.txt" "stmt|"
 # 설정 켬.
 v1_set "tbledit.sqlite_rebuild=on"
 v1_gui on "$C:2500:tbledit.open:main.item,$C:6300:tbledit.notice_ok,$C:7500:tbledit.set:2:1=INTEGER,$C:7800:tbledit.dump:$W/a.txt,\
-$C:8000:tbledit.apply_now,$C:11000:tbledit.dump:$W/b.txt,\
+$C:8000:tbledit.apply_now,$C:11000:tbledit.dump:$W/b.txt,$C:11050:tbledit.set:2:1=TEXT,$C:11150:tbledit.dump:$W/b2.txt,\
 $C:11200:tbledit.open:main.chk,$C:12700:tbledit.set:1:1=TEXT,$C:13000:tbledit.dump:$W/c.txt,\
 $C:13200:tbledit.open:main.t2,$C:14700:tbledit.set:1:0=b,$C:14800:tbledit.set:1:1=INTEGER,$C:15100:tbledit.dump:$W/d.txt,\
 $C:15300:tbledit.apply_now,$C:18300:tbledit.dump:$W/e.txt,$C:18600:file.exit" 50 lite
@@ -51,9 +51,13 @@ expect "plan-view-verbatim" "$V1_OUT/a.txt" "stmt|Warn|CREATE VIEW item_v AS SEL
 # 적용 뒤: 다시 읽은 편집기 = 깨끗 · 새 타입.
 expect "applied-clean" "$V1_OUT/b.txt" "table=main.item new=false loaded=true dirty=false can_apply=false"
 expect "applied-type" "$V1_OUT/b.txt" "row|2||qty|INTEGER|"
+# 다시 만든 테이블도 또 재생성할 수 있다(지어 붙인 제약 이름이 새 테이블에 박히지 않는다 · 12-06).
+expect "again-rebuild" "$V1_OUT/b2.txt" "rebuild|on"
+expect_not "again-not-refused" "$V1_OUT/b2.txt" "rebuild|refused"
 # DB: 타입 · 행 · 자식 행 · 인덱스 · 뷰 · 외래 키 규칙 · 임시 테이블 없음.
 sql=$(q "SELECT sql FROM sqlite_master WHERE name = 'item';")
 case "$sql" in *"qty INTEGER"*"ON DELETE CASCADE"*) v1_pass "db-item-sql";; *) v1_failmsg "db-item-sql" "$sql";; esac
+case "$sql" in *CONSTRAINT*) v1_failmsg "db-item-no-synthetic-names" "$sql";; *) v1_pass "db-item-no-synthetic-names";; esac
 expect_eq "db-item-rows" "$(q "SELECT COUNT(*) || '/' || SUM(qty) FROM item;" | tr -d ' ' | sed 's/.*)//')" "3/30"
 expect_eq "db-sub-rows-kept" "$(q "SELECT 'n=' || COUNT(*) FROM sub;" | grep -o 'n=[0-9][0-9]*')" "n=2"
 expect_eq "db-index-view-kept" "$(q "SELECT 'n=' || COUNT(*) FROM sqlite_master WHERE name IN ('item_name', 'item_v');" | grep -o 'n=[0-9][0-9]*')" "n=2"

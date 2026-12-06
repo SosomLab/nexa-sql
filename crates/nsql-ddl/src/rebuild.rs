@@ -507,6 +507,14 @@ pub fn plan(
     shell.indexes.clear();
     shell.comment.clear();
     shell.partitions.clear();
+    // ★ 원본에서 온 제약은 이름 없이 만든다: 충실도 관문을 지난 원본에는 이름 붙인 제약이 없다 = 모델의 이름(`PRIMARY KEY` ·
+    //   `FK_0` …)은 카탈로그가 지어 붙인 것이다. 그대로 쓰면 그 이름이 새 테이블에 박혀 원본에 없던 것이 생기고, 다음
+    //   재생성은 "이름 붙인 제약"으로 거절된다(12-06 실측). 사용자가 새로 더하며 적은 이름은 그대로 둔다.
+    for k in &mut shell.keys {
+        if k.origin.is_some() {
+            k.name.clear();
+        }
+    }
     let create = create_table(d, &shell)
         .into_iter()
         .next()
@@ -750,6 +758,12 @@ mod tests {
         assert!(p.create.contains("qty INTEGER DEFAULT '0'"), "{}", p.create);
         assert!(p.create.contains("title TEXT NOT NULL"), "{}", p.create);
         assert!(p.create.contains("ON DELETE CASCADE"), "{}", p.create);
+        // 카탈로그가 지어 붙인 제약 이름은 새 테이블에 박히지 않는다 → 다시 만든 글도 충실도 관문을 지난다.
+        assert!(!p.create.contains("CONSTRAINT"), "{}", p.create);
+        assert_eq!(
+            fidelity(&p.create.replace("item__nsql_new", "item"), &e),
+            Ok(())
+        );
         assert_eq!(
             p.copy,
             "INSERT INTO \"item__nsql_new\" (id, title, qty, pid) SELECT id, name, qty, pid FROM \"item\""
