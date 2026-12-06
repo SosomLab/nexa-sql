@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `release-0.12.0` | 2026-12-06(macOS · 47f2b9f7 위) | 2026-12-06 → main ff 병합·삭제 · check-3os 전체 ✓ · push ✓(6bc26664..76dfb81d) · CI ✓(ci 47632958946 · integration 47632958915) · 태그 drivers-v0.1.20 = 76dfb81d · v0.12.0 = e501c851(봇 색인) | 2 | 48293b60 DRIVER_VERSION 0.1.20 · 76dfb81d 버전 0.12.0 · [journal 12-06 §20](journal/2026-12-06.md) |
 | `fix/sqlite-rebuild-unnamed-keys` | 2026-12-06(macOS · 9d913ebd 위) | 2026-12-06 → main ff 병합·삭제 · check-3os --quick ✓ · clippy 두 판 ✓ · 미push | 1 | 00e903e8 fix(ddl) SQLite 재생성 = 카탈로그가 지은 제약 이름을 새 테이블에 박지 않음(acaa9776 결함 · 두 번째 재생성 거절 · V1 40/0) + 기록(132 §11-7 · 129 §4-1 · journal 12-06 §17 · 협업 작성) |
 | `feat/tbledit-sqlite-view-rename` | 2026-12-06(macOS · b89053f1 위) | 2026-12-06 → main ff 병합·삭제 · check-3os --quick ✓ · clippy 두 판 ✓ · 미push | 1 | 54454051 feat(tbledit) SQLite 뷰 이름 변경 — 지우고 새 이름으로 다시 만들기(S-6 남김 ① · 작업공간 1,738/0/9 · V1 `tbledit-sqlite-rebuild` 37/0) + 기록(132 §11-7 · 94 · 위키 · journal 12-06 §15 · 협업 작성) |
 | `feat/tbledit-stage2-s6` | 2026-12-06(macOS · db0c92f3 위) | 2026-12-06 → main ff 병합·삭제 · check-3os --quick ✓ · clippy 1.99.1 + 1.100.0 ✓ · 미push | 3 | fef4c29a feat(run) SQLite 재생성 실행기 · 67cdfda9 feat(ddl) 계획기 + 충실도 관문 · acaa9776 feat(tbledit) 배선(132 S-6 · 작업공간 1,736/0/9 · V1 `tbledit-sqlite-rebuild` 28/0 · 통합 59/0/1) + 기록(132 §11-7 · 39 · 94 §6-49 · 119 · 위키 · journal 12-06 §14 · 협업 작성) |
