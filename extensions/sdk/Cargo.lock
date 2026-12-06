@@ -30,11 +30,11 @@ version = "0.1.0"
 
 [[package]]
 name = "nsql-format"
-version = "0.11.1"
+version = "0.12.0"
 
 [[package]]
 name = "nsql-seq"
-version = "0.11.1"
+version = "0.12.0"
 
 [[package]]
 name = "project-explorer-menus"
