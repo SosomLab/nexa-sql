@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-06 저녁 · push ✓ · v0.12.0 릴리스 진행 중**([journal 12-06 §19](journal/2026-12-06.md)) = main ccec2ee6..6bc26664 push(ci 47630137965 ✓ · integration 47630137970 ✓) · 사용자 결정 = 앱 **v0.12.0**(마이너 · lite만) + **drivers-v0.1.20**(드라이버 먼저 · SQL Server 인증서 검증) · 게시 = 모든 패키지 관리자(D-471) · 릴리스 게이트 verify full = 실패 0 · 영어 검사 ✓ · perf quick = 실행 중 · 노트 재료 = `target/release-gate/notes-changes-0.12.0.md`(협업) · 교훈 = `gh run list --commit`에는 전체 해시 · **다음 세션 시작점** = 개발 = perf quick 결과 → 버전 올림 커밋 → drivers 태그 → 앱 태그 → 게시 확인 → 협업 = 릴리스 결과 기록(claude-release-rules 현재값 줄 포함) · **사용자 확인 대기** = 빌드 증분 후퇴 원인 조사(T-561) · perf 기준선 갱신 · 132 §12 h · j · Oracle 실서버 허락 · 장식 실기 · 묵은 실기 8건 · T-172 실기
+>
 > ★ **12-06 · perf full(부분) · 빌드 시간 후퇴**([journal 12-06 §18](journal/2026-12-06.md) · [129 §5-1](129-performance-size-build-roadmap.md)) = 크기 GUI +1.5 % · 큰 파일 · 메모리 · 누수 전부 PASS · **빌드 증분 +20~45 %**(코어 · 문구 · nexa-ctl을 건드린 뒤 · 세 번 · 쉬게 한 뒤에도 같음 = 실제 증가 · 원인 미확정 · T-561) · 기준선 갱신 안 함 · **미push** = origin/main..main 11커밋 + 기록 · **사용자 확인 대기(추가)** = ① 빌드 증분 후퇴 원인 조사(0410143d 같은 기계 재측정 대조) 여부 ② perf 기준선 갱신 여부 · 그 밖 = 132 §12 h · j · Oracle 실서버 허락 · 장식 실기 · 묵은 실기 8건 · T-172 실기 · push · **다음 세션 시작점** = 사용자 확인 대기 · 개발 다음 지시
 >
 > ★ **12-06 · SQLite 재생성 결함 수정 00e903e8 · GUI 크기 분해**([journal 12-06 §17](journal/2026-12-06.md)) = 재생성 테이블에 카탈로그가 지은 제약 이름이 박혀 두 번째 재생성이 거절되던 것(acaa9776 · 미push 구간) → 원본 제약은 이름 없이 · V1 40/0 · 부모 PK 암시 참조 = 확인됨 · GUI `.text` 분해 = 본체 6.6 MiB(+0.2)가 +340 KB의 대부분 [추정](129 §4-1) · ⚠ 다음 `perf.sh`는 `--no-build` 없이(cargo-bloat가 lite를 다시 빌드함) · **미push** = 6e135fde · fef4c29a · 67cdfda9 · acaa9776 · 54454051 · 00e903e8 + 문서 · **사용자 확인 대기** = 위 줄과 같음
