@@ -122,9 +122,9 @@ The report is saved in the settings folder as `crash/objedit-<time>.txt`. It has
 
 ## Limits
 
-- **No table re-creation.** A change that would need the table to be dropped and re-created is never applied — it is listed on the warning line instead.
+- **No table re-creation** (except SQLite, see below). A change that would need the table to be dropped and re-created is never applied — it is listed on the warning line instead.
   - Moving a column to another position: only MySQL/MariaDB can do it with a statement.
-  - SQLite: changing a column's type, NOT NULL, default or constraints is blocked (adding and renaming columns works). SQLite has no comments.
+  - SQLite: changing a column's type, NOT NULL, default or constraints is blocked (adding and renaming columns works) unless you turn on `tbledit.sqlite_rebuild`. Then the editor re-creates the table in a single transaction: it builds a new table, copies the rows, drops the original and renames the new one, and puts back the indexes, triggers and the views that use the table. It commits only when the row count is the same, no foreign key is violated and every view still opens; otherwise everything is rolled back and the original table is unchanged. The preview shows the statements and a note line. A table that uses something the editor cannot reproduce (CHECK, COLLATE, AUTOINCREMENT, generated columns …) is refused and stays blocked, with the reason. Re-creation is also refused together with a table rename (apply the rename separately) and when you edited the script in the preview. No copy of the database file is made. SQLite has no comments; a SQLite view cannot be renamed here.
 - **Identity and generated columns** — on Oracle · PostgreSQL · SQL Server · MySQL/MariaDB the editor reads whether a column is an identity (auto-increment) column or a generated (computed · virtual) column, and **locks** (dims) the cells it could not change without losing that.
   - Identity column: Not null and Default are locked. The type can still be changed — the column stays an identity column.
   - Generated column: Type, Not null and Default are locked.
@@ -154,6 +154,7 @@ All of these are in **Settings → Explorer**. The defaults are the behaviour de
 | `tbledit.on_failure` | Keep | After an apply that stopped: **Keep** = the edits that were not applied stay in the tab · **Discard** = the structure is read from the server again and those edits are dropped |
 | `tbledit.risk_check` | On | Counts NULL rows, values in dropped columns and duplicate keys before the preview. **Off** = no counts. Always on for production connections |
 | `tbledit.prod` | Allow | **Allow** = edit production connections with the production guards (confirmation, backup) · **Deny (read-only)** = structure editing is turned off on production connections |
+| `tbledit.sqlite_rebuild` | Off | **On** = on SQLite, changes that `ALTER TABLE` cannot make are applied by re-creating the table in one transaction (verified, rolled back on any mismatch — see Limits) · **Off** = such changes stay blocked |
 | `tbledit.index_name` | `{table}_{columns}_{unique?u:}index` | Name template for new indexes: `{table}` = table name · `{columns}` = column names joined with `_` · `{unique?A:B}` = A for a unique index, otherwise B. Any other text is kept as it is. Empty = the default template. A change applies to the indexes you add after it, also in tabs that are already open |
 
-Not settings (always on): the table is read from the server again right before applying, statements run one at a time and stop at the first error, tables are never dropped and re-created, and the risk checks always run on production connections.
+Not settings (always on): the table is read from the server again right before applying, statements run one at a time and stop at the first error (a SQLite re-creation runs as one transaction instead), tables are never dropped and re-created (except a SQLite re-creation you turned on), and the risk checks always run on production connections.

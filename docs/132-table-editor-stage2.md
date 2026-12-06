@@ -158,6 +158,8 @@ Partitions 섹션 = 머리(방식 · 키 식 — 읽기 전용) + 파티션 행(
 
 ## 8. SQLite 재생성
 
+> **구현 = §11-7(12-06 · fef4c29a · 67cdfda9 · acaa9776 · 이 절보다 우선)** — 기대는 뷰는 `nsql-catalog`의 새 함수가 아니라 계획기 `mentions`(토큰)로 고르고 · 사후 검사 = 다시 만든 뷰마다 `SELECT 1 FROM <뷰> LIMIT 0` · 모델이 담지 못하는 원본(CHECK · COLLATE · AUTOINCREMENT · 생성 컬럼 …)은 충실도 관문 `fidelity`가 거절 · 테이블 이름 변경과 동시 = 거절 · `legacy_alter_table`은 건드리지 않음.
+
 ### 8-1. 번복의 범위
 D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그대로 금지다(서버가 `ALTER`로 할 수 있고, 재생성은 권한 · 의존 객체 · 큰 테이블에서 위험하다). 설정 `tbledit.sqlite_rebuild`(Bool · **기본 꺼짐** = D-320 원안의 기본값)를 켰을 때만 지금 "재생성 필요"로 막던 변경이 계획에 들어간다.
 
@@ -225,9 +227,9 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 | S-1 ✅ | 공통 바탕 = `EditKind` · 종류별 섹션 · 진입 판정 함수 하나 · 능력표 뼈대 · 문구 영역 — **12-06 fadd9fd0**(§11-1) | 중 | — |
 | S-2 ✅ | 저장 옵션(읽기 → 모델 · diff · 렌더 → Options 섹션) — **12-06 9876d5da**(§11-2) · 생성 DDL의 옵션 빈 곳 메우기는 떼어 S-5 선행으로 | 중 | S-1 |
 | S-3 ✅ | 시퀀스(읽기 · 모델 · Properties 섹션 · 새 시퀀스) — **12-06 b9c1c3fd**(§11-3) · SQL Server `CACHE`는 편집기 읽기에 들어감(생성 DDL `gen.rs`의 CACHE 빈 곳은 S-5 선행과 함께) · MariaDB 목록 · 시퀀스 = 나중 | 중 | S-1 |
-| S-4 ✅ | 뷰(이름 · 코멘트 · 읽기 전용 컬럼 · [정의 열기]) — **12-06 297adbd2**(§11-4) · 남음 = 이름 변경 경고의 의존 객체 수 · SQLite 뷰 이름 변경(S-6) | 소~중 | S-1 |
+| S-4 ✅ | 뷰(이름 · 코멘트 · 읽기 전용 컬럼 · [정의 열기]) — **12-06 297adbd2**(§11-4) · 남음 = 이름 변경 경고의 의존 객체 수 · SQLite 뷰 이름 변경(S-6에서도 남김 · §11-7) | 소~중 | S-1 |
 | S-5 ✅ | (선행 ✅ 12-06 ccec2ee6 · §11-5 · **본체 ✅ 12-06 6e135fde · §11-6**) 생성 DDL의 옵션 빈 곳 메우기(gen.rs의 PG `WITH` · `TABLESPACE` · SQL Server 압축 · `ON` = S-2에서 뗌) → 파티션 = 먼저 읽기 + 생성 DDL의 파티션 절(백업 원천) → 그다음 추가 · 삭제 · 새 테이블 | 대 | S-2 |
-| S-6 | SQLite 재생성(판정 함수 · 계획 · 묶음 실행 · 세 겹 · 기대는 뷰 찾기) | 대 | S-1 |
+| S-6 ✅ | SQLite 재생성(판정 함수 · 계획 · 묶음 실행 · 세 겹 · 기대는 뷰 찾기) — **12-06 fef4c29a · 67cdfda9 · acaa9776**(§11-7) · 남음 = SQLite 뷰 이름 변경 · 재생성 + 테이블 이름 변경 동시 | 대 | S-1 |
 
 조각마다 브랜치 하나 · V2 → V1 시나리오 → main. 실서버 판정은 조각이 끝난 뒤 묶어서 허락을 받는다.
 
@@ -284,6 +286,16 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 - **화면** = `Section::Partitions`(id `partitions`) · `sections()`가 동적으로 거름(그 방언에 파티션이 있고 · 새 테이블이거나 `partition_by`가 비어 있지 않을 때) · 서버의 줄 = 이름만 편집(이름 변경 능력이 있을 때) · 새 줄 = 이름 · 경계 · 추가는 늘 맨 끝 · 덤프 `row|n|표식|<이름>|<경계>`.
 - **검증(개발)** = 작업공간 1,719/0/9 · clippy 1.99.1 + 1.100.0 ✓ · check-3os --quick ✓ · 통합 시험 59/0/1 · V1 `tbledit-part`(시험 컨테이너 PG 17 · MySQL 8.4 · 임시 `nsqlt_pt` · 끝에 DROP) 24/0 = 적용 뒤 다른 접속에서 지운 파티션의 2행만 사라짐(3 → 1) · 새 파티션이 2025년 행을 받음 · 회귀 tbledit 32 · options 14 · options-srv 40 · seq 29 · view 35 · ixopts 30 · ixrename 29 · ixcomment 41 전부 0 실패 · 컨테이너 넷 stop.
 - **미확인** = Oracle 실서버 · SQL Server 파티션 읽기(실제 파티션 테이블 없음 · 단위 시험만) · PostgreSQL 다른 스키마의 자식 파티션(부모 스키마로 가정) · 미리보기 창의 행 수 안내 글 자체는 시나리오가 판정하지 않음 · Windows/Linux · 크기.
+
+### 11-7. S-6 SQLite 재생성 구현 메모(12-06 · fef4c29a · 67cdfda9 · acaa9776 · 브랜치 `feat/tbledit-stage2-s6` · 앞 절보다 우선)
+
+- **실행기(nsql-run · fef4c29a)** = `Runner::sqlite_rebuild(&RebuildScript) -> RebuildReport` · 문지기 `rebuild_allowed(SQLite인가 · 접속 · 읽기 전용 · 열린 트랜잭션)` → 거절 = `RebuildDenied`(아무것도 보내지 않음) · ① `PRAGMA foreign_keys`가 켜져 있으면 트랜잭션 **밖에서** 끄고 다시 읽어 확인(못 끄면 아무것도 안 바꾸고 실패) · ② `BEGIN IMMEDIATE` ~ 한 트랜잭션 = 임시 테이블 `"<이름>__nsql_new"` 만들기 · 행 옮기기 · 기대는 뷰 DROP · 원본 DROP · RENAME · 인덱스 · 트리거 · 뷰 다시 만들기 · **세 겹 검증** = 옮긴 뒤 행 수 = 원본 행 수 · `PRAGMA foreign_key_check` 0행 · 다시 만든 뷰마다 `SELECT 1 FROM <뷰> LIMIT 0` → 하나라도 어긋나면 `ROLLBACK`(원본 그대로) · 되돌리기도 실패 = `rollback_needed`("⚠ … run ROLLBACK on this connection now") · 끝에 외래 키 강제를 원래대로(성공 · 실패 어느 쪽이든 · 못 켜면 "⚠ … PRAGMA foreign_keys = ON").
+- **계획기(nsql-ddl `rebuild.rs` · 67cdfda9)** = `RebuildSource{create_sql, indexes, triggers, views}`(전부 `sqlite_master` 글) → `plan(orig, edit, src) -> RebuildPlan{table, temp, drop_views, create, copy, drop, rename, recreate, view_checks}` · 공통 컬럼만 옮김(origin 이름으로 잇는다 · 컬럼 이름 변경 반영) · 기대는 뷰 = `mentions(뷰 글, 테이블)`(토큰 · 문자열 · 주석 제외) · ★ **충실도 관문 `fidelity`** = 원본 정의 글을 훑어 모델이 담지 못하는 낱말(`CHECK` · `COLLATE` · `AUTOINCREMENT` · `GENERATED` …)이 있거나 원본과 모델의 개수(외래 키 · ON DELETE 등)가 맞지 않으면 거절 — 다시 만든 테이블에서 조용히 사라지는 것이 없게(100 §5 · 61 §1-7).
+- **판정** = 순수 `decide(enabled, needs_rebuild, src, orig, edit) -> Option<Result<RebuildPlan, RebuildRefusal>>`(MC/DC 시험) · `None` = 종전 계획 · `Some(Err)` = 막힘 유지 + 사유 · 거절 사유 `NoSource` · `Feature(낱말)` · `Mismatch(무엇)` · `NoColumns` · `Renamed`(테이블 이름 변경과 동시 = 재생성은 원래 이름으로 되돌리므로 거절 · 이름 변경은 따로).
+- **배선(acaa9776)** = 설정 `tbledit.sqlite_rebuild`(Bool · 기본 off · 범주 탐색기 · D-586 h 권장안 · 94 §6-49) · 카탈로그 `TableEditData.rebuild_src`(SQLite main만 · `sqlite_master` 한 질의 · 편집기를 열 때만) · SQLite `key_extras` = `PRAGMA foreign_key_list`로 외래 키 삭제 · 갱신 규칙 읽기(종전 None → 관문이 "ON DELETE 개수 불일치"로 거절하던 것) · 편집기 = 계획기 통과면 문장 목록을 재생성 문장으로 갈아 끼우고 막힘을 걷고 안내 줄("This change re-creates the table …") · 거절 = 막힘 유지 + 사유 · 위험 등급 = 원본 컬럼 삭제면 Danger · 그 밖 Warn · 덤프 `rebuild|on` · `rebuild|refused|<사유>` · 실행 = 워커 `Cmd::Rebuild` → `Runner::sqlite_rebuild` → `ConnOutcome::Rebuilt` · `gate_pass` + `Sess::submit` · 미리보기에서 글을 고쳤으면 재생성 거절("runs exactly as generated" · 아무것도 안 보냄) · 객체 백업 = 종전 길 · DB 파일 사본 없음(D-586 g) · 마무리 = `tbledit_finish`(문장 열과 공용) · 문구 = 영역 `tbe2`.
+- **D-321과의 관계** = 이 경로만 "문장 하나씩 · 오류에서 멈춤" 대신 **전부 아니면 전무**(§8-3) — 다른 방언 · 재생성 아닌 SQLite 변경은 종전 그대로.
+- **검증(개발)** = 작업공간 1,736/0/9 · clippy 1.99.1 + 1.100.0 ✓ · 통합 59/0/1 · check-3os --quick ✓ · V1 tbledit 13종 전부 0 실패 · 새 `tbledit-sqlite-rebuild` 28/0 = 끔 = 막힘 / 켬 성공 = 타입 변경 · 3행 유지 · 자식 2행(ON DELETE CASCADE) · 인덱스 · 뷰 유지 · 임시 테이블 0 / CHECK 테이블 = 거절 / 뷰가 쓰는 컬럼 이름 변경 = 뷰 검사 실패 → 전부 되돌림 · 원본 그대로.
+- **남음 · 미확인** = ① SQLite 뷰 이름 변경(지우고 다시 만들기 · 지금도 막힘) ② 재생성 + 테이블 이름 변경 동시 ③ 화면(안내 줄 · 미리보기 글) 눈 확인 없음 · Windows/Linux ④ 부모 PK 암시 참조(`REFERENCES p` 컬럼 없음) 테이블의 재생성 시험 없음 · 큰 테이블 소요 · 크기 [미측정].
 
 ## 12. 사용자 확인이 필요한 결정(✅ 12-06 D-586 · a~g · i = 사용자 확정(전부 권장안) · h · j = 권장안으로 둠 · 사용자 확인 대기)
 
