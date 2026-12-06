@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-07 마감 · 다음 세션 시작점**([journal 12-07 §6](journal/2026-12-07.md)) = main = origin(008090b5까지 push · ci 47686930065 ✓ · integration 47686930064 ✓) · **v0.13.0 게시 전 채널 완료**(winget #498596 MERGED · Chocolatey 0.13.0 Approved · Homebrew · linux-repo ✓) · 미릴리스 = ffbe2acd(Claude CLI 내장 도구 차단) · 78e2bcc8(쓰기 승인 카드 미리보기) · b94fc311(perf 오브젝트 정리) · **사용자 결정 대기** = ① 평소 빌드 폴더 정리(`scripts/target-prune.sh --only debug --apply` · 269,867개 · 마감 배치 포함 여부) ② perf 기준선 갱신 ③ 위 세 커밋 릴리스 여부 ④ 132 §12 h · j · **실기 확인(Windows · Linux 포함)** = AI 파일 도구 링크 줄 · 실제 AI 턴 · CLI 내장 도구 차단(옛 CLI 판 호환) · 미니맵 위 커서 · 라이선스 창 Tab.
+>
 > ★ **12-07 새벽 · T-561 빌드 증분 후퇴 원인 확정 · 조치 b94fc311**([journal 12-07 §5](journal/2026-12-07.md) · [129 §5-1](129-performance-size-build-roadmap.md)) = 12-06 +20~45 %는 코드가 아니라 측정 폴더 deps에 쌓인 증분 오브젝트(`*.rcgu.o` 31만여 개 · rustc가 크레이트마다 훑음) · 조치 = perf.sh 빌드 단계 전 삭제 + `scripts/target-prune.sh`(기본 dry-run) · 보완 뒤 REGRESS 0 · **사용자 결정 대기** = ① 평소 `target/debug` 정리(`target-prune.sh --only debug --apply` · 오브젝트 269,867 · 추천 = 적용) ② 세션 마감 배치에 넣을지 ③ perf 기준선 갱신 여부.
 >
 > ★ **12-07 새벽 · AI 수정 2건(D-588 · T-562)**([journal 12-07 §4](journal/2026-12-07.md) · [110 §21-8](110-ai-assistant-plugin-design.md)) = ffbe2acd Claude CLI 모드 내장 파일 · 셸 도구 늘 차단(`--disallowedTools` · 파일 작업은 앱 도구로만 · 사용자 결정) · 78e2bcc8 `write_file` · `edit_file` 승인 카드 변경 전후 미리보기(자동 진행) · 시험 776/0/6 · V1 31/0 · check-3os --quick ✓ · 미push(사용자 "아침 7시까지 push") · 릴리스 없음 · 미확인 = 실제 CLI 턴 차단 · 옛 CLI 판 호환 · T-561 기준선 커밋 재측정 진행 중(개발).
