@@ -467,6 +467,12 @@ pub(crate) struct TableEditView {
     add_after: bool,
     /// 새 인덱스의 이름 틀(설정 `tbledit.index_name`).
     index_tpl: String,
+    /// SQLite 테이블 재생성(132 §8): 설정 `tbledit.sqlite_rebuild` · 원본 정의(읽었을 때만) · 지금 계획이 재생성이면 그 문장
+    /// 묶음 · 필요한데 거절됐으면 그 사유(막힘은 그대로 남는다).
+    rebuild_on: bool,
+    rebuild_src: Option<nsql_ddl::rebuild::RebuildSource>,
+    rebuild: Option<nsql_ddl::rebuild::RebuildPlan>,
+    rebuild_refused: Option<nsql_ddl::rebuild::RebuildRefusal>,
     /// 표현하지 못하는 속성이 있어 **잠긴** 제약들(서버에서의 이름) — 속성을 다 읽은 방언에서도 이름·삭제만.
     locked_keys: Vec<String>,
     /// 잠긴 제약의 사유 글자(이름 → `F`·`D`·`V`·`M`·`T`·`R`·`E`·`U` 묶음 · 안내 줄에 풀어 쓴다).
@@ -560,6 +566,10 @@ impl TableEditView {
             fold: true,
             add_after: false,
             index_tpl: nsql_ddl::INDEX_NAME_TEMPLATE.to_string(),
+            rebuild_on: false,
+            rebuild_src: None,
+            rebuild: None,
+            rebuild_refused: None,
             locked_keys: Vec::new(),
             key_reasons: Vec::new(),
             indexes_complete: true,
@@ -1066,6 +1076,89 @@ impl TableEditView {
 
     pub(crate) fn plan(&self) -> &Plan {
         &self.plan
+    }
+
+    /// 지금 계획이 SQLite 테이블 재생성이면 그 문장 묶음(호스트는 문장을 하나씩 보내지 않고 이것을 실행기에 통째로 넘긴다).
+    pub(crate) fn rebuild(&self) -> Option<&nsql_ddl::rebuild::RebuildPlan> {
+        self.rebuild.as_ref()
+    }
+
+    /// 설정 `tbledit.sqlite_rebuild` 반영(바뀌었으면 계획을 다시 세운다).
+    pub(crate) fn set_rebuild_on(&mut self, on: bool) {
+        if self.rebuild_on != on {
+            self.rebuild_on = on;
+            if self.loaded {
+                self.recalc();
+            }
+        }
+    }
+
+    /// 서버에서 읽은 재생성 원천(SQLite `main`만 · 못 읽었으면 `None` = 재생성하지 않는다).
+    pub(crate) fn set_rebuild_src(&mut self, src: Option<nsql_ddl::rebuild::RebuildSource>) {
+        self.rebuild_src = src;
+    }
+
+    /// 재생성 판정을 계획에 입힌다(132 §8): 재생성이 필요한 막힘이 있고 설정이 켜져 있으면 계획기를 돌려, 통과하면 문장 목록을
+    /// 재생성 문장으로 **갈아 끼우고**(편집 모델 전체가 새 테이블에 담긴다 = 낱개 ALTER는 필요 없다) 그 막힘을 걷는다.
+    /// 거절이면 종전 그대로(막힘 유지) + 사유.
+    fn resolve_rebuild(&mut self) {
+        self.rebuild = None;
+        self.rebuild_refused = None;
+        if self.kind != nsql_ddl::EditKind::Table || self.is_new || self.dialect != Dialect::Sqlite
+        {
+            return;
+        }
+        let needs = self
+            .plan
+            .blocked
+            .iter()
+            .any(|b| b.reason == Reason::NeedsRebuild);
+        match nsql_ddl::rebuild::decide(
+            self.rebuild_on,
+            needs,
+            self.rebuild_src.as_ref(),
+            &self.orig,
+            &self.edit,
+        ) {
+            None => {}
+            Some(Err(why)) => self.rebuild_refused = Some(why),
+            Some(Ok(rp)) => {
+                // 원본 컬럼을 지웠으면 그 값이 사라진다 = Danger · 그 밖은 Warn(전체를 다시 쓴다 · 실패할 수 있다).
+                let dropped = self.orig.columns.iter().any(|o| {
+                    !self
+                        .edit
+                        .columns
+                        .iter()
+                        .any(|c| c.origin.as_deref() == Some(o.name.as_str()))
+                });
+                let risk = if dropped {
+                    nsql_ddl::Risk::Danger
+                } else {
+                    nsql_ddl::Risk::Warn
+                };
+                self.plan.stmts = rp
+                    .statements()
+                    .into_iter()
+                    .map(|sql| nsql_ddl::Stmt { sql, risk })
+                    .collect();
+                self.plan
+                    .blocked
+                    .retain(|b| b.reason != Reason::NeedsRebuild);
+                self.rebuild = Some(rp);
+            }
+        }
+    }
+
+    /// 재생성 거절 사유의 안내 글.
+    fn rebuild_refusal_text(why: nsql_ddl::rebuild::RebuildRefusal) -> String {
+        use nsql_ddl::rebuild::RebuildRefusal as R;
+        match why {
+            R::NoSource => t(Tbe2Msg::RebuildNoSource.msg()).to_string(),
+            R::Feature(w) => tf(Tbe2Msg::RebuildFeature.msg(), &[w]),
+            R::Mismatch(w) => tf(Tbe2Msg::RebuildMismatch.msg(), &[w]),
+            R::NoColumns => t(Tbe2Msg::RebuildNoColumns.msg()).to_string(),
+            R::Renamed => t(Tbe2Msg::RebuildRenamed.msg()).to_string(),
+        }
     }
 
     /// 적용할 것이 있는가(탭의 미저장 표식).
@@ -1932,6 +2025,7 @@ impl TableEditView {
                 &self.locked_keys,
             )
         };
+        self.resolve_rebuild();
         self.ddl.set_text(&self.script());
         self.actions.push(TbAction::Changed);
     }
@@ -2864,6 +2958,12 @@ impl TableEditView {
             };
             notes.push((tf(m, &[&bl.what]), true));
         }
+        if let Some(why) = self.rebuild_refused {
+            notes.push((Self::rebuild_refusal_text(why), true));
+        }
+        if self.rebuild.is_some() {
+            notes.push((t(Tbe2Msg::NoteRebuild.msg()).to_string(), true));
+        }
         // 잠긴 제약 줄을 고르고 있으면 까닭을 알린다(편집이 먹지 않는 이유 — 11-28 협업 소견).
         if self.section == Section::Keys && self.key_fixed(self.sel_row) {
             // 사유를 알면 속성별로("지연 검사 · 비활성") · 모르면 일반 안내.
@@ -3228,6 +3328,12 @@ impl TableEditView {
         for bl in &self.plan.blocked {
             s.push_str(&format!("blocked|{:?}|{}\n", bl.reason, bl.what));
         }
+        if self.rebuild.is_some() {
+            s.push_str("rebuild|on\n");
+        }
+        if let Some(why) = self.rebuild_refused {
+            s.push_str(&format!("rebuild|refused|{why:?}\n"));
+        }
         s
     }
 }
@@ -3235,6 +3341,71 @@ impl TableEditView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SQLite 재생성(132 §8): 설정이 꺼져 있으면 종전처럼 막힘 · 켜면 문장 목록이 재생성으로 바뀌고 막힘이 걷힌다 ·
+    /// 원본에 모델이 못 담는 기능이 있으면 거절(막힘 유지 + 사유) · 변경을 되돌리면 재생성도 사라진다.
+    #[test]
+    fn sqlite_rebuild_replaces_blocked_plan() {
+        let table = |sql: &str| {
+            let mut v = TableEditView::new(Dialect::Sqlite, "main", "t", false);
+            v.set_rebuild_src(Some(nsql_ddl::rebuild::RebuildSource {
+                create_sql: sql.into(),
+                ..Default::default()
+            }));
+            v.load(Table {
+                schema: "main".into(),
+                name: "t".into(),
+                columns: vec![
+                    Column {
+                        name: "id".into(),
+                        data_type: "INTEGER".into(),
+                        nullable: true,
+                        ..Column::default()
+                    },
+                    Column {
+                        name: "a".into(),
+                        data_type: "TEXT".into(),
+                        nullable: true,
+                        ..Column::default()
+                    },
+                ],
+                ..Table::default()
+            });
+            v
+        };
+        let mut v = table("CREATE TABLE t (id INTEGER, a TEXT)");
+        assert!(v.set_cell(1, 1, "INTEGER"));
+        assert!(v.rebuild().is_none());
+        assert!(v
+            .plan()
+            .blocked
+            .iter()
+            .any(|b| b.reason == Reason::NeedsRebuild));
+        assert!(!v.can_apply());
+        v.set_rebuild_on(true);
+        assert!(v.rebuild().is_some());
+        assert!(v.plan().blocked.is_empty());
+        assert!(v.plan().stmts[0]
+            .sql
+            .starts_with("CREATE TABLE t__nsql_new ("));
+        assert_eq!(v.plan().risk(), nsql_ddl::Risk::Warn);
+        assert!(v.can_apply());
+        assert!(v.dump().contains("rebuild|on"));
+        // 되돌리면 재생성도 없다.
+        assert!(v.set_cell(1, 1, "TEXT"));
+        assert!(v.rebuild().is_none() && v.plan().stmts.is_empty());
+        // 모델이 못 담는 기능 = 거절.
+        let mut v = table("CREATE TABLE t (id INTEGER, a TEXT COLLATE NOCASE)");
+        v.set_rebuild_on(true);
+        assert!(v.set_cell(1, 1, "INTEGER"));
+        assert!(v.rebuild().is_none());
+        assert!(v
+            .plan()
+            .blocked
+            .iter()
+            .any(|b| b.reason == Reason::NeedsRebuild));
+        assert!(v.dump().contains("rebuild|refused|Feature(\"COLLATE\")"));
+    }
 
     fn sample() -> TableEditView {
         let mut v = TableEditView::new(Dialect::Oracle, "APP", "ITEM", false);

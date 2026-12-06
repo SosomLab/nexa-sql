@@ -49,6 +49,11 @@ pub(crate) enum Cmd {
         schema: Option<String>,
         table: String,
     },
+    /// ★ SQLite 테이블 재생성(docs/132 §8 · T-525): 문장 묶음을 실행기에 통째로(`Runner::sqlite_rebuild` · 한 트랜잭션 ·
+    /// 세 겹 검증 · 실패하면 전부 되돌림) — 답 `Rebuilt`.
+    Rebuild {
+        script: nsql_run::rebuild::RebuildScript,
+    },
     /// ★ 그리드 편집 적용(docs/87 §7 · T-182): 바인드 문장 묶음을 한 트랜잭션으로(`Runner::apply_changes`) — 답 `Applied`.
     Apply {
         /// 결과 탭 키.
@@ -200,6 +205,10 @@ pub(crate) enum ConnOutcome {
     Broken {
         reason: String,
         endpoint: bool,
+    },
+    /// `Cmd::Rebuild` 결과(`committed`가 아니면 원본 그대로 · `rollback_needed`만 예외).
+    Rebuilt {
+        rep: nsql_run::rebuild::RebuildReport,
     },
     /// `Cmd::Apply` 결과(+ 행 단위 재조회 결과 · 요청 순서 그대로 · 적용 실패면 비어 있음).
     Applied {
@@ -1757,6 +1766,34 @@ pub(crate) fn spawn(
                             Some(info)
                         });
                         let _ = ctx_tx.send(ConnOutcome::Keys(key, info));
+                        wake_now();
+                        true
+                    }
+                    Cmd::Rebuild { script } => {
+                        let alive = ensure_alive(
+                            &mut runner,
+                            &active_spec,
+                            &active_ep,
+                            &mut suspect,
+                            &mut last_ok,
+                            &mut broken_told,
+                            None,
+                            true,
+                            &ctx_tx,
+                            &mut emit,
+                        );
+                        let rep = match alive {
+                            Ok(()) => runner.sqlite_rebuild(&script),
+                            // 접속을 되살리지 못했다 = 아무것도 보내지 않았다.
+                            Err(m) => nsql_run::rebuild::RebuildReport {
+                                fail: Some(nsql_run::rebuild::RebuildFail::Statement {
+                                    step: "connect",
+                                    message: m,
+                                }),
+                                ..Default::default()
+                            },
+                        };
+                        let _ = ctx_tx.send(ConnOutcome::Rebuilt { rep });
                         wake_now();
                         true
                     }

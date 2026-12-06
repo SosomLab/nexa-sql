@@ -440,6 +440,11 @@ impl App {
                     rep,
                     refetched,
                 } => self.on_conn_applied(key, rep, refetched),
+                ConnOutcome::Rebuilt { rep } => {
+                    self.sess.aux_done();
+                    let sid = self.sess.id;
+                    self.tbledit_rebuild_done(sid, &rep);
+                }
                 ConnOutcome::Requery { key, offset, limit } => {
                     // 커서가 없어 서버에 새 SQL(OFFSET 재질의/재실행)이 간다 — 직접 실행처럼 카드(이미 켜져 있으면 로그만).
                     let line = tf(Msg::StRequery, &[&offset.to_string(), &limit.to_string()]);

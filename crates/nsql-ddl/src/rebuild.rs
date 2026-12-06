@@ -58,6 +58,26 @@ pub enum RebuildRefusal {
     Mismatch(&'static str),
     /// 편집 뒤 컬럼이 하나도 없거나 이름이 비었다.
     NoColumns,
+    /// 테이블 이름도 함께 바꿨다 — 재생성은 원래 이름으로 되돌려 놓는다(이름 변경은 따로 적용).
+    Renamed,
+}
+
+/// 재생성으로 갈지의 판정(순수 · MC/DC 시험). `None` = 재생성을 시도하지 않는다(설정이 꺼졌거나 필요한 변경이 없다 →
+/// 종전 계획 그대로) · `Some(Err)` = 필요하고 켜져 있지만 거절(막힘 유지 + 사유) · `Some(Ok)` = 재생성 계획.
+pub fn decide(
+    enabled: bool,
+    needs_rebuild: bool,
+    src: Option<&RebuildSource>,
+    orig: &Table,
+    edit: &Table,
+) -> Option<Result<RebuildPlan, RebuildRefusal>> {
+    if !(enabled && needs_rebuild) {
+        return None;
+    }
+    Some(match src {
+        None => Err(RebuildRefusal::NoSource),
+        Some(src) => plan(orig, edit, src),
+    })
 }
 
 /// 따옴표 · 주석 밖의 낱말만 대문자로 뽑는다(`(` · `)` · `,`는 따로 한 낱말). 순수.
@@ -311,6 +331,9 @@ pub fn plan(
 ) -> Result<RebuildPlan, RebuildRefusal> {
     let d = Dialect::Sqlite;
     fidelity(&src.create_sql, orig)?;
+    if edit.name.trim() != orig.name {
+        return Err(RebuildRefusal::Renamed);
+    }
     if edit.columns.is_empty()
         || edit
             .columns
@@ -636,6 +659,31 @@ mod tests {
         assert_eq!(
             plan(&o, &o.editable(), &bad),
             Err(RebuildRefusal::Feature("AUTOINCREMENT"))
+        );
+    }
+
+    /// 판정의 MC/DC: 설정 · 필요 · 원천이 저마다 결과를 뒤집는다 + 이름 변경은 거절.
+    #[test]
+    fn decide_mcdc() {
+        let (o, s) = (orig(), src());
+        let mut e = o.editable();
+        e.columns[2].data_type = "INTEGER".into();
+        // 기준: 켬 · 필요 · 원천 있음 = 계획.
+        assert!(matches!(decide(true, true, Some(&s), &o, &e), Some(Ok(_))));
+        // 설정만 끔 → 시도하지 않는다.
+        assert!(decide(false, true, Some(&s), &o, &e).is_none());
+        // 필요만 없음 → 시도하지 않는다.
+        assert!(decide(true, false, Some(&s), &o, &e).is_none());
+        // 원천만 없음 → 거절.
+        assert_eq!(
+            decide(true, true, None, &o, &e),
+            Some(Err(RebuildRefusal::NoSource))
+        );
+        // 이름도 바꿨다 → 거절(재생성은 원래 이름으로 되돌려 놓는다).
+        e.name = "other".into();
+        assert_eq!(
+            decide(true, true, Some(&s), &o, &e),
+            Some(Err(RebuildRefusal::Renamed))
         );
     }
 

@@ -2806,6 +2806,15 @@ pub const REGISTRY: &[Entry] = &[
         kind: SettingKind::Bool,
         default: "on",
     },
+    // ★ SQLite 테이블 재생성(132 §8 · D-586 h): 기본 꺼짐 = 종전처럼 "재생성 필요"로 막는다.
+    Entry {
+        key: "tbledit.sqlite_rebuild",
+        cat: Msg::CatExplorer,
+        label: nsql_i18n::area::Tbe2Msg::LblSqliteRebuild.msg(),
+        desc: nsql_i18n::area::Tbe2Msg::DescSqliteRebuild.msg(),
+        kind: SettingKind::Bool,
+        default: "off",
+    },
     // ★ 저장 공간이 없는 객체의 용량 칸(D-562 · 사용자 11-28): show = 0B(기본) / hide = 빈 칸.
     Entry {
         key: "explorer.size_zero",

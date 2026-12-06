@@ -60,6 +60,48 @@ pub(crate) struct TbRun {
     edited: bool,
     /// 고친 스크립트의 원문(주석 포함 · 12-01) — 문장을 전부 보냈으면 보관 글에 이것을 그대로 남긴다(`edited`일 때만).
     edited_src: Option<String>,
+    /// SQLite 테이블 재생성(132 §8)이면 실행기에 통째로 넘긴 묶음 — 문장을 하나씩 보내지 않는다(`stmts`는 보관 · 기록용).
+    rebuild: bool,
+}
+
+/// 재생성 보고의 한 줄 글(순수 · 상태줄 · 기록 · 토스트 공용): 커밋 = 유지한 행 수 · 시작 거절 · 되돌림 · 되돌리기 실패.
+pub(crate) fn rebuild_report_text(rep: &nsql_run::rebuild::RebuildReport) -> String {
+    use nsql_i18n::area::Tbe2Msg as M;
+    use nsql_run::rebuild::{RebuildDenied as D, RebuildFail as F};
+    let mut s = if rep.committed {
+        tf(M::RebuildDone.msg(), &[&rep.rows.to_string()])
+    } else if let Some(d) = rep.denied {
+        let why = t(match d {
+            D::NotSqlite => M::DeniedNotSqlite.msg(),
+            D::ReadOnly => M::DeniedReadOnly.msg(),
+            D::TxOpen => M::DeniedTxOpen.msg(),
+            D::NoSession => M::DeniedNoSession.msg(),
+        });
+        tf(M::RebuildDenied.msg(), &[why])
+    } else {
+        let why = match &rep.fail {
+            Some(F::ForeignKeysStillOn) => t(M::FailFkStillOn.msg()).to_string(),
+            Some(F::RowCount { before, after }) => tf(
+                M::FailRowCount.msg(),
+                &[&before.to_string(), &after.to_string()],
+            ),
+            Some(F::CountUnknown) => t(M::FailCountUnknown.msg()).to_string(),
+            Some(F::ForeignKeyViolations(n)) => tf(M::FailFkViolations.msg(), &[&n.to_string()]),
+            Some(F::ViewBroken(v)) => tf(M::FailViewBroken.msg(), &[v]),
+            Some(F::Statement { step, message }) => tf(M::FailStatement.msg(), &[step, message]),
+            None => String::new(),
+        };
+        if rep.rollback_needed {
+            tf(M::RebuildRollbackNeeded.msg(), &[&why])
+        } else {
+            tf(M::RebuildFailed.msg(), &[&why])
+        }
+    };
+    if rep.fk_restore_failed {
+        s.push(' ');
+        s.push_str(t(M::RebuildFkOff.msg()));
+    }
+    s
 }
 
 /// 보관할 스크립트 본문(순수 · 12-01): 고친 스크립트를 **끝까지 보냈으면** 사용자가 쓴 글 그대로(주석 보존) · 도중에 멈췄으면
@@ -754,6 +796,7 @@ impl App {
                 self.settings.get("tbledit.add_row") == Some("after"),
                 self.settings.get("tbledit.index_name").unwrap_or(""),
             );
+            view.set_rebuild_on(self.settings.flag("tbledit.sqlite_rebuild"));
             self.tbledits.insert(
                 key.clone(),
                 TbTab {
@@ -783,8 +826,10 @@ impl App {
             .get("tbledit.index_name")
             .unwrap_or("")
             .to_string();
+        let rebuild = self.settings.flag("tbledit.sqlite_rebuild");
         for tab in self.tbledits.values_mut() {
             tab.view.set_prefs(fold, after, &tpl);
+            tab.view.set_rebuild_on(rebuild);
         }
     }
 
@@ -917,6 +962,15 @@ impl App {
             to_model(schema, table, &data)
         };
         model.options = options_model(tab.view.dialect(), kind, data.options.as_deref());
+        // SQLite 재생성 원천(132 §8): 읽을 때마다 새로 넣는다(뷰 · 트리거 · 인덱스가 그사이 달라졌을 수 있다).
+        tab.view.set_rebuild_src(data.rebuild_src.as_ref().map(|s| {
+            nsql_ddl::rebuild::RebuildSource {
+                create_sql: s.create_sql.clone(),
+                indexes: s.indexes.clone(),
+                triggers: s.triggers.clone(),
+                views: s.views.clone(),
+            }
+        }));
         match why {
             TbPending::None => {}
             TbPending::Load | TbPending::Reload { ok: true } => {
@@ -1211,9 +1265,36 @@ impl App {
             .map(|s| s.sql.clone())
             .collect();
         let d = tab.view.dialect();
+        let rebuild = tab
+            .view
+            .rebuild()
+            .map(|p| nsql_run::rebuild::RebuildScript {
+                table: p.table.clone(),
+                temp: p.temp.clone(),
+                drop_views: p.drop_views.clone(),
+                create: p.create.clone(),
+                copy: p.copy.clone(),
+                drop: p.drop.clone(),
+                rename: p.rename.clone(),
+                recreate: p.recreate.clone(),
+                view_checks: p.view_checks.clone(),
+            });
         let offered = self.tbledit_apply_shown.take();
         let (stmts, edited, edited_src) = match (shown, offered) {
             (Some(now), Some(was)) if now.trim() != was.trim() => {
+                // ★ 재생성은 생성한 그대로만(132 §8): 검증 단계(행 수 · 외래 키 · 뷰)가 문장의 꼴에 묶여 있어, 고친 글을 문장으로
+                //   나눠 보내면 그 보호가 사라진다 → 아무것도 보내지 않고 알린다.
+                if rebuild.is_some() {
+                    let msg = t(nsql_i18n::area::Tbe2Msg::RebuildEdited.msg()).to_string();
+                    self.toasts.push(
+                        crate::toast::ToastKind::Error,
+                        t(Msg::TbeApplyTitle).to_string(),
+                        msg.clone(),
+                    );
+                    self.sess.status = msg;
+                    self.redraw();
+                    return;
+                }
                 (edited_statements(d, &now), true, Some(now))
             }
             _ => (generated, false, None),
@@ -1240,6 +1321,49 @@ impl App {
             self.redraw();
             return;
         };
+        if let Some(script) = rebuild {
+            // 실행기에 통째로(문지기 증표 → `Sess::submit` · 막혔으면 아무것도 보내지 않는다).
+            let total = stmts.len();
+            let shown_script = nsql_ddl::script(
+                d,
+                &stmts
+                    .iter()
+                    .map(|sql| nsql_ddl::Stmt {
+                        sql: sql.clone(),
+                        risk: Risk::Safe,
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            let sent = self
+                .with_sess(sid, |a| {
+                    let Some(pass) = a.gate_pass() else {
+                        return false;
+                    };
+                    a.log_win.push(nsql_log::LogEntry::new(
+                        nsql_log::LogKind::Send,
+                        shown_script.clone(),
+                    ));
+                    a.sess.aux += 1;
+                    a.sess.status = t(Msg::StRunning).into();
+                    a.sess.submit(pass, crate::worker::Cmd::Rebuild { script });
+                    true
+                })
+                .unwrap_or(false);
+            if sent {
+                self.tbledit_run = Some(TbRun {
+                    key: key.clone(),
+                    sid,
+                    stmts,
+                    next: total,
+                    edited: false,
+                    edited_src: None,
+                    rebuild: true,
+                });
+            }
+            self.tbledit_busy_sync(&key);
+            self.redraw();
+            return;
+        }
         self.tbledit_run = Some(TbRun {
             key,
             sid,
@@ -1247,8 +1371,38 @@ impl App {
             next: 0,
             edited,
             edited_src,
+            rebuild: false,
         });
         self.tbledit_send_next(true);
+    }
+
+    /// `Cmd::Rebuild`의 답(132 §8) — 커밋이면 기록하고 서버에서 다시 읽는다 · 아니면 원본 그대로라고 알리고 편집을 남긴다.
+    pub(crate) fn tbledit_rebuild_done(
+        &mut self,
+        sid: u64,
+        rep: &nsql_run::rebuild::RebuildReport,
+    ) {
+        if !self
+            .tbledit_run
+            .as_ref()
+            .is_some_and(|r| r.rebuild && r.sid == sid)
+        {
+            return;
+        }
+        let Some(run) = self.tbledit_run.take() else {
+            return;
+        };
+        let msg = rebuild_report_text(rep);
+        self.log_win.push(nsql_log::LogEntry::new(
+            if rep.committed {
+                nsql_log::LogKind::Info
+            } else {
+                nsql_log::LogKind::Error
+            },
+            msg.clone(),
+        ));
+        let total = run.stmts.len();
+        self.tbledit_finish(run, rep.committed, total, total, Some(msg));
     }
 
     /// 다음 문장을 보낸다. `first` = 미리보기 창의 확인이 곧 운영 2단 확인이다(그 뒤 문장은 같은 확인 아래) · 객체 백업은 첫
@@ -1295,7 +1449,8 @@ impl App {
         let Some(run) = self.tbledit_run.as_ref() else {
             return;
         };
-        if run.sid != sid {
+        // 재생성은 실행기가 통째로 돈다 — 답은 `tbledit_rebuild_done`으로 온다(여기서 문장을 세지 않는다).
+        if run.sid != sid || run.rebuild {
             return;
         }
         let (total, sent) = (run.stmts.len(), run.next);
@@ -1306,12 +1461,34 @@ impl App {
         let Some(run) = self.tbledit_run.take() else {
             return;
         };
-        let applied = if ok { sent } else { sent.saturating_sub(1) };
+        self.tbledit_finish(run, ok, sent, total, None);
+    }
+
+    /// 적용의 마무리(문장 열 · 재생성 공용): 안내 · 실행한 스크립트 보관 · 기록 한 줄 · 서버에서 다시 읽기.
+    /// `text` = 재생성의 결과 글(있으면 안내 · 기록에 그 글을 쓴다 · 실패 = 전부 되돌렸으므로 적용 수 0).
+    fn tbledit_finish(
+        &mut self,
+        run: TbRun,
+        ok: bool,
+        sent: usize,
+        total: usize,
+        text: Option<String>,
+    ) {
+        let applied = match (ok, text.is_some()) {
+            (true, _) => sent,
+            (false, true) => 0,
+            (false, false) => sent.saturating_sub(1),
+        };
         let (n, m) = (applied.to_string(), total.to_string());
         if ok {
-            self.tbledit_note = Some(tf(Msg::StTbeApplied, &[&n, &m]));
+            self.tbledit_note = Some(
+                text.clone()
+                    .unwrap_or_else(|| tf(Msg::StTbeApplied, &[&n, &m])),
+            );
         } else {
-            let msg = tf(Msg::StTbeApplyStopped, &[&n, &m]);
+            let msg = text
+                .clone()
+                .unwrap_or_else(|| tf(Msg::StTbeApplyStopped, &[&n, &m]));
             self.tbledit_note = Some(msg.clone());
             self.toasts.push(
                 crate::toast::ToastKind::Error,
@@ -1377,10 +1554,10 @@ impl App {
             };
             tab.view.push_history(
                 now.stamp(),
-                if ok {
-                    tf(Msg::StTbeApplied, &[&n, &m])
-                } else {
-                    tf(Msg::TbeHistStopped, &[&n, &m])
+                match (&text, ok) {
+                    (Some(s), _) => s.clone(),
+                    (None, true) => tf(Msg::StTbeApplied, &[&n, &m]),
+                    (None, false) => tf(Msg::TbeHistStopped, &[&n, &m]),
                 },
                 file,
             );
@@ -1867,6 +2044,7 @@ mod tests {
             col_extra: None,
             options: None,
             partitions: None,
+            rebuild_src: None,
         }
     }
 
@@ -2113,6 +2291,48 @@ mod tests {
         // 제약 목록에 없던 체크 제약도 들어온다.
         let ck = m.keys.iter().find(|k| k.name == "T_CK").expect("ck");
         assert_eq!((ck.kind, ck.check.as_str()), (KeyKind::Check, "ID > 0"));
+    }
+
+    /// 재생성 보고 글: 커밋 = 행 수 · 실패 = "되돌렸다 · 원본 그대로" + 사유 · 되돌리기 실패 = ROLLBACK 안내 · 외래 키 경고는 덧붙는다.
+    #[test]
+    fn rebuild_report_texts() {
+        use nsql_run::rebuild::{RebuildDenied, RebuildFail, RebuildReport};
+        nsql_i18n::set_lang(nsql_i18n::Lang::En);
+        let ok = RebuildReport {
+            committed: true,
+            rows: 3,
+            ..Default::default()
+        };
+        assert_eq!(rebuild_report_text(&ok), "Table re-created · 3 row(s) kept");
+        let fail = RebuildReport {
+            rolled_back: true,
+            fail: Some(RebuildFail::RowCount {
+                before: 3,
+                after: 2,
+            }),
+            ..Default::default()
+        };
+        let s = rebuild_report_text(&fail);
+        assert!(
+            s.contains("rolled back") && s.contains("3 before, 2 after"),
+            "{s}"
+        );
+        let stuck = RebuildReport {
+            rollback_needed: true,
+            fk_restore_failed: true,
+            fail: Some(RebuildFail::ViewBroken("v".into())),
+            ..Default::default()
+        };
+        let s = rebuild_report_text(&stuck);
+        assert!(
+            s.contains("run ROLLBACK") && s.contains("view v") && s.contains("PRAGMA foreign_keys"),
+            "{s}"
+        );
+        let denied = RebuildReport {
+            denied: Some(RebuildDenied::TxOpen),
+            ..Default::default()
+        };
+        assert!(rebuild_report_text(&denied).contains("not started: a transaction is open"));
     }
 
     #[test]

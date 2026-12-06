@@ -1790,6 +1790,68 @@ pub struct TableEditData {
     /// ★ 파티션(132 §7): 방식과 키 글(`RANGE (yr)`) + 파티션 목록(이름, 경계 절 글). `None` = 파티션 테이블이 아니거나
     /// 그 방언에 파티션이 없거나 읽지 못했다.
     pub partitions: Option<(String, Vec<(String, String)>)>,
+    /// ★ SQLite 테이블 재생성의 원천(132 §8 · `sqlite_master`의 글 그대로). `None` = SQLite가 아니거나 `main`이 아닌
+    /// 데이터베이스이거나 읽지 못했다 → 편집기는 재생성하지 않는다(종전처럼 "재생성 필요"로 막는다).
+    pub rebuild_src: Option<SqliteSource>,
+}
+
+/// SQLite 테이블 하나를 다시 만드는 데 필요한 원본 정의(nsql-ddl `RebuildSource`와 같은 칸 — 호스트가 옮겨 담는다).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SqliteSource {
+    /// 그 테이블의 `CREATE TABLE` 글.
+    pub create_sql: String,
+    /// 그 테이블의 인덱스(이름, 글) — 자동 인덱스(글 없음)는 뺀다.
+    pub indexes: Vec<(String, String)>,
+    /// 그 테이블의 트리거 글.
+    pub triggers: Vec<String>,
+    /// 데이터베이스의 뷰 전부(이름, 글).
+    pub views: Vec<(String, String)>,
+}
+
+/// `sqlite_master`의 줄들(종류, 이름, 딸린 테이블, 글)에서 `table`의 재생성 원천을 고른다. 순수.
+/// 테이블 글이 없으면 `None`(그 테이블이 없다 · 가상 테이블의 그림자 등).
+pub fn sqlite_source_of(
+    rows: &[(String, String, String, String)],
+    table: &str,
+) -> Option<SqliteSource> {
+    let mut src = SqliteSource::default();
+    let mut found = false;
+    for (ty, name, tbl, sql) in rows {
+        if sql.trim().is_empty() {
+            continue;
+        }
+        let mine = tbl.eq_ignore_ascii_case(table);
+        match ty.as_str() {
+            "table" if name.eq_ignore_ascii_case(table) => {
+                src.create_sql.clone_from(sql);
+                found = true;
+            }
+            "index" if mine => src.indexes.push((name.clone(), sql.clone())),
+            "trigger" if mine => src.triggers.push(sql.clone()),
+            "view" => src.views.push((name.clone(), sql.clone())),
+            _ => {}
+        }
+    }
+    found.then_some(src)
+}
+
+/// SQLite 재생성 원천을 한 질의로(구조 편집기를 열 때만 · `main` 데이터베이스만 — 재생성 문장은 이름을 한정하지 않는다).
+fn sqlite_rebuild_source(s: &mut dyn Session, schema: &str, table: &str) -> Option<SqliteSource> {
+    if s.dialect() != Dialect::Sqlite || !(schema.is_empty() || schema.eq_ignore_ascii_case("main"))
+    {
+        return None;
+    }
+    let rs = query(
+        s,
+        "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid",
+    )
+    .ok()?;
+    let rows: Vec<(String, String, String, String)> = rs
+        .rows
+        .iter()
+        .map(|r| (col(r, 0), col(r, 1), col(r, 2), col(r, 3)))
+        .collect();
+    sqlite_source_of(&rows, table)
 }
 
 /// 파티션의 경계 절 글(nsql-ddl `Partition.bound`와 같은 꼴) — 사전의 방식 이름과 경계 값에서. 순수.
@@ -2478,6 +2540,21 @@ pub struct KeyExtra {
 /// SQLite·그 밖 = `None`.
 pub(crate) fn key_extras(s: &mut dyn Session, schema: &str, table: &str) -> Option<Vec<KeyExtra>> {
     let dialect = s.dialect();
+    // SQLite(132 §8 · 재생성의 충실도 관문이 삭제 · 갱신 규칙을 모델과 대조한다): 외래 키의 규칙만 읽는다(이름 = `table_detail`과
+    // 같은 `FK_<id>` · 체크 제약은 사전에 없다 = 원본 글에 있으면 재생성 계획기가 거절한다).
+    if dialect == Dialect::Sqlite {
+        let rs = query(
+            s,
+            &format!("PRAGMA foreign_key_list({})", quote_ident(dialect, table)),
+        )
+        .ok()?;
+        return Some(sqlite_fk_extras(
+            &rs.rows
+                .iter()
+                .map(|r| (cell_i64(&r[0]), cell_i64(&r[1]), col(r, 5), col(r, 6)))
+                .collect::<Vec<_>>(),
+        ));
+    }
     let sql = match dialect {
         Dialect::Oracle => format!(
             "SELECT constraint_name, constraint_type, delete_rule, search_condition, '', CASE WHEN deferrable = 'DEFERRABLE' OR status = 'DISABLED' OR validated = 'NOT VALIDATED' THEN 'Y' ELSE 'N' END, '', '', CASE WHEN deferrable = 'DEFERRABLE' THEN 'F' END || CASE WHEN status = 'DISABLED' THEN 'D' END || CASE WHEN validated = 'NOT VALIDATED' THEN 'V' END FROM all_constraints WHERE owner = {} AND table_name = {} AND constraint_type IN ('R', 'C') AND generated = 'USER NAME'",
@@ -2556,6 +2633,28 @@ pub(crate) fn key_extras(s: &mut dyn Session, schema: &str, table: &str) -> Opti
     )
 }
 
+/// SQLite `PRAGMA foreign_key_list` 줄들(id, seq, 갱신 규칙, 삭제 규칙)을 외래 키마다 한 줄로(여러 컬럼 키는 seq 0만). 순수.
+pub fn sqlite_fk_extras(rows: &[(i64, i64, String, String)]) -> Vec<KeyExtra> {
+    let rule = |v: &str| {
+        let v = v.trim().to_uppercase();
+        if v == "NO ACTION" {
+            String::new()
+        } else {
+            v
+        }
+    };
+    rows.iter()
+        .filter(|(_, seq, _, _)| *seq == 0)
+        .map(|(id, _, upd, del)| KeyExtra {
+            name: format!("FK_{id}"),
+            kind: 'R',
+            on_delete: rule(del),
+            on_update: rule(upd),
+            ..KeyExtra::default()
+        })
+        .collect()
+}
+
 /// ★ 구조 편집기의 읽기 한 묶음(열기 · 새로 고침 · 적용 직전 재확인): `columns` + `table_detail` + `checks`의 `SELECT COUNT(*)`
 /// 들. 컬럼이 하나도 없으면(테이블이 없거나 볼 수 없다) 오류 — 빈 모델로 편집을 시작하게 두지 않는다.
 pub fn table_edit_load(
@@ -2628,6 +2727,7 @@ pub fn table_edit_load(
         col_extra,
         options,
         partitions,
+        rebuild_src: sqlite_rebuild_source(s, schema, table),
     })
 }
 
@@ -5594,6 +5694,71 @@ mod tests {
     }
 
     use super::*;
+
+    /// SQLite 외래 키 규칙: 키마다 한 줄 · NO ACTION = 빈 글 · 여러 컬럼 키의 둘째 줄은 건너뛴다.
+    #[test]
+    fn sqlite_fk_extras_one_per_key() {
+        let rows = vec![
+            (0, 0, "NO ACTION".to_string(), "CASCADE".to_string()),
+            (1, 0, "cascade".to_string(), "SET NULL".to_string()),
+            (1, 1, "cascade".to_string(), "SET NULL".to_string()),
+        ];
+        let x = sqlite_fk_extras(&rows);
+        assert_eq!(x.len(), 2);
+        assert_eq!(
+            (
+                x[0].name.as_str(),
+                x[0].on_delete.as_str(),
+                x[0].on_update.as_str()
+            ),
+            ("FK_0", "CASCADE", "")
+        );
+        assert_eq!(
+            (
+                x[1].name.as_str(),
+                x[1].on_delete.as_str(),
+                x[1].on_update.as_str()
+            ),
+            ("FK_1", "SET NULL", "CASCADE")
+        );
+    }
+
+    /// 재생성 원천: 그 테이블의 글 · 인덱스(글 있는 것만) · 트리거 · 뷰 전부 — 테이블이 없으면 없음.
+    #[test]
+    fn sqlite_source_picks_own_objects() {
+        let r = |a: &str, b: &str, c: &str, d: &str| {
+            (a.to_string(), b.to_string(), c.to_string(), d.to_string())
+        };
+        let rows = vec![
+            r("table", "item", "item", "CREATE TABLE item (id)"),
+            r(
+                "index",
+                "item_i",
+                "item",
+                "CREATE INDEX item_i ON item (id)",
+            ),
+            r("index", "sqlite_autoindex_item_1", "item", ""),
+            r(
+                "index",
+                "other_i",
+                "other",
+                "CREATE INDEX other_i ON other (id)",
+            ),
+            r(
+                "trigger",
+                "item_t",
+                "item",
+                "CREATE TRIGGER item_t AFTER INSERT ON item BEGIN SELECT 1; END",
+            ),
+            r("view", "v", "v", "CREATE VIEW v AS SELECT 1"),
+        ];
+        let s = sqlite_source_of(&rows, "ITEM").expect("source");
+        assert_eq!(s.create_sql, "CREATE TABLE item (id)");
+        assert_eq!(s.indexes.len(), 1);
+        assert_eq!(s.triggers.len(), 1);
+        assert_eq!(s.views.len(), 1);
+        assert!(sqlite_source_of(&rows, "missing").is_none());
+    }
 
     /// SQLite 꼬리 옵션: 마지막 닫는 괄호 뒤만 본다(컬럼 이름 · 기본값 글 안의 낱말에 속지 않는다).
     #[test]
