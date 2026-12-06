@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-07 새벽 · AI 수정 2건(D-588 · T-562)**([journal 12-07 §4](journal/2026-12-07.md) · [110 §21-8](110-ai-assistant-plugin-design.md)) = ffbe2acd Claude CLI 모드 내장 파일 · 셸 도구 늘 차단(`--disallowedTools` · 파일 작업은 앱 도구로만 · 사용자 결정) · 78e2bcc8 `write_file` · `edit_file` 승인 카드 변경 전후 미리보기(자동 진행) · 시험 776/0/6 · V1 31/0 · check-3os --quick ✓ · 미push(사용자 "아침 7시까지 push") · 릴리스 없음 · 미확인 = 실제 CLI 턴 차단 · 옛 CLI 판 호환 · T-561 기준선 커밋 재측정 진행 중(개발).
+>
 > ★ **12-07 · 🚀 v0.13.0 공개(마이너 · Latest · lite · 드라이버 = drivers-v0.1.20 그대로)**([journal 12-07 §3](journal/2026-12-07.md)) = AI 파일 도구(29fbd4ef · `ai.edit_in_tabs` 기본 off) · 태그 1db61682 · release.yml 47670711304 ✓ · 게이트 verify full 실패 0 · perf quick REGRESS 1(팔레트 +15.1 % · 재측 PASS = 흔들림 · 기준선 불변) · 설치본 v0.12.1 대비 +0.08~0.15 % · 게시 = winget PR #498596 검수 대기(#498535 0.12.1 = MERGED) · choco 0.13.0 검수 대기(0.12.1 = 승인됨) · Homebrew ef652bb ✓ · linux-repo 0.13.0 ✓ · 다음 = winget · choco 검수 결과 · AI 파일 도구 실기(사용자) · CLI 모드 내장 파일 도구 처리 결정.
 >
 > ★ **12-07 · push ✓ · v0.13.0 릴리스 진행 중**([journal 12-07 §2](journal/2026-12-07.md)) = main e9966a4f..ca8b8bc5 push(ci 47665944383 ✓ · integration 47665944403 ✓) · 사용자 결정 = 앱 **v0.13.0**(마이너 · AI 파일 도구 · AI 기본 동작 변경 · lite만) · 드라이버 릴리스 없음(drivers-v0.1.20 그대로) · 버전 커밋 a93fcdba(브랜치 `release-0.13.0`) · 게이트 = verify full + V1 ai 두 종 → pkg-text-english → perf quick 진행 중.

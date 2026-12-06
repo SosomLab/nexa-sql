@@ -4,6 +4,8 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `ai-file-preview` | 2026-12-07 새벽(macOS · ffbe2acd 위) | 2026-12-07 → main ff 병합·삭제 · fmt · clippy 두 판 ✓ · 시험 776/0/6 · V1 31/0 · check-3os --quick ✓ · 미push | 1 | 78e2bcc8 feat(ai) write_file · edit_file 승인 카드 변경 전후 미리보기 + V1 미리보기 · 미저장 탭 거절 · [journal 12-07 §4](journal/2026-12-07.md) |
+| `ai-cli-no-file-tools` | 2026-12-07 새벽(macOS · 14c183cb 위) | 2026-12-07 → main ff 병합·삭제 · fmt · clippy 두 판 ✓ · 시험 776/0/6 · check-3os --quick ✓ · 미push | 1 | ffbe2acd feat(ai) Claude CLI 내장 파일 도구 · 셸 차단(`--disallowedTools` · D-588) · [journal 12-07 §4](journal/2026-12-07.md) |
 | `release-0.13.0` | 2026-12-07(macOS · ca8b8bc5 위) | 2026-12-07 → main ff 병합·삭제 · verify full 실패 0 · push ✓(ca8b8bc5..1db61682) · CI ✓(ci 47670705695 · integration 47670705662) · 태그 v0.13.0 = 1db61682 | 2 | a93fcdba 버전 0.13.0(Cargo.toml · Cargo.lock · extensions/sdk/Cargo.lock) · 1db61682 1차 기록(협업 · journal 12-07 §2) · [journal 12-07 §3](journal/2026-12-07.md) |
 | `ai-file-tools` | 2026-12-06 밤(macOS · e9966a4f 위) | 2026-12-07 → main ff 병합·삭제 · fmt · clippy 두 판 ✓ · 시험 776/0/6 · V1 22/0 · check-3os --quick ✓ · 미push | 1 | 29fbd4ef feat(ai) 파일 도구 read_file · write_file · edit_file + 대화 파일 링크 + `ai.edit_in_tabs` · [journal 12-07 §1](journal/2026-12-07.md) |
 | `release-0.12.1` | 2026-12-06(macOS · ecc5197d 위) | 2026-12-06 → main ff 병합·삭제 · check-3os 전체 ✓ · push ✓(ecc5197d..e68c79ab) · CI ✓(ci 47655514149 · integration 47655514277) · 태그 v0.12.1 = e68c79ab | 1 | e68c79ab 버전 0.12.1(Cargo.toml · Cargo.lock · extensions/sdk/Cargo.lock) · [journal 12-06 §22](journal/2026-12-06.md) |

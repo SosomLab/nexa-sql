@@ -795,3 +795,9 @@ AI 도구 호출(run_query · set_setting · run_command …)
 
 - 판정 = 순수 함수 6 · 기준 폴더 1 · 이력 왕복 1 · V1 `ai-file-tools` 22/0 · `ai-search-scope` 회귀 0.
 - 남은 것(T-562) — ① 링크 줄 그리기 · 클릭 = 사용자 실기(자동 시험 없음) ② 실제 AI 턴(API · CLI · Codex)에서 모델이 새 도구를 쓰는지 실기 ③ CLI 모드는 Claude CLI 내장 Write/Edit/Bash를 인자로 끄지 않음(권한 모드 + 승인 카드에만 의존 · cwd = 앱 cwd) = 후속 후보 ④ 미저장 탭 거절 · 심볼릭 링크는 단위 시험만 ⑤ 승인 카드에 변경 전후 미리보기(diff) 없음(§18-1 5의 `edit_editor` 카드와 다름) ⑥ 폴더 여러 개인 프로젝트는 프로젝트 파일 폴더 하나만 기준 ⑦ Windows · Linux 실기.
+
+### 21-8. 12-07 새벽 보강(D-588 · ffbe2acd · 78e2bcc8 · [journal 12-07 §4](journal/2026-12-07.md))
+
+- **Claude CLI 내장 파일 · 셸 도구 차단(ffbe2acd · 사용자 "CLI 모드 내장 파일 도구도 막아줘")** = CLI 인자에 늘 `--disallowedTools Read,Write,Edit,MultiEdit,NotebookEdit,Glob,Grep,Bash,BashOutput,KillShell`(상수 `claude_cli::DENIED_BUILTIN_TOOLS` · 쉼표로 이은 인자 하나 · MCP 설정이 없어도 붙음) · 웹 도구 · 앱 MCP 도구(`nexa-sql`)는 그대로 → CLI 모드의 파일 작업도 앱 도구(`read_file` · `write_file` · `edit_file` · 기준 폴더 · 승인 카드)로만 · 시스템 프롬프트 파일 절에 "내장 파일 · 셸 도구는 꺼져 있다" 한 문장 · 설정 키 없음(항상) · Codex = 원래 read-only 샌드박스라 변경 없음 · 근거 = `claude --help`(2.1.316). §21-7 ③ 해소.
+- **승인 카드 변경 전후 미리보기(78e2bcc8)** = `write_file` · `edit_file` 카드에 디스크 글 대 쓰려는 글의 차이(`ai_file_preview` · §18-1 5의 `edit_editor` 카드와 같은 꼴 · 문맥 `ai.diff_context` · 0 = 끔) · 새 파일 = 더해지는 줄 · 채팅 탭이 활성이어도 나옴 · 자체 시험 명령 `ai.preview:<도구>|<k=v>|<파일>` · V1 `ai-file-tools` 31 판정(미리보기 p1 · p2 · 미저장 탭 거절 + 디스크 불변 d1). §21-7 ④(미저장 탭 = V1 생김) · ⑤ 해소.
+- **남은 것** = 실제 Claude CLI 턴에서 차단 확인(API 호출 실기 = 안 함 · 인자 시험만) · 옛 CLI 판이 `--disallowedTools`를 모르면 기동 실패 가능성(미검증) · §21-7 ① ② ⑥ ⑦ 그대로.
