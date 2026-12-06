@@ -133,7 +133,7 @@ enum OptChange { Cheap, Rewrites, CreateOnly, ReadOnly }
   - 코멘트: 뷰 코멘트 · 컬럼 코멘트(Oracle · PostgreSQL · SQL Server 확장 속성). MySQL 뷰는 코멘트 없음.
   - 컬럼 목록(이름 · 타입) 읽기 전용 · check option 읽기 전용.
 - 모델: `nsql_ddl::View { schema, name, comment, columns: Vec<ViewColumn { name, data_type, comment }>, check_option }` · 변이 = RenameView · ViewComment · ViewColumnComment 셋.
-- 위험: 이름 변경은 **기대는 객체가 깨질 수 있다** → 경고 + 의존 객체 수(이미 있는 `dependencies` 읽기 · SQLite는 §8-2의 새 함수) — **S-4 정정 = 경고 등급만**(의존 객체 수 표시는 하지 않음 · 남은 일) · SQLite 뷰 이름 변경 = S-6(묶음 실행과 함께).
+- 위험: 이름 변경은 **기대는 객체가 깨질 수 있다** → 경고 + 의존 객체 수(이미 있는 `dependencies` 읽기 · SQLite는 §8-2의 새 함수) — **S-4 정정 = 경고 등급만**(의존 객체 수 표시는 하지 않음 · 남은 일) · SQLite 뷰 이름 변경 = S-6(묶음 실행과 함께) — **✅ 12-06 54454051**(지우고 새 이름으로 다시 만들기 · §11-7).
 
 ## 7. 파티션
 
@@ -227,9 +227,9 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 | S-1 ✅ | 공통 바탕 = `EditKind` · 종류별 섹션 · 진입 판정 함수 하나 · 능력표 뼈대 · 문구 영역 — **12-06 fadd9fd0**(§11-1) | 중 | — |
 | S-2 ✅ | 저장 옵션(읽기 → 모델 · diff · 렌더 → Options 섹션) — **12-06 9876d5da**(§11-2) · 생성 DDL의 옵션 빈 곳 메우기는 떼어 S-5 선행으로 | 중 | S-1 |
 | S-3 ✅ | 시퀀스(읽기 · 모델 · Properties 섹션 · 새 시퀀스) — **12-06 b9c1c3fd**(§11-3) · SQL Server `CACHE`는 편집기 읽기에 들어감(생성 DDL `gen.rs`의 CACHE 빈 곳은 S-5 선행과 함께) · MariaDB 목록 · 시퀀스 = 나중 | 중 | S-1 |
-| S-4 ✅ | 뷰(이름 · 코멘트 · 읽기 전용 컬럼 · [정의 열기]) — **12-06 297adbd2**(§11-4) · 남음 = 이름 변경 경고의 의존 객체 수 · SQLite 뷰 이름 변경(S-6에서도 남김 · §11-7) | 소~중 | S-1 |
+| S-4 ✅ | 뷰(이름 · 코멘트 · 읽기 전용 컬럼 · [정의 열기]) — **12-06 297adbd2**(§11-4) · 남음 = 이름 변경 경고의 의존 객체 수 · SQLite 뷰 이름 변경 = ✅ 12-06 54454051(§11-7) | 소~중 | S-1 |
 | S-5 ✅ | (선행 ✅ 12-06 ccec2ee6 · §11-5 · **본체 ✅ 12-06 6e135fde · §11-6**) 생성 DDL의 옵션 빈 곳 메우기(gen.rs의 PG `WITH` · `TABLESPACE` · SQL Server 압축 · `ON` = S-2에서 뗌) → 파티션 = 먼저 읽기 + 생성 DDL의 파티션 절(백업 원천) → 그다음 추가 · 삭제 · 새 테이블 | 대 | S-2 |
-| S-6 ✅ | SQLite 재생성(판정 함수 · 계획 · 묶음 실행 · 세 겹 · 기대는 뷰 찾기) — **12-06 fef4c29a · 67cdfda9 · acaa9776**(§11-7) · 남음 = SQLite 뷰 이름 변경 · 재생성 + 테이블 이름 변경 동시 | 대 | S-1 |
+| S-6 ✅ | SQLite 재생성(판정 함수 · 계획 · 묶음 실행 · 세 겹 · 기대는 뷰 찾기) — **12-06 fef4c29a · 67cdfda9 · acaa9776**(§11-7) · SQLite 뷰 이름 변경 = ✅ 54454051 · 남음 = 재생성 + 테이블 이름 변경 동시 | 대 | S-1 |
 
 조각마다 브랜치 하나 · V2 → V1 시나리오 → main. 실서버 판정은 조각이 끝난 뒤 묶어서 허락을 받는다.
 
@@ -295,7 +295,8 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 - **배선(acaa9776)** = 설정 `tbledit.sqlite_rebuild`(Bool · 기본 off · 범주 탐색기 · D-586 h 권장안 · 94 §6-49) · 카탈로그 `TableEditData.rebuild_src`(SQLite main만 · `sqlite_master` 한 질의 · 편집기를 열 때만) · SQLite `key_extras` = `PRAGMA foreign_key_list`로 외래 키 삭제 · 갱신 규칙 읽기(종전 None → 관문이 "ON DELETE 개수 불일치"로 거절하던 것) · 편집기 = 계획기 통과면 문장 목록을 재생성 문장으로 갈아 끼우고 막힘을 걷고 안내 줄("This change re-creates the table …") · 거절 = 막힘 유지 + 사유 · 위험 등급 = 원본 컬럼 삭제면 Danger · 그 밖 Warn · 덤프 `rebuild|on` · `rebuild|refused|<사유>` · 실행 = 워커 `Cmd::Rebuild` → `Runner::sqlite_rebuild` → `ConnOutcome::Rebuilt` · `gate_pass` + `Sess::submit` · 미리보기에서 글을 고쳤으면 재생성 거절("runs exactly as generated" · 아무것도 안 보냄) · 객체 백업 = 종전 길 · DB 파일 사본 없음(D-586 g) · 마무리 = `tbledit_finish`(문장 열과 공용) · 문구 = 영역 `tbe2`.
 - **D-321과의 관계** = 이 경로만 "문장 하나씩 · 오류에서 멈춤" 대신 **전부 아니면 전무**(§8-3) — 다른 방언 · 재생성 아닌 SQLite 변경은 종전 그대로.
 - **검증(개발)** = 작업공간 1,736/0/9 · clippy 1.99.1 + 1.100.0 ✓ · 통합 59/0/1 · check-3os --quick ✓ · V1 tbledit 13종 전부 0 실패 · 새 `tbledit-sqlite-rebuild` 28/0 = 끔 = 막힘 / 켬 성공 = 타입 변경 · 3행 유지 · 자식 2행(ON DELETE CASCADE) · 인덱스 · 뷰 유지 · 임시 테이블 0 / CHECK 테이블 = 거절 / 뷰가 쓰는 컬럼 이름 변경 = 뷰 검사 실패 → 전부 되돌림 · 원본 그대로.
-- **남음 · 미확인** = ① SQLite 뷰 이름 변경(지우고 다시 만들기 · 지금도 막힘) ② 재생성 + 테이블 이름 변경 동시 ③ 화면(안내 줄 · 미리보기 글) 눈 확인 없음 · Windows/Linux ④ 부모 PK 암시 참조(`REFERENCES p` 컬럼 없음) 테이블의 재생성 시험 없음 · 큰 테이블 소요 · 크기 [미측정].
+- **SQLite 뷰 이름 변경(12-06 · 54454051 · 브랜치 `feat/tbledit-sqlite-view-rename` · 남음 ① 해소)** = 지우고 새 이름으로 다시 만들기 · 계획 = `nsql_ddl::rebuild::view_rename` · 판정 `decide_view`(원본 `CREATE VIEW` 글의 **이름 자리만** 바꾸고 본문은 그대로) · 거절 = 다른 뷰 · 트리거가 기대는 뷰 · TEMP 뷰 · 머리에 주석이 낀 꼴 · 실행 = `RebuildScript.table`이 빈 글이면 뷰만 바꾸는 묶음(한 트랜잭션 · 새 뷰가 열려야 커밋 · 외래 키 설정은 건드리지 않음) · 카탈로그 `view_edit_load` = SQLite main이면 그 뷰의 글 · 다른 뷰 · 트리거 전부를 원천으로(`sqlite_master` 한 질의 · 뷰 편집기를 열 때만) · 같은 설정 `tbledit.sqlite_rebuild`(라벨 · 설명에 뷰를 덧붙임) · 검증(개발) = 작업공간 1,738/0/9 · clippy 두 판 ✓ · 통합 59/0/1 · check-3os --quick ✓ · V1 tbledit 13종 0 실패(`tbledit-sqlite-rebuild` 37/0 = 이름 변경 뒤 새 이름으로 다시 읽힘 · 기대는 뷰는 거절).
+- **남음 · 미확인** = ① ~~SQLite 뷰 이름 변경~~ ✅ 54454051 ② 재생성 + 테이블 이름 변경 동시 ③ 화면(안내 줄 · 미리보기 글) 눈 확인 없음 · Windows/Linux ④ 부모 PK 암시 참조(`REFERENCES p` 컬럼 없음) 테이블의 재생성 시험 없음 · 큰 테이블 소요 · 크기 [미측정].
 
 ## 12. 사용자 확인이 필요한 결정(✅ 12-06 D-586 · a~g · i = 사용자 확정(전부 권장안) · h · j = 권장안으로 둠 · 사용자 확인 대기)
 
