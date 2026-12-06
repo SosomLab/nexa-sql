@@ -17,11 +17,12 @@ Works with Oracle · PostgreSQL · SQL Server · MySQL/MariaDB · SQLite. For ot
 | An existing table | Explorer: right-click a table ▸ **Edit Structure…** |
 | From the details panel | Explorer: select a table (or one of its columns · indexes · constraints) ▸ click the small table icon at the right of the Object details bar |
 | A new table | Explorer: right-click the **Tables** folder ▸ **New Table…** |
+| A view (Oracle · PostgreSQL · MySQL · MariaDB · SQL Server) | Explorer: right-click a view ▸ **Edit Structure…** — rename it and change comments; the definition SQL opens in a source tab with **Open Definition** (a new view is written in a source tab, not here) |
 | A sequence (Oracle · PostgreSQL · SQL Server) | Explorer: right-click a sequence ▸ **Edit Structure…** · a new one: right-click the **Sequences** folder ▸ **New Sequence…** |
 | Command Palette | "Edit Structure" (`obj.edit_structure` · no default key — bind one in the keymap if you use it often) |
 | From SQL text | Hold Ctrl and rest the pointer on a table name in the editor ▸ **Edit Structure…** on the card (see [Object links](Object-Links)) |
 
-Each table opens in its own tab titled **Table: name** (a new one = **New table**; a sequence = **Sequence: name**). The tab shows a dot while it has changes that are not applied yet.
+Each table opens in its own tab titled **Table: name** (a new one = **New table**; a view = **View: name**; a sequence = **Sequence: name**). The tab shows a dot while it has changes that are not applied yet.
 
 ### Without a license
 
@@ -137,7 +138,8 @@ The report is saved in the settings folder as `crash/objedit-<time>.txt`. It has
 - **Indexes are name · unique · columns with their sort order (ASC / DESC).** Collation, index comments and database-specific options (index method · clustered · `INCLUDE` · `WHERE`) cannot be set here. Changing the columns or the Unique check of an existing index is applied as `DROP INDEX` then `CREATE INDEX`; a descending column stays descending.
 - **Locked indexes** — an index that the editor could not create again as it is can only be renamed or removed, and its Columns cell is dimmed. That is an index with: an expression (function-based) column (shown as the expression on Oracle, as `(expression)` on PostgreSQL and SQLite) · included columns (`INCLUDE`) · a filter (partial index) · an index type other than the ordinary one (bitmap · hash · GIN · clustered …) · a prefix length (MySQL) · a non-default NULL ordering or operator class (PostgreSQL) · a collation different from the column's (PostgreSQL · SQLite) · other state or storage attributes (disabled · `IGNORE_DUP_KEY` · a fill factor on SQL Server; invisible · compressed · partitioned on Oracle). When you select a locked index, a one-line note under the grid names what the editor cannot keep — for example "the editor cannot keep: included columns". To change such an index, do it yourself in an editor. When the index attributes could not be read, every index read from the server is rename / remove only.
 - **Not read for indexes** — the tablespace, PostgreSQL `NULLS NOT DISTINCT` and SQL Server data compression are not read and such an index is not locked, so these are back to the default when the editor creates the index again. On SQLite, an index that SQLite made itself for a `UNIQUE` or `PRIMARY KEY` constraint (`sqlite_autoindex_…`) is not listed under Indexes; SQLite does not let such an index be dropped.
-- Not in this version: views · partitions · MariaDB sequences.
+- **Views** — only the name and the comments (view and column; Oracle · PostgreSQL · SQL Server) can be changed; columns, types and the definition cannot. `WITH CHECK OPTION` is shown read only in the Options section. Renaming a view is marked as a warning because objects that use it may stop working; the number of such objects is not shown. SQLite views cannot be renamed here.
+- Not in this version: partitions · MariaDB sequences.
 
 ## Setting
 

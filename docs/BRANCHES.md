@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `feat/tbledit-stage2-s4` | 2026-12-06(macOS · c67a09da 위) | 2026-12-06 → main ff 병합·삭제 · check-3os --quick ✓ · clippy 1.99.1 + 1.100.0 ✓ · 미push | 1 | 297adbd2 feat(tbledit) 뷰 구조 편집 — 코멘트 · 이름 변경 · 정의 열기 + 이름 변경 뒤 새 이름으로 다시 읽기(132 S-4 · 작업공간 1,711/0/9 · V1 `tbledit-view` 35/0) + 기록(132 §11-4 · 119 · 61 · 위키 · journal 12-06 §11 · 협업 작성) |
 | `feat/tbledit-stage2-s3` | 2026-12-06(macOS · 3f0f1afe 위) | 2026-12-06 → main ff 병합·삭제 · check-3os --quick ✓ · clippy 1.99.1 + 1.100.0 ✓ · 미push | 1 | b9c1c3fd feat(tbledit) 시퀀스 구조 편집 — 속성 읽기 · 한 문장 ALTER · 새 시퀀스(132 S-3 · 작업공간 1,708/0/9 · V1 `tbledit-seq` 29/0) + 기록(132 §11-3 · 26 · 위키 Table-Editor · journal 12-06 §10 · 협업 작성) |
 | `feat/tbledit-stage2-s2` | 2026-12-06(macOS · c1dcd0fd 위) | 2026-12-06 → main ff 병합·삭제 · check-3os --quick ✓ · clippy 1.99.1 + 1.100.0 ✓ · 미push | 1 | 9876d5da feat(tbledit) 테이블 저장 옵션 — 읽기 · 옵션 섹션 · 방언별 문장(132 S-2 · 작업공간 1,703/0/9 · V1 `tbledit-options` 12/0 · `tbledit-options-srv` 40/0) + 기록(132 §11-2 · 39 · 26 · 61 · journal 12-06 §9 · 협업 작성) |
 | `feat/tbledit-stage2-s1` | 2026-12-06(macOS · 656604ee 위) | 2026-12-06 → main ff 병합·삭제 · check-3os --quick ✓ · clippy 1.99.1 ✓ · 미push | 1 | fadd9fd0 feat(tbledit) 2단계 공통 바탕 — 객체 종류 · 종류별 섹션 · 진입 판정 하나 · 능력표(nsql-ddl `caps.rs` · 132 S-1 · nsql-ddl 26/0 · tbledit 31/0 · V1 tbledit 32/0) + 기록(132 §11-1 · journal 12-06 §8 · 협업 작성) |

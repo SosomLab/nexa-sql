@@ -327,6 +327,8 @@ MouseDown 때 누른 영역(`area_at`)을 기억하고, 그 영역 밖의 MouseM
 
 ★ **맥 로컬 실서버 = Docker 컨테이너(12-02 · T-536 · T-528 · T-537)** — Docker Desktop을 켜고 시험 컨테이너 셋을 띄운다: `nsql-it-pg`(postgres:17 · 호스트 127.0.0.1:55432) · `nsql-it-mysql`(mysql:8.4 · 53306) · `nsql-it-mariadb`(mariadb:11.4 · 53307) · `nsql-it-mssql`(SQL Server 2022 · 51433 · 12-03 추가) · 계정 · DB = `.github/workflows/integration.yml`의 시험 값 그대로. 통합 시험은 `NSQL_PG_URL` · `NSQL_MYSQL_URL` · `NSQL_MARIADB_URL` · `NSQL_MSSQL_URL`을 그 포트로 주고(V1 `tbledit-ixcomment`도 같은 env) `CARGO_TARGET_DIR=target/it cargo test -p nsql-drivers --test integration -- --test-threads=1`. ⚠ 호스트는 `localhost`가 아니라 `127.0.0.1`(`localhost`는 `::1`로 풀려 거절됨). **컨테이너는 두되 안 쓸 때는 멈춘다**(사용자 12-03 밤 · D-579 ⑬ — 삭제하지 않는다 · 시험 끝나면 `docker stop nsql-it-pg nsql-it-mysql nsql-it-mariadb nsql-it-mssql` · 다시 쓸 때 `docker start …` · 종전 "띄운 채 둔다"를 고침). 실서버 프로필(`NSQL_*_PROFILE`)과 함께 쓸 수 있다 · [journal 12-02 §4](journal/2026-12-02.md).
 
+⚠ **컨테이너를 멈춘 뒤 접속 env가 남은 셸에서 작업공간 시험을 돌리지 않는다(12-06 · T-525 132 S-4)** — `NSQL_PG_URL` · `NSQL_MYSQL_URL` · `NSQL_MSSQL_URL` 등을 export한 셸에서 시험 컨테이너를 stop한 뒤 `cargo test --workspace`를 돌리면 통합 시험이 그 주소로 접속을 시도해 **29건 실패로 보인다**(코드 결함 아님) → env를 풀고(`unset NSQL_PG_URL …`) 다시 돌려 0 실패를 확인한다. 실서버 V1 시나리오는 env를 그 명령 한 줄에만 붙이는 편이 안전하다.
+
 ### 3-1. 하네스(Claude Code) 권한 설정 — 3-OS 공통 규칙과 OS별 추가분(사용자 09-22 "동일 권한 관리를 mac에서도 다시 요청할 수 있게")
 
 - **원칙** = §2-4 대원칙: 확인은 **프로젝트 외부 리소스의 수정/삭제**에만. 진행에 필요한 스크립트 실행 · 프로젝트 내부 파일 · 세션이 만든 파일/폴더 · `target/`의 앱 프로세스는 묻지 않는다.

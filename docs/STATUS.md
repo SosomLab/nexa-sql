@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-06 · T-525 132 S-4 뷰 ✅ + 이름 변경 뒤 다시 읽기 결함 수정 297adbd2**([journal 12-06 §11](journal/2026-12-06.md) · [132 §11-4](132-table-editor-stage2.md)) = 뷰 이름 · 코멘트 편집 · [정의 열기] → 소스 탭 · 테이블 이름 변경 뒤 탭이 미적용으로 남던 기존 결함 수정 · V1 `tbledit-view`(시험 컨테이너 3방언) 35/0 · 위키 `Table-Editor` 갱신 · 61 §3 교훈(컨테이너 정지 뒤 env 남은 셸의 시험 = 가짜 실패) · **미확인** = Oracle 실서버(S-2~S-4 · 허락 필요) · **미push** = e168ed39 · fadd9fd0 · 9876d5da · b9c1c3fd · 297adbd2 + 문서 · **사용자 확인 대기** = 132 §12 h · j · 장식 실기 · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = S-5 선행(생성 DDL 옵션 · 파티션 절) → S-5 파티션
+>
 > ★ **12-06 · T-525 132 S-3 시퀀스 ✅ b9c1c3fd**([journal 12-06 §10](journal/2026-12-06.md) · [132 §11-3](132-table-editor-stage2.md)) = 시퀀스 속성 편집 · 새 시퀀스(Oracle · PG · SQL Server · 바뀐 속성만 한 `ALTER SEQUENCE`) · V1 `tbledit-seq`(시험 컨테이너 PG · SQL Server) 29/0 · 위키 `Table-Editor` 갱신(저장 옵션 · 시퀀스) · **미확인** = Oracle 실서버(S-2 · S-3 · 허락 필요) · MariaDB 시퀀스(나중) · **미push** = e168ed39 · fadd9fd0 · 9876d5da · b9c1c3fd + 문서 · **사용자 확인 대기** = 132 §12 h · j · 장식 실기 · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = S-4 뷰
 >
 > ★ **12-06 · T-525 132 S-2 저장 옵션 ✅ 9876d5da**([journal 12-06 §9](journal/2026-12-06.md) · [132 §11-2](132-table-editor-stage2.md)) = 옵션 섹션 · 방언별 문장(Oracle `MOVE … UPDATE INDEXES` · PG fillfactor · MySQL 엔진/행 형식/문자셋/AUTO_INCREMENT · SQL Server 압축) · V1 `tbledit-options` 12/0 · `tbledit-options-srv`(시험 컨테이너 3방언) 40/0 · 61 §3 함정(MySQL `information_schema` auto_increment = 통계 캐시) · **미확인** = Oracle 옵션 실서버(허락 필요) · MariaDB · Windows/Linux · **미push** = e168ed39 · fadd9fd0 · 9876d5da + 문서 · **사용자 확인 대기** = 132 §12 h · j · 장식 실기 · 묵은 실기 대기 8건 · T-172 실기 · **다음 세션 시작점** = 개발 = S-3 시퀀스

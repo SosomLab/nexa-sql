@@ -133,7 +133,7 @@ enum OptChange { Cheap, Rewrites, CreateOnly, ReadOnly }
   - 코멘트: 뷰 코멘트 · 컬럼 코멘트(Oracle · PostgreSQL · SQL Server 확장 속성). MySQL 뷰는 코멘트 없음.
   - 컬럼 목록(이름 · 타입) 읽기 전용 · check option 읽기 전용.
 - 모델: `nsql_ddl::View { schema, name, comment, columns: Vec<ViewColumn { name, data_type, comment }>, check_option }` · 변이 = RenameView · ViewComment · ViewColumnComment 셋.
-- 위험: 이름 변경은 **기대는 객체가 깨질 수 있다** → 경고 + 의존 객체 수(이미 있는 `dependencies` 읽기 · SQLite는 §8-2의 새 함수).
+- 위험: 이름 변경은 **기대는 객체가 깨질 수 있다** → 경고 + 의존 객체 수(이미 있는 `dependencies` 읽기 · SQLite는 §8-2의 새 함수) — **S-4 정정 = 경고 등급만**(의존 객체 수 표시는 하지 않음 · 남은 일) · SQLite 뷰 이름 변경 = S-6(묶음 실행과 함께).
 
 ## 7. 파티션
 
@@ -224,7 +224,7 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 | S-1 ✅ | 공통 바탕 = `EditKind` · 종류별 섹션 · 진입 판정 함수 하나 · 능력표 뼈대 · 문구 영역 — **12-06 fadd9fd0**(§11-1) | 중 | — |
 | S-2 ✅ | 저장 옵션(읽기 → 모델 · diff · 렌더 → Options 섹션) — **12-06 9876d5da**(§11-2) · 생성 DDL의 옵션 빈 곳 메우기는 떼어 S-5 선행으로 | 중 | S-1 |
 | S-3 ✅ | 시퀀스(읽기 · 모델 · Properties 섹션 · 새 시퀀스) — **12-06 b9c1c3fd**(§11-3) · SQL Server `CACHE`는 편집기 읽기에 들어감(생성 DDL `gen.rs`의 CACHE 빈 곳은 S-5 선행과 함께) · MariaDB 목록 · 시퀀스 = 나중 | 중 | S-1 |
-| S-4 | 뷰(이름 · 코멘트 · 읽기 전용 컬럼 · [정의 열기]) | 소~중 | S-1 |
+| S-4 ✅ | 뷰(이름 · 코멘트 · 읽기 전용 컬럼 · [정의 열기]) — **12-06 297adbd2**(§11-4) · 남음 = 이름 변경 경고의 의존 객체 수 · SQLite 뷰 이름 변경(S-6) | 소~중 | S-1 |
 | S-5 | (선행) 생성 DDL의 옵션 빈 곳 메우기(gen.rs의 PG `WITH` · `TABLESPACE` · SQL Server 압축 · `ON` = S-2에서 뗌) → 파티션 = 먼저 읽기 + 생성 DDL의 파티션 절(백업 원천) → 그다음 추가 · 삭제 · 새 테이블 | 대 | S-2 |
 | S-6 | SQLite 재생성(판정 함수 · 계획 · 묶음 실행 · 세 겹 · 기대는 뷰 찾기) | 대 | S-1 |
 
@@ -256,6 +256,16 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 - **앱** = `Req::TableEdit.seq` · `request_table_edit(…, seq)` · `ExplorerAction::NewSequence` · 메뉴 `seqnew`(Sequences 폴더 · "New Sequence…") · `edit_entry` = 테이블 · 시퀀스 · `tbledit_open_kind` · 탭 열쇠 `tbl:<host>/seq/<s>.<q>` · 제목 `Sequence: {0}` · 섹션 = Options(라벨 "Properties") · History · 기동 명령 `tbledit.open_seq:<s.q>` · `tbledit.new_seq:<s>` · 위험 검사 질의는 시퀀스에서 0(등급만).
 - **검증(개발)** = 작업공간 1,708/0/9 · clippy 1.99.1 + 1.100.0 ✓ · check-3os --quick ✓ · V1 `tbledit-seq`(시험 컨테이너 PG 17 · SQL Server 2022 · 임시 `nsqlt_seq` · `nsqlt_seq2` · 끝에 DROP) 29/0 = 적용 뒤 다른 접속의 다음 값 100 · 새 시퀀스 첫 값 1000 · 회귀 `tbledit` 32/0 · `tbledit-options` 12/0 · `tbledit-options-srv` 40/0 · `tbledit-ixopts` 30/0 · 컨테이너 stop.
 - **미확인** = Oracle 실서버(허락 필요 · `RESTART`는 18c↑) · MariaDB 시퀀스(안 넣음) · 우클릭 메뉴 · "새 시퀀스…" 항목의 화면 조작(기동 명령으로 같은 함수만 확인) · Windows/Linux · 크기.
+
+### 11-4. S-4 구현 메모(12-06 · 297adbd2 · 브랜치 `feat/tbledit-stage2-s4` · 앞 절보다 우선)
+
+- **nsql-ddl** `view_plan(d, orig, edit)`(그릇 = `Table` · 컬럼은 origin 이름으로 잇는다) — 컬럼 코멘트 = Oracle · PostgreSQL `COMMENT ON COLUMN`(PG 빈 값 = NULL) · SQL Server 확장 속성 `@level1type = N'VIEW'` / 뷰 코멘트 = Oracle `COMMENT ON TABLE` · PostgreSQL `COMMENT ON VIEW` · SQL Server 확장 속성 · MySQL · SQLite = Blocked / 이름 = Oracle `RENAME a TO b` · PostgreSQL `ALTER VIEW … RENAME TO` · MySQL `RENAME TABLE s.a TO s.b` · SQL Server `sp_rename` · 전부 `Risk::Warn` / SQLite 이름 변경 = Blocked(NeedsRebuild · S-6) / 컬럼 이름 · 타입 변경 · 새 컬럼 = Blocked(NotSupported).
+- **능력표** = `OptKey::ViewCheckOption`(`check_option` · ReadOnly) · `options_of(View)` = 그 한 줄.
+- **nsql-catalog** `view_edit_load` = `table_edit_load` + check option(Oracle `all_constraints` type `V` → YES/NONE · PostgreSQL · MySQL `information_schema.views.check_option` · SQL Server `sys.views.with_check_option`) — `options`를 그 한 줄로 갈아 끼움.
+- **앱** = `Req::TableEdit.seq: bool` → `kind: nsql_ddl::EditKind`(§11-3 정정) · `edit_entry` = 종류 사상이 있는 셋 전부 · 탭 열쇠 `tbl:<host>/view/<s>.<v>` · 제목 `View: {0}` · 섹션 Columns(코멘트 칸만 · 그 방언이 뷰 컬럼 코멘트를 받을 때) · Options · History · 버튼 [Open Definition] → `TbAction::OpenSource` → `explorer.open_source_for/_of`(ObjectKind::View) · 기동 명령 `tbledit.open_view:<s.v>` · 새 뷰 만들기는 없음(소스 탭 몫 · D-586 a).
+- ★ **결함 수정(기존 · 테이블 포함)** = 적용 뒤 다시 읽기가 `orig().name`(옛 이름)으로 가서 이름 변경 계획 뒤 "not found" → 탭이 미적용(dirty)으로 남던 것 → 계획이 끝까지 성공했고 이름이 달라졌으면 `rename_orig(새 이름)` 뒤 읽기 · `TbTab.renamed_from`에 옛 이름 → 새 이름으로 실패하면 옛 이름으로 한 번 더(고친 스크립트가 이름 변경을 뺀 경우). 관찰 = 탭 열쇠는 옛 이름 그대로(같은 객체를 새 이름으로 다시 열면 탭이 하나 더 생길 수 있다).
+- **검증(개발)** = 작업공간 1,711/0/9 · clippy 1.99.1 + 1.100.0 ✓ · check-3os --quick ✓ · V1 `tbledit-view`(시험 컨테이너 PG 17 · MySQL 8.4 · SQL Server 2022 · 임시 `nsqlt_vt` · `nsqlt_v` → `nsqlt_v2` · 끝에 DROP) 35/0 · `tbledit-options` 14/0(⑤ 테이블 이름 변경 뒤 새 이름으로 다시 읽힘 추가) · 회귀 `tbledit` 32/0 · `tbledit-seq` 29/0 · `tbledit-options-srv` 40/0 · `tbledit-ixopts` 30/0 · `tbledit-ixrename` 29/0 · 컨테이너 stop.
+- **미확인** = Oracle 실서버 · [정의 열기] 버튼 화면 조작 · Windows/Linux · 크기.
 
 ## 12. 사용자 확인이 필요한 결정(✅ 12-06 D-586 · a~g · i = 사용자 확정(전부 권장안) · h · j = 권장안으로 둠 · 사용자 확인 대기)
 
