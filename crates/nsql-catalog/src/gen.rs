@@ -1169,7 +1169,7 @@ fn object_ddl(s: &mut dyn Session, d: Dialect, o: &ObjectInfo) -> Result<String,
             }
             ObjectKind::Sequence => {
                 let sql = format!(
-                    "SELECT 'CREATE SEQUENCE ' + QUOTENAME(s.name) + '.' + QUOTENAME(q.name) + ' AS ' + t.name + CHAR(10) + '    START WITH ' + CONVERT(varchar(40), q.start_value) + CHAR(10) + '    INCREMENT BY ' + CONVERT(varchar(40), q.increment) + CHAR(10) + '    MINVALUE ' + CONVERT(varchar(40), q.minimum_value) + CHAR(10) + '    MAXVALUE ' + CONVERT(varchar(40), q.maximum_value) + CASE WHEN q.is_cycling = 1 THEN CHAR(10) + '    CYCLE' ELSE '' END + ';' FROM sys.sequences q JOIN sys.schemas s ON s.schema_id = q.schema_id JOIN sys.types t ON t.user_type_id = q.user_type_id WHERE s.name = {} AND q.name = {}",
+                    "SELECT 'CREATE SEQUENCE ' + QUOTENAME(s.name) + '.' + QUOTENAME(q.name) + ' AS ' + t.name + CHAR(10) + '    START WITH ' + CONVERT(varchar(40), q.start_value) + CHAR(10) + '    INCREMENT BY ' + CONVERT(varchar(40), q.increment) + CHAR(10) + '    MINVALUE ' + CONVERT(varchar(40), q.minimum_value) + CHAR(10) + '    MAXVALUE ' + CONVERT(varchar(40), q.maximum_value) + CASE WHEN q.is_cycling = 1 THEN CHAR(10) + '    CYCLE' ELSE '' END + CASE WHEN q.is_cached = 0 THEN CHAR(10) + '    NO CACHE' WHEN q.cache_size IS NOT NULL THEN CHAR(10) + '    CACHE ' + CONVERT(varchar(20), q.cache_size) ELSE '' END + ';' FROM sys.sequences q JOIN sys.schemas s ON s.schema_id = q.schema_id JOIN sys.types t ON t.user_type_id = q.user_type_id WHERE s.name = {} AND q.name = {}",
                     lit(&o.schema),
                     lit(&o.name)
                 );
@@ -1238,6 +1238,7 @@ fn close_table_body(
     separate_fk: bool,
     qn: &str,
     mut lines: Vec<String>,
+    tail: &str,
     out: &mut String,
 ) -> Result<(), DbError> {
     let extras = extras_for(s, d, o, &det.keys);
@@ -1257,7 +1258,8 @@ fn close_table_body(
         }
     }
     out.push_str(&lines.join(",\n"));
-    out.push_str("\n);\n");
+    // 닫는 괄호 뒤의 저장 · 파티션 절(132 §3-2 — 이 절이 빠지면 그 DDL로 되살린 테이블이 다른 테이블이 된다).
+    out.push_str(&format!("\n){tail};\n"));
     for st in &after {
         out.push_str(st);
     }
@@ -1471,7 +1473,18 @@ fn mssql_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbErro
         l.push_str(if cdef.nullable { " NULL" } else { " NOT NULL" });
         lines.push(l);
     }
-    close_table_body(s, d, o, &det, c.opts.separate_fk, &qn, lines, &mut out)?;
+    let tail = mssql_table_tail(s, o);
+    close_table_body(
+        s,
+        d,
+        o,
+        &det,
+        c.opts.separate_fk,
+        &qn,
+        lines,
+        &tail,
+        &mut out,
+    )?;
     // 인덱스 = 기본 범위(키가 만든 인덱스는 제약 줄이 대신한다).
     let key_names: Vec<&str> = det.keys.iter().map(|k| k.name.as_str()).collect();
     for i in &det.indexes {
@@ -1633,6 +1646,122 @@ fn oracle_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbErr
     Ok(out)
 }
 
+/// PostgreSQL 테이블의 저장 · 파티션 속성(132 §3-2 · 생성 DDL이 잃던 것).
+#[derive(Default)]
+struct PgStorage {
+    /// `CREATE` 뒤 낱말(`UNLOGGED `).
+    head: &'static str,
+    /// 닫는 괄호 뒤 절(` PARTITION BY … WITH (…) TABLESPACE …`).
+    tail: String,
+    /// 이 테이블이 다른 테이블의 파티션이면 (부모 이름, 경계 절).
+    partition_of: Option<(String, String)>,
+    /// 이 테이블의 파티션들 (이름, 경계 절).
+    children: Vec<(String, String)>,
+}
+
+/// 닫는 괄호 뒤 절을 순서대로 붙인다(파티션 키 → `WITH` → 테이블스페이스). 순수.
+fn pg_storage_tail(part_key: &str, reloptions: &str, tablespace: &str) -> String {
+    let mut t = String::new();
+    if !part_key.is_empty() {
+        t.push_str(&format!(" PARTITION BY {part_key}"));
+    }
+    if !reloptions.is_empty() {
+        t.push_str(&format!(" WITH ({reloptions})"));
+    }
+    if !tablespace.is_empty() {
+        t.push_str(&format!(
+            " TABLESPACE {}",
+            ident(Dialect::Postgres, tablespace)
+        ));
+    }
+    t
+}
+
+/// 사전에서 저장 · 파티션 속성을 읽는다. 질의가 실패하면(옛 서버 · 권한) 빈 값 = 종전 출력 그대로(생성 자체를 막지 않는다).
+fn pg_table_storage(s: &mut dyn Session, o: &ObjectInfo) -> PgStorage {
+    let mut st = PgStorage::default();
+    let sql = format!(
+        "SELECT c.relpersistence::text, c.relkind::text, c.relispartition::text, COALESCE(pg_get_partkeydef(c.oid), ''), COALESCE(array_to_string(c.reloptions, ', '), ''), COALESCE(ts.spcname, ''), COALESCE(pg_get_expr(c.relpartbound, c.oid), ''), COALESCE((SELECT quote_ident(pn.nspname) || '.' || quote_ident(pc.relname) FROM pg_inherits i JOIN pg_class pc ON pc.oid = i.inhparent JOIN pg_namespace pn ON pn.oid = pc.relnamespace WHERE i.inhrelid = c.oid LIMIT 1), '') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace WHERE n.nspname = {} AND c.relname = {}",
+        lit(&o.schema),
+        lit(&o.name)
+    );
+    let Ok(rs) = query(s, &sql) else {
+        return st;
+    };
+    let Some(r) = rs.rows.first() else {
+        return st;
+    };
+    if col(r, 0) == "u" {
+        st.head = "UNLOGGED ";
+    }
+    let is_child = matches!(col(r, 2).as_str(), "t" | "true");
+    st.tail = pg_storage_tail(&col(r, 3), &col(r, 4), &col(r, 5));
+    if is_child && !col(r, 6).is_empty() && !col(r, 7).is_empty() {
+        st.partition_of = Some((col(r, 7), col(r, 6)));
+        return st;
+    }
+    if col(r, 1) == "p" {
+        let kids = format!(
+            "SELECT quote_ident(cn.nspname) || '.' || quote_ident(ch.relname), pg_get_expr(ch.relpartbound, ch.oid) FROM pg_inherits i JOIN pg_class ch ON ch.oid = i.inhrelid JOIN pg_namespace cn ON cn.oid = ch.relnamespace JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace pn ON pn.oid = p.relnamespace WHERE pn.nspname = {} AND p.relname = {} AND ch.relispartition ORDER BY ch.relname",
+            lit(&o.schema),
+            lit(&o.name)
+        );
+        if let Ok(rs) = query(s, &kids) {
+            st.children = rs
+                .rows
+                .iter()
+                .map(|r| (col(r, 0), col(r, 1)))
+                .filter(|(n, b)| !n.is_empty() && !b.is_empty())
+                .collect();
+        }
+    }
+    st
+}
+
+/// SQL Server 테이블의 닫는 괄호 뒤 절(132 §3-2): 파티션 스킴 `ON [스킴]([열])` · 기본이 아닌 파일 그룹 `ON [그룹]` ·
+/// 데이터 압축 `WITH (DATA_COMPRESSION = …)`(첫 파티션의 값 — 파티션마다 다른 압축은 싣지 못한다). 실패 = 빈 글.
+fn mssql_table_tail(s: &mut dyn Session, o: &ObjectInfo) -> String {
+    let sql = format!(
+        "SELECT ds.name, ds.type, ISNULL(CAST(fg.is_default AS int), 0), ISNULL(c.name, ''), p.data_compression_desc FROM sys.indexes i JOIN sys.data_spaces ds ON ds.data_space_id = i.data_space_id LEFT JOIN sys.filegroups fg ON fg.data_space_id = ds.data_space_id LEFT JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.partition_ordinal = 1 LEFT JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id JOIN sys.partitions p ON p.object_id = i.object_id AND p.index_id = i.index_id AND p.partition_number = 1 WHERE i.object_id = OBJECT_ID({}) AND i.index_id IN (0, 1)",
+        lit(&qfull(Dialect::Mssql, o))
+    );
+    let Ok(rs) = query(s, &sql) else {
+        return String::new();
+    };
+    let Some(r) = rs.rows.first() else {
+        return String::new();
+    };
+    mssql_tail(
+        &col(r, 0),
+        &col(r, 1),
+        col(r, 2) == "1",
+        &col(r, 3),
+        &col(r, 4),
+    )
+}
+
+/// 위 질의의 한 행 → 절. 순수.
+fn mssql_tail(
+    space: &str,
+    space_type: &str,
+    is_default: bool,
+    part_col: &str,
+    compression: &str,
+) -> String {
+    let br = |n: &str| format!("[{}]", n.replace(']', "]]"));
+    let mut t = String::new();
+    if space_type.trim() == "PS" && !part_col.is_empty() {
+        t.push_str(&format!(" ON {}({})", br(space), br(part_col)));
+    } else if !space.is_empty() && !is_default {
+        t.push_str(&format!(" ON {}", br(space)));
+    }
+    let comp = compression.trim().to_ascii_uppercase();
+    if matches!(comp.as_str(), "ROW" | "PAGE") {
+        t.push_str(&format!(" WITH (DATA_COMPRESSION = {comp})"));
+    }
+    t
+}
+
 /// ★ PostgreSQL 테이블 DDL: 헤더 주석 · CREATE TABLE(탭 들여쓰기 · DEFAULT · NOT NULL · 인라인 CONSTRAINT · FK 옵션) · FK 분리 ·
 /// 인덱스(전체 DDL) · `COMMENT ON`.
 fn pg_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbError> {
@@ -1648,7 +1777,16 @@ fn pg_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbError> 
     let qn = q(d, o);
     let mut out = header(d, o);
     out.push_str(&format!("-- Drop table\n\n-- DROP TABLE {qn};\n\n"));
-    out.push_str(&format!("CREATE TABLE {qn} (\n"));
+    let st = pg_table_storage(s, o);
+    // ★ 다른 테이블의 파티션(132 §3-2): 컬럼 · 제약은 부모가 정한다 — `PARTITION OF 부모 경계` 꼴로만 낸다.
+    if let Some((parent, bound)) = &st.partition_of {
+        out.push_str(&format!(
+            "CREATE {}TABLE {qn} PARTITION OF {parent} {bound}{};\n",
+            st.head, st.tail
+        ));
+        return Ok(out);
+    }
+    out.push_str(&format!("CREATE {}TABLE {qn} (\n", st.head));
     let mut lines: Vec<String> = Vec::new();
     for cdef in &cols {
         // ★ 생성 컬럼(T-528): `이름 타입 GENERATED ALWAYS AS (식) STORED [NOT NULL]` — 식을 기본값(`DEFAULT`)으로 내지 않는다.
@@ -1670,7 +1808,23 @@ fn pg_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbError> 
         l.push_str(if cdef.nullable { " NULL" } else { " NOT NULL" });
         lines.push(l);
     }
-    close_table_body(s, d, o, &det, c.opts.separate_fk, &qn, lines, &mut out)?;
+    close_table_body(
+        s,
+        d,
+        o,
+        &det,
+        c.opts.separate_fk,
+        &qn,
+        lines,
+        &st.tail,
+        &mut out,
+    )?;
+    // 파티션 테이블이면 그 파티션들도(부모만 되살리면 행을 받을 자리가 없다).
+    for (child, bound) in &st.children {
+        out.push_str(&format!(
+            "CREATE TABLE {child} PARTITION OF {qn} {bound};\n"
+        ));
+    }
     // 인덱스 = 기본 범위.
     let key_names: Vec<&str> = det.keys.iter().map(|k| k.name.as_str()).collect();
     for i in &det.indexes {
@@ -2233,6 +2387,37 @@ fn sub_ddl(
 
 #[cfg(test)]
 mod tests {
+    /// 닫는 괄호 뒤 절(132 §3-2): 순서와 빈 값 생략.
+    #[test]
+    fn storage_tails() {
+        use super::{mssql_tail, pg_storage_tail};
+        assert_eq!(pg_storage_tail("", "", ""), "");
+        assert_eq!(
+            pg_storage_tail("RANGE (created)", "fillfactor=70, autovacuum_enabled=false", "fast"),
+            " PARTITION BY RANGE (created) WITH (fillfactor=70, autovacuum_enabled=false) TABLESPACE fast"
+        );
+        assert_eq!(
+            pg_storage_tail("", "", "Fast TS"),
+            " TABLESPACE \"Fast TS\""
+        );
+        // SQL Server: 기본 파일 그룹은 싣지 않는다 · 스킴은 분할 열과 함께 · 압축 NONE은 싣지 않는다.
+        assert_eq!(mssql_tail("PRIMARY", "FG", true, "", "NONE"), "");
+        assert_eq!(
+            mssql_tail("FG2", "FG", false, "", "PAGE"),
+            " ON [FG2] WITH (DATA_COMPRESSION = PAGE)"
+        );
+        assert_eq!(
+            mssql_tail("ps_year", "PS", false, "created", "NONE"),
+            " ON [ps_year]([created])"
+        );
+        assert_eq!(
+            mssql_tail("", "", false, "", "row"),
+            " WITH (DATA_COMPRESSION = ROW)"
+        );
+        // 컬럼스토어 같은 그 밖 값은 테이블 옵션이 아니다 — 싣지 않는다.
+        assert_eq!(mssql_tail("PRIMARY", "FG", true, "", "COLUMNSTORE"), "");
+    }
+
     /// 실측한 다섯 상태(비활성, 신뢰 안 됨, 복제 제외) → 문장(T-527 · 조건별 독립 영향).
     #[test]
     fn key_stmts_reproduce_sql_server_states() {

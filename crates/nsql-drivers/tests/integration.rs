@@ -3066,6 +3066,141 @@ fn gen_create_stmt(ddl: &str) -> String {
     ddl[a..b].to_string()
 }
 
+/// 132 §3-2(12-06): PostgreSQL 생성 DDL이 저장 옵션과 파티션 절을 싣는다(종전 = 빠짐 → 그 DDL로 되살리면 보통 테이블).
+/// 왕복 = 지우고 생성 DDL 전체(부모 + 파티션들)로 되살린 뒤 파티션에 행이 들어가고 옵션이 그대로다.
+#[test]
+fn pg_generated_ddl_keeps_storage_and_partitions() {
+    let Some(mut s) = gen_session("NSQL_PG_URL", Dialect::Postgres) else {
+        return;
+    };
+    let schema = nsql_catalog::current_schema(&mut *s).expect("schema");
+    let _ = gen_exec(&mut s, "DROP TABLE IF EXISTS nsqlt_part");
+    let _ = gen_exec(&mut s, "DROP TABLE IF EXISTS nsqlt_stor");
+    gen_exec(
+        &mut s,
+        "CREATE TABLE nsqlt_part (id integer NOT NULL, yr integer NOT NULL) PARTITION BY RANGE (yr)",
+    )
+    .expect("create parent");
+    gen_exec(
+        &mut s,
+        "CREATE TABLE nsqlt_part_a PARTITION OF nsqlt_part FOR VALUES FROM (2000) TO (2010)",
+    )
+    .expect("create a");
+    gen_exec(
+        &mut s,
+        "CREATE TABLE nsqlt_part_b PARTITION OF nsqlt_part FOR VALUES FROM (2010) TO (2020)",
+    )
+    .expect("create b");
+    gen_exec(
+        &mut s,
+        "CREATE UNLOGGED TABLE nsqlt_stor (id integer NOT NULL) WITH (fillfactor = 70)",
+    )
+    .expect("create stor");
+    let _ = s.commit();
+    let ddl = gen_table_ddl(&mut s, &schema, "nsqlt_part");
+    assert!(ddl.contains(") PARTITION BY RANGE (yr);"), "{ddl}");
+    assert!(
+        ddl.contains("nsqlt_part_a PARTITION OF")
+            && ddl.contains("FOR VALUES FROM (2000) TO (2010)"),
+        "{ddl}"
+    );
+    assert!(ddl.contains("FOR VALUES FROM (2010) TO (2020)"), "{ddl}");
+    // 파티션 하나의 DDL = `PARTITION OF` 꼴(컬럼 줄 없음).
+    let child = gen_table_ddl(&mut s, &schema, "nsqlt_part_b");
+    assert!(
+        child.contains("PARTITION OF") && child.contains("FOR VALUES FROM (2010) TO (2020)"),
+        "{child}"
+    );
+    assert!(!child.contains("yr integer"), "{child}");
+    let stor = gen_table_ddl(&mut s, &schema, "nsqlt_stor");
+    assert!(stor.contains("CREATE UNLOGGED TABLE"), "{stor}");
+    assert!(stor.contains(") WITH (fillfactor=70);"), "{stor}");
+    // 왕복: 부모를 지우면 파티션도 지워진다 → 생성 DDL의 CREATE 문장들을 차례로 실행.
+    gen_exec(&mut s, "DROP TABLE nsqlt_part").expect("drop");
+    for stmt in ddl
+        .split(";\n")
+        .map(str::trim)
+        .filter(|t| t.contains("CREATE TABLE"))
+    {
+        let a = stmt.find("CREATE TABLE").expect("create");
+        gen_exec(&mut s, &stmt[a..]).unwrap_or_else(|e| panic!("recreate: {} · {stmt}", e.message));
+    }
+    gen_exec(&mut s, "INSERT INTO nsqlt_part VALUES (1, 2005), (2, 2015)").expect("insert");
+    let r = gen_exec(&mut s, "SELECT count(*)::text FROM nsqlt_part_b").expect("select");
+    let rs = r.result_sets.first().expect("rows");
+    assert!(
+        format!("{:?}", rs.rows[0][0]).contains('1'),
+        "{:?}",
+        rs.rows
+    );
+    let _ = gen_exec(&mut s, "DROP TABLE nsqlt_part");
+    let _ = gen_exec(&mut s, "DROP TABLE nsqlt_stor");
+    let _ = s.commit();
+}
+
+/// 132 §3-2(12-06): SQL Server 생성 DDL이 데이터 압축을 싣고 시퀀스 DDL이 캐시를 싣는다(종전 = 빠짐).
+#[test]
+fn mssql_generated_ddl_keeps_compression_and_sequence_cache() {
+    let Some(mut s) = gen_session("NSQL_MSSQL_URL", Dialect::Mssql) else {
+        return;
+    };
+    let schema = nsql_catalog::current_schema(&mut *s).expect("schema");
+    let _ = gen_exec(&mut s, "DROP TABLE IF EXISTS nsqlt_comp");
+    let _ = gen_exec(&mut s, "DROP SEQUENCE IF EXISTS nsqlt_cseq");
+    gen_exec(
+        &mut s,
+        "CREATE TABLE nsqlt_comp (id int NOT NULL PRIMARY KEY, name varchar(20)) WITH (DATA_COMPRESSION = PAGE)",
+    )
+    .expect("create");
+    gen_exec(
+        &mut s,
+        "CREATE SEQUENCE nsqlt_cseq AS bigint START WITH 1 INCREMENT BY 1 NO CACHE",
+    )
+    .expect("create seq");
+    let _ = s.commit();
+    let ddl = gen_table_ddl(&mut s, &schema, "nsqlt_comp");
+    assert!(ddl.contains(") WITH (DATA_COMPRESSION = PAGE);"), "{ddl}");
+    // 기본 파일 그룹은 싣지 않는다.
+    assert!(!ddl.contains(" ON [PRIMARY]"), "{ddl}");
+    let spec = nsql_catalog::GenSpec {
+        owner: nsql_catalog::ObjectInfo {
+            db: String::new(),
+            schema: schema.clone(),
+            name: "nsqlt_cseq".to_string(),
+            kind: nsql_catalog::ObjectKind::Sequence,
+            status: String::new(),
+            modified: String::new(),
+            extra: String::new(),
+        },
+        what: nsql_catalog::GenWhat::Ddl,
+        sub: None,
+        sub_extra: String::new(),
+        opts: nsql_catalog::GenOpts::default(),
+    };
+    let seq = nsql_catalog::generate(&mut *s, &spec)
+        .unwrap_or_else(|e| panic!("generate: {}", e.message));
+    assert!(seq.contains("NO CACHE"), "{seq}");
+    // 왕복: 지우고 생성 DDL로 되살린 뒤에도 압축이 PAGE다.
+    gen_exec(&mut s, "DROP TABLE nsqlt_comp").expect("drop");
+    let a = ddl.find("CREATE TABLE").expect("CREATE TABLE");
+    let b = ddl[a..].find(";\n").expect("문장 끝") + a;
+    gen_exec(&mut s, &ddl[a..b]).unwrap_or_else(|e| panic!("recreate: {} · {ddl}", e.message));
+    let r = gen_exec(
+        &mut s,
+        "SELECT p.data_compression_desc FROM sys.partitions p WHERE p.object_id = OBJECT_ID(N'nsqlt_comp') AND p.index_id IN (0, 1)",
+    )
+    .expect("select");
+    let rs = r.result_sets.first().expect("rows");
+    assert!(
+        format!("{:?}", rs.rows[0][0]).contains("PAGE"),
+        "{:?}",
+        rs.rows
+    );
+    let _ = gen_exec(&mut s, "DROP TABLE nsqlt_comp");
+    let _ = gen_exec(&mut s, "DROP SEQUENCE nsqlt_cseq");
+    let _ = s.commit();
+}
+
 #[test]
 fn pg_generated_ddl_keeps_identity() {
     let Some(mut s) = gen_session("NSQL_PG_URL", Dialect::Postgres) else {
