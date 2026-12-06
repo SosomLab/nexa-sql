@@ -362,7 +362,14 @@ s_cli() {
 # ── 6. 빌드 시간(full만) — 개발 주기의 실제 비용: 허리 파일을 건드린 뒤 Debug 증분 빌드 ─────────────
 #   파일 내용은 바꾸지 않는다(mtime만 · `touch`) · 전용 폴더 target/perf-build(앱 빌드 캐시와 섞지 않는다) · 첫 호출은 전체 빌드라 오래 걸린다.
 s_build() {
-  local T="$ROOT/target/perf-build" t0 f k
+  local T="$ROOT/target/perf-build" t0 f k n
+  # ★ 묵은 오브젝트 파일을 먼저 걷는다(12-07 · T-561): 증분 빌드가 남기는 `*.rcgu.o`가 며칠이면 수십만 개 쌓이고, 컴파일러가
+  #   크레이트마다 이 폴더를 훑어 **모든 증분 지표가 1.5~2배** 느려진다(31만 9천 개 = 코어 증분 21~27 s · 걷은 뒤 10.7 s).
+  #   측정 폴더라 전부 지운다(필요한 것은 다음 빌드가 다시 만든다) — 그래야 지표가 코드만 본다.
+  if [ -d "$T/debug/deps" ]; then
+    n=$(find "$T/debug/deps" -maxdepth 1 -name '*.rcgu.o' | wc -l | tr -d ' ')
+    [ "$n" -gt 0 ] && { find "$T/debug/deps" -maxdepth 1 -name '*.rcgu.o' -delete; echo "묵은 오브젝트 ${n}개 삭제(측정 폴더 · 지표 아님)"; }
+  fi
   t0=$SECONDS; CARGO_TARGET_DIR="$T" cargo build -q -p nexa-sql 2>&1 | tail -3; [ "${PIPESTATUS[0]}" = 0 ] || return 1
   echo "기준 빌드 $((SECONDS - t0))s(캐시가 있으면 짧다 = 지표 아님)"
   for f in crates/nexa-sql/src/app/menus.rs:bin_leaf crates/nsql-i18n/src/lib.rs:i18n crates/nsql-settings/src/lib.rs:settings crates/nsql-core/src/lib.rs:core ../nexa-ui/crates/nexa-ctl/src/controls/textbox.rs:nexa_ctl; do
