@@ -1,0 +1,651 @@
+//! SQLite 테이블 재생성의 계획(docs/132 §8 · 의존 0 · 순수) — 편집 모델에서 실행기(`nsql_run::rebuild`)가 돌릴 문장들을 만든다.
+//!
+//! 재생성은 원본 테이블을 **모델에서 다시 만든다**. 모델이 담지 못하는 것(체크 제약 · 콜레이션 · 자동 증가 · 생성 컬럼 …)이
+//! 원본에 있으면 다시 만든 테이블에서 조용히 사라진다 → [`fidelity`]가 원본 정의 글을 훑어 그런 테이블은 **거절**한다
+//! (보수적 생성 원칙 100 §5 · 데이터 보호 61 §1-7). 거절된 테이블은 종전처럼 "재생성 필요"로 막힌 채 남는다.
+
+use crate::render::{create_table, ident, index_create_public};
+use crate::{Dialect, Index, KeyKind, Table};
+
+/// 재생성에 필요한 원본 정의(전부 `sqlite_master`의 글 그대로).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RebuildSource {
+    /// 원본 테이블의 `CREATE TABLE` 글.
+    pub create_sql: String,
+    /// 이 테이블의 인덱스(이름, `CREATE INDEX` 글) — 자동 인덱스(글 없음)는 빠져 있다.
+    pub indexes: Vec<(String, String)>,
+    /// 이 테이블의 트리거 글.
+    pub triggers: Vec<String>,
+    /// 데이터베이스의 뷰 전부(이름, `CREATE VIEW` 글) — 이 테이블에 기대는 것은 계획기가 고른다.
+    pub views: Vec<(String, String)>,
+}
+
+/// 실행기에 넘길 문장 묶음(`nsql_run::rebuild::RebuildScript`와 같은 꼴 — 호스트가 옮겨 담는다).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RebuildPlan {
+    pub table: String,
+    pub temp: String,
+    pub drop_views: Vec<String>,
+    pub create: String,
+    pub copy: String,
+    pub drop: String,
+    pub rename: String,
+    pub recreate: Vec<String>,
+    pub view_checks: Vec<String>,
+}
+
+impl RebuildPlan {
+    /// 미리보기에 보일 문장들(실행 순서 · 검증 단계는 주석이 아니라 실행기가 한다).
+    #[must_use]
+    pub fn statements(&self) -> Vec<String> {
+        let mut v = vec![self.create.clone(), self.copy.clone()];
+        v.extend(self.drop_views.iter().cloned());
+        v.push(self.drop.clone());
+        v.push(self.rename.clone());
+        v.extend(self.recreate.iter().cloned());
+        v
+    }
+}
+
+/// 재생성하지 않는 까닭(화면이 "재생성 필요" 사유 옆에 보인다).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RebuildRefusal {
+    /// 원본 정의를 읽지 못했다.
+    NoSource,
+    /// 모델이 담지 못하는 기능이 원본에 있다(그 낱말).
+    Feature(&'static str),
+    /// 원본 정의와 모델의 개수가 맞지 않는다(무엇이) — 모델이 원본을 온전히 담았다고 볼 수 없다.
+    Mismatch(&'static str),
+    /// 편집 뒤 컬럼이 하나도 없거나 이름이 비었다.
+    NoColumns,
+}
+
+/// 따옴표 · 주석 밖의 낱말만 대문자로 뽑는다(`(` · `)` · `,`는 따로 한 낱말). 순수.
+fn words(sql: &str) -> Vec<String> {
+    let c: Vec<char> = sql.chars().collect();
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut i = 0;
+    let flush = |cur: &mut String, out: &mut Vec<String>| {
+        if !cur.is_empty() {
+            out.push(std::mem::take(cur).to_ascii_uppercase());
+        }
+    };
+    while i < c.len() {
+        let ch = c[i];
+        // 따옴표로 싼 글 · 이름: 닫는 따옴표까지 건너뛴다(겹따옴표 = 이스케이프).
+        let close = match ch {
+            '\'' => Some('\''),
+            '"' => Some('"'),
+            '`' => Some('`'),
+            '[' => Some(']'),
+            _ => None,
+        };
+        if let Some(q) = close {
+            flush(&mut cur, &mut out);
+            i += 1;
+            while i < c.len() {
+                if c[i] == q {
+                    if q != ']' && c.get(i + 1) == Some(&q) {
+                        i += 2;
+                        continue;
+                    }
+                    break;
+                }
+                i += 1;
+            }
+            // 따옴표로 싼 것은 "이름/글 하나"로만 남긴다.
+            out.push("\u{1}".to_string());
+            i += 1;
+            continue;
+        }
+        if ch == '-' && c.get(i + 1) == Some(&'-') {
+            flush(&mut cur, &mut out);
+            while i < c.len() && c[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if ch == '/' && c.get(i + 1) == Some(&'*') {
+            flush(&mut cur, &mut out);
+            i += 2;
+            while i + 1 < c.len() && !(c[i] == '*' && c[i + 1] == '/') {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if ch.is_alphanumeric() || ch == '_' {
+            cur.push(ch);
+        } else {
+            flush(&mut cur, &mut out);
+            if matches!(ch, '(' | ')' | ',') {
+                out.push(ch.to_string());
+            }
+        }
+        i += 1;
+    }
+    flush(&mut cur, &mut out);
+    out
+}
+
+fn count_seq(w: &[String], seq: &[&str]) -> usize {
+    if seq.is_empty() || w.len() < seq.len() {
+        return 0;
+    }
+    w.windows(seq.len())
+        .filter(|win| win.iter().zip(seq).all(|(a, b)| a == b))
+        .count()
+}
+
+/// 모델이 원본 테이블을 온전히 담고 있는가 — 원본 정의 글을 훑어 ① 모델에 없는 기능의 낱말이 있으면 거절 ② 모델이 담는
+/// 것(NOT NULL · DEFAULT · PRIMARY KEY · UNIQUE · 외래 키와 그 규칙)의 **개수**가 글과 맞지 않으면 거절한다. 순수.
+pub fn fidelity(create_sql: &str, orig: &Table) -> Result<(), RebuildRefusal> {
+    let w = words(create_sql);
+    if w.is_empty() {
+        return Err(RebuildRefusal::NoSource);
+    }
+    if count_seq(&w, &["CREATE", "VIRTUAL"]) > 0 {
+        return Err(RebuildRefusal::Feature("VIRTUAL TABLE"));
+    }
+    for (seq, name) in [
+        (&["CHECK"][..], "CHECK"),
+        (&["COLLATE"][..], "COLLATE"),
+        (&["AUTOINCREMENT"][..], "AUTOINCREMENT"),
+        (&["GENERATED"][..], "GENERATED"),
+        (&["AS", "("][..], "generated column"),
+        (&["CONFLICT"][..], "ON CONFLICT"),
+        (&["DEFERRABLE"][..], "DEFERRABLE"),
+        (&["MATCH"][..], "MATCH"),
+        (&["CONSTRAINT"][..], "named constraint"),
+        // 내림차순 기본 키는 rowid 별칭이 되지 않는다 — 모델은 그 차이를 모른다.
+        (&["DESC"][..], "DESC"),
+    ] {
+        if count_seq(&w, seq) > 0 {
+            return Err(RebuildRefusal::Feature(name));
+        }
+    }
+    let n = |seq: &[&str]| count_seq(&w, seq);
+    let fks: Vec<_> = orig
+        .keys
+        .iter()
+        .filter(|k| k.kind == KeyKind::Foreign)
+        .collect();
+    let checks: [(usize, usize, &'static str); 7] = [
+        (
+            n(&["NOT", "NULL"]),
+            orig.columns.iter().filter(|c| !c.nullable).count(),
+            "NOT NULL",
+        ),
+        (
+            n(&["DEFAULT"]),
+            orig.columns
+                .iter()
+                .filter(|c| !c.default.trim().is_empty())
+                .count(),
+            "DEFAULT",
+        ),
+        (
+            n(&["PRIMARY", "KEY"]),
+            orig.keys
+                .iter()
+                .filter(|k| k.kind == KeyKind::Primary)
+                .count(),
+            "PRIMARY KEY",
+        ),
+        (
+            n(&["UNIQUE"]),
+            orig.keys
+                .iter()
+                .filter(|k| k.kind == KeyKind::Unique)
+                .count(),
+            "UNIQUE",
+        ),
+        (n(&["REFERENCES"]), fks.len(), "REFERENCES"),
+        (
+            n(&["ON", "DELETE"]),
+            fks.iter()
+                .filter(|k| !k.on_delete.trim().is_empty())
+                .count(),
+            "ON DELETE",
+        ),
+        (
+            n(&["ON", "UPDATE"]),
+            fks.iter()
+                .filter(|k| !k.on_update.trim().is_empty())
+                .count(),
+            "ON UPDATE",
+        ),
+    ];
+    for (in_sql, in_model, what) in checks {
+        if in_sql != in_model {
+            return Err(RebuildRefusal::Mismatch(what));
+        }
+    }
+    Ok(())
+}
+
+/// 그 글(뷰 · 트리거의 정의)이 이 테이블 이름을 식별자로 쓰는가(따옴표로 싼 이름 포함 · 글 · 주석 안은 제외). 순수.
+pub fn mentions(sql: &str, table: &str) -> bool {
+    let c: Vec<char> = sql.chars().collect();
+    let target = table.to_lowercase();
+    let mut i = 0;
+    let mut cur = String::new();
+    let hit = |cur: &str| cur.to_lowercase() == target;
+    while i < c.len() {
+        let ch = c[i];
+        match ch {
+            '\'' => {
+                if hit(&cur) {
+                    return true;
+                }
+                cur.clear();
+                i += 1;
+                while i < c.len() {
+                    if c[i] == '\'' {
+                        if c.get(i + 1) == Some(&'\'') {
+                            i += 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            '"' | '`' | '[' => {
+                if hit(&cur) {
+                    return true;
+                }
+                cur.clear();
+                let q = if ch == '[' { ']' } else { ch };
+                let mut name = String::new();
+                i += 1;
+                while i < c.len() && c[i] != q {
+                    name.push(c[i]);
+                    i += 1;
+                }
+                if name.to_lowercase() == target {
+                    return true;
+                }
+            }
+            '-' if c.get(i + 1) == Some(&'-') => {
+                if hit(&cur) {
+                    return true;
+                }
+                cur.clear();
+                while i < c.len() && c[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '/' if c.get(i + 1) == Some(&'*') => {
+                if hit(&cur) {
+                    return true;
+                }
+                cur.clear();
+                i += 2;
+                while i + 1 < c.len() && !(c[i] == '*' && c[i + 1] == '/') {
+                    i += 1;
+                }
+                i += 1;
+            }
+            _ if ch.is_alphanumeric() || ch == '_' => cur.push(ch),
+            _ => {
+                if hit(&cur) {
+                    return true;
+                }
+                cur.clear();
+            }
+        }
+        i += 1;
+    }
+    hit(&cur)
+}
+
+/// 재생성 계획. 새 테이블은 **편집 모델**에서 만들고(임시 이름) · 살아남은 컬럼만 옛 이름 → 새 이름으로 옮긴다.
+/// 인덱스는 그대로 둔 것 = 원본 글 그대로 · 고치거나 새로 만든 것 = 모델에서 · 지운 것 = 없음. 트리거 · 기대는 뷰 = 원본 글 그대로
+/// (컬럼 이름을 바꿨는데 그 글이 옛 이름을 쓰면 다시 만들기가 실패한다 = 실행기가 통째로 되돌린다).
+pub fn plan(
+    orig: &Table,
+    edit: &Table,
+    src: &RebuildSource,
+) -> Result<RebuildPlan, RebuildRefusal> {
+    let d = Dialect::Sqlite;
+    fidelity(&src.create_sql, orig)?;
+    if edit.columns.is_empty()
+        || edit
+            .columns
+            .iter()
+            .any(|c| c.name.trim().is_empty() || c.data_type.trim().is_empty())
+    {
+        return Err(RebuildRefusal::NoColumns);
+    }
+    let temp_name = format!("{}__nsql_new", orig.name);
+    // 새 테이블 = 편집 모델 그대로(이름만 임시 · 인덱스 · 코멘트는 여기서 만들지 않는다).
+    let mut shell = edit.clone();
+    shell.name.clone_from(&temp_name);
+    shell.schema.clear();
+    shell.indexes.clear();
+    shell.comment.clear();
+    shell.partitions.clear();
+    let create = create_table(d, &shell)
+        .into_iter()
+        .next()
+        .map(|s| s.sql)
+        .ok_or(RebuildRefusal::NoColumns)?;
+    // 살아남은 컬럼(원본에 있던 것)만 옮긴다 — 새 컬럼은 기본값 · NULL로 채워진다.
+    let kept: Vec<(&str, &str)> = edit
+        .columns
+        .iter()
+        .filter_map(|c| {
+            let from = c.origin.as_deref()?;
+            orig.columns
+                .iter()
+                .any(|o| o.name == from)
+                .then_some((from, c.name.as_str()))
+        })
+        .collect();
+    if kept.is_empty() {
+        return Err(RebuildRefusal::NoColumns);
+    }
+    let table = ident_q(&orig.name);
+    let temp = ident_q(&temp_name);
+    let copy = format!(
+        "INSERT INTO {temp} ({}) SELECT {} FROM {table}",
+        kept.iter()
+            .map(|(_, to)| ident(d, to))
+            .collect::<Vec<_>>()
+            .join(", "),
+        kept.iter()
+            .map(|(from, _)| ident(d, from))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let mut recreate = Vec::new();
+    // 이름을 바꾼 뒤의 테이블 모델(인덱스를 모델에서 만들 때 쓴다).
+    let mut renamed = edit.clone();
+    renamed.name.clone_from(&orig.name);
+    renamed.schema.clear();
+    for i in &edit.indexes {
+        let same = i
+            .origin
+            .as_deref()
+            .and_then(|o| orig.indexes.iter().find(|x| x.name == o))
+            .is_some_and(|o| same_index(o, i));
+        let verbatim = i
+            .origin
+            .as_deref()
+            .and_then(|o| src.indexes.iter().find(|(n, _)| n == o))
+            .filter(|_| same);
+        match verbatim {
+            Some((_, sql)) => recreate.push(sql.trim().trim_end_matches(';').to_string()),
+            None => recreate.push(index_create_public(d, &renamed, i)),
+        }
+    }
+    recreate.extend(
+        src.triggers
+            .iter()
+            .map(|t| t.trim().trim_end_matches(';').to_string()),
+    );
+    let deps: Vec<&(String, String)> = src
+        .views
+        .iter()
+        .filter(|(_, sql)| mentions(sql, &orig.name))
+        .collect();
+    let drop_views = deps
+        .iter()
+        .map(|(n, _)| format!("DROP VIEW {}", ident_q(n)))
+        .collect();
+    recreate.extend(
+        deps.iter()
+            .map(|(_, sql)| sql.trim().trim_end_matches(';').to_string()),
+    );
+    let view_checks = deps
+        .iter()
+        .map(|(n, _)| format!("SELECT 1 FROM {} LIMIT 0", ident_q(n)))
+        .collect();
+    Ok(RebuildPlan {
+        drop: format!("DROP TABLE {table}"),
+        rename: format!("ALTER TABLE {temp} RENAME TO {table}"),
+        table,
+        temp,
+        drop_views,
+        create,
+        copy,
+        recreate,
+        view_checks,
+    })
+}
+
+/// 늘 따옴표로 싼 이름(임시 이름 · 원본 이름이 예약어여도 안전하게).
+fn ident_q(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+fn same_index(a: &Index, b: &Index) -> bool {
+    a.name == b.name && a.unique == b.unique && a.cols == b.cols && a.options == b.options
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Column, Key};
+
+    fn col(name: &str, ty: &str, nullable: bool, default: &str) -> Column {
+        Column {
+            name: name.into(),
+            data_type: ty.into(),
+            nullable,
+            default: default.into(),
+            ..Column::default()
+        }
+    }
+
+    const SQL: &str = "CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT NOT NULL, qty TEXT DEFAULT '0', pid INTEGER REFERENCES parent (id) ON DELETE CASCADE)";
+
+    fn orig() -> Table {
+        Table {
+            name: "item".into(),
+            columns: vec![
+                col("id", "INTEGER", true, ""),
+                col("name", "TEXT", false, ""),
+                col("qty", "TEXT", true, "'0'"),
+                col("pid", "INTEGER", true, ""),
+            ],
+            keys: vec![
+                Key {
+                    name: "item_pk".into(),
+                    kind: KeyKind::Primary,
+                    cols: vec!["id".into()],
+                    ..Key::default()
+                },
+                Key {
+                    name: "item_fk".into(),
+                    kind: KeyKind::Foreign,
+                    cols: vec!["pid".into()],
+                    ref_table: "parent".into(),
+                    ref_cols: vec!["id".into()],
+                    on_delete: "CASCADE".into(),
+                    ..Key::default()
+                },
+            ],
+            indexes: vec![Index {
+                name: "item_name".into(),
+                cols: vec!["name".into()],
+                ..Index::default()
+            }],
+            ..Table::default()
+        }
+    }
+
+    fn src() -> RebuildSource {
+        RebuildSource {
+            create_sql: SQL.into(),
+            indexes: vec![(
+                "item_name".into(),
+                "CREATE INDEX item_name ON item (name)".into(),
+            )],
+            triggers: vec![
+                "CREATE TRIGGER item_ai AFTER INSERT ON item BEGIN SELECT 1; END".into(),
+            ],
+            views: vec![
+                (
+                    "item_v".into(),
+                    "CREATE VIEW item_v AS SELECT id FROM item".into(),
+                ),
+                // 이름이 글 · 주석 안에만 있는 뷰 · 다른 테이블의 뷰는 건드리지 않는다.
+                (
+                    "other_v".into(),
+                    "CREATE VIEW other_v AS SELECT 'item' AS t FROM items /* item */".into(),
+                ),
+            ],
+        }
+    }
+
+    /// 충실도: 모델이 온전히 담은 테이블은 통과 · 모델에 없는 기능 · 개수 불일치는 거절.
+    #[test]
+    fn fidelity_refuses_what_the_model_cannot_carry() {
+        assert_eq!(fidelity(SQL, &orig()), Ok(()));
+        for (sql, why) in [
+            (
+                "CREATE TABLE t (id INTEGER PRIMARY KEY, n TEXT CHECK (n <> ''))",
+                RebuildRefusal::Feature("CHECK"),
+            ),
+            (
+                "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT)",
+                RebuildRefusal::Feature("AUTOINCREMENT"),
+            ),
+            (
+                "CREATE TABLE t (n TEXT COLLATE NOCASE)",
+                RebuildRefusal::Feature("COLLATE"),
+            ),
+            (
+                "CREATE TABLE t (a INT, b INT AS (a * 2))",
+                RebuildRefusal::Feature("generated column"),
+            ),
+            (
+                "CREATE VIRTUAL TABLE t USING fts5(body)",
+                RebuildRefusal::Feature("VIRTUAL TABLE"),
+            ),
+            ("", RebuildRefusal::NoSource),
+        ] {
+            assert_eq!(fidelity(sql, &orig()), Err(why), "{sql}");
+        }
+        // 글 · 주석 · 따옴표 이름 안의 낱말에는 속지 않는다.
+        let quiet = "CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT NOT NULL, qty TEXT DEFAULT 'CHECK COLLATE', \"check\" INTEGER REFERENCES parent (id) ON DELETE CASCADE) -- AUTOINCREMENT";
+        assert_eq!(fidelity(quiet, &orig()), Ok(()));
+        // 개수 불일치: 모델이 외래 키의 삭제 규칙을 모른다 → 다시 만들면 규칙이 사라진다 = 거절.
+        let mut m = orig();
+        m.keys[1].on_delete.clear();
+        assert_eq!(
+            fidelity(SQL, &m),
+            Err(RebuildRefusal::Mismatch("ON DELETE"))
+        );
+        let mut m = orig();
+        m.columns[1].nullable = true;
+        assert_eq!(fidelity(SQL, &m), Err(RebuildRefusal::Mismatch("NOT NULL")));
+        let mut m = orig();
+        m.keys.remove(1);
+        assert_eq!(
+            fidelity(SQL, &m),
+            Err(RebuildRefusal::Mismatch("REFERENCES"))
+        );
+    }
+
+    /// 계획: 타입을 바꾸고 · 컬럼 이름을 바꾸고 · 컬럼 하나를 더하고 하나를 지운다.
+    #[test]
+    fn plan_copies_surviving_columns_by_old_name() {
+        let o = orig();
+        let mut e = o.editable();
+        e.columns[2].data_type = "INTEGER".into();
+        e.columns[1].name = "title".into();
+        e.columns.push(col("note", "TEXT", true, ""));
+        let p = plan(&o, &e, &src()).expect("plan");
+        assert_eq!(p.table, "\"item\"");
+        assert_eq!(p.temp, "\"item__nsql_new\"");
+        assert!(
+            p.create.starts_with("CREATE TABLE item__nsql_new ("),
+            "{}",
+            p.create
+        );
+        assert!(p.create.contains("qty INTEGER DEFAULT '0'"), "{}", p.create);
+        assert!(p.create.contains("title TEXT NOT NULL"), "{}", p.create);
+        assert!(p.create.contains("ON DELETE CASCADE"), "{}", p.create);
+        assert_eq!(
+            p.copy,
+            "INSERT INTO \"item__nsql_new\" (id, title, qty, pid) SELECT id, name, qty, pid FROM \"item\""
+        );
+        assert_eq!(p.drop, "DROP TABLE \"item\"");
+        assert_eq!(
+            p.rename,
+            "ALTER TABLE \"item__nsql_new\" RENAME TO \"item\""
+        );
+        // 기대는 뷰만 지우고 다시 만든다 · 열어 본다.
+        assert_eq!(p.drop_views, vec!["DROP VIEW \"item_v\""]);
+        assert_eq!(p.view_checks, vec!["SELECT 1 FROM \"item_v\" LIMIT 0"]);
+        // 그대로 둔 인덱스 = 원본 글 · 그 뒤 트리거 · 뷰.
+        assert_eq!(
+            p.recreate,
+            vec![
+                "CREATE INDEX item_name ON item (name)",
+                "CREATE TRIGGER item_ai AFTER INSERT ON item BEGIN SELECT 1; END",
+                "CREATE VIEW item_v AS SELECT id FROM item",
+            ]
+        );
+        // 컬럼을 지우면 옮기는 목록에서 빠진다.
+        let mut d = o.editable();
+        d.columns.remove(2);
+        let p = plan(&o, &d, &src()).expect("plan");
+        assert!(
+            p.copy.contains("(id, name, pid) SELECT id, name, pid"),
+            "{}",
+            p.copy
+        );
+    }
+
+    /// 인덱스: 고친 것 · 새 것은 모델에서 · 지운 것은 없다.
+    #[test]
+    fn plan_rebuilds_changed_indexes_from_the_model() {
+        let o = orig();
+        let mut e = o.editable();
+        e.indexes[0].unique = true;
+        e.indexes.push(Index {
+            name: "item_qty".into(),
+            cols: vec!["qty".into()],
+            ..Index::default()
+        });
+        let p = plan(&o, &e, &src()).expect("plan");
+        assert_eq!(
+            p.recreate[0],
+            "CREATE UNIQUE INDEX item_name ON item (name)"
+        );
+        assert_eq!(p.recreate[1], "CREATE INDEX item_qty ON item (qty)");
+        let mut none = o.editable();
+        none.indexes.clear();
+        let p = plan(&o, &none, &src()).expect("plan");
+        assert!(!p.recreate.iter().any(|s| s.contains("INDEX")));
+    }
+
+    #[test]
+    fn plan_refusals() {
+        let o = orig();
+        let mut e = o.editable();
+        e.columns.clear();
+        assert_eq!(plan(&o, &e, &src()), Err(RebuildRefusal::NoColumns));
+        let mut bad = src();
+        bad.create_sql = "CREATE TABLE item (id INTEGER PRIMARY KEY AUTOINCREMENT)".into();
+        assert_eq!(
+            plan(&o, &o.editable(), &bad),
+            Err(RebuildRefusal::Feature("AUTOINCREMENT"))
+        );
+    }
+
+    #[test]
+    fn mentions_sees_identifiers_only() {
+        assert!(mentions("SELECT * FROM item", "item"));
+        assert!(mentions("SELECT * FROM \"Item\" i", "item"));
+        assert!(mentions("SELECT * FROM main.item", "item"));
+        assert!(!mentions("SELECT * FROM items", "item"));
+        assert!(!mentions("SELECT 'item' FROM t -- item", "item"));
+        assert!(!mentions("SELECT 1 /* item */ FROM t", "item"));
+    }
+}

@@ -6,6 +6,7 @@
 //! 편집 모델의 각 항목은 `origin`(원본에서의 이름)으로 원본과 이어진다: `None` = 새 항목 · 이름이 달라졌으면 이름 바꾸기.
 
 mod caps;
+pub mod rebuild;
 mod render;
 #[cfg(test)]
 mod tests;

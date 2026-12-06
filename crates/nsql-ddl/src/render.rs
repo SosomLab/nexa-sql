@@ -352,6 +352,12 @@ fn mssql_comment_on(
     Some(s)
 }
 
+/// 인덱스 하나의 `CREATE INDEX`(재생성 계획이 쓴다 · 132 §8).
+pub(crate) fn index_create_public(d: Dialect, t: &Table, i: &Index) -> String {
+    let tq = qualified(d, &t.schema, &t.name);
+    index_create(d, t, &tq, i)
+}
+
 fn index_create(d: Dialect, t: &Table, tq: &str, i: &Index) -> String {
     let name = match d {
         Dialect::Oracle | Dialect::Sqlite => qualified(d, &t.schema, &i.name),
