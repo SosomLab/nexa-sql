@@ -45,10 +45,10 @@
 |---|---|---|
 | Table | Columns · Keys · Indexes · **Options** · **Partitions**(파티션 테이블 · 새 테이블만) · History | 이름 · 코멘트 |
 | View | Columns(이름 · 타입 읽기 전용 · 코멘트만 편집) · **Options**(check option 읽기) · History | 이름 · 코멘트 · [정의 열기] |
-| Sequence | **Properties**(속성 · 값 두 열) · History | 이름 · 코멘트 |
+| Sequence | **Properties**(속성 · 값 두 열 · 구현 = `Section::Options` 라벨 "Properties" · S-3) · History | 이름 · 코멘트 |
 
 - **새 위젯을 만들지 않는다.** Options · Properties는 기존 섹션 그리드에 "속성 · 값 · 설명" 세 열을 쓰는 **행 = 속성 하나** 꼴이다(값 칸의 편집기는 기존 것 = 글 · 체크 · 고르기 목록). 시퀀스 속성 폼도 이 그리드다.
-- 섹션 탭 버튼의 고정 배열(그리기)을 종류별 목록으로 바꾼다. 탭 키는 `tbl:` · `vw:` · `seq:`로 나눈다(같은 이름의 테이블과 시퀀스가 한 스키마에 있을 수 있다).
+- 섹션 탭 버튼의 고정 배열(그리기)을 종류별 목록으로 바꾼다. 탭 키는 `tbl:` · `vw:` · `seq:`로 나눈다(같은 이름의 테이블과 시퀀스가 한 스키마에 있을 수 있다) — **S-3 정정** = 접두는 `tbl:` 하나로 두고 경로로 나눈다(`tbl:<host>/seq/<s>.<q>` · 뷰는 `view/` 예정 · 뷰 탭 판별이 `tbl:` 접두에 걸려 있다).
 - 진입: 우클릭 · 상세 패널 · 카드 · 팔레트가 **같은 판정 함수 하나**(`edit_kind_of(ObjectKind, Dialect) -> Option<EditKind>`)를 쓴다. 지금처럼 자리마다 `kind == Table`을 따로 쓰지 않는다(12-06 결함의 원인).
 - 기동 명령: `tbledit.open:<s.t>`는 그대로 테이블 · `tbledit.open_view:<s.v>` · `tbledit.open_seq:<s.q>` · `tbledit.new_seq:<s>`를 더한다. `tbledit.section:<id>`에 `options` · `partitions` · `props`.
 
@@ -73,7 +73,7 @@
 ```
 struct DdlCaps {
     options: &'static [OptSpec],        // 이 방언이 아는 테이블 옵션과 변경 등급
-    sequences: SeqCaps,                 // 있음/없음 · restart · cache · cycle · order · 타입
+    sequences: SeqCaps,                 // 있음/없음 · restart · cache · cycle · order · 타입 — S-3 정정 = `&[OptSpec]`(빈 표 = 없음) · `options_of(kind)`
     view_replace: ViewReplace,          // OrReplace · OrAlter · DropCreateInTx
     partition: PartCaps,                // 방식 · add/drop · 새 테이블 지정
     rebuild: bool,                      // SQLite만 true
@@ -119,10 +119,11 @@ enum OptChange { Cheap, Rewrites, CreateOnly, ReadOnly }
 | 이름 변경 | `RENAME a TO b` | `ALTER SEQUENCE … RENAME TO` | `sp_rename` | `RENAME TABLE` |
 | 코멘트 | — | `COMMENT ON SEQUENCE` | — | — |
 
-- 모델: `nsql_ddl::Sequence { schema, name, comment, props: Vec<(SeqKey, String)> }` · `diff_sequence` · `render::sequence_plan` · `create_sequence`.
+- 모델: ~~`nsql_ddl::Sequence { schema, name, comment, props: Vec<(SeqKey, String)> }` · `diff_sequence`~~ → **S-3 정정 = `nsql_ddl::Table`을 그릇으로**(schema · name · comment · options만 채움 · 되돌리기 · dirty · 서버 재확인 D-325가 `Table` 비교에 걸려 있어 그대로 탄다) · `OptKey` 시퀀스 열쇠 9 · `sequence_plan(d, orig, edit)` · `create_sequence(d, t)`(§11-3).
 - 위험: **다음 값 다시 잡기**와 MAX를 현재 값 아래로 내리는 변경 = 경고(중복 키 가능) — 미리보기에 현재 마지막 값과 함께 보인다. 그 밖은 정보 등급.
 - 문장은 **바뀐 속성만** 싣는다(`ALTER SEQUENCE s INCREMENT BY 5`).
-- MySQL · SQLite: 능력표 `sequences = None` → 진입 자체가 없다. MariaDB는 서버 판(10.3↑)을 보고 연다.
+- MySQL · SQLite: 능력표 `sequences` 빈 표 → 진입 자체가 없다. MariaDB 시퀀스 = **나중**(S-3에 넣지 않음 · 위 표의 MariaDB 열은 후속 조각 · `MARIADB_SEQUENCES` 삭제).
+- 코멘트 = PostgreSQL만(그 밖은 Blocked NotSupported) · Oracle 이름 변경 `RENAME a TO b`는 스키마 없이(자기 스키마만).
 
 ## 6. 뷰
 
@@ -222,7 +223,7 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 | S-0 ✅ | 팔레트 경로의 종류 검사(12-06 결함 수정) | 소 | — |
 | S-1 ✅ | 공통 바탕 = `EditKind` · 종류별 섹션 · 진입 판정 함수 하나 · 능력표 뼈대 · 문구 영역 — **12-06 fadd9fd0**(§11-1) | 중 | — |
 | S-2 ✅ | 저장 옵션(읽기 → 모델 · diff · 렌더 → Options 섹션) — **12-06 9876d5da**(§11-2) · 생성 DDL의 옵션 빈 곳 메우기는 떼어 S-5 선행으로 | 중 | S-1 |
-| S-3 | 시퀀스(읽기 · 모델 · Properties 섹션 · 새 시퀀스) + SQL Server `CACHE` · MariaDB 목록 | 중 | S-1 |
+| S-3 ✅ | 시퀀스(읽기 · 모델 · Properties 섹션 · 새 시퀀스) — **12-06 b9c1c3fd**(§11-3) · SQL Server `CACHE`는 편집기 읽기에 들어감(생성 DDL `gen.rs`의 CACHE 빈 곳은 S-5 선행과 함께) · MariaDB 목록 · 시퀀스 = 나중 | 중 | S-1 |
 | S-4 | 뷰(이름 · 코멘트 · 읽기 전용 컬럼 · [정의 열기]) | 소~중 | S-1 |
 | S-5 | (선행) 생성 DDL의 옵션 빈 곳 메우기(gen.rs의 PG `WITH` · `TABLESPACE` · SQL Server 압축 · `ON` = S-2에서 뗌) → 파티션 = 먼저 읽기 + 생성 DDL의 파티션 절(백업 원천) → 그다음 추가 · 삭제 · 새 테이블 | 대 | S-2 |
 | S-6 | SQLite 재생성(판정 함수 · 계획 · 묶음 실행 · 세 겹 · 기대는 뷰 찾기) | 대 | S-1 |
@@ -245,6 +246,16 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 - **§3-2 · §4와 달라진 점** ① Oracle 테이블스페이스 = `MOVE TABLESPACE x UPDATE INDEXES` 한 문장 ② Oracle 압축 = Cheap ③ PostgreSQL = fillfactor만 · 비우면 `RESET` ④ MySQL auto_increment 원천 = `SHOW CREATE TABLE` 글(MySQL 8.4 시험 컨테이너에서 ALTER 뒤에도 `information_schema` 옛 값 3 = 실측 · 61 §3) ⑤ 화면 = 켬/끔 · 고르기 옵션의 값 칸도 글 칸(true/false · 목록 값 직접 입력 · Space 토글만 · 체크 상자/목록 꼴은 남음) ⑥ 생성 DDL의 옵션 빈 곳 메우기 = 이번에 안 함 → S-5 선행.
 - **검증(개발)** = 작업공간 1,703/0/9 · clippy 1.99.1 + 1.100.0 ✓ · check-3os --quick ✓ · V1 `tbledit-options`(SQLite) 12/0 · `tbledit-options-srv`(시험용 컨테이너 PG 17 · MySQL 8.4 · SQL Server 2022 · 임시 `nsqlt_opt` · 끝에 DROP · 행 2 유지 확인) 40/0 · 회귀 `tbledit` 32/0 · `tbledit-ixopts` 30/0 · `tbledit-ixrename` 29/0 · `tbledit-ixcomment` 41/0 · 컨테이너 셋 stop 확인.
 - **미확인** = Oracle 옵션 실서버(허락 필요) · MariaDB · Windows/Linux · 크기 영향(`size.gui_bytes`) 미측정.
+
+### 11-3. S-3 구현 메모(12-06 · b9c1c3fd · 브랜치 `feat/tbledit-stage2-s3` · 앞 절보다 우선)
+
+- **모델** = §5의 별도 `Sequence` 대신 `nsql_ddl::Table`을 그릇으로(schema · name · comment · options) · `OptKey` 시퀀스 열쇠 9 = `SeqIncrement`(`increment`) · `SeqMin`(`min_value`) · `SeqMax`(`max_value`) · `SeqCache`(`cache`) · `SeqCycle`(`cycle`) · `SeqOrder`(`order`) · `SeqType`(`data_type`) · `SeqLast`(`last_value` · 읽기 전용) · `SeqRestart`(`restart` · 쓰기 전용 · 비우면 그대로).
+- **능력표** = `DdlCaps.sequences: &[OptSpec]`(빈 표 = 없음) · `options_of(kind)` · `SeqCaps` · `MARIADB_SEQUENCES` 삭제(§11-1 메모 정정).
+- **nsql-ddl** = `sequence_plan(d, orig, edit) -> Plan` · `create_sequence(d, t) -> Vec<Stmt>` · 절 꼴 = Oracle `NOCACHE/NOCYCLE/NOMINVALUE/NOORDER/RESTART START WITH n` · PostgreSQL · SQL Server `NO CYCLE/NO MAXVALUE/RESTART WITH n` · 캐시 0 = Oracle `NOCACHE` · PostgreSQL `CACHE 1` · SQL Server `NO CACHE` · 이름 변경 = Oracle `RENAME a TO b`(스키마 없이) · PostgreSQL `ALTER SEQUENCE … RENAME TO` · SQL Server `sp_rename` · 코멘트 = PostgreSQL만.
+- **nsql-catalog** = `sequence_edit_load`(그릇 = `TableEditData.options` + `detail.comment`) · Oracle 마지막 값 = `all_sequences.last_number`(캐시를 쓰면 실제보다 앞선 값 = 위험 판정에 보수적).
+- **앱** = `Req::TableEdit.seq` · `request_table_edit(…, seq)` · `ExplorerAction::NewSequence` · 메뉴 `seqnew`(Sequences 폴더 · "New Sequence…") · `edit_entry` = 테이블 · 시퀀스 · `tbledit_open_kind` · 탭 열쇠 `tbl:<host>/seq/<s>.<q>` · 제목 `Sequence: {0}` · 섹션 = Options(라벨 "Properties") · History · 기동 명령 `tbledit.open_seq:<s.q>` · `tbledit.new_seq:<s>` · 위험 검사 질의는 시퀀스에서 0(등급만).
+- **검증(개발)** = 작업공간 1,708/0/9 · clippy 1.99.1 + 1.100.0 ✓ · check-3os --quick ✓ · V1 `tbledit-seq`(시험 컨테이너 PG 17 · SQL Server 2022 · 임시 `nsqlt_seq` · `nsqlt_seq2` · 끝에 DROP) 29/0 = 적용 뒤 다른 접속의 다음 값 100 · 새 시퀀스 첫 값 1000 · 회귀 `tbledit` 32/0 · `tbledit-options` 12/0 · `tbledit-options-srv` 40/0 · `tbledit-ixopts` 30/0 · 컨테이너 stop.
+- **미확인** = Oracle 실서버(허락 필요 · `RESTART`는 18c↑) · MariaDB 시퀀스(안 넣음) · 우클릭 메뉴 · "새 시퀀스…" 항목의 화면 조작(기동 명령으로 같은 함수만 확인) · Windows/Linux · 크기.
 
 ## 12. 사용자 확인이 필요한 결정(✅ 12-06 D-586 · a~g · i = 사용자 확정(전부 권장안) · h · j = 권장안으로 둠 · 사용자 확인 대기)
 

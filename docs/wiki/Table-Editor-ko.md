@@ -17,10 +17,11 @@ Oracle · PostgreSQL · SQL Server · MySQL/MariaDB · SQLite에서 동작합니
 | 있는 테이블 | 탐색기에서 테이블 우클릭 ▸ **구조 편집…** |
 | 상세 패널에서 | 탐색기에서 테이블(또는 그 컬럼 · 인덱스 · 제약)을 고름 ▸ 객체 상세 줄 오른쪽의 작은 표 모양 아이콘을 누름 |
 | 새 테이블 | 탐색기에서 **Tables** 폴더 우클릭 ▸ **새 테이블…** |
+| 시퀀스(Oracle · PostgreSQL · SQL Server) | 탐색기에서 시퀀스 우클릭 ▸ **구조 편집…** · 새 시퀀스 = **Sequences** 폴더 우클릭 ▸ **새 시퀀스…** |
 | 명령 팔레트 | "구조 편집"(`obj.edit_structure` · 기본 키 없음 — 자주 쓰면 키맵에서 지정) |
 | SQL 본문에서 | 편집기에서 Ctrl을 누른 채 테이블 이름에 포인터를 올림 ▸ 카드의 **구조 편집…**([객체 링크](Object-Links-ko) 참고) |
 
-테이블마다 **테이블: 이름** 제목의 탭이 열립니다(새 테이블 = **새 테이블**). 아직 적용하지 않은 변경이 있으면 탭에 점이 붙습니다.
+테이블마다 **테이블: 이름** 제목의 탭이 열립니다(새 테이블 = **새 테이블** · 시퀀스 = **시퀀스: 이름**). 아직 적용하지 않은 변경이 있으면 탭에 점이 붙습니다.
 
 ### 라이선스가 없을 때
 
@@ -56,6 +57,8 @@ Oracle · PostgreSQL · SQL Server · MySQL/MariaDB · SQLite에서 동작합니
 - **인덱스 코멘트**(PostgreSQL · SQL Server · MySQL · MariaDB) — 인덱스 섹션의 넷째 열입니다. 바꾼 코멘트는 `COMMENT ON INDEX`(PostgreSQL) 또는 `MS_Description` 확장 속성(SQL Server)으로 적용합니다. MySQL · MariaDB는 코멘트만 바꾸는 문장이 없어 한 `ALTER TABLE` 문장 안에서 인덱스를 지우고 다시 만듭니다(경고로 표시). 컬럼이나 유니크를 바꿔 인덱스를 다시 만들 때도 코멘트는 그대로 남습니다. Oracle · SQLite에는 인덱스 코멘트가 없어 칸이 잠깁니다.
 - **인덱스 옵션**(PostgreSQL · SQL Server) — 인덱스 섹션의 옵션 열에 인덱스 옵션을 한 줄로 적습니다: PostgreSQL `USING <메서드>` · `INCLUDE (…)` · `WHERE <조건>` / SQL Server `CLUSTERED` · `INCLUDE (…)` · `WHERE <조건>`. 낱말은 대소문자와 순서를 가리지 않고(`WHERE` 뒤는 전부 조건), 편집기가 정규 꼴로 고쳐 적습니다 — 예: `include(a) using hash` → `USING hash INCLUDE (a)`. 데이터베이스가 받지 않는 절은 거절합니다. 서버에서 읽은 옵션은 인덱스를 잠그는 대신 이 칸에 보이고, 인덱스를 다시 만들어도 남습니다. 옵션을 바꾸면 인덱스를 다시 만듭니다. 컬럼 섹션에서 컬럼 이름을 바꿔도 조건 · 포함 컬럼 글 안의 이름은 바뀌지 않습니다. SQL Server에서는 바꾸려는 컬럼에 걸린 포함 컬럼 · 필터 조건 · 들어오는 외래 키 · 사용자 통계 · 계산 열을 미리보기 머리에 알립니다. 그 밖 데이터베이스의 인덱스 옵션은 종전처럼 잠깁니다.
 - **외래 키 정의** — 참조 칸은 `테이블(컬럼, …)` 뒤에 규칙을 붙여 적습니다. 예: `parent(id) ON DELETE SET NULL ON UPDATE CASCADE`. 규칙을 빼면 데이터베이스 기본(`NO ACTION`)입니다. 다른 스키마의 테이블은 `스키마.테이블`로 적습니다. Oracle에는 `ON UPDATE`가 없습니다. CHECK는 칸에 식을 적습니다.
+- **저장 옵션**(옵션 섹션) — 테이블 옵션 하나가 한 행이고 값 칸을 고칩니다: Oracle 테이블스페이스(`MOVE TABLESPACE … UPDATE INDEXES`로 옮김) · 압축 · 로깅 / PostgreSQL 테이블스페이스 · fillfactor(비우면 `RESET`) · `UNLOGGED` / MySQL · MariaDB 엔진 · 행 형식 · 기본 문자셋과 정렬(기존 컬럼은 그대로) · 다음 `AUTO_INCREMENT` 값 / SQL Server 데이터 압축. 테이블을 다시 쓰는 옵션은 경고로 표시하고 미리보기에 행 수를 보입니다. 테이블을 만들 때만 정할 수 있는 옵션(예: SQLite `WITHOUT ROWID` · `STRICT`)은 기존 테이블에서 잠깁니다.
+- **시퀀스 속성**(속성 섹션) — 증가 · 최솟값 · 최댓값 · 캐시 · 순환 · 순서(Oracle) · 타입(PostgreSQL · SQL Server는 새 시퀀스만) · 마지막 값(읽기 전용) · 다시 시작(값을 적으면 다음 값을 그 값으로 · 비우면 그대로). 바꾼 속성만 한 `ALTER SEQUENCE`로 보냅니다. 다시 시작과 최댓값 낮추기는 경고로 표시합니다. 시퀀스 코멘트는 PostgreSQL에서만 바꿀 수 있습니다.
 
 ### 인덱스 추가
 
@@ -134,7 +137,7 @@ Oracle · PostgreSQL · SQL Server · MySQL/MariaDB · SQLite에서 동작합니
 - **인덱스는 이름 · 유니크 · 컬럼과 컬럼별 정렬(ASC / DESC)입니다.** 콜레이션 · 인덱스 코멘트 · 데이터베이스별 옵션(인덱스 방식 · clustered · `INCLUDE` · `WHERE`)은 여기서 정할 수 없습니다. 이미 있는 인덱스의 컬럼이나 유니크 체크를 바꾸면 `DROP INDEX` 뒤 `CREATE INDEX`로 적용되며, 내림차순 컬럼은 내림차순으로 남습니다.
 - **잠긴 인덱스** — 편집기가 그대로 다시 만들 수 없는 인덱스는 이름 바꾸기와 삭제만 되고 컬럼 칸이 흐리게 나옵니다. 다음이 있는 인덱스입니다: 식(함수 기반) 컬럼(Oracle은 식 그대로, PostgreSQL · SQLite는 `(expression)`으로 보임) · 포함 컬럼(`INCLUDE`) · 필터(부분 인덱스) · 보통이 아닌 인덱스 종류(비트맵 · hash · GIN · clustered 등) · 앞머리 길이(MySQL) · 기본과 다른 NULL 순서나 연산자 클래스(PostgreSQL) · 컬럼과 다른 콜레이션(PostgreSQL · SQLite) · 그 밖의 상태 · 저장 속성(SQL Server의 비활성 · `IGNORE_DUP_KEY` · fill factor / Oracle의 숨김 · 압축 · 파티션). 잠긴 인덱스를 고르면 그리드 아래 한 줄이 편집기가 지키지 못하는 것을 알려 줍니다 — 예: "편집기가 지키지 못하는 것: 포함 컬럼(INCLUDE)". 그런 인덱스는 SQL 편집기에서 직접 고치십시오. 인덱스 속성을 읽지 못한 경우에는 서버에서 읽은 인덱스가 모두 이름 바꾸기 · 삭제 전용입니다.
 - **인덱스에서 읽지 않는 것** — 테이블스페이스 · PostgreSQL `NULLS NOT DISTINCT` · SQL Server 데이터 압축은 읽지 않고 그런 인덱스는 잠기지도 않으므로, 편집기가 그 인덱스를 다시 만들면 기본값으로 돌아갑니다. SQLite가 `UNIQUE` · `PRIMARY KEY` 제약 때문에 스스로 만든 인덱스(`sqlite_autoindex_…`)는 인덱스 목록에 나오지 않습니다. SQLite가 그런 인덱스의 삭제를 허용하지 않기 때문입니다.
-- 이 버전에 없는 것: 뷰 · 시퀀스 · 파티션 · 저장 옵션.
+- 이 버전에 없는 것: 뷰 · 파티션 · MariaDB 시퀀스.
 
 ## 설정
 
