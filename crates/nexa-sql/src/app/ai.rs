@@ -5905,6 +5905,25 @@ impl App {
         }
         // ★ 자체 시험(11-25 · T-518 · D-559): `ai.tool:<이름>|<k=v;k=v 인자>|<결과 파일>` = AI 백엔드 없이 도구 하나를 실행 경로
         //   (`ai_exec_tool`)로 돌리고 답을 파일에 적는다(읽기 도구 판정용 · 승인 관문은 지나지 않는다 = 격리 홈에서만).
+        // 자체 시험(12-07): `ai.preview:<이름>|<k=v;k=v>|<파일>` = 그 도구 호출의 승인 카드 미리보기 글을 파일에(없으면 `none`).
+        if let Some(rest) = id.strip_prefix("ai.preview:") {
+            if let Some((name, tail)) = rest.split_once('|') {
+                if let Some((kv, file)) = tail.rsplit_once('|') {
+                    let esc = |v: &str| v.replace('\\', "\\\\").replace('"', "\\\"");
+                    let body: Vec<String> = kv
+                        .split(';')
+                        .filter_map(|x| x.split_once('='))
+                        .map(|(k, v)| format!("\"{}\":\"{}\"", esc(k.trim()), esc(v)))
+                        .collect();
+                    let json = format!("{{{}}}", body.join(","));
+                    let text = self
+                        .ai_edit_preview(name, &json)
+                        .unwrap_or_else(|| "none".into());
+                    let _ = std::fs::write(file, text);
+                }
+            }
+            return true;
+        }
         if let Some(rest) = id.strip_prefix("ai.tool:") {
             if let (Some((name, tail)), true) =
                 (rest.split_once('|'), rest.matches('|').count() >= 2)

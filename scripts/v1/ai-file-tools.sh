@@ -39,6 +39,22 @@ expect "s6-save-as-blocked" "$V1_OUT/af-6.txt" "ok=false"
 expect_not "s6-still-no-tab-for-file" "$V1_OUT/af-6t.txt" "rec.md"
 expect "s7-sql-opens-in-tab" "$V1_OUT/af-7.txt" "ok=true"
 expect_not "no-panic-off" "$V1_OUT/af.stderr" "panicked"
+# A2 승인 카드 미리보기 · 미저장 탭 보호(설정 끔):
+#     p1 edit_file 미리보기      → 지우는 줄(plain note) · 더하는 줄(changed note)이 보인다 · 디스크는 그대로
+#     p2 write_file 새 파일 미리보기 → 더하는 줄이 보인다 · 파일은 안 생김
+#     d1 b.sql을 탭에서 고친 채(미저장) edit_file → ok=false(unsaved changes) · 디스크 그대로
+printf -- '-- typed by the user\n' > "$WK/paste.txt"
+v1_home en
+v1_gui afp "open:$W/in/a.sql,@after:1500:ai.preview:edit_file|path=notes.md;old_text=plain;new_text=changed|$O/af-p1.txt,@after:2200:ai.preview:write_file|path=notes/new.md;text=brand new line|$O/af-p2.txt,@after:3000:open:$W/in/b.sql,@after:4000:editor.paste:$W/paste.txt,@after:4800:ai.tool:edit_file|path=b.sql;old_text=SELECT 2;new_text=SELECT 3|$O/af-d1.txt,@after:6000:file.exit,@after:6500:toolbar.pick:project.exit_skip" 20
+expect "p1-preview-removed-line" "$V1_OUT/af-p1.txt" "plain note"
+expect "p1-preview-added-line" "$V1_OUT/af-p1.txt" "changed note"
+expect "p1-disk-untouched" "$WK/in/notes.md" "plain note"
+expect "p2-preview-new-file" "$V1_OUT/af-p2.txt" "brand new line"
+if [ ! -e "$WK/in/notes/new.md" ]; then v1_pass "p2-nothing-written"; else v1_failmsg "p2-nothing-written" "파일이 생겼다"; fi
+expect "d1-dirty-tab-refused" "$V1_OUT/af-d1.txt" "ok=false"
+expect "d1-says-unsaved" "$V1_OUT/af-d1.txt" "unsaved changes"
+expect "d1-disk-untouched" "$WK/in/b.sql" "SELECT 2"
+expect_not "no-panic-preview" "$V1_OUT/afp.stderr" "panicked"
 v1_home en
 v1_set "ai.edit_in_tabs=on"
 v1_gui afon "open:$W/in/a.sql,@after:1500:ai.tool:write_file|path=notes/on.md;text=x|$O/af-t1.txt,@after:2500:ai.tool:open_file|path=notes.md|$O/af-t2.txt,@after:4000:file.exit" 15

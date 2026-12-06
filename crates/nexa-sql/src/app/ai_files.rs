@@ -113,6 +113,39 @@ impl App {
         }
     }
 
+    /// ★ 승인 카드의 변경 미리보기(파일 도구 · 12-07): 디스크의 지금 글과 쓰려는 글의 전후 줄 — 편집기 도구의 미리보기와 같은 꼴
+    /// (`ai.diff_context` 줄 문맥 · 0 = 끔). 새 파일은 전부가 더해지는 줄이다. 읽을 수 없으면 None(실행 때 오류로 알린다).
+    pub(crate) fn ai_file_preview(&self, tool: &str, input: &str, ctx: usize) -> Option<String> {
+        let v = nsql_settings::json::parse(input).ok()?;
+        let g = |k: &str| ai::jstr(&v, k);
+        let (_, path) = self.ai_file_path(&g("path")).ok()?;
+        let cur = if path.is_file() {
+            let bytes = std::fs::read(&path).ok()?;
+            if bytes.len() as u64 > aif::FILE_MAX {
+                return None;
+            }
+            aif::decode(&bytes).ok()?.0.replace("\r\n", "\n")
+        } else {
+            String::new()
+        };
+        let new = match tool {
+            "write_file" => g("text").replace("\r\n", "\n"),
+            "edit_file" => {
+                let all = !matches!(g("replace_all").as_str(), "false" | "0" | "");
+                aif::plan_edit(&cur, &g("old_text"), &g("new_text"), all)
+                    .ok()?
+                    .0
+            }
+            _ => return None,
+        };
+        let head = self.ai_file_card(tool, &g("path"))?;
+        let body = ai::diff::preview(&cur, &new, ctx, 80);
+        if body.is_empty() {
+            return Some(format!("{head}\n{}", t(Msg::AiPreviewSame)));
+        }
+        Some(format!("{head}\n{}", ai::redact(&body)))
+    }
+
     /// 승인 카드 전에 알 수 있는 실패(파일 도구) — 경로 범위 · 설정 · 미저장 탭 · 대상 없음.
     pub(crate) fn ai_file_precheck(&self, name: &str, v: &Json) -> Option<String> {
         let g = |k: &str| ai::jstr(v, k);

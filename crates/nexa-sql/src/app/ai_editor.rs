@@ -638,6 +638,10 @@ impl App {
     /// ★ 변경 미리보기(승인 카드 본문 · 설정 `ai.diff_context` 0 = 끔): 편집기를 바꾸는 도구면 전후 줄 글 — 아니면 None.
     pub(crate) fn ai_edit_preview(&self, tool: &str, input: &str) -> Option<String> {
         let ctx = self.settings.int("ai.diff_context").clamp(0, 20) as usize;
+        // 파일 도구는 편집기를 보지 않으므로 채팅 탭이 활성이어도 미리보기를 낸다(12-07).
+        if ctx > 0 && matches!(tool, "write_file" | "edit_file") {
+            return self.ai_file_preview(tool, input, ctx);
+        }
         if ctx == 0 || self.ai_view_active() {
             return None;
         }
