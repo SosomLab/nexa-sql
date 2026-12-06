@@ -64,7 +64,7 @@
 
 - Oracle `all_tab_partitions.high_value`는 LONG 칸이다 — 이어 붙이거나 `WHERE`에 쓸 수 없으므로 칸 그대로 SELECT해 클라이언트에서 읽는다(LONG 칸 = 이어 붙이기 · WHERE 불가 · 12-06 Oracle 시나리오에서 `user_ind_expressions.column_expression`으로 확인한 제약).
 - 뷰의 check option: Oracle `all_constraints`(type `V`) · PostgreSQL `information_schema.views.check_option` · MySQL `information_schema.views.check_option` · SQL Server `sys.views.with_check_option`. 읽기 전용 표시다.
-- **생성 DDL의 빈 곳 메우기**(§2 표): 같은 읽기 결과를 `gen.rs`의 앱 조립 길이 쓰게 한다 — PostgreSQL 테이블 DDL의 `PARTITION BY` · `WITH(…)` · `TABLESPACE` · 자식의 `PARTITION OF … FOR VALUES` · SQL Server의 `ON <스킴>(<열>)` · `DATA_COMPRESSION` · 시퀀스 `CACHE` · MariaDB 시퀀스 목록. 객체 백업이 이 DDL을 쓰므로 **파티션 조각보다 먼저** 들어가야 한다(백업이 파티션 절을 잃으면 되살릴 수 없다).
+- **생성 DDL의 빈 곳 메우기**(§2 표): 같은 읽기 결과를 `gen.rs`의 앱 조립 길이 쓰게 한다 — PostgreSQL 테이블 DDL의 `PARTITION BY` · `WITH(…)` · `TABLESPACE` · 자식의 `PARTITION OF … FOR VALUES` · SQL Server의 `ON <스킴>(<열>)` · `DATA_COMPRESSION` · 시퀀스 `CACHE` · MariaDB 시퀀스 목록. 객체 백업이 이 DDL을 쓰므로 **파티션 조각보다 먼저** 들어가야 한다(백업이 파티션 절을 잃으면 되살릴 수 없다). — **✅ 12-06 ccec2ee6(S-5 선행 · §11-5)** = PostgreSQL `PARTITION BY` · `WITH(…)` · `TABLESPACE` · `UNLOGGED` · 자식 `PARTITION OF` · SQL Server `ON <스킴>(<열>)` / `ON <그룹>` · `DATA_COMPRESSION` · 시퀀스 `CACHE` · 남음 = MariaDB 시퀀스 목록 · PG 접근 방식(`USING`).
 
 ### 3-3. 능력표
 
@@ -225,7 +225,7 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 | S-2 ✅ | 저장 옵션(읽기 → 모델 · diff · 렌더 → Options 섹션) — **12-06 9876d5da**(§11-2) · 생성 DDL의 옵션 빈 곳 메우기는 떼어 S-5 선행으로 | 중 | S-1 |
 | S-3 ✅ | 시퀀스(읽기 · 모델 · Properties 섹션 · 새 시퀀스) — **12-06 b9c1c3fd**(§11-3) · SQL Server `CACHE`는 편집기 읽기에 들어감(생성 DDL `gen.rs`의 CACHE 빈 곳은 S-5 선행과 함께) · MariaDB 목록 · 시퀀스 = 나중 | 중 | S-1 |
 | S-4 ✅ | 뷰(이름 · 코멘트 · 읽기 전용 컬럼 · [정의 열기]) — **12-06 297adbd2**(§11-4) · 남음 = 이름 변경 경고의 의존 객체 수 · SQLite 뷰 이름 변경(S-6) | 소~중 | S-1 |
-| S-5 | (선행) 생성 DDL의 옵션 빈 곳 메우기(gen.rs의 PG `WITH` · `TABLESPACE` · SQL Server 압축 · `ON` = S-2에서 뗌) → 파티션 = 먼저 읽기 + 생성 DDL의 파티션 절(백업 원천) → 그다음 추가 · 삭제 · 새 테이블 | 대 | S-2 |
+| S-5 | (선행 ✅ 12-06 ccec2ee6 · §11-5) 생성 DDL의 옵션 빈 곳 메우기(gen.rs의 PG `WITH` · `TABLESPACE` · SQL Server 압축 · `ON` = S-2에서 뗌) → 파티션 = 먼저 읽기 + 생성 DDL의 파티션 절(백업 원천) → 그다음 추가 · 삭제 · 새 테이블 | 대 | S-2 |
 | S-6 | SQLite 재생성(판정 함수 · 계획 · 묶음 실행 · 세 겹 · 기대는 뷰 찾기) | 대 | S-1 |
 
 조각마다 브랜치 하나 · V2 → V1 시나리오 → main. 실서버 판정은 조각이 끝난 뒤 묶어서 허락을 받는다.
@@ -266,6 +266,12 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 - ★ **결함 수정(기존 · 테이블 포함)** = 적용 뒤 다시 읽기가 `orig().name`(옛 이름)으로 가서 이름 변경 계획 뒤 "not found" → 탭이 미적용(dirty)으로 남던 것 → 계획이 끝까지 성공했고 이름이 달라졌으면 `rename_orig(새 이름)` 뒤 읽기 · `TbTab.renamed_from`에 옛 이름 → 새 이름으로 실패하면 옛 이름으로 한 번 더(고친 스크립트가 이름 변경을 뺀 경우). 관찰 = 탭 열쇠는 옛 이름 그대로(같은 객체를 새 이름으로 다시 열면 탭이 하나 더 생길 수 있다).
 - **검증(개발)** = 작업공간 1,711/0/9 · clippy 1.99.1 + 1.100.0 ✓ · check-3os --quick ✓ · V1 `tbledit-view`(시험 컨테이너 PG 17 · MySQL 8.4 · SQL Server 2022 · 임시 `nsqlt_vt` · `nsqlt_v` → `nsqlt_v2` · 끝에 DROP) 35/0 · `tbledit-options` 14/0(⑤ 테이블 이름 변경 뒤 새 이름으로 다시 읽힘 추가) · 회귀 `tbledit` 32/0 · `tbledit-seq` 29/0 · `tbledit-options-srv` 40/0 · `tbledit-ixopts` 30/0 · `tbledit-ixrename` 29/0 · 컨테이너 stop.
 - **미확인** = Oracle 실서버 · [정의 열기] 버튼 화면 조작 · Windows/Linux · 크기.
+
+### 11-5. S-5 선행 구현 메모(12-06 · ccec2ee6 `fix(catalog)` · 브랜치 `feat/tbledit-stage2-s5a` · 앞 절보다 우선)
+
+- **gen.rs** = `close_table_body(…, tail, out)`(닫는 괄호 뒤 절) · PostgreSQL `pg_table_storage` → `PgStorage{head, tail, partition_of, children}` · 순수 `pg_storage_tail(part_key, reloptions, tablespace)` = ` PARTITION BY … WITH (…) TABLESPACE …` · `UNLOGGED` · 파티션 테이블 = 뒤에 파티션마다 `CREATE TABLE <자식> PARTITION OF <부모> <경계>;` · 파티션 하나의 DDL = `PARTITION OF` 한 문장(컬럼 줄 없음) · SQL Server `mssql_table_tail` → 순수 `mssql_tail(space, type, is_default, part_col, compression)` = ` ON [스킴]([열])` / 기본이 아닌 ` ON [그룹]` / ` WITH (DATA_COMPRESSION = ROW|PAGE)`(첫 파티션 값) · 시퀀스 DDL에 `CACHE n` / `NO CACHE` · 사전 질의 실패 = 종전 출력 그대로.
+- **검증(개발)** = 통합 시험(시험 컨테이너 PG 17 · MySQL 8.4 · MariaDB 11.4 · SQL Server 2022) 59/0/1 — 새 둘 = `pg_generated_ddl_keeps_storage_and_partitions`(지우고 생성 DDL 전체로 되살린 뒤 행이 맞는 파티션에) · `mssql_generated_ddl_keeps_compression_and_sequence_cache`(되살린 뒤 PAGE · 시퀀스 NO CACHE) · 단위 `storage_tails` · 작업공간 1,714/0/9 · clippy 1.99.1 + 1.100.0 ✓ · 컨테이너 넷 stop.
+- **미확인 · 한계** = SQL Server 파티션 스킴 · 파일 그룹 절 = 순수 함수 시험만(스킴이 있는 실제 테이블 없음) · 파티션별로 다른 압축 = 첫 파티션 값만 · PG 파티션 하나만 뽑은 DDL은 그 파티션에만 있는 인덱스 · 제약을 싣지 않음 · PG 접근 방식(`USING`) 미포함 · MariaDB 시퀀스 목록 = 여전히 안 함.
 
 ## 12. 사용자 확인이 필요한 결정(✅ 12-06 D-586 · a~g · i = 사용자 확정(전부 권장안) · h · j = 권장안으로 둠 · 사용자 확인 대기)
 
