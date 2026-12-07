@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-07 · T-563 툴팁 가림 수정 83cba9da**([journal 12-07 §8](journal/2026-12-07.md)) = 원인 = 그리기 순서(편집기 탭 툴팁을 옆 패널보다 먼저 그려 패널 글자가 덮음) → 팝업 층(`paint_seg_overlays`)으로 옮김 · 단위 시험 1 · nexa-sql 777/0/6 · check-3os --quick ✓ · 미push · **남음 = Windows 실기 확인(사용자)** · V1 시나리오는 탭 hover 기동 명령이 생길 때.
+>
 > ★ **12-07 저녁 · Windows 이어 받기**([journal 12-07 §7](journal/2026-12-07.md)) = 저장소 최신화(nexa-sql 155 · nexa-ui 4커밋 받음) · **T-563 접수(P1 · ☐ · 툴팁이 옆 패널 글자 뒤로 숨는다 · 사용자 캡처 · 조사 · 수정 미착수)** · 문서만 push · **다음 세션 시작점** = 아래 12-07 마감 줄 + T-563
 >
 > ★ **12-07 마감 · 다음 세션 시작점**([journal 12-07 §6](journal/2026-12-07.md)) = main = origin(008090b5까지 push · ci 47686930065 ✓ · integration 47686930064 ✓) · **v0.13.0 게시 전 채널 완료**(winget #498596 MERGED · Chocolatey 0.13.0 Approved · Homebrew · linux-repo ✓) · 미릴리스 = ffbe2acd(Claude CLI 내장 도구 차단) · 78e2bcc8(쓰기 승인 카드 미리보기) · b94fc311(perf 오브젝트 정리) · **사용자 결정 대기** = ① 평소 빌드 폴더 정리(`scripts/target-prune.sh --only debug --apply` · 269,867개 · 마감 배치 포함 여부) ② perf 기준선 갱신 ③ 위 세 커밋 릴리스 여부 ④ 132 §12 h · j · **실기 확인(Windows · Linux 포함)** = AI 파일 도구 링크 줄 · 실제 AI 턴 · CLI 내장 도구 차단(옛 CLI 판 호환) · 미니맵 위 커서 · 라이선스 창 Tab.

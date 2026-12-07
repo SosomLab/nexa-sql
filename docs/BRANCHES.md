@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `fix/t563-tab-tip-layer` | 2026-12-07(3dc3b189 위) | 2026-12-07 → main ff 병합·삭제 · clippy 두 판 ✓ · 시험 777/0/6 · check-3os --quick ✓ · 미push | 1 | 83cba9da fix(paint) 편집기 탭 툴팁을 팝업 층에서 그림(T-563) · [journal 12-07 §8](journal/2026-12-07.md) |
 | `perf-prune-objects` | 2026-12-07 새벽(macOS · 9104a275 위) | 2026-12-07 → main ff 병합·삭제 · 확인 측정 `target/perf/20261207-032359` REGRESS 0 · 미push | 1 | b94fc311 fix(scripts) perf.sh 빌드 단계 전 묵은 오브젝트 삭제 + `scripts/target-prune.sh`(T-561) · [journal 12-07 §5](journal/2026-12-07.md) |
 | `ai-file-preview` | 2026-12-07 새벽(macOS · ffbe2acd 위) | 2026-12-07 → main ff 병합·삭제 · fmt · clippy 두 판 ✓ · 시험 776/0/6 · V1 31/0 · check-3os --quick ✓ · 미push | 1 | 78e2bcc8 feat(ai) write_file · edit_file 승인 카드 변경 전후 미리보기 + V1 미리보기 · 미저장 탭 거절 · [journal 12-07 §4](journal/2026-12-07.md) |
 | `ai-cli-no-file-tools` | 2026-12-07 새벽(macOS · 14c183cb 위) | 2026-12-07 → main ff 병합·삭제 · fmt · clippy 두 판 ✓ · 시험 776/0/6 · check-3os --quick ✓ · 미push | 1 | ffbe2acd feat(ai) Claude CLI 내장 파일 도구 · 셸 차단(`--disallowedTools` · D-588) · [journal 12-07 §4](journal/2026-12-07.md) |
