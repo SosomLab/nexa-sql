@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-08 · 다음 세션 시작점 · v0.13.1 릴리스 진행 중**([journal 12-08 §1](journal/2026-12-08.md)) = 사용자 결정 v0.13.1(패치 · lite만 · 드라이버 0.1.20 그대로) · 담긴 것 = CLI 내장 도구 차단(ffbe2acd) · 쓰기 미리보기(78e2bcc8) · T-563 툴팁(83cba9da) · 게이트 verify full 실패 0 · perf REGRESS 0 · 버전 커밋 259fa4ea push · integration ✓ · ci = macOS 러너 미배정 취소 → 재실행 대기 · **태그 · 공개 · 게시 = 아직**(CI 뒤) · T-563 push ✓(c88defd6) · 결정 대기 = `target/debug` 오브젝트 정리 · perf 기준선 · 132 §12 h · j · 실기 = T-563 Windows · AI 파일 도구 · CLI 차단 · 미니맵 커서 · 라이선스 Tab.
+>
 > ★ **12-07 · T-563 툴팁 가림 수정 83cba9da**([journal 12-07 §8](journal/2026-12-07.md)) = 원인 = 그리기 순서(편집기 탭 툴팁을 옆 패널보다 먼저 그려 패널 글자가 덮음) → 팝업 층(`paint_seg_overlays`)으로 옮김 · 단위 시험 1 · nexa-sql 777/0/6 · check-3os --quick ✓ · 미push · **남음 = Windows 실기 확인(사용자)** · V1 시나리오는 탭 hover 기동 명령이 생길 때.
 >
 > ★ **12-07 저녁 · Windows 이어 받기**([journal 12-07 §7](journal/2026-12-07.md)) = 저장소 최신화(nexa-sql 155 · nexa-ui 4커밋 받음) · **T-563 접수(P1 · ☐ · 툴팁이 옆 패널 글자 뒤로 숨는다 · 사용자 캡처 · 조사 · 수정 미착수)** · 문서만 push · **다음 세션 시작점** = 아래 12-07 마감 줄 + T-563
