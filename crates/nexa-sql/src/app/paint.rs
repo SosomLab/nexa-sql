@@ -935,7 +935,6 @@ impl App {
     fn paint_seg_cards_explorer(&mut self, gfx: &mut Surface<'_>, env: &PaintEnv) {
         let PaintEnv {
             s,
-            wi,
             th,
             ui_px,
             view_mode,
@@ -955,10 +954,6 @@ impl App {
             if !view_mode {
                 self.grid.paint_footer_text(&mut dc, &th);
             }
-            // 미저장 탭의 "저장:" 줄 = 지금 열린 프로젝트 파일(복원·자동 저장 경로에서도 맞게 · 값 비교라 비용 0 · 사용자 10-07).
-            self.editors
-                .set_tip_saved_fallback(self.project.path.clone());
-            self.editors.paint_tooltip(&mut dc, &th, wi);
         }
         // ── 오브젝트 탐색기(자체 글꼴 크기 `explorer.font_size` · 기본 = 메뉴 글꼴 · 사용자 09-15)
         {
@@ -1040,6 +1035,12 @@ impl App {
             // (툴바 버튼 툴팁은 메뉴바 뒤 최상위에서 — 아래 메뉴바 블록 · 11-11.)
             // 툴바 그룹 드래그 고스트 — 편집기 위까지 나가므로 팝업 층에.
             self.tool_dock.paint_drag_overlay(&mut dc, &th);
+            // ★ 편집기 탭 툴팁(T-563 · 사용자 12-07 캡처): 종전에는 패널들(탐색기 · 검색 · 프로젝트 · AI · 확장 …)보다 **앞**에서 그려
+            //   카드가 편집기 밖으로 걸치면 뒤에 칠하는 패널의 글자가 카드 위에 덮였다 → 다른 툴팁과 같은 팝업 층에서 그린다.
+            // 미저장 탭의 "저장:" 줄 = 지금 열린 프로젝트 파일(복원·자동 저장 경로에서도 맞게 · 값 비교라 비용 0 · 사용자 10-07).
+            self.editors
+                .set_tip_saved_fallback(self.project.path.clone());
+            self.editors.paint_tooltip(&mut dc, &th, wi);
             self.find.paint_tooltip(&mut dc, &th);
             self.search.paint_tooltip(&mut dc, &th);
             self.project_panel.paint_tooltip(&mut dc, &th);
@@ -1214,6 +1215,40 @@ impl App {
             "alt" => "alt",
             "shift_right" => "shift_right",
             _ => "alt_shift",
+        }
+    }
+}
+
+#[cfg(test)]
+mod layer_order_tests {
+    /// T-563(12-07): 편집기 탭 툴팁은 패널들 뒤 — 팝업 층(`paint_seg_overlays`)에서 그린다. 패널 그리기보다 앞에 두면
+    /// 카드가 편집기 밖으로 걸칠 때 패널 글자가 카드를 덮는다(사용자 캡처). 그리기 순서 = 소스 순서라 글자 위치로 지킨다.
+    #[test]
+    fn tab_tooltip_is_painted_after_every_side_panel() {
+        let src = include_str!("paint.rs");
+        // 이 시험 본문(아래 낱말들)이 걸리지 않게 시험 모듈 앞까지만 본다.
+        let src = &src[..src.find("mod layer_order_tests").unwrap_or(src.len())];
+        let at = |needle: &str| {
+            src.find(needle)
+                .unwrap_or_else(|| panic!("missing: {needle}"))
+        };
+        let tip = at("self.editors.paint_tooltip(");
+        assert_eq!(src.matches("self.editors.paint_tooltip(").count(), 1);
+        assert!(
+            tip > at("fn paint_seg_overlays"),
+            "tab tooltip must be in the popup layer"
+        );
+        for panel in [
+            "self.explorer.paint(",
+            "self.search.paint(",
+            "self.project_panel.paint(",
+            "self.bm_panel.paint(",
+            "self.outline_panel.paint(",
+            "self.ai_panel.paint(",
+            "self.ext_panel.paint(",
+            "self.split_v.paint(",
+        ] {
+            assert!(tip > at(panel), "tab tooltip painted before {panel}");
         }
     }
 }
