@@ -512,6 +512,8 @@ pub enum CheckKind {
     PartitionRows,
     /// 테이블 전체를 다시 쓰는 옵션 변경이 건드리는 행 수(132 §4).
     RewriteRows,
+    /// 이름을 바꾸려는 뷰에 기대는 객체 수(132 §6 · T-525 12-08) — 옛 이름으로 부르는 객체는 이름 변경 뒤 깨진다.
+    Dependents,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1063,6 +1065,52 @@ fn recreate_around_rename(
         touched = true;
     }
     touched.then_some(out)
+}
+
+/// 뷰 이름 변경 전에 물어볼 검사(132 §6 · T-525 12-08): 이 뷰에 기대는 객체 수 한 행. 이름이 그대로면 없음.
+/// - SQL Server = `sys.sql_expression_dependencies`(뷰 · 프로시저 · 함수 · 트리거)
+/// - MySQL · MariaDB = 다른 뷰의 정의 글에 든 한정 이름(`` `db`.`v` `` — 서버가 정의를 그 꼴로 보관한다 · 루틴은 세지 못한다)
+/// - Oracle = `ALL_DEPENDENCIES`
+/// - PostgreSQL = 없음(의존 객체가 이름이 아니라 OID로 묶여 이름을 바꿔도 깨지지 않는다) · SQLite = 재생성 길이 따로 거절한다.
+#[must_use]
+pub fn view_rename_checks(d: Dialect, orig: &Table, edit: &Table) -> Vec<RiskCheck> {
+    if orig.name == edit.name || edit.name.trim().is_empty() || orig.name.is_empty() {
+        return Vec::new();
+    }
+    let q = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let sql = match d {
+        Dialect::Mssql => {
+            let br = |n: &str| format!("[{}]", n.replace(']', "]]"));
+            let schema = if orig.schema.is_empty() { "dbo" } else { &orig.schema };
+            format!(
+                "SELECT COUNT(DISTINCT referencing_id) FROM sys.sql_expression_dependencies WHERE referenced_id = OBJECT_ID(N{})",
+                q(&format!("{}.{}", br(schema), br(&orig.name)))
+            )
+        }
+        Dialect::Mysql => {
+            let bt = |n: &str| format!("`{}`", n.replace('`', "``"));
+            let schema = if orig.schema.is_empty() {
+                "DATABASE()".to_string()
+            } else {
+                q(&orig.schema)
+            };
+            format!(
+                "SELECT COUNT(*) FROM information_schema.views WHERE INSTR(view_definition, CONCAT('`', REPLACE({schema}, '`', '``'), '`.', {})) > 0",
+                q(&bt(&orig.name))
+            )
+        }
+        Dialect::Oracle => format!(
+            "SELECT COUNT(*) FROM all_dependencies WHERE referenced_owner = {} AND referenced_name = {} AND referenced_type = 'VIEW'",
+            q(&orig.schema),
+            q(&orig.name)
+        ),
+        _ => return Vec::new(),
+    };
+    vec![RiskCheck {
+        kind: CheckKind::Dependents,
+        target: orig.name.clone(),
+        sql,
+    }]
 }
 
 /// 적용 전에 물어볼 위험 검사 질의(전부 `SELECT COUNT(*)` 한 행 · 적용 전 이름 기준).

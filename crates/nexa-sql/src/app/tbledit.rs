@@ -597,6 +597,9 @@ pub(crate) fn preview_header(
             (CheckKind::RewriteRows, Some(n)) => s.push_str(&format!(
                 "-- {target}: the table has {n} row(s) - this change rewrites all of them and may lock the table\n"
             )),
+            (CheckKind::Dependents, Some(n)) => s.push_str(&format!(
+                "-- view {target}: {n} object(s) depend on it - they can break after the rename (they still use the old name)\n"
+            )),
             (CheckKind::DuplicateKeys, Some(n)) => {
                 s.push_str(&format!(
                     "-- {target}: {n} duplicate key group(s) - the constraint will fail\n"
@@ -1209,8 +1212,13 @@ impl App {
         );
         // 시퀀스는 세어 볼 행이 없다 — 위험(다시 잡기 · 최댓값 내리기)은 문장의 등급으로만 보인다.
         let is_table = tab.view.kind() == nsql_ddl::EditKind::Table;
-        let checks = if is_table && (prod || self.settings.flag("tbledit.risk_check")) {
+        let is_view = tab.view.kind() == nsql_ddl::EditKind::View;
+        let risk_on = prod || self.settings.flag("tbledit.risk_check");
+        let checks = if is_table && risk_on {
             nsql_ddl::risk_checks(d, &orig, &nsql_ddl::diff(&orig, tab.view.edited()))
+        } else if is_view && risk_on {
+            // 뷰 이름 변경: 이 뷰에 기대는 객체 수(132 §6 · T-525 12-08) — 같은 검사 통로 · 같은 설정.
+            nsql_ddl::view_rename_checks(d, &orig, tab.view.edited())
         } else {
             Vec::new()
         };

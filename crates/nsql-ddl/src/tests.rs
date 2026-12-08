@@ -1922,3 +1922,36 @@ fn create_table_with_partitions() {
         .sql
         .contains("PARTITION"));
 }
+
+/// 뷰 이름 변경 검사(132 §6 · T-525 12-08): 이름이 그대로면 없음 · 방언별 질의 · PostgreSQL은 깨지지 않으므로 없음.
+#[test]
+fn view_rename_checks_by_dialect() {
+    let orig = Table {
+        schema: "app".into(),
+        name: "v_old".into(),
+        ..Table::default()
+    };
+    let mut edit = orig.clone();
+    assert!(view_rename_checks(Dialect::Mssql, &orig, &edit).is_empty());
+    edit.name = "v_new".into();
+    let ms = view_rename_checks(Dialect::Mssql, &orig, &edit);
+    assert_eq!(ms.len(), 1);
+    assert_eq!(ms[0].kind, CheckKind::Dependents);
+    assert_eq!(ms[0].target, "v_old");
+    assert_eq!(
+        ms[0].sql,
+        "SELECT COUNT(DISTINCT referencing_id) FROM sys.sql_expression_dependencies WHERE referenced_id = OBJECT_ID(N'[app].[v_old]')"
+    );
+    let my = view_rename_checks(Dialect::Mysql, &orig, &edit);
+    assert_eq!(
+        my[0].sql,
+        "SELECT COUNT(*) FROM information_schema.views WHERE INSTR(view_definition, CONCAT('`', REPLACE('app', '`', '``'), '`.', '`v_old`')) > 0"
+    );
+    let ora = view_rename_checks(Dialect::Oracle, &orig, &edit);
+    assert!(ora[0].sql.contains("all_dependencies") && ora[0].sql.contains("'v_old'"));
+    assert!(view_rename_checks(Dialect::Postgres, &orig, &edit).is_empty());
+    assert!(view_rename_checks(Dialect::Sqlite, &orig, &edit).is_empty());
+    // 이름을 비우면 없음.
+    edit.name = " ".into();
+    assert!(view_rename_checks(Dialect::Mssql, &orig, &edit).is_empty());
+}
