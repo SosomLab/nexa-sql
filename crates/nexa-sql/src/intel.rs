@@ -308,6 +308,8 @@ struct ReqIn<'a> {
     doc: &'a str,
     symbols: &'a [(String, SymKind)],
     doc_words: &'a [String],
+    /// 문서의 변수 이름(`:x` · `&x` · `@x`) — 문서 낱말이 꺼진 자리에서 변수 접두일 때만 채운다(사용자 12-08).
+    bind_words: &'a [String],
     show_types: bool,
     functions: bool,
 }
@@ -669,6 +671,19 @@ impl Intel {
             };
             (d.outline.names(), words)
         };
+        // ★ 바인드·치환 변수(`:x` · `&x` · `@x`)는 문서 낱말 스위치와 따로 간다(사용자 12-08): 선언 없이 쓰기만 한 변수의 유일한 원천이
+        //   문서 낱말이라, 그것이 꺼지면(자기 감속 · `intel.document_words` 끔 · 창 방식) `:LONG`에 팝업이 아예 없었다. 접두가 변수
+        //   표식일 때만 문서(창 방식이면 캐럿 창)의 변수 이름을 따로 모은다 — 문서 낱말이 살아 있으면 거기 이미 들어 있다.
+        let sigil = |t: &str| matches!(t.as_bytes().first(), Some(b':' | b'&' | b'@'));
+        let words_live = !windowed && self.cfg.doc_words && !self.words_off.contains(&tab);
+        let bind_words: Vec<String> = if !sigil(&ctx.prefix) || words_live {
+            Vec::new()
+        } else if windowed {
+            sigil_words(slice)
+        } else {
+            let d = self.docs.get(&tab).expect("cache");
+            d.words.iter().filter(|w| sigil(w)).cloned().collect()
+        };
         let mut cands: Vec<Cand> = Vec::new();
         let show_types = self.cfg.show_types;
         // 컬럼 후보 = `이름 : 타입`(사용자 09-24) · 키 표식은 오른쪽 · 태그 = (객체 id, 순번)으로 상세 카드가 찾는다.
@@ -682,6 +697,7 @@ impl Intel {
             doc,
             symbols: &symbols,
             doc_words: &doc_words,
+            bind_words: &bind_words,
             show_types,
             functions,
         };
@@ -1448,6 +1464,20 @@ impl Intel {
         self.cands_expr_symbols(rq, cands);
         self.cands_expr_keywords(rq, cands);
         self.cands_expr_doc_words(rq, cands);
+        // 변수 이름(문서 낱말이 꺼진 자리에서만 채워진다 · 위 `bind_words`).
+        for w in rq.bind_words {
+            cands.push(Cand {
+                text: w.clone(),
+                kind: CandKind::Word,
+                detail: String::new(),
+                source: 6,
+                tag: 0,
+                mark: String::new(),
+                order: 0,
+                qualifier: String::new(),
+                layer: 0,
+            });
+        }
     }
 
     /// `cands_expr`의 가지 — 이름 지정 인자 `이름 => `(Oracle·PG · T-317)(T-248 잔여 세분화 · 본문 그대로).
@@ -2930,6 +2960,25 @@ fn param_names_in(text: &str) -> Vec<String> {
             }
         } else {
             i += 1;
+        }
+    }
+    out
+}
+
+/// 글 안의 변수 이름(`:x` · `&x` · `@x` · 문자열·주석 제외 · 대소문자 무시 중복 제거 · 상한 `DOC_WORDS_MAX`) — 창 방식의 변수 완성용.
+fn sigil_words(src: &str) -> Vec<String> {
+    let classes = nsql_script::lexer::classify(src);
+    let mut out: Vec<String> = Vec::new();
+    for w in outline::words(src, &classes) {
+        if out.len() >= DOC_WORDS_MAX {
+            break;
+        }
+        let t = w.text;
+        if t.len() >= 2
+            && matches!(t.as_bytes()[0], b':' | b'&' | b'@')
+            && !out.iter().any(|x| x.eq_ignore_ascii_case(t))
+        {
+            out.push(t.to_string());
         }
     }
     out
@@ -4802,6 +4851,75 @@ mod tests {
         assert!(
             !req(&mut it, &m, "SELECT * FROM hr.EMP."),
             "테이블 뒤 `.` = 없음"
+        );
+    }
+
+    /// ★ 바인드 변수 완성은 문서 낱말 스위치와 따로 간다(사용자 12-08 · 윈도우에서 `:LONG`에 팝업이 없던 자리): 문서 낱말이
+    ///   자기 감속으로 꺼진 탭 · `intel.document_words` 끔 · 창 방식(큰 파일) 어디서도 `:이름` 접두면 문서 안의 변수 이름이 뜬다 —
+    ///   그 밖의 문서 낱말은 여전히 섞이지 않는다 · 줄 끝이 CRLF여도 같다.
+    #[test]
+    fn bind_variables_survive_doc_words_off_degrade_and_window() {
+        let body = "SELECT :MRP_VRSN_ID AS A\r\n     , :LONG_TERM_YN AS B\r\n     , zzword AS C\r\n  FROM DUAL\r\n;\r\n\r\nSELECT\r\n";
+        let names =
+            |it: &Intel| -> Vec<String> { it.cands.iter().map(|c| c.text.clone()).collect() };
+        let ask = |it: &mut Intel, doc: &str| {
+            it.request(
+                7,
+                1,
+                doc,
+                doc.len(),
+                Some(Dialect::Oracle),
+                None,
+                Some(Point { x: 0, y: 0 }),
+                Rect::new(0, 0, 800, 600),
+                1.0,
+                &|_| None,
+            )
+        };
+        // ① 설정으로 문서 낱말을 끈 상태.
+        let mut c = cfg();
+        c.doc_words = false;
+        let mut it = Intel::new(c);
+        let doc = format!("{body}:LONG");
+        assert!(ask(&mut it, &doc), "문서 낱말 끔 = 변수는 뜬다");
+        assert_eq!(names(&it), [":LONG_TERM_YN"]);
+        // 변수 접두가 아니면 문서 낱말은 그대로 없다.
+        ask(&mut it, &format!("{body}zzw"));
+        assert!(
+            !names(&it).iter().any(|n| n == "zzword"),
+            "{:?}",
+            names(&it)
+        );
+        // ② 자기 감속으로 꺼진 탭(예산 0 = 늘 초과 → 두 번째부터 꺼짐).
+        let mut c = cfg();
+        c.doc_words = true;
+        c.budget_ms = 0;
+        let mut it = Intel::new(c);
+        ask(&mut it, &doc);
+        ask(&mut it, &doc);
+        assert_eq!(it.take_degraded(), Some(7), "꺼진 상태를 만든다");
+        assert!(ask(&mut it, &doc), "감속 뒤에도 변수는 뜬다");
+        assert_eq!(names(&it), [":LONG_TERM_YN"]);
+        ask(&mut it, &format!("{body}zzw"));
+        assert!(
+            !names(&it).iter().any(|n| n == "zzword"),
+            "{:?}",
+            names(&it)
+        );
+        // ③ 창 방식(문턱을 넘는 문서) — 캐럿 창 안의 변수.
+        let mut c = cfg();
+        c.doc_words = true;
+        c.max_doc_kb = 4;
+        let mut it = Intel::new(c);
+        let big = format!("{}{body}:MRP", "SELECT 1 FROM dual;\n\n".repeat(400));
+        assert!(ask(&mut it, &big), "창 방식 = 변수는 뜬다");
+        assert_eq!(names(&it), [":MRP_VRSN_ID"]);
+        it.pick("intel:0");
+        let acc = it.take_accept().expect("accept");
+        assert_eq!(
+            &big[acc.replace.start..acc.replace.end],
+            ":MRP",
+            "치환 = 표식 포함"
         );
     }
 
