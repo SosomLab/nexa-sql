@@ -1659,11 +1659,15 @@ struct PgStorage {
     children: Vec<(String, String)>,
 }
 
-/// 닫는 괄호 뒤 절을 순서대로 붙인다(파티션 키 → `WITH` → 테이블스페이스). 순수.
-fn pg_storage_tail(part_key: &str, reloptions: &str, tablespace: &str) -> String {
+/// 닫는 괄호 뒤 절을 순서대로 붙인다(파티션 키 → `USING` → `WITH` → 테이블스페이스 = 서버 문법 순서). 순수.
+/// 접근 방법(`USING`)은 기본 `heap`이면 싣지 않는다(T-525 · 132 §3-2 남음 — 종전에는 다른 방법으로 만든 테이블도 heap으로 되살아났다).
+fn pg_storage_tail(part_key: &str, access: &str, reloptions: &str, tablespace: &str) -> String {
     let mut t = String::new();
     if !part_key.is_empty() {
         t.push_str(&format!(" PARTITION BY {part_key}"));
+    }
+    if !access.is_empty() && access != "heap" {
+        t.push_str(&format!(" USING {}", ident(Dialect::Postgres, access)));
     }
     if !reloptions.is_empty() {
         t.push_str(&format!(" WITH ({reloptions})"));
@@ -1681,7 +1685,7 @@ fn pg_storage_tail(part_key: &str, reloptions: &str, tablespace: &str) -> String
 fn pg_table_storage(s: &mut dyn Session, o: &ObjectInfo) -> PgStorage {
     let mut st = PgStorage::default();
     let sql = format!(
-        "SELECT c.relpersistence::text, c.relkind::text, c.relispartition::text, COALESCE(pg_get_partkeydef(c.oid), ''), COALESCE(array_to_string(c.reloptions, ', '), ''), COALESCE(ts.spcname, ''), COALESCE(pg_get_expr(c.relpartbound, c.oid), ''), COALESCE((SELECT quote_ident(pn.nspname) || '.' || quote_ident(pc.relname) FROM pg_inherits i JOIN pg_class pc ON pc.oid = i.inhparent JOIN pg_namespace pn ON pn.oid = pc.relnamespace WHERE i.inhrelid = c.oid LIMIT 1), '') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace WHERE n.nspname = {} AND c.relname = {}",
+        "SELECT c.relpersistence::text, c.relkind::text, c.relispartition::text, COALESCE(pg_get_partkeydef(c.oid), ''), COALESCE(array_to_string(c.reloptions, ', '), ''), COALESCE(ts.spcname, ''), COALESCE(pg_get_expr(c.relpartbound, c.oid), ''), COALESCE((SELECT quote_ident(pn.nspname) || '.' || quote_ident(pc.relname) FROM pg_inherits i JOIN pg_class pc ON pc.oid = i.inhparent JOIN pg_namespace pn ON pn.oid = pc.relnamespace WHERE i.inhrelid = c.oid LIMIT 1), ''), COALESCE(am.amname, '') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace LEFT JOIN pg_am am ON am.oid = c.relam WHERE n.nspname = {} AND c.relname = {}",
         lit(&o.schema),
         lit(&o.name)
     );
@@ -1695,7 +1699,7 @@ fn pg_table_storage(s: &mut dyn Session, o: &ObjectInfo) -> PgStorage {
         st.head = "UNLOGGED ";
     }
     let is_child = matches!(col(r, 2).as_str(), "t" | "true");
-    st.tail = pg_storage_tail(&col(r, 3), &col(r, 4), &col(r, 5));
+    st.tail = pg_storage_tail(&col(r, 3), &col(r, 8), &col(r, 4), &col(r, 5));
     if is_child && !col(r, 6).is_empty() && !col(r, 7).is_empty() {
         st.partition_of = Some((col(r, 7), col(r, 6)));
         return st;
@@ -1719,7 +1723,8 @@ fn pg_table_storage(s: &mut dyn Session, o: &ObjectInfo) -> PgStorage {
 }
 
 /// SQL Server 테이블의 닫는 괄호 뒤 절(132 §3-2): 파티션 스킴 `ON [스킴]([열])` · 기본이 아닌 파일 그룹 `ON [그룹]` ·
-/// 데이터 압축 `WITH (DATA_COMPRESSION = …)`(첫 파티션의 값 — 파티션마다 다른 압축은 싣지 못한다). 실패 = 빈 글.
+/// 데이터 압축 `WITH (DATA_COMPRESSION = …)` — 파티션마다 압축이 다르면 `… ON PARTITIONS (…)`로 나눠 싣는다(T-525 · 132 남음 ·
+/// 종전 = 첫 파티션의 값 하나를 전체에). 실패 = 빈 글.
 fn mssql_table_tail(s: &mut dyn Session, o: &ObjectInfo) -> String {
     let sql = format!(
         "SELECT ds.name, ds.type, ISNULL(CAST(fg.is_default AS int), 0), ISNULL(c.name, ''), p.data_compression_desc FROM sys.indexes i JOIN sys.data_spaces ds ON ds.data_space_id = i.data_space_id LEFT JOIN sys.filegroups fg ON fg.data_space_id = ds.data_space_id LEFT JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.partition_ordinal = 1 LEFT JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id JOIN sys.partitions p ON p.object_id = i.object_id AND p.index_id = i.index_id AND p.partition_number = 1 WHERE i.object_id = OBJECT_ID({}) AND i.index_id IN (0, 1)",
@@ -1731,13 +1736,75 @@ fn mssql_table_tail(s: &mut dyn Session, o: &ObjectInfo) -> String {
     let Some(r) = rs.rows.first() else {
         return String::new();
     };
-    mssql_tail(
-        &col(r, 0),
-        &col(r, 1),
-        col(r, 2) == "1",
-        &col(r, 3),
-        &col(r, 4),
-    )
+    let (space, space_type, part_col) = (col(r, 0), col(r, 1), col(r, 3));
+    // 파티션 테이블만 파티션별 압축을 더 읽는다(질의 1 · 실패 = 첫 파티션 값 하나 = 종전 출력).
+    let mut parts: Vec<(u32, String)> = Vec::new();
+    if space_type.trim() == "PS" {
+        let psql = format!(
+            "SELECT p.partition_number, p.data_compression_desc FROM sys.partitions p WHERE p.object_id = OBJECT_ID({}) AND p.index_id IN (0, 1) ORDER BY p.partition_number",
+            lit(&qfull(Dialect::Mssql, o))
+        );
+        if let Ok(prs) = query(s, &psql) {
+            parts = prs
+                .rows
+                .iter()
+                .filter_map(|pr| Some((col(pr, 0).trim().parse().ok()?, col(pr, 1))))
+                .collect();
+        }
+    }
+    if parts.is_empty() {
+        parts.push((1, col(r, 4)));
+    }
+    mssql_tail(&space, &space_type, col(r, 2) == "1", &part_col, &parts)
+}
+
+/// 파티션별 압축 → `WITH (…)` 안의 글. 순수. 전부 같으면 `DATA_COMPRESSION = X` 하나(NONE · 그 밖 = 빈 글) ·
+/// 다르면 ROW · PAGE인 파티션만 `DATA_COMPRESSION = X ON PARTITIONS (1, 3 TO 5)`로(적지 않은 파티션 = 서버 기본 NONE).
+/// 컬럼스토어 같은 그 밖 값은 테이블 옵션이 아니므로 싣지 않는다.
+fn mssql_compression(parts: &[(u32, String)]) -> String {
+    let norm = |c: &str| c.trim().to_ascii_uppercase();
+    let Some(first) = parts.first().map(|p| norm(&p.1)) else {
+        return String::new();
+    };
+    if parts.iter().all(|p| norm(&p.1) == first) {
+        return match first.as_str() {
+            "ROW" | "PAGE" => format!("DATA_COMPRESSION = {first}"),
+            _ => String::new(),
+        };
+    }
+    let mut out: Vec<String> = Vec::new();
+    for kind in ["ROW", "PAGE"] {
+        let mut nums: Vec<u32> = parts
+            .iter()
+            .filter(|p| norm(&p.1) == kind)
+            .map(|p| p.0)
+            .collect();
+        nums.sort_unstable();
+        nums.dedup();
+        if nums.is_empty() {
+            continue;
+        }
+        // 이어진 번호는 `a TO b`로 묶는다.
+        let mut runs: Vec<String> = Vec::new();
+        let mut i = 0;
+        while i < nums.len() {
+            let mut j = i;
+            while j + 1 < nums.len() && nums[j + 1] == nums[j] + 1 {
+                j += 1;
+            }
+            runs.push(if j > i {
+                format!("{} TO {}", nums[i], nums[j])
+            } else {
+                nums[i].to_string()
+            });
+            i = j + 1;
+        }
+        out.push(format!(
+            "DATA_COMPRESSION = {kind} ON PARTITIONS ({})",
+            runs.join(", ")
+        ));
+    }
+    out.join(", ")
 }
 
 /// 위 질의의 한 행 → 절. 순수.
@@ -1746,7 +1813,7 @@ fn mssql_tail(
     space_type: &str,
     is_default: bool,
     part_col: &str,
-    compression: &str,
+    parts: &[(u32, String)],
 ) -> String {
     let br = |n: &str| format!("[{}]", n.replace(']', "]]"));
     let mut t = String::new();
@@ -1755,9 +1822,9 @@ fn mssql_tail(
     } else if !space.is_empty() && !is_default {
         t.push_str(&format!(" ON {}", br(space)));
     }
-    let comp = compression.trim().to_ascii_uppercase();
-    if matches!(comp.as_str(), "ROW" | "PAGE") {
-        t.push_str(&format!(" WITH (DATA_COMPRESSION = {comp})"));
+    let comp = mssql_compression(parts);
+    if !comp.is_empty() {
+        t.push_str(&format!(" WITH ({comp})"));
     }
     t
 }
@@ -2391,31 +2458,71 @@ mod tests {
     #[test]
     fn storage_tails() {
         use super::{mssql_tail, pg_storage_tail};
-        assert_eq!(pg_storage_tail("", "", ""), "");
+        let one = |c: &str| vec![(1u32, c.to_string())];
+        let many = |v: &[(u32, &str)]| {
+            v.iter()
+                .map(|(n, c)| (*n, c.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pg_storage_tail("", "", "", ""), "");
+        // 접근 방법: 기본 heap은 싣지 않는다 · 그 밖은 파티션 키 뒤 · WITH 앞.
         assert_eq!(
-            pg_storage_tail("RANGE (created)", "fillfactor=70, autovacuum_enabled=false", "fast"),
+            pg_storage_tail("", "heap", "fillfactor=70", ""),
+            " WITH (fillfactor=70)"
+        );
+        assert_eq!(
+            pg_storage_tail("RANGE (yr)", "columnar", "", "fast"),
+            " PARTITION BY RANGE (yr) USING columnar TABLESPACE fast"
+        );
+        assert_eq!(
+            pg_storage_tail("RANGE (created)", "", "fillfactor=70, autovacuum_enabled=false", "fast"),
             " PARTITION BY RANGE (created) WITH (fillfactor=70, autovacuum_enabled=false) TABLESPACE fast"
         );
         assert_eq!(
-            pg_storage_tail("", "", "Fast TS"),
+            pg_storage_tail("", "", "", "Fast TS"),
             " TABLESPACE \"Fast TS\""
         );
         // SQL Server: 기본 파일 그룹은 싣지 않는다 · 스킴은 분할 열과 함께 · 압축 NONE은 싣지 않는다.
-        assert_eq!(mssql_tail("PRIMARY", "FG", true, "", "NONE"), "");
+        assert_eq!(mssql_tail("PRIMARY", "FG", true, "", &one("NONE")), "");
         assert_eq!(
-            mssql_tail("FG2", "FG", false, "", "PAGE"),
+            mssql_tail("FG2", "FG", false, "", &one("PAGE")),
             " ON [FG2] WITH (DATA_COMPRESSION = PAGE)"
         );
         assert_eq!(
-            mssql_tail("ps_year", "PS", false, "created", "NONE"),
+            mssql_tail("ps_year", "PS", false, "created", &one("NONE")),
             " ON [ps_year]([created])"
         );
         assert_eq!(
-            mssql_tail("", "", false, "", "row"),
+            mssql_tail("", "", false, "", &one("row")),
             " WITH (DATA_COMPRESSION = ROW)"
         );
+        // 파티션마다 다른 압축: 종류별로 번호를 묶는다(이어진 번호 = TO) · NONE인 파티션은 적지 않는다.
+        assert_eq!(
+            mssql_tail(
+                "ps_year",
+                "PS",
+                false,
+                "created",
+                &many(&[(1, "NONE"), (2, "PAGE"), (3, "ROW"), (4, "ROW"), (5, "ROW"), (6, "PAGE")])
+            ),
+            " ON [ps_year]([created]) WITH (DATA_COMPRESSION = ROW ON PARTITIONS (3 TO 5), DATA_COMPRESSION = PAGE ON PARTITIONS (2, 6))"
+        );
+        // 파티션이 여럿이어도 전부 같으면 종전처럼 한 값.
+        assert_eq!(
+            mssql_tail(
+                "ps_year",
+                "PS",
+                false,
+                "created",
+                &many(&[(1, "PAGE"), (2, "page")])
+            ),
+            " ON [ps_year]([created]) WITH (DATA_COMPRESSION = PAGE)"
+        );
         // 컬럼스토어 같은 그 밖 값은 테이블 옵션이 아니다 — 싣지 않는다.
-        assert_eq!(mssql_tail("PRIMARY", "FG", true, "", "COLUMNSTORE"), "");
+        assert_eq!(
+            mssql_tail("PRIMARY", "FG", true, "", &one("COLUMNSTORE")),
+            ""
+        );
     }
 
     /// 실측한 다섯 상태(비활성, 신뢰 안 됨, 복제 제외) → 문장(T-527 · 조건별 독립 영향).

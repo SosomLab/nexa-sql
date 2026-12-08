@@ -3201,6 +3201,118 @@ fn mssql_generated_ddl_keeps_compression_and_sequence_cache() {
     let _ = s.commit();
 }
 
+/// T-525(12-08 · 132 남음): 기본이 아닌 접근 방법으로 만든 테이블의 생성 DDL이 `USING`을 싣고, 그 DDL로 되살려도 방법이 같다.
+/// 접근 방법은 heap 처리기를 다른 이름으로 등록해 만든다(슈퍼유저 필요 — 못 만들면 판정 없이 끝낸다).
+#[test]
+fn pg_generated_ddl_keeps_access_method() {
+    let Some(mut s) = gen_session("NSQL_PG_URL", Dialect::Postgres) else {
+        return;
+    };
+    let schema = nsql_catalog::current_schema(&mut *s).expect("schema");
+    let _ = gen_exec(&mut s, "DROP TABLE IF EXISTS nsqlt_am");
+    let _ = gen_exec(&mut s, "DROP ACCESS METHOD IF EXISTS nsqlt_heap2");
+    let _ = s.commit();
+    if gen_exec(
+        &mut s,
+        "CREATE ACCESS METHOD nsqlt_heap2 TYPE TABLE HANDLER heap_tableam_handler",
+    )
+    .is_err()
+    {
+        let _ = s.rollback();
+        eprintln!("skip: CREATE ACCESS METHOD 권한 없음");
+        return;
+    }
+    gen_exec(
+        &mut s,
+        "CREATE TABLE nsqlt_am (id integer NOT NULL) USING nsqlt_heap2 WITH (fillfactor = 80)",
+    )
+    .expect("create");
+    let _ = s.commit();
+    let ddl = gen_table_ddl(&mut s, &schema, "nsqlt_am");
+    assert!(
+        ddl.contains(") USING nsqlt_heap2 WITH (fillfactor=80);"),
+        "{ddl}"
+    );
+    gen_exec(&mut s, "DROP TABLE nsqlt_am").expect("drop");
+    gen_exec(&mut s, &gen_create_stmt(&ddl))
+        .unwrap_or_else(|e| panic!("recreate: {} · {ddl}", e.message));
+    let r = gen_exec(
+        &mut s,
+        "SELECT am.amname::text FROM pg_class c JOIN pg_am am ON am.oid = c.relam WHERE c.relname = 'nsqlt_am'",
+    )
+    .expect("select");
+    let rs = r.result_sets.first().expect("rows");
+    assert!(
+        format!("{:?}", rs.rows[0][0]).contains("nsqlt_heap2"),
+        "{:?}",
+        rs.rows
+    );
+    let _ = gen_exec(&mut s, "DROP TABLE nsqlt_am");
+    let _ = gen_exec(&mut s, "DROP ACCESS METHOD nsqlt_heap2");
+    let _ = s.commit();
+}
+
+/// T-525(12-08 · 132 남음): 파티션마다 압축이 다른 SQL Server 테이블 — 생성 DDL이 `ON PARTITIONS`로 나눠 싣고, 되살려도 파티션별 값이 같다.
+#[test]
+fn mssql_generated_ddl_keeps_per_partition_compression() {
+    let Some(mut s) = gen_session("NSQL_MSSQL_URL", Dialect::Mssql) else {
+        return;
+    };
+    let schema = nsql_catalog::current_schema(&mut *s).expect("schema");
+    let cleanup = |s: &mut Box<dyn nsql_core::Session>| {
+        let _ = gen_exec(s, "DROP TABLE IF EXISTS nsqlt_pcomp");
+        let _ = gen_exec(
+            s,
+            "IF EXISTS (SELECT 1 FROM sys.partition_schemes WHERE name = N'nsqlt_ps') DROP PARTITION SCHEME nsqlt_ps",
+        );
+        let _ = gen_exec(
+            s,
+            "IF EXISTS (SELECT 1 FROM sys.partition_functions WHERE name = N'nsqlt_pf') DROP PARTITION FUNCTION nsqlt_pf",
+        );
+        let _ = s.commit();
+    };
+    cleanup(&mut s);
+    gen_exec(
+        &mut s,
+        "CREATE PARTITION FUNCTION nsqlt_pf (int) AS RANGE LEFT FOR VALUES (10, 20, 30)",
+    )
+    .expect("pf");
+    gen_exec(
+        &mut s,
+        "CREATE PARTITION SCHEME nsqlt_ps AS PARTITION nsqlt_pf ALL TO ([PRIMARY])",
+    )
+    .expect("ps");
+    gen_exec(
+        &mut s,
+        "CREATE TABLE nsqlt_pcomp (id int NOT NULL, name varchar(20)) ON nsqlt_ps(id) WITH (DATA_COMPRESSION = PAGE ON PARTITIONS (2), DATA_COMPRESSION = ROW ON PARTITIONS (3 TO 4))",
+    )
+    .expect("create");
+    let _ = s.commit();
+    let ddl = gen_table_ddl(&mut s, &schema, "nsqlt_pcomp");
+    assert!(
+        ddl.contains(
+            ") ON [nsqlt_ps]([id]) WITH (DATA_COMPRESSION = ROW ON PARTITIONS (3 TO 4), DATA_COMPRESSION = PAGE ON PARTITIONS (2));"
+        ),
+        "{ddl}"
+    );
+    gen_exec(&mut s, "DROP TABLE nsqlt_pcomp").expect("drop");
+    let a = ddl.find("CREATE TABLE").expect("CREATE TABLE");
+    let b = ddl[a..].find(";\n").expect("문장 끝") + a;
+    gen_exec(&mut s, &ddl[a..b]).unwrap_or_else(|e| panic!("recreate: {} · {ddl}", e.message));
+    let r = gen_exec(
+        &mut s,
+        "SELECT STRING_AGG(CAST(p.partition_number AS varchar(10)) + '=' + p.data_compression_desc, ',') WITHIN GROUP (ORDER BY p.partition_number) FROM sys.partitions p WHERE p.object_id = OBJECT_ID(N'nsqlt_pcomp') AND p.index_id IN (0, 1)",
+    )
+    .expect("select");
+    let rs = r.result_sets.first().expect("rows");
+    assert!(
+        format!("{:?}", rs.rows[0][0]).contains("1=NONE,2=PAGE,3=ROW,4=ROW"),
+        "{:?}",
+        rs.rows
+    );
+    cleanup(&mut s);
+}
+
 #[test]
 fn pg_generated_ddl_keeps_identity() {
     let Some(mut s) = gen_session("NSQL_PG_URL", Dialect::Postgres) else {
