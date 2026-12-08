@@ -184,9 +184,14 @@ pub(crate) struct Intel {
     prefix_now: String,
     text_w: i32,
     /// ★ 자기 감속(09-24 §187): 예산(`intel.budget_ms`) 초과가 **연속 2회**면 그 탭의 문서 낱말을 끈다(`words_off`) · 호스트에 한 번 알림.
-    over_streak: u8,
+    ///   ★ 횟수는 **탭별**(12-09 · 종전 = 전역 하나라 탭 1에서 한 번 · 탭 2에서 한 번 느리면 탭 2가 꺼졌다).
+    over_streak: HashMap<u64, u8>,
     words_off: HashSet<u64>,
     degraded: Option<u64>,
+    /// ★ 다시 켜기(12-09 · 사용자 "계속 진행"): 꺼진 탭이 예산의 절반 안에 **연속 `REARM_FAST`회** 들어오면 문서 낱말을 다시 켠다 ·
+    ///   탭마다 `REARM_MAX`번까지만(켜면 다시 느려지는 문서에서 켜짐·꺼짐이 되풀이되지 않게) · 예산·문서 낱말 설정이 바뀌면 전부 초기화.
+    fast_streak: HashMap<u64, u8>,
+    rearmed: HashMap<u64, u8>,
     /// ★ 상세 카드 머무름(사용자 09-24 · hover 효과 규칙과 같은 사상 = 사건은 목표 **덮어쓰기만** · 틱이 머문 마지막 목표만 넘김):
     ///   `card_want` = 마지막 강조 행(index · 바뀐 시각) · `card_shown` = 카드가 보이는 행. 첫 대상은 즉시, 그 뒤는 `card_settle_ms` 머문 뒤.
     card_want: Option<(usize, Instant)>,
@@ -231,6 +236,10 @@ pub(crate) struct Intel {
 const MRU_MAX: usize = 20;
 /// 문서 단어 상한(큰 문서 보호).
 const DOC_WORDS_MAX: usize = 5000;
+/// 자기 감속으로 꺼진 탭의 문서 낱말을 다시 켜는 데 필요한 연속 "빠른 요청"(예산의 절반 이내) 수.
+const REARM_FAST: u8 = 8;
+/// 한 탭에서 다시 켜 주는 횟수 상한(넘으면 설정을 바꾸거나 앱을 다시 띄울 때까지 꺼진 채).
+const REARM_MAX: u8 = 2;
 
 /// `request`의 후보 보조(220차 · 종전 클로저 · `show_types`만 밖에서 받는다).
 fn push_col(
@@ -394,9 +403,11 @@ impl Intel {
             icon_kinds: Vec::new(),
             prefix_now: String::new(),
             text_w: 0,
-            over_streak: 0,
+            over_streak: HashMap::new(),
             words_off: HashSet::new(),
             degraded: None,
+            fast_streak: HashMap::new(),
+            rearmed: HashMap::new(),
             card_want: None,
             card_shown: None,
             cands: Vec::new(),
@@ -431,6 +442,13 @@ impl Intel {
         if !cfg.enabled {
             self.close();
             self.docs.clear();
+        }
+        // 예산·문서 낱말 설정을 바꿨으면 자기 감속을 처음부터 다시 잰다(꺼진 탭이 설정을 고쳐도 안 돌아오던 자리 · 12-09).
+        if cfg.budget_ms != self.cfg.budget_ms || cfg.doc_words != self.cfg.doc_words {
+            self.words_off.clear();
+            self.over_streak.clear();
+            self.fast_streak.clear();
+            self.rearmed.clear();
         }
         self.cfg = cfg;
     }
@@ -898,18 +916,36 @@ impl Intel {
             }
         }
         self.due = None;
-        let ms = t0.elapsed().as_millis();
+        let took = t0.elapsed();
+        let ms = took.as_millis();
         // 예산 비교는 Duration으로(정수 ms 비교는 1 ms 아래를 못 본다 · 예산 0 = 늘 초과).
-        let over = t0.elapsed() > Duration::from_millis(self.cfg.budget_ms);
+        let budget = Duration::from_millis(self.cfg.budget_ms);
+        let over = took > budget;
         self.over_budget = over.then_some((self.cands.len(), ms));
-        // 자기 감속: 연속 2회 초과 → 그 탭의 문서 낱말 끔(다음 요청부터) · 호스트에 한 번 알림.
+        // 자기 감속: 그 탭에서 연속 2회 초과 → 그 탭의 문서 낱말 끔(다음 요청부터) · 호스트에 한 번 알림.
         if over {
-            self.over_streak = self.over_streak.saturating_add(1);
-            if self.over_streak >= 2 && self.words_off.insert(tab) {
+            self.fast_streak.remove(&tab);
+            let n = self.over_streak.entry(tab).or_insert(0);
+            *n = n.saturating_add(1);
+            if *n >= 2 && self.words_off.insert(tab) {
                 self.degraded = Some(tab);
             }
         } else {
-            self.over_streak = 0;
+            self.over_streak.remove(&tab);
+            if self.words_off.contains(&tab) {
+                // 다시 켜기: 예산의 절반 안(예산 0이면 해당 없음)에 연속으로 들어올 때만 센다.
+                if took <= budget / 2 && self.rearmed.get(&tab).copied().unwrap_or(0) < REARM_MAX {
+                    let n = self.fast_streak.entry(tab).or_insert(0);
+                    *n = n.saturating_add(1);
+                    if *n >= REARM_FAST {
+                        self.words_off.remove(&tab);
+                        self.fast_streak.remove(&tab);
+                        *self.rearmed.entry(tab).or_insert(0) += 1;
+                    }
+                } else {
+                    self.fast_streak.remove(&tab);
+                }
+            }
         }
         true
     }
@@ -5156,6 +5192,73 @@ mod tests {
         }
         assert_eq!(it.take_degraded(), Some(7));
         assert_eq!(it.take_degraded(), None, "한 번만");
+    }
+
+    /// ★ 자기 감속 보완(12-09): ① 연속 초과는 **탭별**로 센다 ② 예산·문서 낱말 설정을 바꾸면 꺼진 표시가 풀린다 ③ 꺼진 탭이
+    ///   예산의 절반 안에 연속 `REARM_FAST`회 들어오면 다시 켜진다 — 탭마다 `REARM_MAX`번까지만.
+    #[test]
+    fn degrade_is_per_tab_and_rearms() {
+        // 문서 낱말이 꺼져도 후보(키워드)가 남는 접두 — 후보가 없으면 요청이 일찍 끝나 시간을 재지 않는다.
+        let doc = "SELECT sezzword FROM emp WHERE se";
+        let rev = std::cell::Cell::new(0u64);
+        let ask = |it: &mut Intel, tab: u64| -> bool {
+            rev.set(rev.get() + 1);
+            let _ = it.request(
+                tab,
+                rev.get(),
+                doc,
+                doc.len(),
+                Some(Dialect::Oracle),
+                None,
+                Some(Point { x: 0, y: 0 }),
+                Rect::new(0, 0, 800, 600),
+                1.0,
+                &|_| None,
+            );
+            it.cands.iter().any(|c| c.text == "sezzword")
+        };
+        let mut slow = cfg();
+        slow.budget_ms = 0; // 늘 초과
+        slow.doc_words = true;
+        slow.keywords = true;
+        // ① 탭별: 탭 1에서 한 번 · 탭 2에서 한 번 = 아무도 꺼지지 않는다 · 탭 2에서 한 번 더 = 탭 2만.
+        let mut it = Intel::new(slow.clone());
+        ask(&mut it, 1);
+        ask(&mut it, 2);
+        assert_eq!(
+            it.take_degraded(),
+            None,
+            "서로 다른 탭의 초과를 합치지 않는다"
+        );
+        ask(&mut it, 2);
+        assert_eq!(it.take_degraded(), Some(2));
+        // ② 설정 변경 = 초기화.
+        let mut roomy = slow.clone();
+        roomy.budget_ms = 500;
+        it.set_cfg(roomy);
+        assert!(ask(&mut it, 2), "예산을 바꾸면 꺼진 탭이 돌아온다");
+        // ③ 다시 켜기(설정 변경 없이 — 시험은 예산 칸만 직접 바꿔 "문서가 빨라진" 상황을 만든다).
+        let mut it = Intel::new(slow);
+        let degrade = |it: &mut Intel| {
+            it.cfg.budget_ms = 0;
+            ask(it, 7);
+            ask(it, 7);
+            it.cfg.budget_ms = 500;
+        };
+        for round in 0..=REARM_MAX {
+            degrade(&mut it);
+            for i in 0..REARM_FAST {
+                assert!(
+                    !ask(&mut it, 7),
+                    "round {round} · 빠른 요청 {i}: 아직 꺼진 채"
+                );
+            }
+            assert_eq!(
+                ask(&mut it, 7),
+                round < REARM_MAX,
+                "round {round}: 상한 안에서만 다시 켜진다"
+            );
+        }
     }
 
     /// ★ 문법 절 기반 키워드(사용자 09-24 "SQLite SELECT 목록에 HAVING?"): SELECT 목록 = HAVING 없음 · GROUP BY 뒤 = HAVING · 문장 시작 =
