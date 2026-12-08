@@ -25,6 +25,8 @@ pub(crate) struct SessRow {
     pub id: u64,
     /// 서버 묶음 이름(접속 설명 · 같은 서버 = 같은 글).
     pub server: String,
+    /// 서버 정보 한 줄(`DBMS 판 · 에디션 · 로그인 · 현재 DB` · T-466) — 머리줄에 흐리게 덧붙인다 · 빈 글 = 아직 모름.
+    pub info: String,
     pub shared: bool,
     pub active: bool,
     /// 전용/개별 세션의 주인 탭(id, 제목).
@@ -397,16 +399,22 @@ impl SessionsWin {
                 }
             }
             // 표시 줄: 서버 머리줄 + 세션 줄.
-            let mut lines: Vec<(Option<&SessRow>, String)> = Vec::new();
+            let mut lines: Vec<(Option<&SessRow>, String, String)> = Vec::new();
             for (server, members) in &groups {
-                lines.push((None, server.clone()));
+                // 서버 정보는 같은 서버의 어느 세션에서 왔든 같다 — 값이 있는 첫 줄 것을 쓴다.
+                let info = members
+                    .iter()
+                    .map(|r| r.info.as_str())
+                    .find(|i| !i.is_empty())
+                    .unwrap_or("");
+                lines.push((None, server.clone(), info.to_string()));
                 for r in members {
-                    lines.push((Some(r), String::new()));
+                    lines.push((Some(r), String::new(), String::new()));
                 }
             }
             self.rows = lines
                 .iter()
-                .map(|(r, _)| r.map(|r| (r.id, r.shared, r.tab.as_ref().map(|(id, _)| *id))))
+                .map(|(r, _, _)| r.map(|r| (r.id, r.shared, r.tab.as_ref().map(|(id, _)| *id))))
                 .collect();
             let body = Rect::new(
                 table.x + 1,
@@ -419,7 +427,7 @@ impl SessionsWin {
             self.scroll = self.scroll.clamp(0, max_scroll);
             let first = (self.scroll / row_h.max(1)) as usize;
             let mut y = body.y - (self.scroll % row_h.max(1));
-            for (ri, (row, server)) in lines.iter().enumerate().skip(first) {
+            for (ri, (row, server, info)) in lines.iter().enumerate().skip(first) {
                 if y >= body.bottom() {
                     break;
                 }
@@ -436,6 +444,11 @@ impl SessionsWin {
                         // 서버 머리줄(흐린 배경 · 굵은 느낌은 색으로).
                         dc.fill_rect_alpha(clip, th.text, 0.06);
                         dc.text(body.x + px(6.0), ty, clip, server, th.text);
+                        // 서버 정보 한 줄(T-466) — 접속 설명 뒤에 흐리게 · 넘치면 줄 끝에서 잘린다.
+                        if !info.is_empty() {
+                            let x = body.x + px(6.0) + dc.text_width(server) + px(14.0);
+                            dc.text(x, ty, clip, info, th.text_dim);
+                        }
                     }
                     Some(sr) => {
                         if self.hover == Some(ri) {

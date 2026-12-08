@@ -455,6 +455,13 @@ impl ExplorerSet {
         spec.and_then(|s| self.find(s)) == Some(self.shown)
     }
 
+    /// 그 연결이 붙은 서버의 정보 한 줄(세션 창 머리줄 · T-466) — 칸이 없거나 아직 못 읽었으면 빈 글.
+    pub(crate) fn server_line_for(&self, spec: Option<&ConnectSpec>) -> String {
+        spec.and_then(|s| self.find(s))
+            .map(|i| self.panes[i].ex.server_line())
+            .unwrap_or_default()
+    }
+
     fn find(&self, spec: &ConnectSpec) -> Option<usize> {
         self.panes
             .iter()

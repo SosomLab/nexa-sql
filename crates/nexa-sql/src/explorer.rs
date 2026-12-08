@@ -6203,6 +6203,14 @@ impl Explorer {
         base
     }
 
+    /// 세션 창 서버 머리줄에 덧붙는 한 줄(T-466 · 사용자 12-09 "추천대로" = 드라이버 불변 · 이미 읽어 둔 서버 정보만).
+    pub(crate) fn server_line(&self) -> String {
+        server_line(
+            self.dialect.map_or("", Dialect::display_name),
+            &self.server_info,
+        )
+    }
+
     /// 서버 헤더 머무름 툴팁(사용자 10-13): `DBMS 버전` · 에디션 · 로그인(여럿이면 수) · 현재 DB · 끝점/프로필 — 줄마다 하나.
     pub(crate) fn server_tip(&self) -> String {
         // 줄마다 필드명(사용자 10-13 "정보 앞에 필드명") — 값이 없는 줄은 뺀다.
@@ -11718,6 +11726,62 @@ mod search_thread_tests {
         let scoped = search_hits(&names, &comments, &plain("t"), 10, false, Some(&sc));
         assert_eq!(scoped.len(), 1, "현재 범위 = 그 단위만");
         assert_eq!(scoped[0].0, "A");
+    }
+}
+
+/// 서버 정보 한 줄(순수 · T-466): `DBMS 판 · 에디션 · 로그인 · 현재 DB` — 값이 없는 조각은 뺀다 · 판을 아직 못 읽었으면 빈 글
+/// (DBMS 이름만으로는 접속 설명과 겹친다).
+pub(crate) fn server_line(dbms: &str, info: &nsql_catalog::ServerInfo) -> String {
+    if info.version.is_empty() {
+        return String::new();
+    }
+    let head = if dbms.is_empty() {
+        info.version.clone()
+    } else {
+        format!("{dbms} {}", info.version)
+    };
+    [
+        head.as_str(),
+        info.edition.as_str(),
+        info.login.as_str(),
+        info.current_db.as_str(),
+    ]
+    .iter()
+    .filter(|p| !p.is_empty())
+    .copied()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+#[cfg(test)]
+mod server_line_tests {
+    use super::server_line;
+    use nsql_catalog::ServerInfo;
+
+    #[test]
+    fn server_line_joins_known_parts_only() {
+        let full = ServerInfo {
+            version: "16.0.4135.4".into(),
+            login: "app_user".into(),
+            current_db: "APPDB_MS".into(),
+            edition: "Developer Edition (64-bit)".into(),
+        };
+        assert_eq!(
+            server_line("SQL Server", &full),
+            "SQL Server 16.0.4135.4 · Developer Edition (64-bit) · app_user · APPDB_MS"
+        );
+        let partial = ServerInfo {
+            version: "17.2".into(),
+            login: "nexa".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            server_line("PostgreSQL", &partial),
+            "PostgreSQL 17.2 · nexa"
+        );
+        assert_eq!(server_line("", &partial), "17.2 · nexa");
+        // 판을 아직 못 읽었으면(오프라인 · 읽는 중) 줄을 내지 않는다.
+        assert_eq!(server_line("Oracle", &ServerInfo::default()), "");
     }
 }
 

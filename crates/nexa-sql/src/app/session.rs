@@ -1555,6 +1555,7 @@ impl App {
                 } else {
                     s.desc.clone()
                 },
+                info: self.explorer.server_line_for(s.spec.as_ref()),
                 shared: !s.is_private(),
                 active: s.id == self.default_shared && !s.is_private(),
                 tab: s
