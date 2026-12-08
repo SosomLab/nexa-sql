@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `feat/sessions-server-line` | 2026-12-09(macOS · b4c452c7 위) | 2026-12-09 → main ff 병합·삭제 · clippy 두 판 ✓ · 본체 780/0/6 · check-3os --quick ✓ · 미push | 1 | d476db16 feat(sessions) 세션 창 서버 머리줄에 서버 정보 한 줄(T-466 · D-589) · [journal 12-09 §3](journal/2026-12-09.md) |
 | `fix/intel-degrade-rearm` | 2026-12-09(macOS · b9735248 위) | 2026-12-09 → main ff 병합·삭제 · clippy 두 판 ✓ · 본체 779/0/6 · check-3os --quick ✓ | 1 | 44b80e01 fix(intel) 문서 낱말 자기 감속 = 탭별 · 설정 변경 · 다시 빨라지면 돌아옴(T-565) · [journal 12-09 §2](journal/2026-12-09.md) |
 | `test/realserver-checks` | 2026-12-09(macOS · 3f9d6a56 위) | 2026-12-09 → main ff 병합·삭제 · clippy 두 판 ✓ · check-3os --quick ✓ · 미push | 1 | f3e297ac test(integration) PG 인덱스 콜레이션 읽기 · 뷰 의존 객체 수 질의 서버 확인(T-525) · [journal 12-09 §1](journal/2026-12-09.md) |
 | `fix/intel-bind-words` | 2026-12-08(macOS · 9e99a6c4 위) | 2026-12-08 → main ff 병합·삭제 · clippy 두 판 ✓ · 본체 778 · check-3os --quick ✓ | 1 | dd798856 fix(intel) 바인드 변수 완성이 문서 낱말 스위치에 묶이지 않게(T-565) · [journal 12-08 §5](journal/2026-12-08.md) |
