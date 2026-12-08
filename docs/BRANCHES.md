@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `fix/intel-bind-words` | 2026-12-08(macOS · 9e99a6c4 위) | 2026-12-08 → main ff 병합·삭제 · clippy 두 판 ✓ · 본체 778 · check-3os --quick ✓ | 1 | dd798856 fix(intel) 바인드 변수 완성이 문서 낱말 스위치에 묶이지 않게(T-565) · [journal 12-08 §5](journal/2026-12-08.md) |
 | `feat/t525-view-rename-dependents` | 2026-12-08(macOS) | 2026-12-08 → main ff 병합·삭제 · verify v2 `20261208-220448` 실패 0 · 미push | 1 | 46efa533 feat(tbledit) 뷰 이름 변경 전 기대는 객체 수 · [journal 12-08 §3](journal/2026-12-08.md) |
 | `feat/t525-mariadb-sequences` | 2026-12-08(macOS) | 2026-12-08 → main ff 병합·삭제 · verify v2 `20261208-220448` 실패 0 · 미push | 1 | cce3e0b4 feat(catalog,explorer) MariaDB 시퀀스 폴더 · 목록 · 생성 DDL · [journal 12-08 §3](journal/2026-12-08.md) |
 | `feat/t525-rebuild-rename` | 2026-12-08(macOS) | 2026-12-08 → main ff 병합·삭제 · verify v2 `20261208-220448` 실패 0 · 미push | 1 | 66599f43 feat(tbledit) SQLite 재생성 + 테이블 이름 변경 동시 · [journal 12-08 §3](journal/2026-12-08.md) |
