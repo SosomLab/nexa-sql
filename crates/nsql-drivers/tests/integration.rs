@@ -3252,6 +3252,135 @@ fn pg_generated_ddl_keeps_access_method() {
     let _ = s.commit();
 }
 
+/// T-525(12-09 · 실서버 미확인이던 자리): PostgreSQL 인덱스 컬럼의 콜레이션 — 편집용 읽기(`table_edit_load`)가 컬럼 기본과 다른
+/// 콜레이션을 `COLLATE 이름`으로 싣고 잠그지 않는다(정렬 `DESC`와 함께) · 콜레이션을 주지 않은 컬럼은 그대로.
+#[test]
+fn pg_index_collation_is_read_for_editing() {
+    let Some(mut s) = gen_session("NSQL_PG_URL", Dialect::Postgres) else {
+        return;
+    };
+    let schema = nsql_catalog::current_schema(&mut *s).expect("schema");
+    let _ = gen_exec(&mut s, "DROP TABLE IF EXISTS nsqlt_coll");
+    gen_exec(
+        &mut s,
+        "CREATE TABLE nsqlt_coll (id integer NOT NULL, name text, memo text)",
+    )
+    .expect("create");
+    gen_exec(
+        &mut s,
+        "CREATE INDEX nsqlt_coll_ix ON nsqlt_coll (name COLLATE \"C\" DESC, id)",
+    )
+    .expect("index");
+    gen_exec(&mut s, "CREATE INDEX nsqlt_coll_plain ON nsqlt_coll (memo)").expect("index");
+    let _ = s.commit();
+    let data = nsql_catalog::table_edit_load(&mut *s, &schema, "nsqlt_coll", &[]).expect("load");
+    let extras = data.index_extra.expect("index extras");
+    let ix = extras
+        .iter()
+        .find(|e| e.name == "nsqlt_coll_ix")
+        .unwrap_or_else(|| panic!("{extras:?}"));
+    assert_eq!(
+        ix.locked, "",
+        "콜레이션 이름을 읽었으면 잠그지 않는다: {ix:?}"
+    );
+    assert_eq!(ix.cols, ["name COLLATE C DESC", "id"], "{ix:?}");
+    let plain = extras
+        .iter()
+        .find(|e| e.name == "nsqlt_coll_plain")
+        .unwrap_or_else(|| panic!("{extras:?}"));
+    assert_eq!(plain.locked, "", "{plain:?}");
+    assert_eq!(plain.cols, ["memo"], "기본 콜레이션 = 덧붙이지 않는다");
+    let _ = gen_exec(&mut s, "DROP TABLE nsqlt_coll");
+    let _ = s.commit();
+}
+
+/// T-525(12-09 · 132 §6 · 실서버 미확인이던 자리): 뷰 이름 변경 전 "이 뷰에 기대는 객체 수" 질의(`nsql_ddl::view_rename_checks`)를
+/// 방언마다 서버에서 돌린다 — 기대는 뷰가 없으면 0 · 하나 만들면 1(Oracle `ALL_DEPENDENCIES` · SQL Server
+/// `sys.sql_expression_dependencies` · MySQL/MariaDB 뷰 정의 글).
+fn view_dependents_roundtrip(s: &mut Box<dyn Session>, dialect: Dialect, from_dual: bool) {
+    let schema = nsql_catalog::current_schema(&mut **s).expect("schema");
+    // Oracle은 인용하지 않은 이름을 대문자로 보관한다.
+    let v1 = if dialect == Dialect::Oracle {
+        "NSQLT_DEP_V1"
+    } else {
+        "nsqlt_dep_v1"
+    };
+    let cleanup = |s: &mut Box<dyn Session>| {
+        let _ = gen_exec(s, "DROP VIEW nsqlt_dep_v2");
+        let _ = gen_exec(s, "DROP VIEW nsqlt_dep_v1");
+        let _ = s.commit();
+    };
+    cleanup(s);
+    let tail = if from_dual { " FROM dual" } else { "" };
+    gen_exec(
+        s,
+        &format!("CREATE VIEW nsqlt_dep_v1 AS SELECT 1 AS x{tail}"),
+    )
+    .unwrap_or_else(|e| panic!("create v1: {}", e.message));
+    let _ = s.commit();
+    let orig = nsql_ddl::Table {
+        schema,
+        name: v1.to_string(),
+        ..Default::default()
+    };
+    let edit = nsql_ddl::Table {
+        name: format!("{v1}_new"),
+        ..orig.clone()
+    };
+    // nsql-ddl은 의존 0이라 자기 방언 열거형을 쓴다.
+    let ddl_dialect = match dialect {
+        Dialect::Oracle => nsql_ddl::Dialect::Oracle,
+        Dialect::Mssql => nsql_ddl::Dialect::Mssql,
+        _ => nsql_ddl::Dialect::Mysql,
+    };
+    let checks = nsql_ddl::view_rename_checks(ddl_dialect, &orig, &edit);
+    assert_eq!(checks.len(), 1, "{dialect:?}");
+    let count = |s: &mut Box<dyn Session>| -> String {
+        let r = gen_exec(s, &checks[0].sql)
+            .unwrap_or_else(|e| panic!("{dialect:?} 질의 실패: {} · {}", e.message, checks[0].sql));
+        let rs = r.result_sets.first().expect("rows");
+        format!("{:?}", rs.rows[0][0])
+    };
+    let before = count(s);
+    assert!(
+        before.contains('0') && !before.contains('1'),
+        "{dialect:?} 기대는 객체 없음 = 0: {before}"
+    );
+    gen_exec(s, "CREATE VIEW nsqlt_dep_v2 AS SELECT x FROM nsqlt_dep_v1")
+        .unwrap_or_else(|e| panic!("create v2: {}", e.message));
+    let _ = s.commit();
+    let after = count(s);
+    assert!(
+        after.contains('1'),
+        "{dialect:?} 기대는 뷰 하나 = 1: {after}"
+    );
+    cleanup(s);
+}
+
+#[test]
+fn view_rename_dependents_count_matches_server() {
+    {
+        let _guard = ORACLE_DRIVER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for d in oracle_drivers() {
+            nsql_drivers::set_oracle_driver(d);
+            eprintln!("[oracle driver] {}", d.as_str());
+            let Some(mut s) = gen_session("NSQL_ORACLE_URL", Dialect::Oracle) else {
+                break;
+            };
+            view_dependents_roundtrip(&mut s, Dialect::Oracle, true);
+        }
+        nsql_drivers::set_oracle_driver(nsql_drivers::OracleDriver::Thin);
+    }
+    if let Some(mut s) = gen_session("NSQL_MSSQL_URL", Dialect::Mssql) {
+        view_dependents_roundtrip(&mut s, Dialect::Mssql, false);
+    }
+    for env in ["NSQL_MYSQL_URL", "NSQL_MARIADB_URL"] {
+        if let Some(mut s) = gen_session(env, Dialect::Mysql) {
+            view_dependents_roundtrip(&mut s, Dialect::Mysql, false);
+        }
+    }
+}
+
 /// T-525(12-08 · 132 남음): 파티션마다 압축이 다른 SQL Server 테이블 — 생성 DDL이 `ON PARTITIONS`로 나눠 싣고, 되살려도 파티션별 값이 같다.
 #[test]
 fn mssql_generated_ddl_keeps_per_partition_compression() {

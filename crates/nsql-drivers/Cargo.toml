@@ -49,6 +49,8 @@ nsql-driver-odbc = { workspace = true, optional = true }
 nsql-run.workspace = true
 # Db2 통합 시험(138차 · D-359)이 카탈로그 층(SYSCAT 질의)까지 실서버로 검증한다 — nsql-catalog는 nsql-core만 의존(순환 없음).
 nsql-catalog.workspace = true
+# 뷰 이름 변경 전 의존 객체 수 질의(`view_rename_checks`)를 실서버로 확인한다 — nsql-ddl은 의존 0(순환 없음).
+nsql-ddl.workspace = true
 # ★ ClickHouse(138차 · 확장 전용)는 내장 feature가 없어 통합 시험이 크레이트를 직접 연다(확장 경로 = NSQL_TEST_DYN=1 · cdylib).
 nsql-driver-clickhouse.workspace = true
 # Db2 네이티브 DRDA(D-361 · 확장 전용)도 같은 꼴 — 통합 시험이 크레이트를 직접 연다(확장 경로 = cdylib).

@@ -2535,6 +2535,7 @@ dependencies = [
  "nsql-abi",
  "nsql-catalog",
  "nsql-core",
+ "nsql-ddl",
  "nsql-driver-clickhouse",
  "nsql-driver-db2",
  "nsql-driver-dyn",
