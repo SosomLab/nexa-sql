@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-08 · T-564 블록 주석 토글 틀 꼴(nexa-ui db98574)**([journal 12-08 §4](journal/2026-12-08.md)) = 사용자 캡처 "빈 줄부터 빈 줄까지 선택하고 Toggle Block → `/*` ⏎ 내용 ⏎ `*/`" · 두 끝이 서로 다른 빈 줄이면 표식을 그 줄에 홀로 · 왕복 = 원문 · nexa-ctl 501/0 · nexa-sql 소스 변경 없음 · **화면 미확인(사용자)** · nexa-ui 미push · 앞 개발분 push = 143540b4..a5e556c8(CI 감시 중).
+>
 > ★ **12-08 · "착수 가능한 기능 전체 개발" — T-525 남은 조각 다섯 ✅ · T-563 후속 · 다음 세션 시작점**([journal 12-08 §3](journal/2026-12-08.md) · [132 §11-8](132-table-editor-stage2.md)) = 8578c229(탭 툴팁을 외부 변경 띠 · 토스트 뒤로) · 5e174fb6(생성 DDL PG `USING` · SQL Server 파티션별 압축) · 66599f43(SQLite 재생성 + 테이블 이름 변경 동시) · cce3e0b4(MariaDB 시퀀스 폴더 · 목록 · 생성 DDL · 편집 제외 = 개발 판단) · 46efa533(뷰 이름 변경 전 기대는 객체 수) · verify v2 실패 0 · 단위 777/0/6 · **미push · 미릴리스** · v0.13.1 게시 전 채널 완료(winget #499304 MERGED · choco 0.13.1 Approved) · **사용자 결정 대기** = T-466(D-447 = 분리 등재 결정 그대로 · 번복 아님 · 새로 물을 것 = 표시 자리 · 드라이버 수정 여부 · 추천 = 드라이버 불변 · 세션 창 한 줄) · `target/debug` 오브젝트 정리 · perf 기준선 · 132 §12 h · j · **미확인** = MariaDB 시퀀스 폴더 화면 · 재생성 + 이름 변경 미리보기 · Oracle 의존 수 질의 · Windows/Linux.
 >
 > ★ **12-08 · 🚀 v0.13.1 공개(패치 · Latest · lite · 드라이버 = drivers-v0.1.20 그대로) · 다음 세션 시작점**([journal 12-08 §2](journal/2026-12-08.md)) = CLI 내장 도구 차단(ffbe2acd) · 쓰기 미리보기(78e2bcc8) · T-563 탭 툴팁(83cba9da) · 태그 259fa4ea · release.yml 47860031910 ✓ · 2026-12-07T16:36:23Z · 설치본 +0.00~0.07 % · 게시 = winget PR #499304 검수 대기 · choco 0.13.1 검수 대기(0.13.0 승인됨) · Homebrew 1e5f0b7 ✓ · linux-repo 0.13.1 ✓ · **다음** = winget · choco 검수 결과 · 세 변경의 화면 · 실제 AI 대화 실기(Windows · Linux 포함 · 사용자) · 결정 대기 = `target/debug` 오브젝트 정리 · perf 기준선 · 132 §12 h · j.
