@@ -111,8 +111,8 @@ crate::area_msgs! {
             "재생성할 수 없다: 남은 원본 컬럼이 없거나 이름 · 타입이 빈 컬럼이 있다"
         ],
         RebuildRenamed => [
-            "Re-creation is not possible together with a table rename · apply the rename separately",
-            "테이블 이름 변경과 함께는 재생성할 수 없다 · 이름 변경을 따로 적용한다"
+            "Re-creation needs a table name · the name is empty",
+            "재생성하려면 테이블 이름이 있어야 한다 · 이름이 비어 있다"
         ],
         RebuildEdited => [
             "A table re-creation runs exactly as generated · the edited script was not applied",

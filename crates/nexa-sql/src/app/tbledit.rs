@@ -1280,6 +1280,8 @@ impl App {
                 rename: p.rename.clone(),
                 recreate: p.recreate.clone(),
                 view_checks: p.view_checks.clone(),
+                final_rename: p.final_rename.clone(),
+                final_table: p.final_table.clone(),
             });
         let offered = self.tbledit_apply_shown.take();
         let (stmts, edited, edited_src) = match (shown, offered) {

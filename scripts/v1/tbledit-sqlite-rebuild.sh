@@ -89,4 +89,22 @@ expect_eq "db-view-new-opens" "$(q "SELECT 'n=' || COUNT(*) FROM t2_w;" | grep -
 expect "view-dep-refused" "$V1_OUT/v3.txt" 'rebuild|refused|Feature("a dependent view")'
 expect "view-dep-blocked" "$V1_OUT/v3.txt" "blocked|NeedsRebuild|dv"
 expect_eq "view-exit-0" "$(cat "$V1_OUT/vw.exit")" "0"
+# ⑥ 재생성 + 테이블 이름 변경(T-525 · 12-08 · 종전 = 거절): 타입 변경과 이름 변경을 함께 → 계획 맨 끝에 새 이름으로 RENAME →
+#    적용 뒤 새 이름으로 다시 읽힌다 · 행 · 자식 외래 키 · 뷰 · 인덱스가 새 이름을 따라간다 · 옛 이름 없음.
+v1_gui rn "$C:2500:tbledit.open:main.item,$C:6300:tbledit.notice_ok,$C:7500:tbledit.set:2:1=TEXT,$C:7600:tbledit.name:item2,$C:7900:tbledit.dump:$W/r1.txt,\
+$C:8100:tbledit.apply_now,$C:11500:tbledit.dump:$W/r2.txt,$C:11800:file.exit" 40 lite
+expect "rn-plan-rebuild" "$V1_OUT/r1.txt" "rebuild|on"
+expect_not "rn-not-refused" "$V1_OUT/r1.txt" "rebuild|refused"
+expect "rn-plan-final-rename" "$V1_OUT/r1.txt" 'ALTER TABLE "item" RENAME TO "item2"'
+expect "rn-applied-clean" "$V1_OUT/r2.txt" "table=main.item2 new=false loaded=true dirty=false can_apply=false"
+expect "rn-applied-type" "$V1_OUT/r2.txt" "row|2||qty|TEXT|"
+expect_eq "db-rn-names" "$(q "SELECT 'n=' || GROUP_CONCAT(name) FROM (SELECT name FROM sqlite_master WHERE name IN ('item', 'item2') ORDER BY name);" | grep -o 'n=[a-z0-9_,]*' | tail -1)" "n=item2"
+expect_eq "db-rn-rows" "$(q "SELECT 'n=' || COUNT(*) FROM item2;" | grep -o 'n=[0-9][0-9]*')" "n=3"
+expect_eq "db-rn-sub-rows" "$(q "SELECT 'n=' || COUNT(*) FROM sub;" | grep -o 'n=[0-9][0-9]*')" "n=2"
+sql=$(q "SELECT sql FROM sqlite_master WHERE name = 'sub';")
+case "$sql" in *item2*) v1_pass "db-rn-child-fk-follows";; *) v1_failmsg "db-rn-child-fk-follows" "$sql";; esac
+expect_eq "db-rn-view-opens" "$(q "SELECT 'n=' || COUNT(*) FROM item_v;" | grep -o 'n=[0-9][0-9]*')" "n=3"
+expect_eq "db-rn-index" "$(q "SELECT 'n=' || COUNT(*) FROM sqlite_master WHERE name = 'item_name' AND tbl_name = 'item2';" | grep -o 'n=[0-9][0-9]*')" "n=1"
+expect_eq "db-rn-no-temp" "$(q "SELECT 'n=' || COUNT(*) FROM sqlite_master WHERE name LIKE '%__nsql_new';" | grep -o 'n=[0-9][0-9]*')" "n=0"
+expect_eq "rn-exit-0" "$(cat "$V1_OUT/rn.exit")" "0"
 v1_done

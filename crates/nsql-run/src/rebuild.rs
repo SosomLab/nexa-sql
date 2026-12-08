@@ -33,6 +33,10 @@ pub struct RebuildScript {
     pub rename: String,
     /// 인덱스 · 트리거 · 뷰를 다시 만드는 문장들(순서대로).
     pub recreate: Vec<String>,
+    /// 테이블 이름도 바꿀 때만: 다 되살린 뒤 `ALTER TABLE <원본> RENAME TO <새 이름>`(없으면 빈 글).
+    pub final_rename: String,
+    /// 끝난 뒤의 테이블(인용된 이름 · 마지막 행 수 조회용) — 비어 있으면 `table`.
+    pub final_table: String,
     /// 다시 만든 뷰를 열어 보는 문장들(`SELECT 1 FROM <뷰> LIMIT 0`).
     pub view_checks: Vec<String>,
 }
@@ -279,6 +283,10 @@ impl Runner {
         for r in &s.recreate {
             step(x, "recreate", r)?;
         }
+        // 이름도 바꾸는 재생성: 옛 이름으로 다 되살린 뒤에 한 번(서버가 트리거 · 뷰 · 다른 테이블의 외래 키 글을 따라 고친다).
+        if !s.final_rename.is_empty() {
+            step(x, "rename to new name", &s.final_rename)?;
+        }
         // 외래키 위반: 위반 행마다 한 줄이 나온다 — 줄 수를 센다.
         let violations = x
             .run("PRAGMA foreign_key_check")
@@ -297,7 +305,12 @@ impl Runner {
             .find(|q| x.run(q).is_err())
             .map(String::as_str);
         // 이름을 바꾼 뒤의 행 수로 한 번 더 본다(이름 변경 뒤에도 같은 수여야 한다).
-        let final_count = x.int(&format!("SELECT COUNT(*) FROM {}", s.table));
+        let final_table = if s.final_table.is_empty() {
+            &s.table
+        } else {
+            &s.final_table
+        };
+        let final_count = x.int(&format!("SELECT COUNT(*) FROM {final_table}"));
         rebuild_verdict(before, final_count, violations, broken)
     }
 }
@@ -365,6 +378,7 @@ mod tests {
                 "CREATE VIEW pv AS SELECT id, name FROM p".into(),
             ],
             view_checks: vec!["SELECT 1 FROM \"pv\" LIMIT 0".into()],
+            ..RebuildScript::default()
         }
     }
 
@@ -594,6 +608,67 @@ mod tests {
         );
         // 빈 테이블도 통과한다(0 = 0).
         assert_eq!(rebuild_verdict(Some(0), Some(0), 0, None), Ok(0));
+    }
+
+    /// 재생성 + 테이블 이름 변경(T-525 · 12-08): 옛 이름으로 다 되살린 뒤 맨 끝에서 이름을 바꾼다 — 행이 전부 남고 ·
+    /// 자식의 외래 키 · 기대는 뷰가 **새 이름을 가리키고** · 외래 키 강제가 되살아나 새 부모로 동작한다. 마지막 문장이
+    /// 실패하면(이미 있는 이름) 통째로 되돌려 원본 그대로.
+    #[test]
+    fn rebuild_then_rename_follows_dependents() {
+        let mut r = runner();
+        seed(&mut r);
+        exec(&mut r, "CREATE TABLE taken (id INTEGER)");
+        let before = table_sql(&mut r, "p");
+        // 실패: 새 이름이 이미 있다 → 되돌림.
+        let mut bad = script();
+        bad.final_rename = "ALTER TABLE \"p\" RENAME TO \"taken\"".into();
+        bad.final_table = "\"taken\"".into();
+        let rep = r.sqlite_rebuild(&bad);
+        assert!(
+            !rep.committed && rep.rolled_back && !rep.rollback_needed,
+            "{rep:?}"
+        );
+        assert_untouched(&mut r, &before);
+        // 성공.
+        let mut s = script();
+        s.final_rename = "ALTER TABLE \"p\" RENAME TO \"p2\"".into();
+        s.final_table = "\"p2\"".into();
+        let rep = r.sqlite_rebuild(&s);
+        assert!(rep.committed && rep.fail.is_none(), "{rep:?}");
+        assert_eq!(rep.rows, 3);
+        assert_eq!(int(&mut r, "SELECT COUNT(*) FROM p2"), 3);
+        assert_eq!(
+            int(
+                &mut r,
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'p'"
+            ),
+            0
+        );
+        assert!(table_sql(&mut r, "p2").contains("qty INTEGER"));
+        // 기대는 것들이 새 이름을 따라갔다: 뷰 · 자식의 외래 키 · 인덱스.
+        assert_eq!(int(&mut r, "SELECT COUNT(*) FROM pv"), 3);
+        assert!(
+            table_sql(&mut r, "pv").contains("p2"),
+            "{}",
+            table_sql(&mut r, "pv")
+        );
+        assert!(
+            table_sql(&mut r, "c").contains("p2"),
+            "{}",
+            table_sql(&mut r, "c")
+        );
+        assert_eq!(
+            int(
+                &mut r,
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'p_name' AND tbl_name = 'p2'"
+            ),
+            1
+        );
+        // 자식 행 그대로 · 외래 키 강제가 새 부모로 산다(부모 행을 지우면 CASCADE).
+        assert_eq!(int(&mut r, "SELECT COUNT(*) FROM c"), 3);
+        assert_eq!(int(&mut r, "PRAGMA foreign_keys"), 1);
+        exec(&mut r, "DELETE FROM p2 WHERE id = 2");
+        assert_eq!(int(&mut r, "SELECT COUNT(*) FROM c"), 1);
     }
 
     /// 뷰만 바꾸는 묶음(뷰 이름 변경): 성공 = 새 이름만 남는다 · 다시 만들기가 실패하면 옛 뷰가 그대로 · 외래키 설정은 건드리지 않는다.

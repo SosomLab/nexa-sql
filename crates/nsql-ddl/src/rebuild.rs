@@ -32,6 +32,11 @@ pub struct RebuildPlan {
     pub rename: String,
     pub recreate: Vec<String>,
     pub view_checks: Vec<String>,
+    /// 테이블 이름도 바꿨을 때만: 원래 이름으로 다 되살린 **뒤** 한 번 더 `ALTER TABLE <원본> RENAME TO <새 이름>`(T-525 · 12-08).
+    /// 서버가 트리거 · 뷰 · 다른 테이블의 외래 키 글을 새 이름으로 따라 고친다(이름만 바꾸는 길과 같은 문장). 없으면 빈 글.
+    pub final_rename: String,
+    /// 끝난 뒤의 테이블 이름(인용 · 행 수 확인용) — 이름을 바꾸지 않으면 `table`과 같다.
+    pub final_table: String,
 }
 
 impl RebuildPlan {
@@ -43,6 +48,7 @@ impl RebuildPlan {
         v.push(self.drop.clone());
         v.push(self.rename.clone());
         v.extend(self.recreate.iter().cloned());
+        v.push(self.final_rename.clone());
         // 뷰만 바꾸는 계획(`view_rename`)은 테이블 문장이 비어 있다.
         v.retain(|s| !s.is_empty());
         v
@@ -488,7 +494,11 @@ pub fn plan(
 ) -> Result<RebuildPlan, RebuildRefusal> {
     let d = Dialect::Sqlite;
     fidelity(&src.create_sql, orig)?;
-    if edit.name.trim() != orig.name {
+    // 이름도 바꿨으면(T-525 · 12-08): 원래 이름으로 재생성을 끝낸 뒤 같은 트랜잭션에서 이름을 한 번 바꾼다 — 인덱스 · 트리거 ·
+    // 뷰의 원본 글은 옛 이름 그대로 되살리고, 새 이름으로 고쳐 쓰는 일은 서버의 `RENAME TO`에 맡긴다(글을 직접 고치지 않는다).
+    let new_name = edit.name.trim();
+    let renamed_to = (new_name != orig.name).then_some(new_name);
+    if renamed_to.is_some_and(str::is_empty) {
         return Err(RebuildRefusal::Renamed);
     }
     if edit.columns.is_empty()
@@ -591,9 +601,15 @@ pub fn plan(
         .iter()
         .map(|(n, _)| format!("SELECT 1 FROM {} LIMIT 0", ident_q(n)))
         .collect();
+    let final_table = renamed_to.map_or_else(|| table.clone(), ident_q);
+    let final_rename = renamed_to.map_or_else(String::new, |_| {
+        format!("ALTER TABLE {table} RENAME TO {final_table}")
+    });
     Ok(RebuildPlan {
         drop: format!("DROP TABLE {table}"),
         rename: format!("ALTER TABLE {temp} RENAME TO {table}"),
+        final_rename,
+        final_table,
         table,
         temp,
         drop_views,
@@ -850,8 +866,24 @@ mod tests {
             decide(true, true, None, &o, &e),
             Some(Err(RebuildRefusal::NoSource))
         );
-        // 이름도 바꿨다 → 거절(재생성은 원래 이름으로 되돌려 놓는다).
+        // 이름도 바꿨다 → 원래 이름으로 재생성한 뒤 맨 끝에서 이름을 한 번 바꾼다(12-08 · 종전 = 거절).
         e.name = "other".into();
+        let rp = decide(true, true, Some(&s), &o, &e)
+            .expect("tried")
+            .expect("planned");
+        assert_eq!(rp.final_table, "\"other\"");
+        assert_eq!(
+            rp.final_rename,
+            format!("ALTER TABLE {} RENAME TO \"other\"", rp.table)
+        );
+        assert_eq!(rp.statements().last(), Some(&rp.final_rename));
+        // 임시 → 원래 이름은 그대로(인덱스 · 트리거 · 뷰를 옛 이름으로 되살린 뒤에 새 이름).
+        assert_eq!(
+            rp.rename,
+            format!("ALTER TABLE {} RENAME TO {}", rp.temp, rp.table)
+        );
+        // 이름을 비우면 거절.
+        e.name = "  ".into();
         assert_eq!(
             decide(true, true, Some(&s), &o, &e),
             Some(Err(RebuildRefusal::Renamed))
