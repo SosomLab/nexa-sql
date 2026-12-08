@@ -3313,6 +3313,89 @@ fn mssql_generated_ddl_keeps_per_partition_compression() {
     cleanup(&mut s);
 }
 
+/// T-525(12-08): MariaDB 시퀀스가 객체 목록에 나오고(사전의 `TABLE_TYPE = 'SEQUENCE'`) 테이블 목록에는 섞이지 않으며,
+/// 생성 DDL(`SHOW CREATE SEQUENCE` · 스키마 한정)로 되살려도 시작값 · 증가값이 같다. MySQL에는 시퀀스가 없다 = 목록이 빈다.
+#[test]
+fn mariadb_sequences_are_listed_and_regenerated() {
+    if let Some(mut s) = gen_session("NSQL_MYSQL_URL", Dialect::Mysql) {
+        let info = nsql_catalog::server_info(&mut *s).expect("info");
+        if !nsql_catalog::is_mariadb(&info.version) {
+            let schema = nsql_catalog::current_schema(&mut *s).expect("schema");
+            let list = nsql_catalog::objects(&mut *s, &schema, nsql_catalog::ObjectKind::Sequence)
+                .expect("list");
+            assert!(list.is_empty(), "{list:?}");
+            assert!(
+                !nsql_catalog::kinds_for_server(Dialect::Mysql, &info.version)
+                    .contains(&nsql_catalog::ObjectKind::Sequence)
+            );
+        }
+    }
+    let Some(mut s) = gen_session("NSQL_MARIADB_URL", Dialect::Mysql) else {
+        return;
+    };
+    let info = nsql_catalog::server_info(&mut *s).expect("info");
+    assert!(nsql_catalog::is_mariadb(&info.version), "{}", info.version);
+    assert!(
+        nsql_catalog::kinds_for_server(Dialect::Mysql, &info.version)
+            .contains(&nsql_catalog::ObjectKind::Sequence)
+    );
+    let schema = nsql_catalog::current_schema(&mut *s).expect("schema");
+    let _ = gen_exec(&mut s, "DROP SEQUENCE IF EXISTS nsqlt_sq");
+    gen_exec(
+        &mut s,
+        "CREATE SEQUENCE nsqlt_sq START WITH 5 INCREMENT BY 2 CACHE 10",
+    )
+    .expect("create");
+    let seqs =
+        nsql_catalog::objects(&mut *s, &schema, nsql_catalog::ObjectKind::Sequence).expect("list");
+    assert!(seqs.iter().any(|o| o.name == "nsqlt_sq"), "{seqs:?}");
+    let tables =
+        nsql_catalog::objects(&mut *s, &schema, nsql_catalog::ObjectKind::Table).expect("tables");
+    assert!(!tables.iter().any(|o| o.name == "nsqlt_sq"), "{tables:?}");
+    let spec = nsql_catalog::GenSpec {
+        owner: nsql_catalog::ObjectInfo {
+            db: String::new(),
+            schema: schema.clone(),
+            name: "nsqlt_sq".to_string(),
+            kind: nsql_catalog::ObjectKind::Sequence,
+            status: String::new(),
+            modified: String::new(),
+            extra: String::new(),
+        },
+        what: nsql_catalog::GenWhat::Ddl,
+        sub: None,
+        sub_extra: String::new(),
+        opts: nsql_catalog::GenOpts::default(),
+    };
+    let ddl = nsql_catalog::generate(&mut *s, &spec)
+        .unwrap_or_else(|e| panic!("generate: {}", e.message));
+    assert!(
+        ddl.contains("CREATE SEQUENCE")
+            && ddl.contains("start with 5")
+            && ddl.contains("increment by 2"),
+        "{ddl}"
+    );
+    assert!(ddl.contains(&format!("`{schema}`.`nsqlt_sq`")), "{ddl}");
+    // 왕복: 지우고 생성 DDL로 되살린 뒤 첫 값 = 5 · 다음 = 7.
+    gen_exec(&mut s, "DROP SEQUENCE nsqlt_sq").expect("drop");
+    let a = ddl.find("CREATE SEQUENCE").expect("CREATE SEQUENCE");
+    let b = ddl[a..].find(";\n").expect("문장 끝") + a;
+    gen_exec(&mut s, &ddl[a..b]).unwrap_or_else(|e| panic!("recreate: {} · {ddl}", e.message));
+    let r = gen_exec(
+        &mut s,
+        "SELECT CONCAT(NEXTVAL(nsqlt_sq), '/', NEXTVAL(nsqlt_sq))",
+    )
+    .expect("nextval");
+    let rs = r.result_sets.first().expect("rows");
+    assert!(
+        format!("{:?}", rs.rows[0][0]).contains("5/7"),
+        "{:?}",
+        rs.rows
+    );
+    let _ = gen_exec(&mut s, "DROP SEQUENCE nsqlt_sq");
+    let _ = s.commit();
+}
+
 #[test]
 fn pg_generated_ddl_keeps_identity() {
     let Some(mut s) = gen_session("NSQL_PG_URL", Dialect::Postgres) else {

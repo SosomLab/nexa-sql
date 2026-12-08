@@ -397,6 +397,23 @@ impl std::fmt::Display for CompileError {
     }
 }
 
+/// 서버 판 글이 MariaDB인가(`VERSION()` = `11.4.14-MariaDB-…` · 순수). MySQL과 방언은 같지만 시퀀스처럼 한쪽에만 있는 것을 가른다.
+#[must_use]
+pub fn is_mariadb(version: &str) -> bool {
+    version.to_ascii_lowercase().contains("mariadb")
+}
+
+/// 서버 판까지 본 종류 목록(트리 폴더 순서 · 순수) — MariaDB만 시퀀스 폴더가 더해진다(T-525 · 12-08 · MySQL에는 시퀀스가 없어
+/// 빈 폴더를 보이지 않는다). 그 밖은 [`kinds_for`] 그대로. 판을 모르면(빈 글) MySQL로 본다.
+#[must_use]
+pub fn kinds_for_server(dialect: Dialect, version: &str) -> &'static [ObjectKind] {
+    use ObjectKind::*;
+    if dialect == Dialect::Mysql && is_mariadb(version) {
+        return &[Table, View, Sequence, Procedure, Function, Trigger];
+    }
+    kinds_for(dialect)
+}
+
 /// 방언이 가진 종류(트리 폴더 순서).
 #[must_use]
 pub fn kinds_for(dialect: Dialect) -> &'static [ObjectKind] {
@@ -653,7 +670,7 @@ pub fn name_index(
                 format!(" LIMIT {lim}")
             };
             let sql = format!(
-                "SELECT table_schema, table_type, table_name FROM information_schema.tables WHERE table_type IN ('BASE TABLE','VIEW'){a} \
+                "SELECT table_schema, table_type, table_name FROM information_schema.tables WHERE table_type IN ('BASE TABLE','VIEW','SEQUENCE'){a} \
                  UNION ALL SELECT routine_schema, routine_type, routine_name FROM information_schema.routines WHERE routine_type IN ('PROCEDURE','FUNCTION'){b} \
                  UNION ALL SELECT trigger_schema, 'TRIGGER', trigger_name FROM information_schema.triggers WHERE 1 = 1{c}{top}",
                 a = in_list("table_schema"),
@@ -799,6 +816,8 @@ fn index_kind(dialect: Dialect, ty: &str) -> Option<ObjectKind> {
             "PROCEDURE" => Procedure,
             "FUNCTION" => Function,
             "TRIGGER" => Trigger,
+            // MariaDB만 낸다(MySQL에는 이 값이 없다).
+            "SEQUENCE" => Sequence,
             _ => return None,
         },
         Dialect::Sqlite => match ty {
@@ -3670,6 +3689,8 @@ pub fn objects(
                 ObjectKind::View => format!("SELECT table_name, '', '', '' FROM information_schema.views WHERE table_schema = {} ORDER BY table_name", lit(schema)),
                 ObjectKind::Procedure | ObjectKind::Function => format!("SELECT routine_name, '', DATE_FORMAT(last_altered, '%Y-%m-%d %H:%i:%s'), '' FROM information_schema.routines WHERE routine_schema = {} AND routine_type = '{}' ORDER BY routine_name", lit(schema), if kind == ObjectKind::Procedure { "PROCEDURE" } else { "FUNCTION" }),
                 ObjectKind::Trigger => format!("SELECT trigger_name, '', '', event_object_table FROM information_schema.triggers WHERE trigger_schema = {} ORDER BY trigger_name", lit(schema)),
+                // MariaDB 시퀀스(T-525 · 12-08 · MariaDB 11.4 실서버로 확인): 사전에는 `TABLE_TYPE = 'SEQUENCE'`인 테이블로 나온다 · MySQL = 0행.
+                ObjectKind::Sequence => format!("SELECT table_name, '', '', '' FROM information_schema.tables WHERE table_schema = {} AND table_type = 'SEQUENCE' ORDER BY table_name", lit(schema)),
                 _ => return Ok(Vec::new()),
             };
             query(s, &sql)?

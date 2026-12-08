@@ -3898,7 +3898,7 @@ impl Explorer {
         if self.offline || schema.is_empty() || schema == nsql_catalog::DICT_SCHEMA {
             return;
         }
-        if !nsql_catalog::kinds_for(d).contains(&kind) {
+        if !nsql_catalog::kinds_for_server(d, &self.server_info.version).contains(&kind) {
             return;
         }
         let snap = self.meta.snapshot();
@@ -4070,7 +4070,7 @@ impl Explorer {
             ]);
         }
         for kind in kinds {
-            if !nsql_catalog::kinds_for(d).contains(&kind) {
+            if !nsql_catalog::kinds_for_server(d, &self.server_info.version).contains(&kind) {
                 continue;
             }
             if !matches!(
@@ -4676,7 +4676,10 @@ impl Explorer {
                                         .collect();
                                     self.meta.load_names_x(
                                         &schema,
-                                        nsql_catalog::kinds_for(d),
+                                        nsql_catalog::kinds_for_server(
+                                            d,
+                                            &self.server_info.version,
+                                        ),
                                         &names,
                                         Self::now_secs(),
                                     );
@@ -4693,7 +4696,10 @@ impl Explorer {
                                     for (sc, names) in by {
                                         self.meta.load_names_x(
                                             &sc,
-                                            nsql_catalog::kinds_for(d),
+                                            nsql_catalog::kinds_for_server(
+                                                d,
+                                                &self.server_info.version,
+                                            ),
                                             &names,
                                             Self::now_secs(),
                                         );
@@ -7218,7 +7224,7 @@ impl Explorer {
             return Vec::new();
         };
         let snap = self.meta.snapshot();
-        nsql_catalog::kinds_for(d)
+        nsql_catalog::kinds_for_server(d, &self.server_info.version)
             .iter()
             .filter_map(|&k| match snap.coverage(sc, k) {
                 nsql_run::meta::Coverage::Loaded { n, .. }
@@ -8396,8 +8402,12 @@ impl Explorer {
         }
         let at = Self::now_secs();
         for (schema, names) in by_schema {
-            self.meta
-                .load_names(&schema, nsql_catalog::kinds_for(d), &names, at);
+            self.meta.load_names(
+                &schema,
+                nsql_catalog::kinds_for_server(d, &self.server_info.version),
+                &names,
+                at,
+            );
             let list: Vec<nsql_catalog::NameEntry> = names
                 .into_iter()
                 .map(|(kind, name)| nsql_catalog::NameEntry {
@@ -8431,7 +8441,7 @@ impl Explorer {
             let Some(sc) = self.meta.names.find(sname) else {
                 continue;
             };
-            for &kind in nsql_catalog::kinds_for(d) {
+            for &kind in nsql_catalog::kinds_for_server(d, &self.server_info.version) {
                 if !snap.coverage(sc, kind).has_list() {
                     continue;
                 }
@@ -8597,7 +8607,7 @@ impl Explorer {
         let Some(d) = self.dialect else { return };
         let was = self.nodes[i].expanded;
         let depth = self.nodes[i].depth + 1;
-        let kids: Vec<Node> = nsql_catalog::kinds_for(d)
+        let kids: Vec<Node> = nsql_catalog::kinds_for_server(d, &self.server_info.version)
             .iter()
             .map(|k| Node {
                 kind: NodeKind::Folder {

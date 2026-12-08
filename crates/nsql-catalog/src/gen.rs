@@ -525,6 +525,8 @@ fn select_sql(s: &mut dyn Session, d: Dialect, o: &ObjectInfo) -> Result<String,
             Dialect::Oracle => format!("SELECT {qn}.NEXTVAL FROM DUAL;\n"),
             Dialect::Mssql => format!("SELECT NEXT VALUE FOR {qn};\n"),
             Dialect::Postgres => format!("SELECT nextval('{}');\n", q(d, o).replace('\'', "''")),
+            // MariaDB: `seq.NEXTVAL`은 Oracle 모드에서만 된다.
+            Dialect::Mysql => format!("SELECT NEXTVAL({qn});\n"),
             _ => format!("SELECT {qn}.NEXTVAL;\n"),
         });
     }
@@ -1099,6 +1101,17 @@ fn oracle_get_ddl(
 }
 
 fn object_ddl(s: &mut dyn Session, d: Dialect, o: &ObjectInfo) -> Result<String, DbError> {
+    // MariaDB 시퀀스 = 서버 정의 그대로(`SHOW CREATE SEQUENCE` · T-525 · 12-08).
+    if d == Dialect::Mysql && o.kind == ObjectKind::Sequence {
+        let sql = format!(
+            "SHOW CREATE SEQUENCE {}",
+            crate::qualified(d, &o.schema, &o.name)
+        );
+        let rs = query(s, &sql)?;
+        let body = rs.rows.first().map(|r| col(r, 1)).unwrap_or_default();
+        return mariadb_qualify_sequence(&body, &crate::qualified(d, &o.schema, &o.name))
+            .ok_or_else(|| no_ddl(o));
+    }
     match d {
         Dialect::Oracle => match oracle_meta_type(o.kind) {
             Some("TABLE") => oracle_table_ddl(s, o),
@@ -1937,6 +1950,31 @@ fn mysql_show_create(s: &mut dyn Session, o: &ObjectInfo) -> Option<String> {
     let rs = query(s, &sql).ok()?;
     let body = rs.rows.first().map(|r| col(r, 1))?;
     mysql_qualify_create(&body, &crate::qualified(d, &o.schema, &o.name))
+}
+
+/// `CREATE SEQUENCE \`s\` start with …` → `CREATE SEQUENCE <한정 이름> start with …;` — 머리의 이름만 바꾼다(본문은 서버 글 그대로). 순수.
+fn mariadb_qualify_sequence(body: &str, qualified: &str) -> Option<String> {
+    let rest = body.trim().strip_prefix("CREATE SEQUENCE ")?;
+    let b = rest.as_bytes();
+    if b.first() != Some(&b'`') {
+        return None;
+    }
+    let mut i = 1;
+    while i < b.len() {
+        if b[i] == b'`' {
+            if b.get(i + 1) == Some(&b'`') {
+                i += 2;
+                continue;
+            }
+            break;
+        }
+        i += 1;
+    }
+    let tail = rest.get(i + 1..)?;
+    Some(format!(
+        "CREATE SEQUENCE {qualified}{};\n",
+        tail.trim_end().trim_end_matches(';')
+    ))
 }
 
 /// `CREATE TABLE \`t\` (…` → `CREATE TABLE <한정 이름> (…;` — 머리의 이름 하나만 바꾼다(본문은 서버 글 그대로). 순수.
@@ -2991,6 +3029,26 @@ mod tests {
     }
 
     /// T-528: MySQL 계열 서버 정의의 머리 이름만 한정한다 — 본문(자동 증가 · 코멘트 · 저장 옵션)은 그대로 · 백틱 든 이름 · 뷰는 None.
+    #[test]
+    fn mariadb_sequence_head_is_qualified() {
+        use super::mariadb_qualify_sequence;
+        assert_eq!(
+            mariadb_qualify_sequence(
+                "CREATE SEQUENCE `s` start with 5 minvalue 1 maxvalue 9223372036854775806 increment by 2 cache 10 nocycle ENGINE=InnoDB",
+                "`db`.`s`"
+            )
+            .as_deref(),
+            Some("CREATE SEQUENCE `db`.`s` start with 5 minvalue 1 maxvalue 9223372036854775806 increment by 2 cache 10 nocycle ENGINE=InnoDB;\n")
+        );
+        assert_eq!(
+            mariadb_qualify_sequence("CREATE SEQUENCE `a``b` start with 1", "`db`.`a``b`")
+                .as_deref(),
+            Some("CREATE SEQUENCE `db`.`a``b` start with 1;\n")
+        );
+        assert!(mariadb_qualify_sequence("CREATE TABLE `t` (x int)", "`db`.`t`").is_none());
+        assert!(mariadb_qualify_sequence("", "`db`.`s`").is_none());
+    }
+
     #[test]
     fn mysql_show_create_head_is_qualified() {
         use super::mysql_qualify_create;
