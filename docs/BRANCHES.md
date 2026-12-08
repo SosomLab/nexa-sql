@@ -4,6 +4,11 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `feat/t525-view-rename-dependents` | 2026-12-08(macOS) | 2026-12-08 → main ff 병합·삭제 · verify v2 `20261208-220448` 실패 0 · 미push | 1 | 46efa533 feat(tbledit) 뷰 이름 변경 전 기대는 객체 수 · [journal 12-08 §3](journal/2026-12-08.md) |
+| `feat/t525-mariadb-sequences` | 2026-12-08(macOS) | 2026-12-08 → main ff 병합·삭제 · verify v2 `20261208-220448` 실패 0 · 미push | 1 | cce3e0b4 feat(catalog,explorer) MariaDB 시퀀스 폴더 · 목록 · 생성 DDL · [journal 12-08 §3](journal/2026-12-08.md) |
+| `feat/t525-rebuild-rename` | 2026-12-08(macOS) | 2026-12-08 → main ff 병합·삭제 · verify v2 `20261208-220448` 실패 0 · 미push | 1 | 66599f43 feat(tbledit) SQLite 재생성 + 테이블 이름 변경 동시 · [journal 12-08 §3](journal/2026-12-08.md) |
+| `feat/t525-gen-using-partcomp` | 2026-12-08(macOS) | 2026-12-08 → main ff 병합·삭제 · verify v2 `20261208-220448` 실패 0 · 미push | 1 | 5e174fb6 feat(catalog) 생성 DDL PG `USING` · SQL Server 파티션별 압축 · [journal 12-08 §3](journal/2026-12-08.md) |
+| `fix/t563-tip-over-banner` | 2026-12-08(macOS) | 2026-12-08 → main ff 병합·삭제 · verify v2 `20261208-220448` 실패 0 · 미push | 1 | 8578c229 fix(paint) 탭 툴팁을 외부 변경 띠 · 토스트 뒤에(T-563 후속) · [journal 12-08 §3](journal/2026-12-08.md) |
 | `release-0.13.1` | 2026-12-07 밤(macOS · c88defd6 위) | 2026-12-07 → main ff 병합·삭제 · verify full 실패 0 · check-3os 전체 ✓ · push ✓(c88defd6..259fa4ea) · integration 47848805439 ✓ · ci 47848805428 = macOS 러너 미배정 취소 → attempt 2 ✓ · 태그 v0.13.1 = 259fa4ea | 1 | 259fa4ea 버전 0.13.1 · [journal 12-08 §1 · §2](journal/2026-12-08.md) |
 | `fix/t563-tab-tip-layer` | 2026-12-07(3dc3b189 위) | 2026-12-07 → main ff 병합·삭제 · clippy 두 판 ✓ · 시험 777/0/6 · check-3os --quick ✓ · 미push | 1 | 83cba9da fix(paint) 편집기 탭 툴팁을 팝업 층에서 그림(T-563) · [journal 12-07 §8](journal/2026-12-07.md) |
 | `perf-prune-objects` | 2026-12-07 새벽(macOS · 9104a275 위) | 2026-12-07 → main ff 병합·삭제 · 확인 측정 `target/perf/20261207-032359` REGRESS 0 · 미push | 1 | b94fc311 fix(scripts) perf.sh 빌드 단계 전 묵은 오브젝트 삭제 + `scripts/target-prune.sh`(T-561) · [journal 12-07 §5](journal/2026-12-07.md) |

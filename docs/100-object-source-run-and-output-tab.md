@@ -149,6 +149,8 @@ FK 규칙(T-526 · 11-28 · [journal 11-28 §3](journal/2026-11-28.md)): 종전�
 
 제약 상태(T-527 · 11-28 · [journal 11-28 §5](journal/2026-11-28.md)): SQL Server의 FK · CHECK는 세 플래그의 조합이 다섯뿐이다(실측 · 빈 테이블 · SQL Server 2019) — (0,0,0) 보통 · (0,1,0) `WITH NOCHECK ADD` · (1,1,0) 붙인 뒤 `NOCHECK CONSTRAINT` · (0,1,1) `NOT FOR REPLICATION`(어떻게 만들어도 신뢰 안 됨) · (1,1,1) 그것을 끔. 종전에는 어느 것이든 보통 제약 문장으로 나가 그 DDL로 다시 만들면 꺼 둔 제약이 켜졌다 → 순수 함수 `key_stmts`(상태 글 → 표 안 가능 여부 · `ADD` 문장 · 뒤따르는 `NOCHECK CONSTRAINT`) + 시험 `key_stmts_reproduce_sql_server_states` · 덧붙은 속성은 테이블 DDL 한 번에 한 번만 읽는다(`extras_for` · FK · CHECK가 있을 때만 · PostgreSQL은 읽지 않음 — 실측은 서버 통계 권한이 없어 못 함 = 코드 읽기) · 실서버 왕복(다섯 상태 × FK · CHECK 열 제약 → 테이블 DDL 두 옵션 · 하위 DDL 열 개 · 객체 백업 → 다른 이름으로 실행한 사본의 세 플래그가 원본과 같은지) = SQL Server ✓ · 상태 없는 테이블의 출력은 SQL Server · Oracle · PostgreSQL 모두 종전과 글자 그대로 · 남은 격차 = MySQL / MariaDB(CHECK 줄 · `NOT ENFORCED` · 실서버) · PostgreSQL 참조 대상 한정 = **T-528**.
 
+- ★ **12-08 보강(T-525 · 5e174fb6 · cce3e0b4 · [132 §11-8](132-table-editor-stage2.md))** = 생성 DDL에 PG 테이블 접근 방법 `USING`(기본 heap 생략) · SQL Server 파티션별 압축(`ON PARTITIONS (…)` · 종전 = 첫 파티션 값만) · MariaDB 시퀀스 = `SHOW CREATE SEQUENCE` 머리에 스키마 한정 — 셋 다 실서버(로컬 컨테이너) 통합 시험 왕복.
+
 ### 5-3. 남은 격차(T-268) — ✅ 10-01 대부분 반영(SQL Server 트리거 `ON` · PG 함수 참조 · GET_DDL 폴백 · PG/MSSQL 왕복 E2E `scripts/dbms-source-e2e.sh` 33/33 · CLI `qualify=off`) · 남음 = MySQL 실서버 왕복(프로필 없음)
 - SQL Server 트리거의 `ON table` 한정(`sys.triggers.parent_id`로 부모 표 알기) · MSSQL 뷰의 컬럼 목록(저장 정의 그대로 = DBeaver와 같음 · 결과 보존은 됨).
 - PG `pg_get_triggerdef`의 함수 참조(`EXECUTE FUNCTION f()`)도 search_path 의존 → 한정.

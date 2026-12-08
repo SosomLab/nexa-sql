@@ -122,7 +122,7 @@ enum OptChange { Cheap, Rewrites, CreateOnly, ReadOnly }
 - 모델: ~~`nsql_ddl::Sequence { schema, name, comment, props: Vec<(SeqKey, String)> }` · `diff_sequence`~~ → **S-3 정정 = `nsql_ddl::Table`을 그릇으로**(schema · name · comment · options만 채움 · 되돌리기 · dirty · 서버 재확인 D-325가 `Table` 비교에 걸려 있어 그대로 탄다) · `OptKey` 시퀀스 열쇠 9 · `sequence_plan(d, orig, edit)` · `create_sequence(d, t)`(§11-3).
 - 위험: **다음 값 다시 잡기**와 MAX를 현재 값 아래로 내리는 변경 = 경고(중복 키 가능) — 미리보기에 현재 마지막 값과 함께 보인다. 그 밖은 정보 등급.
 - 문장은 **바뀐 속성만** 싣는다(`ALTER SEQUENCE s INCREMENT BY 5`).
-- MySQL · SQLite: 능력표 `sequences` 빈 표 → 진입 자체가 없다. MariaDB 시퀀스 = **나중**(S-3에 넣지 않음 · 위 표의 MariaDB 열은 후속 조각 · `MARIADB_SEQUENCES` 삭제).
+- MySQL · SQLite: 능력표 `sequences` 빈 표 → 진입 자체가 없다. MariaDB 시퀀스 = **나중**(S-3에 넣지 않음 · 위 표의 MariaDB 열은 후속 조각 · `MARIADB_SEQUENCES` 삭제) → **12-08 cce3e0b4 = 탐색기 폴더 · 목록 · 생성 DDL**(편집은 여전히 없음 · §11-8).
 - 코멘트 = PostgreSQL만(그 밖은 Blocked NotSupported) · Oracle 이름 변경 `RENAME a TO b`는 스키마 없이(자기 스키마만).
 
 ## 6. 뷰
@@ -133,7 +133,7 @@ enum OptChange { Cheap, Rewrites, CreateOnly, ReadOnly }
   - 코멘트: 뷰 코멘트 · 컬럼 코멘트(Oracle · PostgreSQL · SQL Server 확장 속성). MySQL 뷰는 코멘트 없음.
   - 컬럼 목록(이름 · 타입) 읽기 전용 · check option 읽기 전용.
 - 모델: `nsql_ddl::View { schema, name, comment, columns: Vec<ViewColumn { name, data_type, comment }>, check_option }` · 변이 = RenameView · ViewComment · ViewColumnComment 셋.
-- 위험: 이름 변경은 **기대는 객체가 깨질 수 있다** → 경고 + 의존 객체 수(이미 있는 `dependencies` 읽기 · SQLite는 §8-2의 새 함수) — **S-4 정정 = 경고 등급만**(의존 객체 수 표시는 하지 않음 · 남은 일) · SQLite 뷰 이름 변경 = S-6(묶음 실행과 함께) — **✅ 12-06 54454051**(지우고 새 이름으로 다시 만들기 · §11-7).
+- 위험: 이름 변경은 **기대는 객체가 깨질 수 있다** → 경고 + 의존 객체 수(이미 있는 `dependencies` 읽기 · SQLite는 §8-2의 새 함수) — **S-4 정정 = 경고 등급만**(의존 객체 수 표시는 하지 않음 · 남은 일) → **✅ 12-08 46efa533**(§11-8 · ★ 정정 = "이미 있는 `dependencies` 읽기"는 코드와 달랐다 — `dependencies()`는 방향이 반대(이 객체가 참조하는 것)라 기대는 쪽을 세는 질의를 새로 썼다) · SQLite 뷰 이름 변경 = S-6(묶음 실행과 함께) — **✅ 12-06 54454051**(지우고 새 이름으로 다시 만들기 · §11-7).
 
 ## 7. 파티션
 
@@ -274,7 +274,7 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 
 - **gen.rs** = `close_table_body(…, tail, out)`(닫는 괄호 뒤 절) · PostgreSQL `pg_table_storage` → `PgStorage{head, tail, partition_of, children}` · 순수 `pg_storage_tail(part_key, reloptions, tablespace)` = ` PARTITION BY … WITH (…) TABLESPACE …` · `UNLOGGED` · 파티션 테이블 = 뒤에 파티션마다 `CREATE TABLE <자식> PARTITION OF <부모> <경계>;` · 파티션 하나의 DDL = `PARTITION OF` 한 문장(컬럼 줄 없음) · SQL Server `mssql_table_tail` → 순수 `mssql_tail(space, type, is_default, part_col, compression)` = ` ON [스킴]([열])` / 기본이 아닌 ` ON [그룹]` / ` WITH (DATA_COMPRESSION = ROW|PAGE)`(첫 파티션 값) · 시퀀스 DDL에 `CACHE n` / `NO CACHE` · 사전 질의 실패 = 종전 출력 그대로.
 - **검증(개발)** = 통합 시험(시험 컨테이너 PG 17 · MySQL 8.4 · MariaDB 11.4 · SQL Server 2022) 59/0/1 — 새 둘 = `pg_generated_ddl_keeps_storage_and_partitions`(지우고 생성 DDL 전체로 되살린 뒤 행이 맞는 파티션에) · `mssql_generated_ddl_keeps_compression_and_sequence_cache`(되살린 뒤 PAGE · 시퀀스 NO CACHE) · 단위 `storage_tails` · 작업공간 1,714/0/9 · clippy 1.99.1 + 1.100.0 ✓ · 컨테이너 넷 stop.
-- **미확인 · 한계** = SQL Server 파티션 스킴 · 파일 그룹 절 = 순수 함수 시험만(스킴이 있는 실제 테이블 없음) · 파티션별로 다른 압축 = 첫 파티션 값만 · PG 파티션 하나만 뽑은 DDL은 그 파티션에만 있는 인덱스 · 제약을 싣지 않음 · PG 접근 방식(`USING`) 미포함 · MariaDB 시퀀스 목록 = 여전히 안 함.
+- **미확인 · 한계** = SQL Server 파티션 스킴 · 파일 그룹 절 = 순수 함수 시험만(스킴이 있는 실제 테이블 없음) · ~~파티션별로 다른 압축 = 첫 파티션 값만~~(✅ 12-08 5e174fb6) · PG 파티션 하나만 뽑은 DDL은 그 파티션에만 있는 인덱스 · 제약을 싣지 않음 · ~~PG 접근 방식(`USING`) 미포함~~(✅ 12-08 5e174fb6) · ~~MariaDB 시퀀스 목록 = 여전히 안 함~~(✅ 12-08 cce3e0b4 · §11-8).
 
 ### 11-6. S-5 파티션 구현 메모(12-06 · 6e135fde · 브랜치 `feat/tbledit-stage2-s5` · 앞 절보다 우선)
 
@@ -298,7 +298,17 @@ D-318의 "재생성 금지"는 **SQLite에 한해** 푼다. 다른 방언은 그
 - **SQLite 뷰 이름 변경(12-06 · 54454051 · 브랜치 `feat/tbledit-sqlite-view-rename` · 남음 ① 해소)** = 지우고 새 이름으로 다시 만들기 · 계획 = `nsql_ddl::rebuild::view_rename` · 판정 `decide_view`(원본 `CREATE VIEW` 글의 **이름 자리만** 바꾸고 본문은 그대로) · 거절 = 다른 뷰 · 트리거가 기대는 뷰 · TEMP 뷰 · 머리에 주석이 낀 꼴 · 실행 = `RebuildScript.table`이 빈 글이면 뷰만 바꾸는 묶음(한 트랜잭션 · 새 뷰가 열려야 커밋 · 외래 키 설정은 건드리지 않음) · 카탈로그 `view_edit_load` = SQLite main이면 그 뷰의 글 · 다른 뷰 · 트리거 전부를 원천으로(`sqlite_master` 한 질의 · 뷰 편집기를 열 때만) · 같은 설정 `tbledit.sqlite_rebuild`(라벨 · 설명에 뷰를 덧붙임) · 검증(개발) = 작업공간 1,738/0/9 · clippy 두 판 ✓ · 통합 59/0/1 · check-3os --quick ✓ · V1 tbledit 13종 0 실패(`tbledit-sqlite-rebuild` 37/0 = 이름 변경 뒤 새 이름으로 다시 읽힘 · 기대는 뷰는 거절).
 - ★ **fix 00e903e8(12-06 · 브랜치 `fix/sqlite-rebuild-unnamed-keys` · acaa9776에서 들어간 결함 · 미push 구간 안에서 고침)** = 재생성한 테이블의 `CREATE` 글에 카탈로그가 지어 붙인 제약 이름(`CONSTRAINT "PRIMARY KEY"` · `CONSTRAINT FK_0`)이 박혀 원본에 없던 이름이 생기고, 같은 테이블의 **두 번째 재생성이 충실도 관문 "named constraint"로 거절**되던 것 → 계획기가 원본에서 온 제약(origin 있음)은 **이름 없이** 만든다 · 사용자가 새로 적은 이름은 유지 · 발견 = 개발이 남김 ④ 확인 중 · 검증(개발) = fmt · clippy 두 판 · 바뀐 네 크레이트 983/0 · V1 `tbledit-sqlite-rebuild` 40/0(적용 뒤 같은 탭에서 다시 재생성 계획 · DB 글에 CONSTRAINT 없음) · check-3os --quick ✓ · 다른 V1은 다시 돌리지 않음(순수 함수 한 곳 변경).
 - **남김 ④ 확인(12-06 · 개발 · 격리 홈 헤드리스 · 일회성 = 시나리오에 넣지 않음)** = 부모 PK 암시 참조(`REFERENCES p` 컬럼 없음) 테이블 재생성 → 규칙 ON DELETE CASCADE 유지 · 행 유지.
-- **남음 · 미확인** = ① ~~SQLite 뷰 이름 변경~~ ✅ 54454051 ② 재생성 + 테이블 이름 변경 동시 ③ 화면(안내 줄 · 미리보기 글) 눈 확인 없음 · Windows/Linux ④ ~~부모 PK 암시 참조(`REFERENCES p` 컬럼 없음) 테이블의 재생성 시험 없음~~ = 확인됨(12-06 · 위) · 큰 테이블 소요 · 크기 [미측정].
+- **남음 · 미확인** = ① ~~SQLite 뷰 이름 변경~~ ✅ 54454051 ② ~~재생성 + 테이블 이름 변경 동시~~ ✅ 12-08 66599f43(§11-8) ③ 화면(안내 줄 · 미리보기 글) 눈 확인 없음 · Windows/Linux ④ ~~부모 PK 암시 참조(`REFERENCES p` 컬럼 없음) 테이블의 재생성 시험 없음~~ = 확인됨(12-06 · 위) · 큰 테이블 소요 · 크기 [미측정].
+
+### 11-8. 남은 조각 다섯 구현 메모(12-08 · 5e174fb6 · 66599f43 · cce3e0b4 · 46efa533 · 앞 절보다 우선 · [journal 12-08 §3](journal/2026-12-08.md))
+
+- **생성 DDL — PG `USING`(5e174fb6)** = 테이블 접근 방법 · `pg_table_storage`에 `pg_am` 조인 · 기본 `heap`은 생략 · 절 순서 = `PARTITION BY` 뒤 · `WITH` 앞 · 통합 `pg_generated_ddl_keeps_access_method`(`CREATE ACCESS METHOD … HANDLER heap_tableam_handler`로 만든 방법 · PG 17 컨테이너).
+- **생성 DDL — SQL Server 파티션별 압축(5e174fb6)** = `DATA_COMPRESSION = X ON PARTITIONS (…)` · 이어진 번호는 `TO`로 묶음 · 전부 같으면 종전 출력(한 줄) · 파티션 테이블일 때만 질의 1 추가 · 통합 `mssql_generated_ddl_keeps_per_partition_compression`(SQL Server 2022 컨테이너 · 스킴 있는 실제 테이블 = §11-5 한계 해소).
+- **SQLite 재생성 + 테이블 이름 변경 동시(66599f43)** = 원래 이름으로 재생성(§11-7 그대로)한 뒤 **같은 트랜잭션 끝에서 `ALTER TABLE … RENAME TO` 1회** — 트리거 · 뷰 · 다른 테이블 FK 글을 계획기가 고쳐 쓰지 않고 SQLite에 맡긴다(실행기 시험 `rebuild_then_rename_follows_dependents` = 자식 FK 글 · 뷰 글 · 인덱스가 새 이름을 따라감 · CASCADE 동작 · 이미 있는 이름이면 통째로 되돌림 = §8-2의 "RENAME 스키마 재검사 미확인" 해소) · `RebuildPlan` / `RebuildScript`에 `final_rename` · `final_table` · 세 겹 검증의 마지막 행 수는 새 이름으로 · `RebuildRefusal::Renamed` = "이름이 빔"일 때만 · V1 `tbledit-sqlite-rebuild` ⑥ 판정 13.
+- **MariaDB 시퀀스(cce3e0b4)** = 범위 = **탐색기 폴더 · 목록 · 생성 DDL**(구조 편집기 편집은 없음 = 개발 판단 · 보수적 범위 · 능력표 `sequences`는 그대로 빈 표) · 판별 `is_mariadb` · `kinds_for_server(dialect, version)`(MariaDB만 Sequence 종류 · 탐색기 8곳 · intel은 그대로) · 목록 = `information_schema.tables` `TABLE_TYPE='SEQUENCE'`(테이블 목록에는 섞이지 않음 = 실서버 확인) · DDL = `SHOW CREATE SEQUENCE` + 머리 스키마 한정(`mariadb_qualify_sequence` · 100 §5 보수적 생성) · SELECT 조각 = `NEXTVAL(seq)` · 통합 `mariadb_sequences_are_listed_and_regenerated`(MariaDB 11.4.14 · MySQL 8.4 = 빈 목록).
+- **뷰 이름 변경 — 기대는 객체 수(46efa533 · §6)** = `CheckKind::Dependents` + `view_rename_checks`(기존 위험 검사 통로 = 적용 전 집계 질의 · `tbledit.risk_check` · 운영은 늘 · 새 설정 키 없음) · 미리보기 머리 줄 `-- view X: N object(s) depend on it - they can break after the rename …` · 방언 = SQL Server `sys.sql_expression_dependencies` · MySQL · MariaDB = 다른 뷰 정의 글 `INSTR`(루틴은 못 셈) · Oracle `ALL_DEPENDENCIES`(**미실행**) · PG = 세지 않음(OID 결합이라 이름 변경으로 깨지지 않음 = 개발 지식 · 실서버 미확인) · SQLite = 종전대로 거절(§11-7) · 컨테이너 3종에서 1 / 0 확인.
+- **검증** = verify v2 `target/verify/20261208-220448` 실패 0(단위 777/0/6 · V1 `tbledit-sqlite-rebuild` · `tbledit` · `tbledit-ixcoll` · `tbledit-view`) · clippy 1.100.0 ✓.
+- **남음 · 미확인** = MariaDB 시퀀스 폴더 화면 · 재생성 + 이름 변경 미리보기 눈 확인 · Oracle 의존 수 질의 실서버 · MariaDB 시퀀스 편집(범위 밖 · 요청 시) · Windows/Linux.
 
 ## 12. 사용자 확인이 필요한 결정(✅ 12-06 D-586 · a~g · i = 사용자 확정(전부 권장안) · h · j = 권장안으로 둠 · 사용자 확인 대기)
 
