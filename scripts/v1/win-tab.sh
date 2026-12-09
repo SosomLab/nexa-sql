@@ -62,4 +62,6 @@ run imp-old import "${C}@after:1500:import.open:t;$W/wt.csv" lite "$C" "null,bat
 run txlog txlog "${C}@after:1500:view.txlog" lite "$C" "stay:search"
 run license license "@after:1500:help.license" "" "" "name,email"
 run conn conn "@after:1500:conn.toggle,@after:2500:conn.edit:lite" "" "" "AUTO"
+# 접속 폼 첫 포커스 = 보이는 칸(f6245fad · 파일 기반 방언 = Database · 12-10 · 종전 = 숨은 host 칸)
+expect_eq conn-first-focus-visible "$(sed -n 's/^focus=\([^ ]*\).*/\1/p' "$V1_OUT/wt-conn-f0.txt" 2>/dev/null)" "database"
 v1_done
