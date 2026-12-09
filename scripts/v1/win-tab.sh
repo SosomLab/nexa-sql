@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# V1 win-tab — 보조 창 Tab 순환(T-239 1단계 · 12-10): `win.tab:<창>[:back]`(키 처리와 같은 함수 · OS 입력 아님) · `win.focus:<창>:<파일>`
+#   (`focus=<칸|none> focused=<켜진 입력 칸 수>`)로 창마다 Tab 6번 · Shift+Tab 6번 뒤의 포커스를 차례로 덤프해 판정한다.
+#   판정 = ① 매번 focused ≤ 1(포커스 링 하나 이하) ② Tab이 몇 칸을 돌아 처음 칸으로 돌아온다(한 바퀴) ③ Shift+Tab = 그 순서의 거꾸로
+#          ④ 창별 기대 순서(findobj 미리보기 없음 = query → schema → filter → list · import 새 표 = null → table → batch → commit ·
+#          기존 표 = table을 건너뜀 · txlog 상세가 안 보이면 search에 머묾 · license = name ↔ email) ⑤ 패닉 0.
+#   헤드리스 · 격리 홈 · SQLite 프로필(서버 없음) · 입력 주입 0.
+. "$(dirname "$0")/../lib/v1.sh"
+mkdir -p "$V1_OUT"; W=$(v1_m "$V1_OUT"); rm -f "$V1_OUT"/wt-*.txt
+v1_home en
+v1_cli conn add lite "sqlite:$(v1_m "$V1_HOME")/d.sqlite" -d sqlite --no-prompt >/dev/null
+printf 'CREATE TABLE t (a TEXT, b TEXT);\n' | "$V1_NSQL" run -c lite --no-prompt - >/dev/null 2>&1
+printf 'a,b\n1,x\n2,y\n' > "$V1_OUT/wt.csv"
+C="@connected:"
+# seq <태그> <창> <여는 명령들(쉼표)> [접속 인자] — 연 뒤 f0 · Tab 6번(f1..f6) · Shift+Tab 6번(b1..b6)
+seq_run() { local tag=$1 win=$2 open=$3 arg=${4:-} p=${5:-} t=4000 c k
+  c="$open,${p}@after:$t:win.focus:$win:$W/wt-$tag-f0.txt"
+  for k in 1 2 3 4 5 6; do t=$((t + 200)); c="$c,${p}@after:$t:win.tab:$win,${p}@after:$((t + 100)):win.focus:$win:$W/wt-$tag-f$k.txt"; done
+  for k in 1 2 3 4 5 6; do t=$((t + 200)); c="$c,${p}@after:$t:win.tab:$win:back,${p}@after:$((t + 100)):win.focus:$win:$W/wt-$tag-b$k.txt"; done
+  c="$c,${p}@after:$((t + 400)):file.exit,${p}@after:$((t + 900)):toolbar.pick:project.exit_skip"
+  v1_gui "wt-$tag" "$c" 40 $arg
+  expect_not "$tag-no-panic" "$V1_OUT/wt-$tag.stderr" "panicked"
+  python3 - "$V1_OUT" "$tag" "$6" <<'PY'
+import sys, re, os
+out, tag, want = sys.argv[1], sys.argv[2], sys.argv[3]
+def rd(n):
+    p = os.path.join(out, f"wt-{tag}-{n}.txt")
+    try: s = open(p).read()
+    except FileNotFoundError: return None
+    m = re.search(r"focus=(\S+) focused=(\d+)", s); return (m.group(1), int(m.group(2))) if m else ("?", -1)
+f = [rd(f"f{k}") for k in range(7)]; b = [rd(f"b{k}") for k in range(1, 7)]
+allr = [x for x in f + b if x is not None]
+def P(n, ok, why=""): print(("PASS" if ok else "FAIL") + f" win-tab {tag}-{n}" + ("" if ok else f" :: {why}"))
+seqf = [x[0] if x else "<없음>" for x in f]; seqb = [x[0] if x else "<없음>" for x in b]
+print(f"INFO win-tab {tag} Tab = {' → '.join(seqf)} · Shift+Tab = {' → '.join(seqb)}")
+P("dumps-written", len(allr) == 13, f"덤프 {len(allr)}/13(창이 안 열렸거나 명령 미처리)")
+P("one-focus-ring-at-most", all(0 <= x[1] <= 1 for x in allr), str([x for x in allr if not 0 <= x[1] <= 1]))
+if want.startswith("stay:"):
+    st = want[5:]; P(f"stays-{st}", all(x == st for x in seqf[1:] + seqb), f"{seqf} / {seqb}")
+else:
+    if want == "AUTO":   # 칸 구성이 방언마다 다른 창(접속 폼) = 처음 칸으로 돌아오는 주기를 관찰해 그 순서로 본다
+        s = seqf[1:]; pr = next((i for i in range(1, len(s)) if s[i] == s[0]), None)
+        exp = s[:pr] if pr else s
+        P("cycle-returns-to-start", pr is not None and "none" not in exp, f"주기 없음 {s}")
+    else:
+        exp = want.split(",")
+    n = len(exp)
+    # 첫 Tab 뒤 위치부터 기대 순서의 회전인지
+    s1 = seqf[1:]
+    ok = s1[0] in exp and all(s1[i] == exp[(exp.index(s1[0]) + i) % n] for i in range(len(s1)))
+    P(f"tab-cycle({'→'.join(exp)})", ok, f"실제 {s1}")
+    last = seqf[6]
+    okb = last in exp and all(seqb[i] == exp[(exp.index(last) - 1 - i) % n] for i in range(6))
+    P("shift-tab-reverse", okb, f"실제 {seqb} (Tab 마지막 = {last})")
+PY
+}
+# 결과는 파이썬이 PASS/FAIL 줄로 — v1 집계(_v1_fail)에 더한다
+run() { local r; r=$(seq_run "$@"); echo "$r"; _v1_fail=$((_v1_fail + $(printf '%s\n' "$r" | grep -c '^FAIL'))); }
+run findobj findobj "${C}@after:1500:findobj.open" lite "$C" "query,schema,filter,list"
+run imp-new import "${C}@after:1500:import.open:new;$W/wt.csv" lite "$C" "null,table,batch,commit"
+run imp-old import "${C}@after:1500:import.open:t;$W/wt.csv" lite "$C" "null,batch,commit"
+run txlog txlog "${C}@after:1500:view.txlog" lite "$C" "stay:search"
+run license license "@after:1500:help.license" "" "" "name,email"
+run conn conn "@after:1500:conn.toggle,@after:2500:conn.edit:lite" "" "" "AUTO"
+v1_done
