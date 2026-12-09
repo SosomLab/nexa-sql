@@ -93,7 +93,7 @@ jobs:
         os: [ubuntu-22.04, windows-latest, macos-latest]
         variant: ${{ fromJSON(needs.meta.outputs.variants) }}
         include:
-          - os: ubuntu-22.04 # glibc 2.35 하한 — 배포판 비종속(zig 2.17 링크)은 후속(nexa-clip 방식)
+          - os: ubuntu-22.04 # 러너 glibc = 2.35 · 산출물은 zig 링커로 glibc 2.28 기준(T-72 · D-590 · 아래 "glibc 심볼 게이트")
             slug: linux
           - os: windows-latest
             slug: windows
@@ -173,12 +173,37 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq dpkg-dev rpm fonts-noto-cjk fonts-dejavu-core fonts-noto-core
+          sudo apt-get install -y -qq dpkg-dev rpm binutils fonts-noto-cjk fonts-dejavu-core fonts-noto-core
+          # ★ T-72(D-590 · 12-10): 옛 배포판(RHEL 8 · Debian 11 · Ubuntu 20.04 = glibc 2.28~2.31)에서도 뜨게 zig 링커로 glibc 2.28 기준 링크
+          #   (v0.13.2까지 = 러너 glibc 그대로 → 요구 2.34 · nexa-clip release.yml과 같은 도구 판).
+          pip3 install --quiet ziglang==0.13.0.post1 cargo-zigbuild==0.19.7
+          cargo-zigbuild --version && python3 -m ziglang version
       - name: Linux deb + rpm
         if: runner.os == 'Linux'
+        env:
+          NSQL_ZIGBUILD: "1"
+          NSQL_GLIBC: "2.28"
         run: |
           packaging/linux/build-deb.sh
           packaging/linux/build-rpm.sh
+      - name: glibc 심볼 게이트(Linux — 2.28 초과 심볼 · glibc 밖 공유 라이브러리가 있으면 배포하지 않는다 · T-72)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in nexa-sql nsql; do
+            bin="target/x86_64-unknown-linux-gnu/release/$name"
+            echo "== $name NEEDED"; objdump -p "$bin" | grep NEEDED || true
+            if objdump -p "$bin" | grep NEEDED | grep -Ev 'libc\.so|libm\.so|libdl\.so|libpthread\.so|librt\.so|ld-linux|libgcc_s\.so'; then
+              echo "::error::$name: links a shared library outside glibc - the distro-independent rule is broken"; exit 1
+            fi
+            max=$(objdump -T "$bin" | grep -oE 'GLIBC_[0-9.]+' | sort -t. -k1,1n -k2,2n -k3,3n -u | tail -1)
+            echo "$name: highest required glibc = ${max:-none}"
+            case "${max#GLIBC_}" in
+              2.[0-9]|2.1[0-9]|2.2[0-8]|"") ;;
+              *) echo "::error::$name: $max > 2.28 - check the zig linker setup"; exit 1 ;;
+            esac
+          done
       - name: Linux 스모크(설치 → nsql --version · nexa-sql --smoke → 제거 → 잔여 0)
         if: runner.os == 'Linux'
         run: |
