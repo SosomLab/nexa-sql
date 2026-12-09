@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-10 아침 · 밤 자동 개발 마감 · 다음 세션 시작점**([journal 12-10 §10 · §11](journal/2026-12-10.md)) = 최종 검증 실패 0(v2 · V1 60 시나리오 1,221/0 · prepush · nexa-ui 723/0 · 영어 · TODO) · PG `EXPLAIN ANALYZE` = 데이터 ✓ · GUI 대기 수 0 표시 1건(개발 판단) · 실제 설정 Debug PID 199453 · **다음 세션 시작점** = ① 개발: `dev/1210-night` → main 병합 · check-3os · push(nexa-ui 먼저 · 13커밋) → CI 감시(협업) ② 사용자 결정 여덟(§11 = T-72 병합 검증 길 · T-568 드라이버 게시 · T-566 설계 · perf 기준선 · NOTICE · T-239 2단계 · T-555 2단계 · EXPLAIN 표시) ③ 사용자 실기 확인(§11 목록 · ⚠ 수동 커밋의 SELECT … INTO 결과 확인) ④ 스크립트 개선 후보 = 재시작 두 길의 PID 파일 통일.
+>
 > ★ **12-10 새벽 3 · ⚠ 사용자 고지 — T-567(P1) 수동 커밋 모드의 `SELECT … INTO <새 표>` · `WITH … DML`이 읽기로 분류돼 만든 표 · 바꾼 행이 말없이 롤백됨 = 수정 783c07eb**([journal 12-10 §9](journal/2026-12-10.md)) = 지난 판들에서 수동 커밋 모드로 그런 문장을 실행했다면 결과가 남아 있지 않을 수 있다(확인 권장) · 읽기 전용 프로필 · AI 가드 · 운영 확인도 그 문장을 막지 못했다 · 판정 = 실서버 SQL Server · PG · Oracle · GUI · V1 일곱 · 덧붙여 SQL Server `SELECT … INTO #temp`가 다음 문장에서 사라지던 것 = 8251d73d(드라이버 · 배포판 = 확장 게시 뒤 = T-568 사용자 결정) · 실제 설정 Debug PID 166212.
 >
 > ★ **12-10 새벽 2 · 밤 자동 개발 진행(dev/1210-night · 미push)**([journal 12-10 §3 ~ §8](journal/2026-12-10.md)) = T-331 ✅ 편집기 지금 넣기 · T-239 🚧 보조 창 Tab 1단계 + 판정 명령 · T-285 ✅ 묻기 카드 · T-284 🚧 값 목록 서버 읽기(SQL Server Msg 1033 = `OFFSET 0 ROWS`) · T-555 🚧 1단계(긴 줄 보이는 구간만 · 이중 측정 제거 · Debug 32 MB 열기 7.38 → 1.60초 · HWM 605 → 348 MB) · 새 TODO T-566(PG 결과 로컬 필터 글자 비교) · T-567(CLI SQL Server `SELECT … INTO` 표 안 생김) · 새 V1 insert-now · win-tab · filter-ask · vpick-server · 측정 `scripts/perf-longline.sh` · 실제 설정 Debug PID 150180 · **사용자 실기 확인** = 시간대 · 지금 넣기 메뉴 · 보조 창 Tab · 묻기 카드 · 값 목록 [서버에서 값 읽기] · **긴 줄 글자 선명도**(값 창 · 편집기 · 가로 스크롤).
