@@ -34,4 +34,4 @@
 
 ## 변경으로 치는 문장(2026-12-10)
 
-수동 커밋 모드에서 데이터를 **읽기만** 한 트랜잭션은 결과를 받은 뒤 앱이 닫습니다. 조회처럼 시작하지만 **쓰는** 문장은 변경으로 쳐서 커밋이나 롤백할 때까지 대기합니다: `SELECT … INTO <새 표>`(SQL Server · PostgreSQL) · `WITH … INSERT/UPDATE/DELETE/MERGE` · 데이터를 바꾸는 CTE(PostgreSQL `WITH d AS (DELETE … RETURNING *) SELECT …`). 읽기 전용 프로필은 거절하고, 운영 프로필은 확인을 위해 보류합니다. `SELECT … INTO :v`(세션 변수)와 `SELECT … FOR UPDATE`는 읽기 그대로입니다. 이전 판들은 이 문장들을 읽기로 봐서, 수동 커밋 모드에서 `SELECT … INTO`로 만든 표가 아무 안내 없이 사라질 수 있었습니다.
+수동 커밋 모드에서 데이터를 **읽기만** 한 트랜잭션은 결과를 받은 뒤 앱이 닫습니다. 조회처럼 시작하지만 **쓰는** 문장은 변경으로 쳐서 커밋이나 롤백할 때까지 대기합니다: `SELECT … INTO <새 표>`(SQL Server · PostgreSQL) · `WITH … INSERT/UPDATE/DELETE/MERGE` · 데이터를 바꾸는 CTE(PostgreSQL `WITH d AS (DELETE … RETURNING *) SELECT …`). 읽기 전용 프로필은 거절하고, 운영 프로필은 확인을 위해 보류합니다. `SELECT … INTO :v`(세션 변수)와 `SELECT … FOR UPDATE`는 읽기 그대로입니다. 행을 돌려주는 쓰기 — `DELETE … RETURNING` · SQL Server `UPDATE … OUTPUT` · PostgreSQL `EXPLAIN ANALYZE <INSERT/UPDATE/DELETE>`(문장을 실제로 실행함) — 도 대기 중 변경으로 셉니다. 알려진 예외: PostgreSQL의 데이터를 바꾸는 CTE(`WITH d AS (DELETE … RETURNING *) SELECT …`)는 트랜잭션은 맞게 잡혀 커밋·롤백이 정상이지만 대기 변경 수가 0으로 보일 수 있습니다. 이전 판들은 이 문장들을 읽기로 봐서, 수동 커밋 모드에서 `SELECT … INTO`로 만든 표가 아무 안내 없이 사라질 수 있었습니다.
