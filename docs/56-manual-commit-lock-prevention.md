@@ -63,6 +63,7 @@
 
 > 수동 모드의 뜻을 **"변경은 내가 확정한다"** 로 좁힌다. 변경이 없던 트랜잭션은 사용자에게 의미가 없으므로 앱이 끝낸다.
 
+- ⚠ **12-10 T-567 정정** — 첫 낱말만으로 SELECT/WITH = `Read`로 보던 분류가 `SELECT … INTO <새 표>`(SQL Server · PG) · `WITH … INSERT/UPDATE/DELETE/MERGE` · 데이터를 바꾸는 CTE(PG `WITH d AS (DELETE … RETURNING *) SELECT`)까지 읽기로 봐서 **아래 자동 종료(롤백)가 만든 표 · 바꾼 행을 말없이 지웠다** → `nsql_core::select_write_class`(783c07eb)가 그 문장들을 쓰기(`DdlCreate` · 그 DML)로 · `SELECT … FOR UPDATE` · `SELECT … INTO :v`(세션 변수) = 읽기 그대로 · [journal 12-10 §9](journal/2026-12-10.md).
 - 러너가 문장마다 분류(`TxClass` — 이미 있음): `Read`(SELECT/WITH/SHOW/DESC/EXPLAIN)만 실행됐고 **이 세션에 대기 중인 변경이 하나도 없으면**(`tx_pending` 비어 있음) → 결과를 다 받은 뒤(커서가 닫힌 뒤 — 자동 커밋의 `deferred_commit`과 같은 지점) **조용히 `rollback()`**(읽기 트랜잭션은 커밋·롤백이 동치 · 롤백이 부작용 0).
 - 예외(끝내지 않는다): `SELECT … FOR UPDATE/SHARE`(잠금이 목적) · 사용자가 직접 연 트랜잭션(`BEGIN`/`START TRANSACTION`/`SET TRANSACTION` 실행 뒤 — 반복 읽기·직렬화 의도) · 세션 임시 객체를 만든 뒤(PG `ON COMMIT DROP` 임시 테이블) · 함수 호출 SELECT가 변경을 일으킬 수 있는 방언에서 `tx.read_end = strict`면 서버에 물어 확인(PG `pg_current_xact_id_if_assigned()` · MSSQL `@@TRANCOUNT`+`sys.dm_tran_session_transactions` · Oracle `dbms_transaction.local_transaction_id`).
 - Oracle은 SELECT가 트랜잭션을 열지 않으므로 사실상 무동작(DB 링크 SELECT만 해당 — Toad KB 사례) · 비용 0.

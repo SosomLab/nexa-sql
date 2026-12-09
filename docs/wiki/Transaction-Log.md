@@ -31,3 +31,7 @@ For a statement without binds, ② shows "(no bind variables)" and ③ is the sa
 - Search box = partial match on the statement.
 - **All queries** (off = user statements only · on = including explorer and helper queries) · **Previous transactions** (closed transactions too) · **This tab only**.
 - With two or more sessions, a "Session" column appears at the right end.
+
+## Statements that count as changes (2026-12-10)
+
+In manual-commit mode, a transaction that only **read** data is closed for you after the results arrive. Statements that start like a query but **write** count as changes and stay pending until you commit or roll back: `SELECT … INTO <new table>` (SQL Server · PostgreSQL), `WITH … INSERT/UPDATE/DELETE/MERGE`, and a CTE that changes data (PostgreSQL `WITH d AS (DELETE … RETURNING *) SELECT …`). A read-only profile refuses them, and a production profile holds them for confirmation. `SELECT … INTO :v` (a session variable) and `SELECT … FOR UPDATE` stay reads. Earlier versions treated these statements as reads, so in manual-commit mode a table made by `SELECT … INTO` could disappear without a message.

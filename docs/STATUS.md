@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-10 새벽 3 · ⚠ 사용자 고지 — T-567(P1) 수동 커밋 모드의 `SELECT … INTO <새 표>` · `WITH … DML`이 읽기로 분류돼 만든 표 · 바꾼 행이 말없이 롤백됨 = 수정 783c07eb**([journal 12-10 §9](journal/2026-12-10.md)) = 지난 판들에서 수동 커밋 모드로 그런 문장을 실행했다면 결과가 남아 있지 않을 수 있다(확인 권장) · 읽기 전용 프로필 · AI 가드 · 운영 확인도 그 문장을 막지 못했다 · 판정 = 실서버 SQL Server · PG · Oracle · GUI · V1 일곱 · 덧붙여 SQL Server `SELECT … INTO #temp`가 다음 문장에서 사라지던 것 = 8251d73d(드라이버 · 배포판 = 확장 게시 뒤 = T-568 사용자 결정) · 실제 설정 Debug PID 166212.
+>
 > ★ **12-10 새벽 2 · 밤 자동 개발 진행(dev/1210-night · 미push)**([journal 12-10 §3 ~ §8](journal/2026-12-10.md)) = T-331 ✅ 편집기 지금 넣기 · T-239 🚧 보조 창 Tab 1단계 + 판정 명령 · T-285 ✅ 묻기 카드 · T-284 🚧 값 목록 서버 읽기(SQL Server Msg 1033 = `OFFSET 0 ROWS`) · T-555 🚧 1단계(긴 줄 보이는 구간만 · 이중 측정 제거 · Debug 32 MB 열기 7.38 → 1.60초 · HWM 605 → 348 MB) · 새 TODO T-566(PG 결과 로컬 필터 글자 비교) · T-567(CLI SQL Server `SELECT … INTO` 표 안 생김) · 새 V1 insert-now · win-tab · filter-ask · vpick-server · 측정 `scripts/perf-longline.sh` · 실제 설정 Debug PID 150180 · **사용자 실기 확인** = 시간대 · 지금 넣기 메뉴 · 보조 창 Tab · 묻기 카드 · 값 목록 [서버에서 값 읽기] · **긴 줄 글자 선명도**(값 창 · 편집기 · 가로 스크롤).
 >
 > ★ **12-10 새벽 · 사용자 결정 12건(D-590) · Linux v2 전체 검증 = 1건 실패(판정 반올림) · 밤 자동 개발 진행 중**([journal 12-10 §2](journal/2026-12-10.md)) = 사용자 지시 "아침 7시까지 자동화된 개발 및 테스트" · 결정 = 밤 범위(Linux 실패 수정 → T-528 ⑤ · T-536 · T-537 → T-239 → T-284 / T-285 → T-555) · push = 마감 때 한 번(07:00 전) · 실서버 = Oracle 포함 전부(`NSQLT_*`만) · T-331 = 방언별 리터럴 · T-72 = glibc 2.28(다음 릴리스부터) · T-273 · T-349 = ✗ · T-561 = 마감 배치 포함 · perf 기준선 = 보류(macOS) · README = 오늘 밤 · NOTICE = macOS · 132 §12 h · j 확정 · Linux 검증(f69dc4a3) = test 782/0 · 통합 64/0 · V1 1077 / 1 / 9 SKIP(실패 = `invisible-codes` i2 캐럿 x 44 대 45 · Linux 글꼴 반올림) · 실제 설정 Debug 재시작 PID 78594 · 빌드 폴더 묵은 오브젝트 = 0개.

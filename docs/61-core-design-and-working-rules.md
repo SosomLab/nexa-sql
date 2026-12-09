@@ -50,6 +50,7 @@
 
 | 주제 | 핵심(불변식) | 원문 |
 |---|---|---|
+| **쓰기 분류 = 첫 낱말이 아니라 문장의 뜻**(12-10 · T-567 · P1) | `TxClass::of_sql`은 **조회 머리로 시작하는 쓰기**를 쓰기로 본다(`select_write_class`) — `SELECT … INTO <새 표>`(대상이 `:v` · `@v` · `&v`가 아님) = `DdlCreate` · `WITH … INSERT/UPDATE/DELETE/MERGE` · 데이터를 바꾸는 CTE = 그 분류 · `SELECT … FOR UPDATE` · `INTO :v` = 읽기. 이 분류를 쓰는 곳 = 수동 커밋의 읽기 종료(56 §2) · 읽기 전용 프로필 · AI 가드 · 운영 확인 — **읽기로 잘못 보면 데이터가 말없이 사라지거나 보호를 통과한다** · 새 문장 꼴을 더하면 이 함수 시험에 한 줄 | 783c07eb · [journal 12-10 §9](journal/2026-12-10.md) |
 | **수동 커밋 = 진짜 트랜잭션**(T-146) | PG·SQLite·SQL Server·MySQL은 서버가 문장마다 커밋한다 → **수동 모드의 첫 문장 앞에서 러너가 연다**(`nsql-run` `manual_begin_sql` 순수 함수 + MC/DC · `tx_open`). 커밋·롤백·읽기 종료·접속에서 `tx_open`을 내린다 — **세션을 직접 커밋하는 새 경로를 만들면 `note_tx_ended()`를 같이 부른다**(안 부르면 다음 문장의 `BEGIN`이 "이미 트랜잭션 안"으로 실패) | [journal 09-21](journal/2026-09-21.md) 87차 후반 |
 | **변수 표 = 세 층**(D-135) | 탭(App이 주인 `App.tab_vars` — 실행마다 `Cmd::Run.vars`로 넘기고 `RunEvent::Vars`로 돌려받는다) → 연결 공유(러너 = 세션 · `VAR x SHARE` · 호스트 사본 `Sess.shared_vars` · 고치면 `Cmd::SharedVars`) → 프로필(읽기 전용 · 아직 출처 없음). **변수를 `Runner`/`Sess`에 새로 두지 않는다**(탭이 주인) · 바인드(`VarStore`)와 치환(`Engine.defines`)은 섞지 않는다 | [63 §3](63-variable-management.md) |
 | **결과가 여럿이면 탭도 여럿** | 같은 문장의 두 번째 이후 결과(REF CURSOR 여러 개 · 암묵 결과 · 다중 결과 집합) = 늘 딸린 탭(`ResultTab.child_of`) · 다른 문장의 결과 = 설정 `grid.result_per_statement`(D-138) · 판정 = `sessions::extra_result_slot` · 실행 끝에 안 쓰인 딸린 탭을 걷는다(`run_tracking` — **결과 새로고침은 걷지 않는다**) · `RunEvent::ResultSet.label` = 커서 변수 이름 | [63 §5](63-variable-management.md) |
@@ -312,6 +313,8 @@ MouseDown 때 누른 영역(`area_at`)을 기억하고, 그 영역 밖의 MouseM
 ⚠ **Release 프로필의 함정(12-03 · D-578)** — `[profile.release.package.<본체>]`(nexa-sql · nsql-cli)에 설정을 걸면 **그 실행 파일에 `strip="symbols"`가 적용되지 않는다**(기호 ≈3.4 MB가 남음 · `--config`로 걸어도 같다) → 크기 프로필은 "기본 3 + 차가운 것만 s" 꼴로만 적고 본체 패키지 표는 만들지 않는다 · 프로필 목록을 바꾸면 `scripts/perf.sh --level full`로 다시 재고 `__LINKEDIT` 크기로 strip을 확인한다([129 §4-2-c](129-performance-size-build-roadmap.md)).
 
 ⚠ **소스를 읽는 시험과 CRLF(12-04 · Windows CI 실패)** — Windows 체크아웃은 `.rs`의 줄 끝이 CRLF다(`.gitattributes`가 LF로 고정하는 것은 sh · py 등뿐). `include_str!`(또는 파일 읽기)로 소스를 읽어 `"\n}\n"` 같은 줄 단위 무늬를 찾는 시험은 **먼저 `\r\n` → `\n`으로 맞춘 뒤** 찾는다 — mac · Linux 로컬과 `check-3os.sh --quick`(교차 check)은 통과하고 Windows CI에서만 실패한다(nsql-i18n `msg_enum_is_frozen` · fa23a8de ci 실패 → fc737d17 · [journal 12-04 §9](journal/2026-12-04.md)).
+
+⚠ **SQL Server 로컬 임시 표(`#t`)는 RPC(`sp_executesql`) 안에서 만들면 돌아올 때 사라진다(12-10 · T-567 관찰 · 8251d73d)** — 드라이버가 SELECT/WITH를 RPC로 보내던 탓에 `SELECT … INTO #t` 뒤 다음 문장이 Msg 208 → 파라미터가 없고 새 표를 만드는(`DdlCreate`) SELECT/WITH는 SQL 배치로 보낸다 · **한계** = 바인드 변수가 있는 `SELECT … INTO #t … WHERE x = :V`는 여전히 RPC라 `#t`가 남지 않는다(영속 표 · 전역 임시 `##t`는 남음) · 배포판에선 SQL Server 드라이버가 확장이라 확장 새 판 게시 뒤 적용.
 
 ⚠ **SQL Server 파생 테이블 안의 ORDER BY = Msg 1033(12-10 · T-284 · 실서버)** — `SELECT … FROM ( <ORDER BY가 있는 조회> ) q`는 TOP · OFFSET · FOR XML이 없으면 거절된다(`TOP, OFFSET 또는 FOR XML을 함께 지정하지 않으면 … ORDER BY 절을 사용할 수 없습니다`) — 결과 SQL을 부분 질의로 감싸는 자리(값 목록 서버 읽기 · 건수 세기 · 필터 서버 조회 · 조건 식)는 `nsql_io::paging::derivable`로 최상위 ORDER BY 끝에 `OFFSET 0 ROWS`를 붙인다(e26e1ee7 · 다른 방언 = 글 불변 · `TOP n … ORDER BY`는 그대로 유효).
 
