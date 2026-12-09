@@ -50,6 +50,8 @@ v1_cli() { "$V1_NSQL" "$@" </dev/null 2>&1; }
 expect() { if grep -qF -- "$3" "$2" 2>/dev/null; then v1_pass "$1"; else v1_failmsg "$1" "'$3' 없음 · $(head -c 160 "$2" 2>/dev/null | tr '\n' ' ')"; fi; }
 expect_not() { if grep -qF -- "$3" "$2" 2>/dev/null; then v1_failmsg "$1" "'$3' 있음"; else v1_pass "$1"; fi; }
 expect_eq() { if [ "$2" = "$3" ]; then v1_pass "$1"; else v1_failmsg "$1" "기대 '$3' · 실제 '$2'"; fi; }
+# 화면 좌표(px) 비교 — 글자 폭이 정수가 아닌 글꼴(Linux ≈ 7.4 px)에서는 누적 x가 반올림돼 같은 폭이 1 px 달라진다 → ±$4(기본 1)까지 같다고 본다.
+expect_near() { local d=$(( $2 - $3 )); [ "$d" -lt 0 ] && d=$(( -d )); if [ "$d" -le "${4:-1}" ]; then v1_pass "$1"; else v1_failmsg "$1" "기대 '$3'(±${4:-1}) · 실제 '$2'"; fi; }
 
 # 실서버 시나리오 문턱 — <env 이름…>: 비어 있으면 SKIP(종료 0 · 판정 불가 표시).
 v1_need_env() { local e; for e in "$@"; do if [ -z "${!e:-}" ]; then echo "SKIP $V1_NAME env $e 없음(실서버 프로필 이름은 env로 · 익명화)"; exit 0; fi; done; }

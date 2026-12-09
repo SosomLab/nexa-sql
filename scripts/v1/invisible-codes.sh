@@ -18,8 +18,8 @@ run on
 A0=$(xof "$V1_OUT/ic-on-0.txt"); A6=$(xof "$V1_OUT/ic-on-6.txt"); A9=$(xof "$V1_OUT/ic-on-9.txt"); A10=$(xof "$V1_OUT/ic-on-10.txt"); A11=$(xof "$V1_OUT/ic-on-11.txt")
 W6=$(( ${A6:-0} - ${A0:-0} ))
 if [ "$W6" -gt 0 ]; then v1_pass "i0-six-char-width($W6)"; else v1_failmsg "i0-six-char-width" "x0=$A0 x6=$A6"; fi
-expect_eq "i1-on-first-nbsp-is-six-wide" "$(( ${A10:-0} - ${A9:-0} ))" "$W6"
-expect_eq "i2-on-second-nbsp-is-six-wide" "$(( ${A11:-0} - ${A10:-0} ))" "$W6"
+expect_near "i1-on-first-nbsp-is-six-wide" "$(( ${A10:-0} - ${A9:-0} ))" "$W6"
+expect_near "i2-on-second-nbsp-is-six-wide" "$(( ${A11:-0} - ${A10:-0} ))" "$W6"
 expect "i3-on-caret-col2-after-one-char" "$V1_OUT/ic-on-d10.txt" "|caret=2:2|"
 expect "i3-on-caret-col3-after-two-chars" "$V1_OUT/ic-on-d11.txt" "|caret=2:3|"
 rm -rf "$V1_HOME"; V1_HOME=""
@@ -29,7 +29,7 @@ run off
 B0=$(xof "$V1_OUT/ic-off-0.txt"); B6=$(xof "$V1_OUT/ic-off-6.txt"); B9=$(xof "$V1_OUT/ic-off-9.txt"); B10=$(xof "$V1_OUT/ic-off-10.txt")
 V6=$(( ${B6:-0} - ${B0:-0} )); N1=$(( ${B10:-0} - ${B9:-0} ))
 if [ "$V6" -gt 0 ] && [ "$N1" -ge 0 ] && [ $((N1 * 2)) -lt "$V6" ]; then v1_pass "i4-off-nbsp-is-one-blank($N1<$V6/2)"; else v1_failmsg "i4-off-nbsp-is-one-blank" "nbsp=$N1 six=$V6"; fi
-expect_eq "i5-same-plain-width-both-ways" "$V6" "$W6"
+expect_near "i5-same-plain-width-both-ways" "$V6" "$W6"
 expect "i5-off-caret-still-one-char" "$V1_OUT/ic-off-d10.txt" "|caret=2:2|"
 for t in ic-on ic-off; do expect_not "$t-no-panic" "$V1_OUT/$t.stderr" "panicked"; done
 rm -rf "$WK"
