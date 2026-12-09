@@ -16,7 +16,7 @@ GUI(`nexa-sql`)의 UI 스레드와 DB 워커 스레드가 주고받는 메시지
 | 탐색기 메타 세션 요청/응답(`Req` · `Resp`) = 변형 이름 · 채널 · 소유만 | `Req` · `Resp` 변형별 실어 나르는 값(탐색기 문서 몫 · §7) |
 | CLI(`nsql`)에서의 `RunEvent`(채널 없이 콜백) | CLI 내부 열거형(`FetchCmd` 등) |
 
-메시지 형 개수(코드에서 센 값): `Cmd` 24 · `ConnOutcome` 20 · `RunEvent` 23 · `FetchStop` 4 · `InputReply` 2 · `PwReply` 2 · `TestResult` 구조체 필드 3(상태 2) · `TestReport` 구조체 필드 4 · `Req` 33 · `Resp` 26.
+메시지 형 개수(코드에서 센 값): `Cmd` 25 · `ConnOutcome` 21(12-10 · T-284 `Distinct` 각 +1) · `RunEvent` 23 · `FetchStop` 4 · `InputReply` 2 · `PwReply` 2 · `TestResult` 구조체 필드 3(상태 2) · `TestReport` 구조체 필드 4 · `Req` 33 · `Resp` 26.
 
 ## 2. 변형 목록
 
@@ -49,6 +49,7 @@ GUI(`nexa-sql`)의 UI 스레드와 DB 워커 스레드가 주고받는 메시지
 | 21 | `Explain` | `stmt` · `analyze` | 실행 계획 검토 — 결과 집합 둘로 돌려줌 | — | `RunEvent::Begin` … + 완료 신호(`worker.rs:1329`) | `worker.rs:131` |
 | 22 | `FetchPage` | `key` · `sql` · `offset` · `limit` · `budget_bytes` · `strict` · `strict_all` · `confirm` | 추가 페치 · 전체 조회(`limit` 0) | — | `Requery` · `FetchProgress` · `Batch`(진행) … `Page`(끝 · `worker.rs:1706`) | `worker.rs:136` |
 | 23 | `Count` | `key` · `sql` | `SELECT COUNT(*)` 래핑 | — | `ConnOutcome::Count`(`worker.rs:1742`) | `worker.rs:154` |
+| 23b | `Distinct`(12-10 · T-284) | `key` · `col` · `sql` · 상한 | 값 목록의 서버 읽기 `SELECT DISTINCT` 래핑(건수 세기와 같은 aux) | — | `ConnOutcome::Distinct`(`worker.rs:1789`) | `worker.rs:159` |
 | 24 | `Quit` | 없음 | 커서 닫기 · 커밋 시도 뒤 워커 루프 종료 | 통제 | 없음 — 루프가 끝남(`worker.rs:2340`~`2346` · `2349`) | `worker.rs:157` |
 
 ### 2-2. `ConnOutcome` — 워커 → UI(20)
@@ -76,6 +77,7 @@ GUI(`nexa-sql`)의 UI 스레드와 DB 워커 스레드가 주고받는 메시지
 | 17 | `FetchProgress` | `key` · `rows` · `bytes` | 전체 조회 진행(배치마다) | 진행 | `worker.rs:262` |
 | 18 | `Batch` | `key` · `rs` · `rows` · `bytes` | 전체 조회의 배치 하나(증분 표시) · 마지막은 빈 `Page { all: true }`가 닫음 | 진행 | `worker.rs:269` |
 | 19 | `Count` | `key` · `result` | `Cmd::Count`의 답 | 보조 답 | `worker.rs:276` |
+| 19b | `Distinct`(12-10 · T-284) | `key` · `col` · `result`(값 한 열 · 상한에서 잘림) | `Cmd::Distinct`의 답 | 보조 답 | `worker.rs:288` |
 | 20 | `Alive` | 없음 | 끊김이었던 세션이 다시 살아 있음 | 생존 | `worker.rs:281` |
 
 `Page.stop`에 실리는 `FetchStop`(4 · `worker.rs:713`): `Budget`(`worker.rs:715`) · `Cancelled`(`717`) · `CursorGone`(`719`) · `AskRefetch`(`721`).

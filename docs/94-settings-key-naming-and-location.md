@@ -475,6 +475,14 @@
 
 명명 확인 = 기능 접두 `ai.`(6-x의 `ai.max_tokens` · `ai.steer`와 같음) · 시간 값 없음(6-5 해당 없음) · 기본 off = 사용자 지정(D-587) · 문구 = 영역 열거형 `area/ai_files.rs`(D-581 · D-582 규칙) · 라벨 "Edit files in editor tabs" / "직접 편집 탭에서 수정".
 
+### 6-51. 12-10 새 키 1(필터 값 목록의 서버 읽기 · T-284 · [journal 12-10 §6](journal/2026-12-10.md))
+
+| 키 | 종류 | 기본 | 분류 | 뜻 |
+|---|---|---|---|---|
+| `grid.filter_server_values_max` | Int(10~100,000) | 1000 | Grid Filter(`grid.filter_server` 옆) | 부분 결과의 값 목록에서 [서버에서 값 읽기]가 가져오는 고유 값 상한 · 닿으면 목록에 "값이 더 있음" |
+
+명명 확인 = 기능 접두 `grid.` · 상한 = `<대상>_max`(같은 무리 `grid.filter_values_max` · `grid.filter_list_max`와 맞춤 · 6-x 규칙의 `max_<대상>`보다 무리 일관 우선) · 시간 값 없음 · 문구 = 영역 열거형 `area/grid_filter.rs`(D-581).
+
 ### 6-3. 설정 창 규칙(구현)
 - 카드 순서 = **그룹 → 카테고리 → 접두 묶음(그 접두가 처음 등재된 자리 순) → 등재 순**(`display_order`) — 검색 결과도 같은 순.
 - 키 이름 오른쪽 **복사 버튼**(글꼴 높이 · 클릭 = 키 복사 → ✓ → `ui.copy_feedback_ms` 뒤 원복 · Shift/Ctrl(⌘)+클릭 = 보이는 설정 전부 `# 카테고리 › 라벨` + `키=값` 형식으로).

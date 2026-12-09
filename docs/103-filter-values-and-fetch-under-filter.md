@@ -65,6 +65,7 @@ struct DistinctIndex {
 - 서버 모드에서 검색어를 치면 **푸시다운**: `WHERE q."COL" LIKE '%P%'`(대소문자 = 방언 `UPPER` · 한글 자모 검색은 로컬 전용) · 디바운스 `intel.delay_ms` 재사용 · 진행 중이면 최신 의도만(99 `LatestIntent`).
 - 상한 K에 닿으면 그때만 "값이 더 있음(상한 K · 검색어로 좁히기)".
 - 네트워크 규칙(26 §8): 사용자가 누를 때만 · 재시도 없음 · 동시 1건.
+- ✅ **12-10 구현(T-284 · f6b61c34 · e26e1ee7)** = 부분 결과의 값 목록 아래 안내 줄 "Fetched rows only - click to read values from the server"(강조색 · 누름 = `grid.vpick.server`) → 그 탭 세션 · 문지기 · 건수 세기와 같은 통제(aux) · 실행 카드 "Filter values - …" · `SELECT DISTINCT q."COL" FROM ( 출처 ) q WHERE q."COL" IS NOT NULL [AND 다른 열 필터]`(방언 행 수 래핑 · SQL Server는 출처 끝 `ORDER BY`에 `OFFSET 0 ROWS` = Msg 1033 회피) · 상한 `grid.filter_server_values_max`(1,000 · 10~100,000) → 목록 교체(수 열이거나 값이 전부 수 = 수 순 · 그 밖 = 글 순) · 덤프 `src=local|loading|server|capped:<K>` · 실패 = local 복귀 + 상태줄 오류 · 읽는 중 다른 열로 다시 열면 뒤 응답은 버림. **남음** = 검색어 서버 전달(푸시다운) · `DistinctIndex` · 팝업 머리 "계산 중". V1 `vpick-server` 37/0(SQLite · Oracle · SQL Server · PG · [journal 12-10 §6](journal/2026-12-10.md)).
 
 ### 3-4. 바뀌는 자리
 
