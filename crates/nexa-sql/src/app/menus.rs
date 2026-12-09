@@ -932,6 +932,11 @@ impl App {
             "edit.lower_case" => self.editor_cmd(EditCommand::LowerCase),
             // ★ Insert Sequence(docs/124 · 148차 = 내장 확장의 프롬프트 · 같은 id의 wasm이 설치돼 있으면 그쪽): 세션 시작 + 라이브 프롬프트.
             "edit.insert_sequence" => self.prompt_open(id),
+            // ★ 지금 넣기(T-331): 방언별 리터럴을 캐럿마다.
+            "edit.insert_now_date" => self.editor_insert_now("date"),
+            "edit.insert_now_time" => self.editor_insert_now("time"),
+            "edit.insert_now_datetime" => self.editor_insert_now("datetime"),
+            "edit.insert_now_ts" => self.editor_insert_now("ts"),
             // Goto Anything(T-96): 탭 · 최근 파일 · `:줄`.
             "view.goto_anything" | "tab.find" => self.open_goto_anything(""),
             "edit.goto_line" => self.open_goto_anything(":"),
@@ -1680,6 +1685,27 @@ impl App {
                         ],
                     ),
                     item("edit.insert_sequence", Msg::MnInsertSequence),
+                    MenuEntry::sub(
+                        t(nsql_i18n::area::EditNowMsg::MnInsertNow.msg()),
+                        vec![
+                            item(
+                                "edit.insert_now_date",
+                                nsql_i18n::area::EditNowMsg::MnDate.msg(),
+                            ),
+                            item(
+                                "edit.insert_now_time",
+                                nsql_i18n::area::EditNowMsg::MnTime.msg(),
+                            ),
+                            item(
+                                "edit.insert_now_datetime",
+                                nsql_i18n::area::EditNowMsg::MnDateTime.msg(),
+                            ),
+                            item(
+                                "edit.insert_now_ts",
+                                nsql_i18n::area::EditNowMsg::MnTs.msg(),
+                            ),
+                        ],
+                    ),
                     item("edit.toggle_comment", Msg::MnToggleComment),
                     item("edit.toggle_block_comment", Msg::MnToggleBlockComment),
                     MenuEntry::Separator,

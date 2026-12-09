@@ -10,6 +10,7 @@
 
 mod ai_files;
 mod cli_project;
+mod edit_now;
 mod pathvars;
 mod set_ext;
 mod set_mssql;
@@ -17,6 +18,7 @@ mod set_project;
 mod tbe2;
 pub use ai_files::AiFilesMsg;
 pub use cli_project::CliProjectMsg;
+pub use edit_now::EditNowMsg;
 pub use pathvars::PathVarsMsg;
 pub use set_ext::SetExtMsg;
 pub use set_mssql::SetMssqlMsg;
@@ -32,6 +34,7 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
     (SetExtMsg::AREA, "set_ext", SetExtMsg::ROWS),
     (Tbe2Msg::AREA, "tbe2", Tbe2Msg::ROWS),
     (AiFilesMsg::AREA, "ai_files", AiFilesMsg::ROWS),
+    (EditNowMsg::AREA, "edit_now", EditNowMsg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

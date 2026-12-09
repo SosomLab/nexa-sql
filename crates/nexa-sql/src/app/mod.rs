@@ -34,6 +34,7 @@ pub(crate) mod import;
 mod init;
 pub(crate) mod inline_labels;
 pub(crate) mod input;
+mod insert_now;
 pub(crate) mod insseq;
 mod license;
 mod live;

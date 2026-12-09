@@ -309,6 +309,26 @@ pub(crate) const PALETTE: &[PalCmd] = &[
     p("edit.settings_json", Msg::MnEdit, Msg::MnSettingsJson),
     p("settings.export", Msg::MnEdit, Msg::MnSettingsExport),
     p("settings.import", Msg::MnEdit, Msg::MnSettingsImport),
+    p(
+        "edit.insert_now_date",
+        Msg::MnEdit,
+        nsql_i18n::area::EditNowMsg::MnDate.msg(),
+    ),
+    p(
+        "edit.insert_now_time",
+        Msg::MnEdit,
+        nsql_i18n::area::EditNowMsg::MnTime.msg(),
+    ),
+    p(
+        "edit.insert_now_datetime",
+        Msg::MnEdit,
+        nsql_i18n::area::EditNowMsg::MnDateTime.msg(),
+    ),
+    p(
+        "edit.insert_now_ts",
+        Msg::MnEdit,
+        nsql_i18n::area::EditNowMsg::MnTs.msg(),
+    ),
     p("help.license", Msg::MnHelp, Msg::MnLicense),
     p("help.about", Msg::MnHelp, Msg::MnAbout),
 ];
