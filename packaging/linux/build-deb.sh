@@ -7,7 +7,8 @@
 #           /usr/share/icons/hicolor/<N>x<N>/apps/nexa-sql.png(16…512) · /usr/share/doc/nexa-sql/{LICENSE.md,…}
 # 산출: target/packaging/linux/nexa-sql_<ver>_<amd64|arm64>.deb
 # 이식 원천: ../nexa-clip/.github/workflows/release.yml "Linux 설치본(.deb)" 단계 + packaging/linux/control.
-# 배포판 비종속(glibc ≥ 2.17)은 nexa-clip처럼 zig 링커(cargo zigbuild)를 쓸 때 성립 — release.yml이 담당 · 로컬은 호스트 glibc.
+# 옛 배포판 지원(T-72 · D-590): `NSQL_ZIGBUILD=1`이면 zig 링커(cargo zigbuild)로 glibc `NSQL_GLIBC`(기본 2.28 = RHEL 8 · Debian 11 ·
+#   Ubuntu 20.04) 기준 링크 — release.yml이 켠다 · 로컬 기본은 호스트 glibc(zig · cargo-zigbuild가 없어도 된다).
 # 검증(설치 없이): dpkg-deb --info / --contents. 설치 스모크는 CI(sudo dpkg -i → nsql --version → dpkg -r).
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
@@ -32,7 +33,7 @@ step "빌드 (release · $TARGET)"
 if [ "$SKIP_BUILD" = 0 ]; then
     if [ -n "${NSQL_ZIGBUILD:-}" ]; then
         # shellcheck disable=SC2086
-        "$(cargo_bin)" zigbuild --release --locked -p nexa-sql -p nsql-cli --target "${TARGET}.2.17" ${NSQL_FEATURES:-}
+        "$(cargo_bin)" zigbuild --release --locked -p nexa-sql -p nsql-cli --target "${TARGET}.${NSQL_GLIBC:-2.28}" ${NSQL_FEATURES:-}
     else
         # ★ D-350: 설치본 feature(release.yml `NSQL_FEATURES` · 비면 개발 기본). 단어 분리 의도.
         # shellcheck disable=SC2086
