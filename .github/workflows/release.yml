@@ -53,6 +53,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: nexa-sql
+      # 패키지·프로그램 안에 박히는 글(메타 · 설치 스크립트 출력 · README)이 영어인지 포장 전에 본다(T-320 ④ · docs/33 §5-6).
+      #   생성된 THIRD-PARTY-NOTICES 전체(`--notices`)는 DBMS 로고 고지(T-320 ③)가 영어가 된 뒤에 더한다.
+      - name: Package text is English
+        shell: bash
+        run: scripts/pkg-text-english-check.sh
       - id: v
         shell: bash
         run: |

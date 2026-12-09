@@ -47,6 +47,10 @@ check packaging/choco/tools/chocolateyinstall.ps1 ''         'choco install scri
 check packaging/choco/tools/chocolateyuninstall.ps1 ''       'choco uninstall script'
 check packaging/macos/scripts/postinstall 'echo|printf'      'postinstall 출력'
 check packaging/macos/uninstall.sh  'echo|printf'            'uninstall 출력'
+# README.md = 설치본에 동봉되고 패키지 메타데이터의 Homepage/ProjectUrl 첫 화면이다(T-320 ① · 12-09) — 한국어 판은 README.ko.md.
+#   언어 전환 줄(`README.ko.md` 링크의 "한국어")만 허용한다.
+r=$(hangul README.md | grep -v 'README\.ko\.md')
+if [ -n "$r" ]; then hit "README.md (bundled readme · project page)"; printf '%s\n' "$r" | head -5 | sed 's/^/    /'; else echo "✓ README.md (bundled readme · project page)"; fi
 # pkg 환영문 = build-pkg.sh 안 heredoc(welcome.txt) 본문만
 w=$(awk '/welcome.txt" <<EOF/{f=1;next} /^EOF$/{f=0} f' packaging/macos/build-pkg.sh | hangul_in)
 if [ -n "$w" ]; then hit "packaging/macos/build-pkg.sh (pkg 환영문)"; printf '%s\n' "$w" | sed 's/^/    /'; else echo "✓ packaging/macos/build-pkg.sh (pkg 환영문)"; fi
