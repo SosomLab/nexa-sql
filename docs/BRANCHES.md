@@ -4,7 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
-| `perf/surface-trim-all-windows` | 2026-12-09(macOS · 45d8450f 위) | 2026-12-09 → main 병합·삭제 · perf `--only startup,memory` REGRESS 0 · 미push | 1 | 939bf00d perf(present) 모든 창의 표면을 유휴 때 회수(T-549 · R4 · 로그인 화면 footprint 65.9 → 51.0 MB) · [journal 12-09 §9](journal/2026-12-09.md) |
+| `perf/surface-trim-all-windows` | 2026-12-09(macOS · 45d8450f 위) | 2026-12-09 → main 병합·삭제 · clippy 두 판 ✓ · 본체 780/0/6 · check-3os --quick ✓ · perf `--only startup,memory` REGRESS 0 · 미push | 1 | 939bf00d perf(present) 모든 창의 표면을 유휴 때 회수(T-549 · R4 · 로그인 화면 footprint 65.9 → 51.0 MB) · [journal 12-09 §9](journal/2026-12-09.md) |
 | `release-0.13.2` | 2026-12-09(macOS · 40e5513b 위) | 2026-12-09 → main ff 병합·삭제 · verify full 실패 0 · check-3os 전체 ✓ · push ✓(b4c452c7..7141415a) · CI ✓(ci 48109009609 attempt 2 · integration 48109009439) · 태그 v0.13.2 = 7141415a | 1 | 7141415a 버전 0.13.2 · [journal 12-09 §4](journal/2026-12-09.md) |
 | `feat/sessions-server-line` | 2026-12-09(macOS · b4c452c7 위) | 2026-12-09 → main ff 병합·삭제 · clippy 두 판 ✓ · 본체 780/0/6 · check-3os --quick ✓ · 미push | 1 | d476db16 feat(sessions) 세션 창 서버 머리줄에 서버 정보 한 줄(T-466 · D-589) · [journal 12-09 §3](journal/2026-12-09.md) |
 | `fix/intel-degrade-rearm` | 2026-12-09(macOS · b9735248 위) | 2026-12-09 → main ff 병합·삭제 · clippy 두 판 ✓ · 본체 779/0/6 · check-3os --quick ✓ | 1 | 44b80e01 fix(intel) 문서 낱말 자기 감속 = 탭별 · 설정 변경 · 다시 빨라지면 돌아옴(T-565) · [journal 12-09 §2](journal/2026-12-09.md) |
