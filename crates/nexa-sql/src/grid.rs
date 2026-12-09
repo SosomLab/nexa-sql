@@ -508,6 +508,8 @@ pub(crate) struct Grid {
     filter_promoted: bool,
     /// `ask` 안내를 이 결과에서 한 번 했는가.
     filter_asked: bool,
+    /// `ask` 모드에서 묻기 카드를 띄워 달라는 요청(호스트가 [`Self::take_filter_ask`]로 걷는다 · T-285).
+    filter_ask_pending: bool,
     /// ★ 술어 결합(T-181): 거짓 = AND(기본 · 전부 맞아야) · 참 = OR(하나만 맞아도) — 투영·조회용 Query·칩 줄이 같이 본다.
     filter_or: bool,
     /// 필터 오류(정규식 컴파일 실패 등 · 1회성).
@@ -778,6 +780,7 @@ impl Default for Grid {
             fill_pages_left: 3,
             filter_promoted: false,
             filter_asked: false,
+            filter_ask_pending: false,
             filter_or: false,
             pending_error: None,
             mark_hover: None,
@@ -6518,22 +6521,13 @@ impl Grid {
             editing,
         ) {
             FetchPlan::Server => {
-                if let Some(sql) = self.promoted_sql() {
-                    let base = self
-                        .cond_base
-                        .clone()
-                        .unwrap_or_else(|| self.source_sql.clone());
-                    self.cond_base = Some(base);
-                    self.cond_prev_sql = Some(self.source_sql.clone());
-                    self.cond_last_sql = Some(sql.clone());
-                    self.pending_cond_run = Some(sql);
-                    self.filter_promoted = true;
-                    self.status(t(Msg::StFilterServerPromoted).to_string());
-                }
+                self.promote_filter();
             }
             FetchPlan::Ask => {
                 if !self.filter_asked {
                     self.filter_asked = true;
+                    // 상태줄 안내 + 묻기 카드(호스트가 띄운다 · [서버에서 조회] = `filter_ask_server` · T-285).
+                    self.filter_ask_pending = true;
                     self.status(t(Msg::StFilterAskServer).to_string());
                 }
                 // 안내 뒤 로컬과 같다 — 첫 채움 페치를 깨운다.
@@ -6542,6 +6536,46 @@ impl Grid {
             // 로컬 채움: 첫 페치는 이벤트 없이도 바로(협업 bin49 b1 = 마우스가 움직여야 `clamp`가 돌았다) · 다음 페이지는 `append_page`가.
             FetchPlan::Fill => self.clamp(),
         }
+    }
+
+    /// 서버 승격을 건다 — 승격 SQL을 대기 실행으로 올리고(`take_cond_run`이 걷는다) 승격 표시를 켠다 · 만들 SQL이 없으면 false.
+    fn promote_filter(&mut self) -> bool {
+        let Some(sql) = self.promoted_sql() else {
+            return false;
+        };
+        let base = self
+            .cond_base
+            .clone()
+            .unwrap_or_else(|| self.source_sql.clone());
+        self.cond_base = Some(base);
+        self.cond_prev_sql = Some(self.source_sql.clone());
+        self.cond_last_sql = Some(sql.clone());
+        self.pending_cond_run = Some(sql);
+        self.filter_promoted = true;
+        self.status(t(Msg::StFilterServerPromoted).to_string());
+        true
+    }
+
+    /// 묻기 카드 요청을 걷는다(한 번 · T-285).
+    pub(crate) fn take_filter_ask(&mut self) -> bool {
+        std::mem::take(&mut self.filter_ask_pending)
+    }
+
+    /// 묻기 카드의 [서버에서 조회] — 그 사이 필터가 지워졌거나 결과가 이미 완전해졌거나 편집 중이면 아무것도 하지 않는다
+    /// (판정 = [`fetch_under_filter`]를 auto로 다시 · 카드가 떠 있는 동안 상태가 바뀔 수 있다).
+    pub(crate) fn filter_ask_server(&mut self) -> bool {
+        let translatable = self
+            .filters
+            .iter()
+            .all(|p| p.op != FilterOp::Regex || !p.needs_value_list(self.dialect));
+        let plan = fetch_under_filter(
+            self.more || self.filter_promoted,
+            !self.filters.is_empty(),
+            FilterServerMode::Auto,
+            translatable,
+            self.edit.as_ref().is_some_and(|e| e.cs.is_dirty()),
+        );
+        plan == FetchPlan::Server && self.promote_filter()
     }
 
     /// 서버 승격 SQL = 출처(조건 바 기준 `cond_base`) + 조건 식 + 필터 술어 — 한 문장(`WHERE 1=1 AND (조건) AND 필터…` · 103 §4-1).
@@ -10381,6 +10415,41 @@ mod tests {
         assert_eq!(g.fill_pages_left(), 0);
         g.clear_filters();
         assert_eq!(g.fill_pages_left(), 2, "필터 변경 = 리셋");
+    }
+
+    /// 묻기 카드(T-285 · `grid.filter_server = ask`): 부분 결과에 필터를 걸면 카드 요청이 한 번 · [서버에서 조회] = 승격 SQL이
+    /// 대기 실행으로 · 결과가 완전하면 묻지 않는다 · 필터를 지운 뒤의 [서버에서 조회]는 아무것도 하지 않는다.
+    #[test]
+    fn ask_mode_requests_card_once_and_server_button_promotes() {
+        let mut g = grid_with(&[1, 2, 3]);
+        g.set_source_sql("SELECT a FROM t");
+        g.set_filter_server("ask");
+        // 완전한 결과 = 묻지 않는다.
+        g.add_filter(0, FilterOp::Eq, "1".into());
+        assert!(!g.take_filter_ask());
+        g.clear_filters();
+        // 부분 결과 = 한 번 묻는다(걷으면 꺼짐 · 같은 결과에서 필터를 바꿔도 다시 묻지 않는다).
+        g.set_more(true);
+        g.add_filter(0, FilterOp::Eq, "1".into());
+        assert!(g.take_filter_ask());
+        assert!(!g.take_filter_ask());
+        assert!(
+            g.take_cond_run().is_none(),
+            "묻는 동안은 로컬 — 서버로 보내지 않는다"
+        );
+        g.add_filter(0, FilterOp::Eq, "2".into());
+        assert!(!g.take_filter_ask());
+        // [서버에서 조회] = 승격.
+        assert!(g.filter_ask_server());
+        let sql = g.take_cond_run().expect("승격 SQL");
+        assert!(sql.contains("SELECT a FROM t"), "{sql}");
+        // 필터가 없으면 아무것도 하지 않는다.
+        let mut h = grid_with(&[1, 2, 3]);
+        h.set_source_sql("SELECT a FROM t");
+        h.set_filter_server("ask");
+        h.set_more(true);
+        assert!(!h.filter_ask_server());
+        assert!(h.take_cond_run().is_none());
     }
 
     /// T-301 배지 표(사용자 색 규칙 녹/파/빨 + 협업 추천 매핑 · 방언별) · ColKind 판정 흠.

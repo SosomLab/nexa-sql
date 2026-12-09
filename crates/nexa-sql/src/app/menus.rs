@@ -918,6 +918,17 @@ impl App {
             // ★ 포맷 프리셋(D-431): 팔레트 목록 · 토스트 [되돌리기].
             "edit.format_preset" => self.format_preset_cmd(),
             "format.preset_undo" => self.format_preset_undo_cmd(),
+            // ★ 부분 결과 + 필터 묻기 카드(T-285): [서버에서 조회] = 승격(대기 실행은 `after_grid_event`가 걷는다) · [가져온 행만] = 닫기만.
+            "grid.filter_ask_server" => {
+                self.toasts.dismiss_action("grid.filter_ask_server");
+                self.grid.filter_ask_server();
+                self.after_grid_event();
+                self.redraw();
+            }
+            "grid.filter_ask_local" => {
+                self.toasts.dismiss_action("grid.filter_ask_server");
+                self.redraw();
+            }
             x if x.starts_with("format.") => self.format_pick(x),
             "intel.refresh" | "intel.refresh_server" | "intel.refresh_all" => {
                 self.intel_refresh(id)

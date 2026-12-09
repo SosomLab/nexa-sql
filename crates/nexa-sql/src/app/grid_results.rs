@@ -36,6 +36,25 @@ impl App {
         if let Some(a) = self.grid.take_text_edit_ctx() {
             self.clip_action(a);
         }
+        // ★ 부분 결과 + 필터 + `grid.filter_server = ask`(T-285): 묻기 카드 — [서버에서 조회] / [가져온 행만] · 그동안 가져온 행에는
+        //   필터가 그대로 걸려 있다(막지 않는다) · 같은 카드는 하나만.
+        if self.grid.take_filter_ask() {
+            use nsql_i18n::area::GridFilterMsg as F;
+            self.toasts.dismiss_action("grid.filter_ask_server");
+            self.toasts.push_button(
+                toast::ToastKind::Info,
+                t(F::AskTitle.msg()).to_string(),
+                t(F::AskBody.msg()).to_string(),
+                t(F::BtnServer.msg()).to_string(),
+                "grid.filter_ask_server",
+            );
+            self.toasts.set_button2_for_action(
+                "grid.filter_ask_server",
+                t(F::BtnLocal.msg()).to_string(),
+                "grid.filter_ask_local",
+            );
+            self.redraw();
+        }
         if let Some(sql) = self.grid.take_cond_run() {
             if self.gate_open() {
                 self.log_win.push(LogEntry::new(LogKind::Info, sql.clone()));
