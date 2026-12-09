@@ -2091,16 +2091,7 @@ impl FindObjWin {
                         }
                     }
                     Key::Named(NamedKey::Tab) => {
-                        // 순서 = 검색어 → 스키마 → 결과 필터 → 목록 → (미리보기가 있으면) 미리보기 · Shift+Tab = 거꾸로(T-239 · 12-10).
-                        let mut order =
-                            vec![Focus::Query, Focus::Schema, Focus::Filter, Focus::List];
-                        if !self.pre_lines.is_empty() {
-                            order.push(Focus::Preview);
-                        }
-                        let cur = order.iter().position(|f| *f == self.focus);
-                        let next = nexa_ctl::focus::tab_next(cur, order.len(), self.shift)
-                            .map_or(Focus::Query, |i| order[i]);
-                        self.own_focus(next);
+                        self.tab_focus(self.shift);
                         self.redraw();
                         return FoAction::None;
                     }
@@ -2628,6 +2619,35 @@ impl FindObjWin {
     }
 
     // ── 자체 시험(키 주입 0 · 113 §7) ──────────────────────────────────────────────────────────────
+
+    /// Tab 이동(T-239 · 12-10): 순서 = 검색어 → 스키마 → 결과 필터 → 목록 → (미리보기가 있으면) 미리보기 · `back` = Shift+Tab(거꾸로).
+    fn tab_focus(&mut self, back: bool) {
+        let mut order = vec![Focus::Query, Focus::Schema, Focus::Filter, Focus::List];
+        if !self.pre_lines.is_empty() {
+            order.push(Focus::Preview);
+        }
+        let cur = order.iter().position(|f| *f == self.focus);
+        let next =
+            nexa_ctl::focus::tab_next(cur, order.len(), back).map_or(Focus::Query, |i| order[i]);
+        self.own_focus(next);
+    }
+
+    /// 자체 시험(T-239): Tab 한 번(키 처리와 같은 함수) · 포커스 한 줄(`focus=<칸>` + 켜진 입력 칸 수).
+    pub(crate) fn test_tab(&mut self, back: bool) {
+        self.tab_focus(back);
+    }
+
+    pub(crate) fn focus_dump(&self) -> String {
+        let n = [
+            self.qbar.is_focused(),
+            self.schema.is_focused(),
+            self.filter.is_focused(),
+        ]
+        .iter()
+        .filter(|f| **f)
+        .count();
+        format!("focus={:?} focused={n}\n", self.focus).to_lowercase()
+    }
 
     pub(crate) fn test_query(&mut self, spec: &str) -> FoAction {
         let (flags, text) = match spec.split_once(':') {

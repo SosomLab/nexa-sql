@@ -1188,6 +1188,21 @@ impl ImportWin {
         }
     }
 
+    /// 자체 시험(T-239): Tab 한 번(키 처리와 같은 함수) · 포커스 한 줄.
+    pub(crate) fn test_tab(&mut self, back: bool) {
+        let mut inv = Invalidations::default();
+        self.tab_focus(back, &mut inv);
+    }
+
+    pub(crate) fn focus_dump(&self) -> String {
+        crate::input::focus_line(&[
+            ("null", self.tb_null.is_focused()),
+            ("table", self.tb_table.is_focused()),
+            ("batch", self.tb_batch.is_focused()),
+            ("commit", self.tb_commit.is_focused()),
+        ])
+    }
+
     fn own_focus(&mut self, p: Point) {
         let mut boxes = self.text_boxes();
         let hit = boxes.iter().position(|b| b.bounds().contains(p));

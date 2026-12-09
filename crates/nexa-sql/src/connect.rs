@@ -1414,6 +1414,18 @@ impl ConnectPanel {
         v
     }
 
+    /// 자체 시험(T-239): 포커스 한 줄 — `focus=<칸|none> focused=<켜진 입력 칸 수>`.
+    pub(crate) fn focus_dump(&self) -> String {
+        let n = FIELDS
+            .iter()
+            .filter(|f| self.textbox_ref(**f).is_focused())
+            .count();
+        let name = self
+            .field_focus
+            .map_or("none".to_string(), |f| format!("{f:?}").to_lowercase());
+        format!("focus={name} focused={n}\n")
+    }
+
     fn focus_next(&mut self, back: bool) {
         let vis = self.visible_fields();
         let cur = self

@@ -1339,6 +1339,49 @@ cells={n}
             self.sess.status = format!("findobj.click {x}/{y}");
             return;
         }
+        // 자체 시험(T-239 · 12-10): 보조 창 Tab 이동 `win.tab:<창>[:back]`(키 처리와 같은 함수 · OS 입력 아님) ·
+        //   포커스 한 줄 `win.focus:<창>:<파일>`(`focus=<칸> focused=<켜진 입력 칸 수>`) — 창 = conn | findobj | import | txlog | license.
+        if let Some(rest) = id.strip_prefix("win.tab:") {
+            let (win, back) = match rest.split_once(':') {
+                Some((w, d)) => (w, d.trim().eq_ignore_ascii_case("back")),
+                None => (rest, false),
+            };
+            match win.trim() {
+                "conn" => {
+                    let mut inv = nexa_ctl::Invalidations::default();
+                    let ev = if back {
+                        nexa_ctl::InputEvent::Key {
+                            key: nexa_ctl::Key::Tab,
+                            shift: true,
+                            primary: false,
+                        }
+                    } else {
+                        nexa_ctl::InputEvent::Char { c: '\t', now_ms: 0 }
+                    };
+                    let _ = self.conn_win.panel.route(&ev, &mut inv);
+                }
+                "findobj" => self.findobj_win.test_tab(back),
+                "import" => self.import_win.test_tab(back),
+                "txlog" => self.txlog_win.test_tab(back),
+                "license" => self.license_win.test_tab(back),
+                other => self.sess.status = format!("win.tab: unknown window {other}"),
+            }
+            return;
+        }
+        if let Some(rest) = id.strip_prefix("win.focus:") {
+            if let Some((win, path)) = rest.split_once(':') {
+                let text = match win.trim() {
+                    "conn" => self.conn_win.panel.focus_dump(),
+                    "findobj" => self.findobj_win.focus_dump(),
+                    "import" => self.import_win.focus_dump(),
+                    "txlog" => self.txlog_win.focus_dump(),
+                    "license" => self.license_win.focus_dump(),
+                    other => format!("unknown window {other}\n"),
+                };
+                let _ = std::fs::write(path, text);
+            }
+            return;
+        }
         if let Some(d) = id.strip_prefix("findobj.key:") {
             let down = d.trim().eq_ignore_ascii_case("down");
             let no = self.findobj_synth_key(down);

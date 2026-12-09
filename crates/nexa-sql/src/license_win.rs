@@ -260,6 +260,20 @@ impl LicenseWin {
         }
     }
 
+    /// 자체 시험(T-239): Tab 한 번(키 처리와 같은 함수) · 포커스 한 줄(`focus=<칸|none> focused=<켜진 입력 칸 수>`).
+    pub(crate) fn test_tab(&mut self, back: bool) {
+        let mut inv = Invalidations::default();
+        self.tab_focus(back, &mut inv);
+    }
+
+    pub(crate) fn focus_dump(&self) -> String {
+        let on = [
+            ("name", self.tb_name.is_focused()),
+            ("email", self.tb_email.is_focused()),
+        ];
+        crate::input::focus_line(&on)
+    }
+
     /// 포커스 링은 하나(CLAUDE.md §3 포커스 규칙).
     fn own_focus(&mut self, p: Point) {
         let hit = [self.tb_name.bounds(), self.tb_email.bounds()]

@@ -285,6 +285,38 @@ impl TxLogWin {
     }
 
     /// winit 사건 → 호스트 동작(Paint만 · 나머지는 창이 스스로).
+    /// Tab 이동(T-239): 검색 칸(0) ↔ 상세 글상자(1 · 보일 때만) · 떠나는 검색 칸의 조합 글자는 걷는다.
+    fn tab_focus(&mut self, back: bool, inv: &mut Invalidations) {
+        let n = if self.detail.h > 0 { 2 } else { 1 };
+        let cur = if self.detail_tb.is_focused() {
+            Some(1)
+        } else if self.search.is_focused() {
+            Some(0)
+        } else {
+            None
+        };
+        if let Some(next) = nexa_ctl::focus::tab_next(cur, n, back) {
+            if next != 0 {
+                self.search.set_preedit("", inv);
+            }
+            self.search.set_focused(next == 0);
+            self.detail_tb.set_focused(next == 1);
+        }
+    }
+
+    /// 자체 시험(T-239): Tab 한 번(키 처리와 같은 함수) · 포커스 한 줄.
+    pub(crate) fn test_tab(&mut self, back: bool) {
+        let mut inv = Invalidations::default();
+        self.tab_focus(back, &mut inv);
+    }
+
+    pub(crate) fn focus_dump(&self) -> String {
+        crate::input::focus_line(&[
+            ("search", self.search.is_focused()),
+            ("detail", self.detail_tb.is_focused()),
+        ])
+    }
+
     pub(crate) fn handle(&mut self, ev: &WindowEvent) -> TxLogAction {
         let mut inv = Invalidations::default();
         // ★ 머리 줄 값 목록 팝업이 먼저(11-13 · 바깥 클릭 = 닫고 통과).
@@ -587,21 +619,7 @@ impl TxLogWin {
                 }
                 // Tab · Shift+Tab = 검색 칸 ↔ 상세 글상자(상세가 보일 때만 · 칸이 둘이라 방향은 같다 · T-239 · 12-10).
                 if matches!(kev.logical_key.as_ref(), Key::Named(NamedKey::Tab)) {
-                    let n = if self.detail.h > 0 { 2 } else { 1 };
-                    let cur = if self.detail_tb.is_focused() {
-                        Some(1)
-                    } else if self.search.is_focused() {
-                        Some(0)
-                    } else {
-                        None
-                    };
-                    if let Some(next) = nexa_ctl::focus::tab_next(cur, n, self.shift) {
-                        if next != 0 {
-                            self.search.set_preedit("", &mut inv);
-                        }
-                        self.search.set_focused(next == 0);
-                        self.detail_tb.set_focused(next == 1);
-                    }
+                    self.tab_focus(self.shift, &mut inv);
                     self.redraw();
                     return TxLogAction::None;
                 }

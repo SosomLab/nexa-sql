@@ -509,3 +509,10 @@ mod text_key_tests {
         );
     }
 }
+
+/// 자체 시험(T-239): 창의 입력 칸 포커스를 한 줄로 — `focus=<첫 켜진 칸 이름|none> focused=<켜진 칸 수>`(링 ≤ 1 판정).
+pub(crate) fn focus_line(on: &[(&str, bool)]) -> String {
+    let name = on.iter().find(|(_, f)| *f).map_or("none", |(n, _)| n);
+    let n = on.iter().filter(|(_, f)| *f).count();
+    format!("focus={name} focused={n}\n")
+}
