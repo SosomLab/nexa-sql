@@ -152,7 +152,7 @@
 | C | 확장점 중 드라이버 RPC·WASM 플러그인이 설계만 있음 | [22](22-driver-extensions.md) T-27~30 · 규약 버전 필드부터 | T-27 |
 | D | 접속 창 조정값은 설정화됐지만 편집기·그리드·로그 창 상수는 아직 코드 → ★ 11-24 1차 끝 = 비노출 26키(`log.*` 10 · `editor.*` 6 · `grid.*` 10) + 결과 탭 메뉴 폭 · 값 불변(8045acdc · 0c6021a2) · 남음 = 2차 후보(칩 안쪽 여백 · 깔때기 비율 · 메뉴 폭 하한 · grip/최소 폭/끌기 문턱 · `bar()`/`page_box()` · condbar/valuepick/output) | `EditorTuning/GridTuning/LogTuning`(비노출) | **T-66** |
 | E | 명령 id·단축키·메뉴가 문자열로 흩어져 있음 | **Command 레지스트리**(id · 라벨 Msg · 기본 키 · 핸들러) 하나 → 메뉴·팔레트·툴바·키맵이 같은 표를 읽는다 | **T-67**(T-53 선행) |
-| F | 워커 `Cmd/ConnOutcome/RunEvent` 셋이 각각 자람 | 실행 계층 **메시지 규약 문서화**(버전 · 큐/스레드 소유권 표) — RPC 드라이버 규약과 맞춘다 | **T-68** |
+| F | 워커 `Cmd/ConnOutcome/RunEvent` 셋이 각각 자람 | 실행 계층 **메시지 규약 문서화**(버전 · 큐/스레드 소유권 표) — RPC 드라이버 규약과 맞춘다 → ✅ 12-09 [133](133-execution-message-contract.md)(변형 목록 · 스레드 · 큐 소유 · 버전 규약 = 현황 + 제안) | **T-68** |
 
 우선순위: A → E → D(작은 것) → B(nexa-grid와 함께) → C.
 
