@@ -833,6 +833,7 @@ impl App {
             | "grid.col_key_icons"
             | "grid.filter_server"
             | "grid.filter_fill_pages"
+            | "grid.filter_server_values_max"
             | "editor.quote_idents" => self.apply_grid_edit_cfg(),
             "grid.fk_follow" => self.grid_fk_sync(),
             "editor.dblclick" | "editor.triple_click" | "editor.dblclick_underscore" => {

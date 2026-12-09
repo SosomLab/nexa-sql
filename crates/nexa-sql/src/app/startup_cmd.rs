@@ -523,6 +523,14 @@ cells={n}
             self.redraw();
             return;
         }
+        // 자체 시험(T-284): 값 목록 아래 안내 줄을 누른 것과 같은 길 = 서버에서 값 읽기(결과는 `grid.vpick.dump`의 `src=`).
+        if id == "grid.vpick.server" {
+            let ok = self.grid.value_pick_read_server();
+            self.sess.status = format!("grid.vpick.server {ok}");
+            self.after_grid_event();
+            self.redraw();
+            return;
+        }
         if let Some(path) = id.strip_prefix("grid.vpick.dump:") {
             let _ = std::fs::write(path, self.grid.value_pick_mut().dump());
             return;

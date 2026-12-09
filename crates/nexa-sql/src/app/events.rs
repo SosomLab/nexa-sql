@@ -542,6 +542,30 @@ impl App {
                     }
                     self.redraw();
                 }
+                // ★ 값 목록의 서버 읽기 결과(T-284): 곁가지 수를 먼저 푼다(빠지면 세션이 막힌 채 남는다) → 카드 끝 → 그 탭의 그리드로.
+                ConnOutcome::Distinct { key, col, result } => {
+                    self.sess.aux_done();
+                    if let Some((k, t0)) = self.sess.fetch_card {
+                        if k == key {
+                            self.sess.fetch_card = None;
+                            let phase = match &result {
+                                Ok((rs, _)) => runtoast::Phase::Done {
+                                    rows: Some(rs.rows.len() as u64),
+                                    secs: t0.elapsed().as_secs_f64(),
+                                    stages: String::new(),
+                                },
+                                Err(e) => runtoast::Phase::Error(e.clone()),
+                            };
+                            self.run_toast.finish(self.sess.run_card, phase);
+                        }
+                    }
+                    if let Some(g) = self.grid_for(key) {
+                        g.distinct_done(col, result);
+                    }
+                    self.after_grid_event();
+                    self.sync_gate();
+                    self.redraw();
+                }
                 ConnOutcome::Disconnected => self.on_conn_disconnected(),
                 // ★ 끊김 확인(docs/53 §3): 세션은 남기고 상태만 — 표식·플러그·목록이 "끊김"을 보인다.
                 // ★ 두 층(107 §9-2 · ⑥): 끝점 층(SYN 실패) = 레지스트리 한 자리 · 세션 층 = 이 세션만 + 세션 토스트 — `app/health.rs conn_broken`.

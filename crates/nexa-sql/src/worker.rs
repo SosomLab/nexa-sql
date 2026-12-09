@@ -155,6 +155,13 @@ pub(crate) enum Cmd {
         key: u64,
         sql: String,
     },
+    /// 값 목록의 서버 읽기(T-284): 고유 값 질의 `sql`을 그 탭의 세션으로 · 앞 `max`행만(방언 래핑 = 러너) · 열린 커서는 그대로.
+    Distinct {
+        key: u64,
+        col: usize,
+        sql: String,
+        max: usize,
+    },
     Quit,
 }
 
@@ -276,6 +283,12 @@ pub(crate) enum ConnOutcome {
     Count {
         key: u64,
         result: Result<u64, String>,
+    },
+    /// `Cmd::Distinct` 결과 — (값 한 열 결과, 상한에서 잘림).
+    Distinct {
+        key: u64,
+        col: usize,
+        result: Result<(nsql_core::ResultSet, bool), String>,
     },
     /// 끊김이었던 세션이 다시 살아 있음을 확인했다(판정 성공 · 재접속 성공).
     Alive,
@@ -1740,6 +1753,40 @@ pub(crate) fn spawn(
                             }
                         };
                         let _ = ctx_tx.send(ConnOutcome::Count { key, result });
+                        wake_now();
+                        true
+                    }
+                    Cmd::Distinct {
+                        key,
+                        col,
+                        sql,
+                        max,
+                    } => {
+                        let alive = ensure_alive(
+                            &mut runner,
+                            &active_spec,
+                            &active_ep,
+                            &mut suspect,
+                            &mut last_ok,
+                            &mut broken_told,
+                            None,
+                            true,
+                            &ctx_tx,
+                            &mut emit,
+                        );
+                        let result = match (alive, runner.dialect()) {
+                            (Err(m), _) => Err(if m.is_empty() {
+                                t(Msg::ExpNotConnected).to_string()
+                            } else {
+                                m
+                            }),
+                            (Ok(()), None) => Err(t(Msg::ExpNotConnected).to_string()),
+                            (Ok(()), Some(_)) => runner
+                                .fetch_offset(&sql, 0, max.max(1))
+                                .map(|(rs, more, _)| (rs, more))
+                                .map_err(|e| e.message),
+                        };
+                        let _ = ctx_tx.send(ConnOutcome::Distinct { key, col, result });
                         wake_now();
                         true
                     }

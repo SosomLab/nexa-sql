@@ -55,6 +55,30 @@ impl App {
             );
             self.redraw();
         }
+        // ★ 값 목록의 서버 읽기(T-284): 그 탭의 세션으로 고유 값 질의 한 번 — 건수 세기와 같은 통제(문지기 · 곁가지 수 · 실행 카드).
+        //   세션이 다른 작업 중이면 보내지 않고 팝업을 가져온 행 기준으로 되돌린다(상태줄 안내 = 문지기).
+        if let Some((col, sql, max)) = self.grid.take_distinct_run() {
+            match self.gate_pass() {
+                Some(pass) => {
+                    self.wake_if_idle();
+                    let key = self.grid_tab;
+                    self.fetch_card_start(
+                        key,
+                        nsql_i18n::area::GridFilterMsg::CardValues.msg(),
+                        &sql,
+                    );
+                    self.sess
+                        .submit(pass, worker::Cmd::Distinct { key, col, sql, max });
+                    self.sess.aux += 1;
+                    self.sess.touch();
+                    self.sync_gate();
+                }
+                None => self
+                    .grid
+                    .distinct_done(col, Err(t(Msg::StRunning).to_string())),
+            }
+            self.redraw();
+        }
         if let Some(sql) = self.grid.take_cond_run() {
             if self.gate_open() {
                 self.log_win.push(LogEntry::new(LogKind::Info, sql.clone()));
@@ -601,6 +625,12 @@ impl App {
             .unwrap_or("auto")
             .to_string();
         self.all_grids().for_each(|g| g.set_filter_server(&fsv));
+        let svmax = self
+            .settings
+            .int("grid.filter_server_values_max")
+            .clamp(10, 100_000) as usize;
+        self.all_grids()
+            .for_each(|g| g.set_filter_server_values_max(svmax));
         let fill = self.settings.int("grid.filter_fill_pages").clamp(0, 20) as usize;
         self.all_grids().for_each(|g| g.set_fill_pages(fill));
         // 열 머리 유형 아이콘(사용자 10-07 · 성능 향상 모드 = BOOST off).

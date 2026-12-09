@@ -505,6 +505,9 @@ pub(crate) struct Grid {
     filter_server: FilterServerMode,
     fill_pages: usize,
     fill_pages_left: usize,
+    /// 값 목록의 서버 읽기(T-284): 호스트가 걷어 갈 요청 `(열, DISTINCT 질의)` · 읽는 값 수 상한(`grid.filter_server_values_max`).
+    pending_distinct: Option<(usize, String)>,
+    filter_server_values_max: usize,
     filter_promoted: bool,
     /// `ask` 안내를 이 결과에서 한 번 했는가.
     filter_asked: bool,
@@ -778,6 +781,8 @@ impl Default for Grid {
             filter_server: FilterServerMode::Auto,
             fill_pages: 3,
             fill_pages_left: 3,
+            pending_distinct: None,
+            filter_server_values_max: 1000,
             filter_promoted: false,
             filter_asked: false,
             filter_ask_pending: false,
@@ -999,6 +1004,8 @@ impl Grid {
             filter_server: self.filter_server,
             fill_pages: self.fill_pages,
             fill_pages_left: self.fill_pages,
+            pending_distinct: None,
+            filter_server_values_max: self.filter_server_values_max,
             ..Grid::default()
         };
         g.set_fast_override(self.fast_override);
@@ -4421,6 +4428,7 @@ impl Grid {
         self.fetch_req.is_some()
             || self.pending_cond_run.is_some()
             || self.pending_requery.is_some()
+            || self.pending_distinct.is_some()
     }
 
     /// 호스트: 글 상자 우클릭 메뉴 동작(한 번) — `clip_action`으로 잇는다(복사·잘라내기·붙여넣기 · 사용자 10-06).
@@ -4532,10 +4540,122 @@ impl Grid {
     /// 팝업 [적용]과 같은 길(기동 명령 · 시험) — 결과를 바로 소비한다.
     pub(crate) fn value_pick_apply(&mut self) {
         self.vpick.apply();
-        if let Some(crate::valuepick::PickResult::Apply { col, values }) = self.vpick.take_result()
-        {
-            self.set_pick_values(col, &values);
+        self.vpick_result();
+    }
+
+    /// 값 목록 팝업이 낸 결과를 소비한다 — [적용] = 그 열의 값 필터 · 안내 줄 = 서버에서 값 읽기 요청(T-284).
+    fn vpick_result(&mut self) {
+        match self.vpick.take_result() {
+            Some(crate::valuepick::PickResult::Apply { col, values }) => {
+                self.set_pick_values(col, &values);
+            }
+            Some(crate::valuepick::PickResult::ReadServer { col }) => {
+                match self.distinct_sql(col) {
+                    Some(sql) => self.pending_distinct = Some((col, sql)),
+                    None => self.vpick.server_failed(),
+                }
+            }
+            None => {}
         }
+    }
+
+    /// 자체 시험 · 기동 명령 `grid.vpick.server`: 안내 줄을 누른 것과 같은 길.
+    pub(crate) fn value_pick_read_server(&mut self) -> bool {
+        let ok = self.vpick.read_server();
+        self.vpick_result();
+        ok
+    }
+
+    /// 설정 `grid.filter_server_values_max` — 값 목록의 서버 읽기가 가져오는 고유 값 수 상한(T-284).
+    pub(crate) fn set_filter_server_values_max(&mut self, n: usize) {
+        self.filter_server_values_max = n.max(1);
+    }
+
+    /// 서버 읽기 요청을 걷는다 — `(열, DISTINCT 질의, 상한)`.
+    pub(crate) fn take_distinct_run(&mut self) -> Option<(usize, String, usize)> {
+        self.pending_distinct
+            .take()
+            .map(|(c, s)| (c, s, self.filter_server_values_max))
+    }
+
+    /// 서버 읽기 결과 — 그 열의 팝업이 아직 기다리는 중일 때만 반영한다(그 사이 닫았거나 다른 열을 열었으면 버린다).
+    /// 값 = 첫 열의 NULL 아닌 칸을 그리드와 같은 글로 · 중복 제거(글이 같아지는 값) · 수 열은 수 순 · 그 밖은 글 순.
+    pub(crate) fn distinct_done(
+        &mut self,
+        col: usize,
+        result: Result<(nsql_core::ResultSet, bool), String>,
+    ) {
+        if !self.vpick.awaits_server(col) {
+            return;
+        }
+        match result {
+            Ok((rs, more)) => {
+                let mut values = distinct_capped(
+                    rs.rows
+                        .iter()
+                        .filter_map(|r| r.first())
+                        .filter(|v| !matches!(v, Value::Null))
+                        .map(|v| cell_text(v, "")),
+                    usize::MAX - 1,
+                );
+                if self.col_kind(col) == ColKind::Number {
+                    let num = |s: &String| s.trim().replace(',', "").parse::<f64>().ok();
+                    values.sort_by(|a, b| match (num(a), num(b)) {
+                        (Some(x), Some(y)) => {
+                            x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal)
+                        }
+                        _ => a.cmp(b),
+                    });
+                } else {
+                    values.sort_by_key(|v| v.to_lowercase());
+                }
+                self.vpick
+                    .set_server_values(values, more, self.filter_server_values_max);
+            }
+            Err(e) => {
+                self.vpick.server_failed();
+                self.pending_error = Some(e);
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// 값 목록의 서버 질의(T-284 · 103 §3-3): 출처(조건 바 기준 `cond_base` — 승격 중인 `source_sql`에는 이 열의 필터가 이미 들어 있다)
+    /// + 조건 식 위에 `SELECT DISTINCT 열` · 가져온 행 기준 목록과 같은 규칙으로 **다른 열 필터만** 건다(`grid.filter_values_scope =
+    /// others` · AND 결합일 때 · 정규식 필터는 값 목록 번역이 필요하면 뺀다) · NULL 제외. 행 수 상한 · 정렬은 호스트 쪽(방언 래핑 = 워커).
+    fn distinct_sql(&self, ci: usize) -> Option<String> {
+        let rs = self.rs.as_ref()?;
+        let name = &rs.columns().get(ci)?.name;
+        let base = self
+            .cond_base
+            .clone()
+            .unwrap_or_else(|| self.source_sql.clone());
+        if base.trim().is_empty() {
+            return None;
+        }
+        let c = self.cond.text();
+        let src = if c.trim().is_empty() {
+            base
+        } else {
+            crate::condbar::wrap_condition(&base, &c)
+        };
+        let mut preds: Vec<String> = Vec::new();
+        if self.values_scope_others && !self.filter_or {
+            for p in self.filters.iter().filter(|p| p.col != ci) {
+                let Some(col) = rs.columns().get(p.col) else {
+                    continue;
+                };
+                if p.op == FilterOp::Regex {
+                    if p.needs_value_list(self.dialect) {
+                        continue;
+                    }
+                    preds.push(p.regex_sql(&col.name, self.dialect, &[], 0).0);
+                } else {
+                    preds.push(p.to_sql(&col.name));
+                }
+            }
+        }
+        Some(distinct_values_sql(&src, name, &preds))
     }
 
     /// ★ 열 `ci`의 값 목록 팝업 열기(깔때기 클릭 · 빗금 표식 클릭 · 메뉴 "값 목록…" · 기동 명령 `grid.funnel:<열>`) —
@@ -7176,11 +7296,7 @@ impl Grid {
             if let Some(a) = self.vpick.take_edit_ctx() {
                 self.pending_edit_ctx = Some(a);
             }
-            if let Some(crate::valuepick::PickResult::Apply { col, values }) =
-                self.vpick.take_result()
-            {
-                self.set_pick_values(col, &values);
-            }
+            self.vpick_result();
             if consumed {
                 return;
             }
@@ -8777,6 +8893,20 @@ impl FilterServerMode {
             _ => FilterServerMode::Auto,
         }
     }
+}
+
+/// 값 목록의 서버 질의 글(순수 · T-284): `SELECT DISTINCT q."열" FROM ( 출처 ) q WHERE q."열" IS NOT NULL [AND 술어…]` —
+/// 열 인용은 필터 술어([`Predicate::to_sql`])와 같은 꼴(`q."…"`) · ORDER BY는 두지 않는다(행 수 상한 래핑이 부분 질의를 다시 감싸는데
+/// SQL Server는 부분 질의 안의 ORDER BY를 거부한다 → 정렬은 받은 뒤 호스트가).
+pub(crate) fn distinct_values_sql(src: &str, col: &str, preds: &[String]) -> String {
+    let src = src.trim().trim_end_matches(';').trim();
+    let c = format!("q.\"{}\"", col.replace('"', "\"\""));
+    let mut sql = format!("SELECT DISTINCT {c}\nFROM (\n{src}\n) q\nWHERE {c} IS NOT NULL");
+    for p in preds {
+        sql.push_str("\nAND ");
+        sql.push_str(p);
+    }
+    sql
 }
 
 /// 필터 변경 뒤 할 일(T-285 · 103 §4-1 판정표).
@@ -10415,6 +10545,72 @@ mod tests {
         assert_eq!(g.fill_pages_left(), 0);
         g.clear_filters();
         assert_eq!(g.fill_pages_left(), 2, "필터 변경 = 리셋");
+    }
+
+    /// 값 목록의 서버 읽기(T-284): 질의 글 · 요청 → 결과 반영 · 늦게 온 응답은 버림.
+    #[test]
+    fn value_pick_reads_distinct_values_from_server() {
+        assert_eq!(
+            distinct_values_sql("SELECT a, b FROM t;", "a", &[]),
+            "SELECT DISTINCT q.\"a\"\nFROM (\nSELECT a, b FROM t\n) q\nWHERE q.\"a\" IS NOT NULL"
+        );
+        assert_eq!(
+            distinct_values_sql("SELECT 1", "x\"y", &["q.\"b\" = 1".to_string()]),
+            "SELECT DISTINCT q.\"x\"\"y\"\nFROM (\nSELECT 1\n) q\nWHERE q.\"x\"\"y\" IS NOT NULL\nAND q.\"b\" = 1"
+        );
+        let mut g = grid_with(&[3, 1, 3]);
+        g.set_source_sql("SELECT a FROM t");
+        // 완전한 결과 = 안내 줄이 없다 → 서버 읽기 요청도 없다.
+        g.open_value_pick(0);
+        assert!(!g.value_pick_read_server());
+        assert!(g.take_distinct_run().is_none());
+        g.value_pick_mut().close();
+        // 부분 결과 = 요청 한 번(읽는 중에는 다시 요청하지 않는다).
+        g.set_more(true);
+        g.set_filter_server_values_max(5);
+        g.open_value_pick(0);
+        assert!(g.value_pick_mut().dump().contains("src=local"));
+        assert!(g.value_pick_read_server());
+        assert!(!g.value_pick_read_server());
+        let (col, sql, max) = g.take_distinct_run().expect("요청");
+        assert_eq!((col, max), (0, 5));
+        assert!(
+            sql.starts_with("SELECT DISTINCT q.\"c0\"") && sql.contains("SELECT a FROM t"),
+            "{sql}"
+        );
+        assert!(g.value_pick_mut().dump().contains("src=loading"));
+        // 다른 열의 응답 = 버림 · 이 열의 응답 = 목록 교체(수 순 · 중복 제거 · NULL 제외) · 잘림 표시.
+        let rs = |vals: &[Option<i64>]| ResultSet {
+            columns: vec![nsql_core::Column {
+                name: "a".into(),
+                type_name: "INT".into(),
+            }],
+            rows: vals
+                .iter()
+                .map(|v| vec![v.map_or(Value::Null, Value::Int)])
+                .collect(),
+        };
+        g.distinct_done(7, Ok((rs(&[Some(9)]), false)));
+        assert!(g.value_pick_mut().dump().contains("src=loading"));
+        g.distinct_done(
+            0,
+            Ok((rs(&[Some(10), Some(2), None, Some(2), Some(1)]), true)),
+        );
+        let d = g.value_pick_mut().dump();
+        assert!(
+            d.contains("src=capped:5") && d.contains("visible=3/3"),
+            "{d}"
+        );
+        let order: Vec<&str> = d.lines().skip(1).map(|l| &l[4..]).collect();
+        assert_eq!(order, ["1", "2", "10"]);
+        // 실패 = 가져온 행 기준으로 돌아가고 오류를 남긴다(다시 누를 수 있다).
+        g.value_pick_mut().close();
+        g.open_value_pick(0);
+        assert!(g.value_pick_read_server());
+        let _ = g.take_distinct_run();
+        g.distinct_done(0, Err("boom".into()));
+        assert!(g.value_pick_mut().dump().contains("src=local"));
+        assert_eq!(g.take_error().as_deref(), Some("boom"));
     }
 
     /// 묻기 카드(T-285 · `grid.filter_server = ask`): 부분 결과에 필터를 걸면 카드 요청이 한 번 · [서버에서 조회] = 승격 SQL이

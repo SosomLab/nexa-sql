@@ -24,6 +24,9 @@ use std::cell::Cell;
 pub(crate) enum PickResult {
     /// 이 열의 값 필터를 `values`로(비면 그 열 필터 제거 = "전부 선택"과 같다).
     Apply { col: usize, values: Vec<String> },
+    /// 부분 결과의 값 목록 아래 줄을 눌렀다 — 호스트가 서버에서 이 열의 고유 값을 읽어 [`ValuePick::set_server_values`]로 넣는다
+    /// (팝업은 열린 채 · T-284 · 103 §3-3).
+    ReadServer { col: usize },
 }
 
 /// 표시 행 수 기본(설정 `grid.filter_popup_rows` · 호스트가 `open`에 준다).
@@ -39,6 +42,19 @@ enum Drag {
     V(i32, usize),
     /// 가로 띠 — (누른 x, 그때 scroll_x).
     H(i32, i32),
+}
+
+/// 값 목록의 출처(부분 결과일 때만 뜻이 있다 · T-284).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ServerSrc {
+    /// 가져온 행 기준(안내 줄을 누르면 서버에서 읽는다).
+    Local,
+    /// 서버에서 읽는 중.
+    Loading,
+    /// 서버에서 읽은 값 전부.
+    Server,
+    /// 서버에서 읽었지만 상한(이 개수)에서 잘렸다.
+    Capped(usize),
 }
 
 /// 목록의 고정 행(스크롤되지 않는 맨 위 줄들).
@@ -67,8 +83,10 @@ pub(crate) struct ValuePick {
     before_search: Option<Vec<bool>>,
     /// 필터에 현재 선택 내용 추가(검색 중에만 뜻이 있다).
     add_to_filter: bool,
-    /// 상한을 넘어 목록에 없는 값이 있다.
+    /// 목록 아래 안내 줄이 있다(열 때 결과가 부분이었다 = 서버에 가져오지 않은 행이 있다).
     more: bool,
+    /// 값의 출처(안내 줄의 글 · 누를 수 있는지): 가져온 행 → 읽는 중 → 서버.
+    server: ServerSrc,
     /// 검색을 통과한 값의 index(순서 유지).
     visible: Vec<usize>,
     /// 마지막 검색 글(좁히기 판정).
@@ -112,6 +130,7 @@ impl Default for ValuePick {
             before_search: None,
             add_to_filter: false,
             more: false,
+            server: ServerSrc::Local,
             visible: Vec::new(),
             last_query: String::new(),
             rows_fixed: ROWS_DEFAULT,
@@ -168,6 +187,7 @@ impl ValuePick {
         };
         self.values = values;
         self.more = more;
+        self.server = ServerSrc::Local;
         self.col = col;
         self.anchor = anchor;
         self.host = host;
@@ -230,6 +250,61 @@ impl ValuePick {
     /// 호스트의 Shift 상태(Shift+세로 휠 = 가로 스크롤 — OS가 HWheel로 바꿔 주지 않는 경우).
     pub(crate) fn set_shift(&mut self, on: bool) {
         self.shift = on;
+    }
+
+    /// 목록 아래 안내 줄(부분 결과일 때만 있다).
+    fn more_row(&self) -> Rect {
+        Rect::new(self.list.x, self.list.bottom(), self.list.w, self.row_h)
+    }
+
+    /// 안내 줄 누름(· 기동 명령 `grid.vpick.server`) — 부분 결과의 가져온 행 기준 목록일 때만 서버 읽기를 요청한다(한 번에 하나).
+    pub(crate) fn read_server(&mut self) -> bool {
+        if !self.open || !self.more || self.server != ServerSrc::Local {
+            return false;
+        }
+        self.server = ServerSrc::Loading;
+        self.result = Some(PickResult::ReadServer { col: self.col });
+        true
+    }
+
+    /// 이 열의 서버 읽기를 기다리는 중인가(응답이 늦게 와 다른 열 팝업에 섞이지 않게 호스트가 대조한다).
+    pub(crate) fn awaits_server(&self, col: usize) -> bool {
+        self.open && self.col == col && self.server == ServerSrc::Loading
+    }
+
+    /// 서버에서 읽은 고유 값으로 목록을 바꾼다 — 체크는 열 때의 필터 값 기준으로 다시(필터가 없었으면 전부 체크) · 검색 글은 그대로 다시 건다 ·
+    /// `capped` = 상한 `cap`에서 잘렸다.
+    pub(crate) fn set_server_values(&mut self, values: Vec<String>, capped: bool, cap: usize) {
+        self.checked = if self.base.is_empty() {
+            vec![true; values.len()]
+        } else {
+            values
+                .iter()
+                .map(|v| self.base.iter().any(|c| c.eq_ignore_ascii_case(v)))
+                .collect()
+        };
+        self.lower = values.iter().map(|v| v.to_lowercase()).collect();
+        self.values = values;
+        self.server = if capped {
+            ServerSrc::Capped(cap)
+        } else {
+            ServerSrc::Server
+        };
+        self.before_search = None;
+        self.last_query.clear();
+        self.scroll = 0;
+        self.scroll_x = 0;
+        self.content_w.set(0);
+        self.hover = None;
+        self.visible = (0..self.values.len()).collect();
+        self.refilter();
+    }
+
+    /// 서버 읽기 실패 · 보내지 못함 — 가져온 행 기준으로 돌아간다(다시 누를 수 있다).
+    pub(crate) fn server_failed(&mut self) {
+        if self.server == ServerSrc::Loading {
+            self.server = ServerSrc::Local;
+        }
     }
 
     pub(crate) fn take_result(&mut self) -> Option<PickResult> {
@@ -622,6 +697,9 @@ impl ValuePick {
                 }
                 if let Some(d) = self.bar_hit(p) {
                     self.drag = Some(d);
+                } else if self.more && self.more_row().contains(p) {
+                    // 안내 줄 = 서버에서 값 읽기(가져온 행 기준일 때만 · 읽는 중 · 읽은 뒤에는 글만).
+                    self.read_server();
                 } else if let Some(h) = self.head_at(p) {
                     match h {
                         HeadRow::All => self.toggle_all_visible(),
@@ -851,14 +929,25 @@ impl ValuePick {
             dc.text(tx0 - self.scroll_x, ty, clip, &self.values[vi], th.text);
         }
         if self.more {
+            use nsql_i18n::area::GridFilterMsg as F;
             let ry = self.list.bottom();
             let ty = dc.text_center_y(ry, self.row_h);
+            // 누를 수 있는 상태(가져온 행 기준)만 강조색 · 나머지는 흐린 안내 글.
+            let (text, color) = match self.server {
+                ServerSrc::Local => (t(F::VpickReadServer.msg()).to_string(), th.accent),
+                ServerSrc::Loading => (t(F::VpickLoading.msg()).to_string(), th.text_dim),
+                ServerSrc::Server => (t(F::VpickServer.msg()).to_string(), th.text_dim),
+                ServerSrc::Capped(k) => (
+                    nsql_i18n::tf(F::VpickServerCapped.msg(), &[&k.to_string()]),
+                    th.text_dim,
+                ),
+            };
             dc.text(
                 self.list.x + pad,
                 ty,
                 Rect::new(self.list.x, ry, self.list.w, self.row_h),
-                t(Msg::VpickMore),
-                th.text_dim,
+                &text,
+                color,
             );
         }
         // 스크롤 띠(세로 = 오른쪽 · 가로 = 아래) — 필요할 때만 · 드래그 중 진하게.
@@ -930,7 +1019,7 @@ impl ValuePick {
             None => "mixed",
         };
         let mut out = format!(
-            "col={} search={} visible={}/{} more={} rect={},{},{},{} scroll={},{} all={} add={}",
+            "col={} search={} visible={}/{} more={} rect={},{},{},{} scroll={},{} all={} add={} src={}",
             self.col,
             self.bar.text(),
             self.visible.len(),
@@ -943,7 +1032,13 @@ impl ValuePick {
             self.scroll,
             self.scroll_x,
             all,
-            self.add_to_filter
+            self.add_to_filter,
+            match self.server {
+                ServerSrc::Local => "local".to_string(),
+                ServerSrc::Loading => "loading".to_string(),
+                ServerSrc::Server => "server".to_string(),
+                ServerSrc::Capped(k) => format!("capped:{k}"),
+            }
         );
         for &vi in &self.visible {
             out.push('\n');
