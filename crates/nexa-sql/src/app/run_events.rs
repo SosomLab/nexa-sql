@@ -242,7 +242,24 @@ impl App {
         if k == self.grid_tab {
             self.after_grid_event();
         }
-        self.tx_on_read(index);
+        // ★ 행을 돌려주는 **쓰기**(`… RETURNING` · `OUTPUT` · `EXPLAIN ANALYZE <DML>` · 데이터를 바꾸는 CTE · T-567 12-10 PG 판정):
+        //   결과가 왔다고 조회로 치면 대기 변경이 0으로 남아 탭 배지 · Commit 강조 · 닫을 때 확인이 이 변경을 모른다(러너는
+        //   트랜잭션을 들고 있다). 분류가 DML · 트랜잭션 DDL이면 대기 목록에 올린다(영향 행 수는 모름 = DML이면 올림 · 같은 문장은 한 번).
+        let write_class = stmt
+            .as_deref()
+            .map(|s| nsql_core::TxClass::of_sql_in(s, Some(dialect)))
+            .filter(|c| {
+                matches!(
+                    c,
+                    nsql_core::TxClass::Insert
+                        | nsql_core::TxClass::Update
+                        | nsql_core::TxClass::Delete
+                ) || c.is_ddl()
+            });
+        match (write_class, stmt.as_deref()) {
+            (Some(_), Some(s)) => self.tx_on_done(index, s, None),
+            _ => self.tx_on_read(index),
+        }
         self.retitle_result(k);
         if let Some(name) = label {
             self.title_result_as(k, &name);

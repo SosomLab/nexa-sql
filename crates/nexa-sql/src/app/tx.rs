@@ -49,6 +49,10 @@ impl App {
             }
             return;
         }
+        // 같은 문장을 이미 올렸으면 그대로(행을 돌려주는 쓰기는 결과 사건과 완료 사건이 둘 다 올 수 있다).
+        if self.sess.tx_done_index == Some(index) {
+            return;
+        }
         self.tx_push_pending(index, stmt, class);
     }
 
