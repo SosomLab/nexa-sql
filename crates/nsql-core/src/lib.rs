@@ -769,7 +769,9 @@ impl TxClass {
             //   RETURNING *) SELECT …`). 조회로 분류하면 수동 커밋 모드의 읽기 트랜잭션 자동 종료(롤백)에 휩쓸려 만든 표 · 바꾼 행이
             //   말없이 사라지고, 읽기 전용 프로필 · AI 가드 · 운영 확인도 그냥 지나간다.
             "SELECT" | "WITH" => select_write_class(sql).unwrap_or(TxClass::Read),
-            "SHOW" | "DESC" | "DESCRIBE" | "EXPLAIN" | "VALUES" | "TABLE" => TxClass::Read,
+            // `EXPLAIN ANALYZE <DML>`은 그 문장을 **실제로 실행**한다(PostgreSQL) → 그 DML의 분류.
+            "EXPLAIN" => explain_write_class(sql).unwrap_or(TxClass::Read),
+            "SHOW" | "DESC" | "DESCRIBE" | "VALUES" | "TABLE" => TxClass::Read,
             "INSERT" | "REPLACE" | "COPY" | "IMPORT" => TxClass::Insert,
             "UPDATE" | "MERGE" | "UPSERT" => TxClass::Update,
             "DELETE" => TxClass::Delete,
@@ -811,6 +813,41 @@ impl TxClass {
             self,
             TxClass::DdlCreate | TxClass::DdlDrop | TxClass::Truncate
         )
+    }
+}
+
+/// `EXPLAIN … ANALYZE … <문장>`이 쓰는 문장을 실행하면 그 분류(순수) — `ANALYZE`/`ANALYSE` 옵션(괄호 안이든 밖이든)이 있고
+/// 설명 대상이 `INSERT`/`UPDATE`/`DELETE`/`MERGE`이거나 쓰는 `WITH`/`SELECT … INTO`일 때. `ANALYZE`가 없으면 계획만 보므로 `None`.
+fn explain_write_class(sql: &str) -> Option<TxClass> {
+    let body = strip_leading_comments(sql);
+    let mut analyze = false;
+    let mut start = None;
+    let mut at = 0usize;
+    for (i, c) in body
+        .char_indices()
+        .chain(std::iter::once((body.len(), ' ')))
+    {
+        if c.is_alphanumeric() || c == '_' {
+            start.get_or_insert(i);
+            continue;
+        }
+        let Some(s0) = start.take() else { continue };
+        match body[s0..i].to_ascii_uppercase().as_str() {
+            "ANALYZE" | "ANALYSE" => analyze = true,
+            "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "SELECT" | "WITH" | "VALUES" | "TABLE"
+            | "CREATE" | "EXECUTE" | "DECLARE" => {
+                at = s0;
+                break;
+            }
+            _ => {}
+        }
+    }
+    if !analyze || at == 0 {
+        return None;
+    }
+    match TxClass::of_sql(&body[at..]) {
+        TxClass::None | TxClass::Read => None,
+        k => Some(k),
     }
 }
 
@@ -2082,6 +2119,14 @@ mod tests {
             ("SELECT * FROM (SELECT a FROM t) x WHERE a IN (SELECT 1)", TxClass::Read),
             ("WITH x AS (SELECT 'delete' AS d) SELECT * FROM x", TxClass::Read),
             ("SELECT (SELECT COUNT(*) FROM t) AS n", TxClass::Read),
+            // EXPLAIN: ANALYZE가 있으면 실행한다 → 대상 문장의 분류 · 없으면 계획만(조회).
+            ("EXPLAIN ANALYZE DELETE FROM t", TxClass::Delete),
+            ("explain (analyze, buffers) update t set a = 1", TxClass::Update),
+            ("EXPLAIN ANALYZE WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x", TxClass::Insert),
+            ("EXPLAIN ANALYZE SELECT * FROM t", TxClass::Read),
+            ("EXPLAIN DELETE FROM t", TxClass::Read),
+            ("EXPLAIN PLAN FOR UPDATE t SET a = 1", TxClass::Read),
+            ("EXPLAIN (FORMAT JSON) SELECT 1", TxClass::Read),
         ] {
             assert_eq!(TxClass::of_sql(sql), want, "{sql}");
         }
