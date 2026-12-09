@@ -3306,6 +3306,7 @@ fn view_dependents_roundtrip(s: &mut Box<dyn Session>, dialect: Dialect, from_du
         "nsqlt_dep_v1"
     };
     let cleanup = |s: &mut Box<dyn Session>| {
+        let _ = gen_exec(s, "DROP PROCEDURE nsqlt_dep_p");
         let _ = gen_exec(s, "DROP VIEW nsqlt_dep_v2");
         let _ = gen_exec(s, "DROP VIEW nsqlt_dep_v1");
         let _ = s.commit();
@@ -3354,6 +3355,25 @@ fn view_dependents_roundtrip(s: &mut Box<dyn Session>, dialect: Dialect, from_du
         after.contains('1'),
         "{dialect:?} 기대는 뷰 하나 = 1: {after}"
     );
+    // 뷰가 아닌 객체(프로시저)가 기대는 경우 — Oracle · SQL Server의 질의는 이것도 센다(MySQL · MariaDB는 뷰만 = 문서에 적은 한계).
+    let proc = match dialect {
+        Dialect::Oracle => Some(
+            "CREATE OR REPLACE PROCEDURE nsqlt_dep_p AS n NUMBER; BEGIN SELECT COUNT(*) INTO n FROM nsqlt_dep_v1; END;",
+        ),
+        Dialect::Mssql => {
+            Some("CREATE OR ALTER PROCEDURE nsqlt_dep_p AS BEGIN SELECT x FROM nsqlt_dep_v1; END")
+        }
+        _ => None,
+    };
+    if let Some(sql) = proc {
+        gen_exec(s, sql).unwrap_or_else(|e| panic!("create proc: {}", e.message));
+        let _ = s.commit();
+        let with_proc = count(s);
+        assert!(
+            with_proc.contains('2'),
+            "{dialect:?} 뷰 + 프로시저 = 2: {with_proc}"
+        );
+    }
     cleanup(s);
 }
 
