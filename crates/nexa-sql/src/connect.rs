@@ -1416,12 +1416,12 @@ impl ConnectPanel {
 
     fn focus_next(&mut self, back: bool) {
         let vis = self.visible_fields();
-        let i = self
+        let cur = self
             .field_focus
-            .and_then(|f| vis.iter().position(|x| *x == f))
-            .unwrap_or(0);
-        let n = vis.len();
-        let j = if back { (i + n - 1) % n } else { (i + 1) % n };
+            .and_then(|f| vis.iter().position(|x| *x == f));
+        let Some(j) = nexa_ctl::focus::tab_next(cur, vis.len(), back) else {
+            return;
+        };
         self.field_focus = Some(vis[j]);
         self.sync_focus();
     }
@@ -1692,6 +1692,16 @@ impl ConnectPanel {
             }
             InputEvent::Char { c: '\t', .. } => {
                 self.focus_next(false);
+                inv.push(self.bounds);
+                return None;
+            }
+            // ★ Shift+Tab = 앞 칸(T-239 · 12-10): 호스트(접속 창)가 `Key::Tab` + shift로 보낸다 — 종전엔 Shift가 빠져 늘 앞으로만 돌았다.
+            InputEvent::Key {
+                key: Key::Tab,
+                shift,
+                ..
+            } => {
+                self.focus_next(*shift);
                 inv.push(self.bounds);
                 return None;
             }
@@ -2750,6 +2760,25 @@ mod dirty_tests {
             (vis.len() - 3, vis.len() - 2, vis.len() - 1)
         );
         p.set_ssh_open(false);
+        // Tab · Shift+Tab(T-239): 끝에서 돌아가고 Shift+Tab은 거꾸로 — 앞으로 한 번 + 뒤로 한 번 = 제자리.
+        let vis = p.visible_fields();
+        p.field_focus = Some(vis[0]);
+        p.focus_next(true);
+        assert_eq!(p.field_focus, vis.last().copied());
+        p.focus_next(false);
+        assert_eq!(p.field_focus, Some(vis[0]));
+        p.focus_next(false);
+        assert_eq!(p.field_focus, Some(vis[1]));
+        let mut inv = Invalidations::default();
+        p.route(
+            &InputEvent::Key {
+                key: Key::Tab,
+                shift: true,
+                primary: false,
+            },
+            &mut inv,
+        );
+        assert_eq!(p.field_focus, Some(vis[0]));
         // SQLite(파일): 경로 칸은 제자리(줄 전체) · 서버 유형이 마지막 줄 전체.
         let mut q = ConnectPanel::new(vec![Dialect::Sqlite]);
         q.set_bounds(Rect::new(0, 0, 292, 600), 1.0);

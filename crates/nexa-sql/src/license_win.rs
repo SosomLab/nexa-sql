@@ -243,7 +243,9 @@ impl LicenseWin {
         } else {
             None
         };
-        let next = tab_next(cur, 2, back);
+        let Some(next) = nexa_ctl::focus::tab_next(cur, 2, back) else {
+            return;
+        };
         for (i, tb) in [&mut self.tb_name, &mut self.tb_email]
             .into_iter()
             .enumerate()
@@ -616,31 +618,9 @@ impl LicenseWin {
     }
 }
 
-/// Tab 이동의 다음 칸 — `cur`(지금 포커스 칸 · 없으면 None) · 칸 수 `n` · `back` = Shift+Tab.
-/// 포커스가 없으면 앞으로는 첫 칸, 뒤로는 마지막 칸 · 끝에서는 돌아간다.
-fn tab_next(cur: Option<usize>, n: usize, back: bool) -> usize {
-    match (cur, back) {
-        (None, false) => 0,
-        (None, true) => n - 1,
-        (Some(i), false) => (i + 1) % n,
-        (Some(i), true) => (i + n - 1) % n,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tab_next_cycles_both_ways() {
-        // 포커스 유무 × 방향 = 네 갈래 전부.
-        assert_eq!(tab_next(None, 2, false), 0);
-        assert_eq!(tab_next(None, 2, true), 1);
-        assert_eq!(tab_next(Some(0), 2, false), 1);
-        assert_eq!(tab_next(Some(1), 2, false), 0);
-        assert_eq!(tab_next(Some(0), 2, true), 1);
-        assert_eq!(tab_next(Some(1), 2, true), 0);
-    }
 
     #[test]
     fn tab_moves_focus_and_selects_all() {

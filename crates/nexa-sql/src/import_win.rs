@@ -1158,6 +1158,36 @@ impl ImportWin {
         self.text_boxes().into_iter().find(|tb| tb.is_focused())
     }
 
+    /// Tab · Shift+Tab = 입력 칸 사이 이동(T-239 · 12-10) — 화면 순서 = NULL 글 → 표 이름 → 배치 → 커밋 · 숨긴 칸(`OFF`) ·
+    /// 꺼진 칸은 건너뛴다 · 옮겨 간 칸은 전체 선택(바로 덮어쓰게) · 떠나는 칸의 조합 글자는 걷는다 · 옮길 칸이 없으면 그대로.
+    fn tab_focus(&mut self, back: bool, inv: &mut Invalidations) {
+        let order: [&mut TextBox; 4] = [
+            &mut self.tb_null,
+            &mut self.tb_table,
+            &mut self.tb_batch,
+            &mut self.tb_commit,
+        ];
+        let live: Vec<usize> = order
+            .iter()
+            .enumerate()
+            .filter(|(_, tb)| tb.bounds().x >= 0 && tb.is_enabled())
+            .map(|(i, _)| i)
+            .collect();
+        let cur = live.iter().position(|&i| order[i].is_focused());
+        let Some(next) = nexa_ctl::focus::tab_next(cur, live.len(), back).map(|j| live[j]) else {
+            return;
+        };
+        for (i, tb) in order.into_iter().enumerate() {
+            if i != next {
+                tb.set_preedit("", inv);
+            }
+            tb.set_focused(i == next);
+            if i == next {
+                tb.on_event(&InputEvent::SelectAll, inv);
+            }
+        }
+    }
+
     fn own_focus(&mut self, p: Point) {
         let mut boxes = self.text_boxes();
         let hit = boxes.iter().position(|b| b.bounds().contains(p));
@@ -1533,6 +1563,14 @@ impl ImportWin {
                         self.redraw();
                         return ImportAction::None;
                     }
+                }
+                // Tab · Shift+Tab = 입력 칸 사이 이동(열린 콤보가 없을 때 · T-239).
+                if matches!(kev.logical_key.as_ref(), Key::Named(NamedKey::Tab))
+                    && self.open_combo().is_none()
+                {
+                    self.tab_focus(self.shift, &mut inv);
+                    self.redraw();
+                    return ImportAction::None;
                 }
                 if let Some(e) = crate::input::text_key_event(
                     kev,

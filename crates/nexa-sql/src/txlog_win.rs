@@ -585,6 +585,26 @@ impl TxLogWin {
                     self.close();
                     return TxLogAction::None;
                 }
+                // Tab · Shift+Tab = 검색 칸 ↔ 상세 글상자(상세가 보일 때만 · 칸이 둘이라 방향은 같다 · T-239 · 12-10).
+                if matches!(kev.logical_key.as_ref(), Key::Named(NamedKey::Tab)) {
+                    let n = if self.detail.h > 0 { 2 } else { 1 };
+                    let cur = if self.detail_tb.is_focused() {
+                        Some(1)
+                    } else if self.search.is_focused() {
+                        Some(0)
+                    } else {
+                        None
+                    };
+                    if let Some(next) = nexa_ctl::focus::tab_next(cur, n, self.shift) {
+                        if next != 0 {
+                            self.search.set_preedit("", &mut inv);
+                        }
+                        self.search.set_focused(next == 0);
+                        self.detail_tb.set_focused(next == 1);
+                    }
+                    self.redraw();
+                    return TxLogAction::None;
+                }
                 // ★ 상세 글상자가 포커스면 Ctrl+C = 선택(없으면 전체) 복사 · Ctrl+A = 전체 선택 · 이동 키 = 상자(11-13).
                 if self.detail_tb.is_focused() {
                     if self.primary {

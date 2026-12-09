@@ -2081,6 +2081,8 @@ impl ConnWin {
                     Key::Named(NamedKey::Home) => key(CtlKey::Home, self.shift, self.primary),
                     Key::Named(NamedKey::End) => key(CtlKey::End, self.shift, self.primary),
                     Key::Named(NamedKey::Delete) => key(CtlKey::Delete, false, false),
+                    // Shift+Tab = 앞 칸(T-239): 폼이 방향을 알게 `Key::Tab` + shift로 · Tab은 종전 그대로.
+                    Key::Named(NamedKey::Tab) if self.shift => key(CtlKey::Tab, true, false),
                     Key::Named(NamedKey::Tab) => InputEvent::Char { c: '\t', now_ms: 0 },
                     Key::Named(NamedKey::Backspace) => InputEvent::Char {
                         c: '\u{8}',

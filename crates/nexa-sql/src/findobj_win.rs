@@ -2091,13 +2091,15 @@ impl FindObjWin {
                         }
                     }
                     Key::Named(NamedKey::Tab) => {
-                        let next = match self.focus {
-                            Focus::Query => Focus::Schema,
-                            Focus::Schema => Focus::Filter,
-                            Focus::Filter => Focus::List,
-                            Focus::List if !self.pre_lines.is_empty() => Focus::Preview,
-                            Focus::List | Focus::Preview => Focus::Query,
-                        };
+                        // 순서 = 검색어 → 스키마 → 결과 필터 → 목록 → (미리보기가 있으면) 미리보기 · Shift+Tab = 거꾸로(T-239 · 12-10).
+                        let mut order =
+                            vec![Focus::Query, Focus::Schema, Focus::Filter, Focus::List];
+                        if !self.pre_lines.is_empty() {
+                            order.push(Focus::Preview);
+                        }
+                        let cur = order.iter().position(|f| *f == self.focus);
+                        let next = nexa_ctl::focus::tab_next(cur, order.len(), self.shift)
+                            .map_or(Focus::Query, |i| order[i]);
                         self.own_focus(next);
                         self.redraw();
                         return FoAction::None;
