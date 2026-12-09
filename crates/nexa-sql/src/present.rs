@@ -10,8 +10,13 @@
 //! ★ **유휴 해제**(118차 mac · nexa-ui 193차 `LayerPresenter::trim_idle`): IOSurface 풀(≤4장 · 213차)은 레티나 메인 창에서 장당 ≈16 MB다.
 //! 마지막 프레임 뒤 `gfx.mac_present_trim_ms`(1500 · 0 = 끔) 동안 프레임이 없으면 호스트 틱이 [`Presenter::trim_if_idle`]로 앞 장(+잠긴 장)만
 //! 남긴다 — 다음 프레임은 새 장을 만든다(유휴 메모리 ↔ 첫 프레임 `IOSurfaceCreate` 1회의 거래). softbuffer = 할 일 없음(0).
+//!
+//! ★ **모든 창의 유휴 해제 · 표면 집계**(T-549 · 12-09): 종전에는 메인 창만 유휴 해제를 받아 보조 창(접속 창 등)의 풀이 닫힐 때까지
+//! 남았다(로그인 화면 실측 = 표면 42 MB 가운데 접속 창 몫 23 MB). 이제 `Presenter`가 만들어질 때 **등록부**(메인 스레드 전용)에
+//! 오르고 호스트 틱은 [`trim_idle_all`] · [`next_idle_deadline`] 둘만 부른다 — 창마다 틱 코드를 두지 않는다. 메모리 창의 "표면"도
+//! 등록부 합계([`surfaces_bytes`])라 보조 창 몫이 빠지지 않는다.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::ops::{Deref, DerefMut};
@@ -50,6 +55,91 @@ pub(crate) fn request_capture(id: WindowId, path: PathBuf) {
     });
 }
 
+/// 창 하나의 프레임 상태 — `Presenter`와 등록부가 함께 본다.
+struct Shared {
+    /// 마지막으로 프레임 버퍼를 빌린 시각(유휴 판정의 기준).
+    last_frame: Cell<Instant>,
+    /// 마지막 프레임 뒤 유휴 해제를 이미 했는가(한 번만 · 다음 프레임이 되돌린다).
+    trimmed: Cell<bool>,
+    /// 프레임 버퍼를 빌려 준 동안(= 그리는 중) — 이 동안은 등록부가 풀을 건드리지 않는다.
+    busy: Cell<bool>,
+    /// 마지막 `resize` 크기(표면 집계).
+    size: Cell<(u32, u32)>,
+}
+
+/// 등록부 한 줄. `layer` = IOSurface 뒷단의 풀(softbuffer = null).
+struct Entry {
+    shared: Rc<Shared>,
+    layer: *mut nexa_sys::layer_present::LayerPresenter,
+}
+
+thread_local! {
+    /// 살아 있는 `Presenter` 전부(창 코드는 전부 메인 스레드 = 이벤트 루프).
+    static REGISTRY: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
+}
+
+/// ★ 모든 창의 유휴 해제(T-549): 마지막 프레임 뒤 `idle` 동안 프레임이 없던 창의 IOSurface 풀을 앞 장만 남긴다.
+/// 돌려주는 값 = 놓은 장 수의 합(0 = 할 일 없음 · softbuffer · 끔 · 이미 함 · 아직 이르다).
+pub(crate) fn trim_idle_all(now: Instant, idle: Duration) -> usize {
+    REGISTRY.with(|r| {
+        let mut dropped = 0;
+        for e in r.borrow().iter() {
+            let since = now
+                .saturating_duration_since(e.shared.last_frame.get())
+                .as_millis() as u64;
+            if e.shared.busy.get()
+                || !trim_due(
+                    !e.layer.is_null(),
+                    e.shared.trimmed.get(),
+                    idle.as_millis() as u64,
+                    since,
+                )
+            {
+                continue;
+            }
+            e.shared.trimmed.set(true);
+            // SAFETY: `layer`는 `Presenter`가 쥔 `Box<LayerPresenter>`의 주소다 — 상자라 `Presenter`가 옮겨져도 주소가 그대로이고,
+            //         `Presenter`가 죽을 때 `Drop`이 이 줄을 등록부에서 먼저 지운다. 전부 메인 스레드에서만 돌고, 프레임 버퍼를
+            //         빌려 준 동안(`busy`)은 위에서 건너뛰므로 이 풀을 가리키는 다른 `&mut`가 동시에 살아 있지 않다.
+            dropped += unsafe { (*e.layer).trim_idle() };
+        }
+        dropped
+    })
+}
+
+/// 유휴 해제가 **남아 있는** 창 가운데 가장 이른 시각(호스트가 다음 깨움을 여기에 맞춘다) · 없으면 `None`.
+pub(crate) fn next_idle_deadline(idle: Duration) -> Option<Instant> {
+    if idle.is_zero() {
+        return None;
+    }
+    REGISTRY.with(|r| {
+        r.borrow()
+            .iter()
+            .filter(|e| !e.layer.is_null() && !e.shared.trimmed.get())
+            .map(|e| e.shared.last_frame.get() + idle)
+            .min()
+    })
+}
+
+/// 모든 창이 지금 쥔 표면(프레임 버퍼) 바이트 = 창마다 픽셀 × 4 × 쥔 장수(IOSurface = 풀 길이 · softbuffer = 1).
+pub(crate) fn surfaces_bytes() -> u64 {
+    REGISTRY.with(|r| {
+        r.borrow()
+            .iter()
+            .map(|e| {
+                let (w, h) = e.shared.size.get();
+                let n = if e.layer.is_null() {
+                    1
+                } else {
+                    // SAFETY: 위 `trim_idle_all`과 같다(읽기만 한다).
+                    unsafe { (*e.layer).pool_len() as u64 }
+                };
+                u64::from(w) * u64::from(h) * 4 * n
+            })
+            .sum()
+    })
+}
+
 enum Kind {
     Soft {
         surface: Soft,
@@ -57,7 +147,8 @@ enum Kind {
         _ctx: softbuffer::Context<Rc<Window>>,
     },
     Layer {
-        p: nexa_sys::layer_present::LayerPresenter,
+        /// 상자 = 등록부가 주소를 쥔다(`Presenter`는 창 코드가 `take`로 옮긴다).
+        p: Box<nexa_sys::layer_present::LayerPresenter>,
         win: Rc<Window>,
     },
 }
@@ -68,10 +159,8 @@ pub(crate) struct Presenter {
     /// 이 창의 id(캡처 요청 조회) · 마지막 `resize` 크기(PNG 가로·세로).
     win_id: WindowId,
     size: (u32, u32),
-    /// 마지막으로 프레임 버퍼를 빌린 시각(유휴 판정의 기준).
-    last_frame: Instant,
-    /// 마지막 프레임 뒤 유휴 해제를 이미 했는가(한 번만 · 다음 프레임이 되돌린다).
-    trimmed: bool,
+    /// 프레임 상태(등록부와 함께 본다).
+    shared: Rc<Shared>,
     /// ★ 숨긴 채 만든 창(모든 창 · `winfocus::attrs_headless`)을 **첫 present 직전에** 보이고 그 뒤 활성화(사용자 11-12 "모든 팝업
     ///   창이 첫 화면이 까맣다" · 설정 창 11-10의 길을 공통으로). 헤드리스면 영영 숨김.
     win: Rc<Window>,
@@ -91,6 +180,8 @@ pub(crate) struct Buffer<'a> {
     capture: Option<PathBuf>,
     /// 첫 present인 숨긴 창 — present 직전에 보이고 뒤에 활성화(Windows는 "present → 보이기" 순서면 픽셀을 버린다 · 11-10).
     show: Option<Rc<Window>>,
+    /// 빌려 준 동안 `busy` — 화면에 내면 푼다(내지 않고 버린 버퍼는 다음 프레임이 푼다 = 그동안 유휴 해제만 미뤄진다).
+    shared: Rc<Shared>,
 }
 
 enum Inner<'a> {
@@ -104,8 +195,22 @@ impl Presenter {
         let win_id = win.id();
         crate::winfocus::adopt_title(win_id);
         let show_pending = win.is_visible() == Some(false) && !crate::winfocus::headless();
+        let shared = Rc::new(Shared {
+            last_frame: Cell::new(Instant::now()),
+            trimmed: Cell::new(false),
+            busy: Cell::new(false),
+            size: Cell::new((0, 0)),
+        });
         if use_layer(cfg!(target_os = "macos"), MAC_LAYER.load(Ordering::Relaxed)) {
             if let Some(p) = layer_for(&win) {
+                let mut p = Box::new(p);
+                let layer: *mut nexa_sys::layer_present::LayerPresenter = &mut *p;
+                REGISTRY.with(|r| {
+                    r.borrow_mut().push(Entry {
+                        shared: shared.clone(),
+                        layer,
+                    });
+                });
                 return Ok(Presenter {
                     kind: Kind::Layer {
                         p,
@@ -113,8 +218,7 @@ impl Presenter {
                     },
                     win_id,
                     size: (0, 0),
-                    last_frame: Instant::now(),
-                    trimmed: false,
+                    shared,
                     win,
                     show_pending,
                 });
@@ -124,47 +228,26 @@ impl Presenter {
             .map_err(|e| format!("softbuffer context failed: {e}"))?;
         let surface = softbuffer::Surface::new(&ctx, win.clone())
             .map_err(|e| format!("softbuffer surface failed: {e}"))?;
+        REGISTRY.with(|r| {
+            r.borrow_mut().push(Entry {
+                shared: shared.clone(),
+                layer: std::ptr::null_mut(),
+            });
+        });
         Ok(Presenter {
             kind: Kind::Soft { surface, _ctx: ctx },
             win_id,
             size: (0, 0),
-            last_frame: Instant::now(),
-            trimmed: false,
+            shared,
             win,
             show_pending,
         })
     }
 
-    /// ★ 유휴 해제(위 머리말): 마지막 프레임 뒤 `idle` 동안 프레임이 없었고 아직 안 했으면 IOSurface 풀을 앞 장만 남긴다.
-    /// 돌려주는 값 = 놓은 장 수(0 = 할 일 없음 · softbuffer · 끔 · 이미 함 · 아직 이르다).
-    pub(crate) fn trim_if_idle(&mut self, now: Instant, idle: Duration) -> usize {
-        let since = now.saturating_duration_since(self.last_frame).as_millis() as u64;
-        if !trim_due(
-            matches!(self.kind, Kind::Layer { .. }),
-            self.trimmed,
-            idle.as_millis() as u64,
-            since,
-        ) {
-            return 0;
-        }
-        self.trimmed = true;
-        match &mut self.kind {
-            Kind::Layer { p, .. } => p.trim_idle(),
-            Kind::Soft { .. } => 0,
-        }
-    }
-
-    /// 유휴 해제가 **남아 있으면** 그 시각(호스트가 다음 깨움을 여기에 맞춘다) · 없으면 `None`(softbuffer · 끔 · 이미 함).
-    pub(crate) fn idle_deadline(&self, idle: Duration) -> Option<Instant> {
-        if idle.is_zero() || self.trimmed || !matches!(self.kind, Kind::Layer { .. }) {
-            return None;
-        }
-        Some(self.last_frame + idle)
-    }
-
     /// 픽셀 크기를 맞춘다.
     pub(crate) fn resize(&mut self, w: NonZeroU32, h: NonZeroU32) -> Result<(), ()> {
         self.size = (w.get(), h.get());
+        self.shared.size.set(self.size);
         match &mut self.kind {
             Kind::Soft { surface, .. } => surface.resize(w, h).map_err(|_| ()),
             Kind::Layer { p, win } => {
@@ -179,8 +262,9 @@ impl Presenter {
 
     /// 이번 프레임의 버퍼(= 프레임 시각 갱신 · 유휴 해제 상태 초기화).
     pub(crate) fn buffer_mut(&mut self) -> Result<Buffer<'_>, ()> {
-        self.last_frame = Instant::now();
-        self.trimmed = false;
+        self.shared.last_frame.set(Instant::now());
+        self.shared.trimmed.set(false);
+        self.shared.busy.set(false);
         let capture = CAPTURE.with(|m| m.borrow_mut().remove(&self.win_id));
         let inner = match &mut self.kind {
             Kind::Soft { surface, .. } => surface.buffer_mut().map(Inner::Soft).map_err(|_| ())?,
@@ -192,11 +276,13 @@ impl Presenter {
         } else {
             None
         };
+        self.shared.busy.set(true);
         Ok(Buffer {
             inner,
             size: self.size,
             capture,
             show,
+            shared: self.shared.clone(),
         })
     }
 
@@ -241,6 +327,16 @@ impl Presenter {
     }
 }
 
+impl Drop for Presenter {
+    fn drop(&mut self) {
+        // 등록부에서 먼저 뺀다(뒤에 `kind`가 풀을 놓는다 — 등록부가 죽은 주소를 보지 않게).
+        REGISTRY.with(|r| {
+            r.borrow_mut()
+                .retain(|e| !Rc::ptr_eq(&e.shared, &self.shared));
+        });
+    }
+}
+
 impl Buffer<'_> {
     /// 버퍼 나이(T-224): 0 = 내용 미정(새 표면 · 크기 변경 뒤) · 1 = 바로 지난 프레임 · n = n프레임 전 내용(IOSurface 삼중 회전 3).
     pub(crate) fn age(&self) -> u8 {
@@ -272,6 +368,7 @@ impl Buffer<'_> {
         if let Some(w) = &self.show {
             w.set_visible(true);
         }
+        self.shared.busy.set(false);
         let r = match (self.inner, damage) {
             (Inner::Soft(b), None) => b.present().map_err(|_| ()),
             (Inner::Soft(b), Some(rects)) => {

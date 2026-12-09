@@ -327,10 +327,9 @@ impl ApplicationHandler<Wake> for App {
                 .int("gfx.mac_present_trim_ms")
                 .clamp(0, 600_000) as u64,
         );
-        if let Some(s) = self.surface.as_mut() {
-            if s.trim_if_idle(now, trim_idle) > 0 {
-                self.tmark("present trim_idle");
-            }
+        // ★ 모든 창(T-549 · 12-09): 메인 창뿐 아니라 보조 창(접속 창 · 설정 창 …)의 풀도 함께 — 등록부가 한 번에 돈다.
+        if crate::present::trim_idle_all(now, trim_idle) > 0 {
+            self.tmark("present trim_idle");
         }
         // 오버레이 스크롤바 페이드(편집기·그리드·로그 창) — 보이는 동안만 ≈30ms 타이머.
         let now_ms = self.started.elapsed().as_millis() as u64;
@@ -591,11 +590,7 @@ impl ApplicationHandler<Wake> for App {
             next = next.min(t);
         }
         // IOSurface 유휴 해제가 남아 있으면 그 시각에 한 번 깨운다(위 `trim_if_idle`).
-        if let Some(t) = self
-            .surface
-            .as_ref()
-            .and_then(|s| s.idle_deadline(trim_idle))
-        {
+        if let Some(t) = crate::present::next_idle_deadline(trim_idle) {
             next = next.min(t);
         }
         // 서버 신호등 재시도 예약(접속 창이 열려 있을 때만).

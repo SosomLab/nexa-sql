@@ -281,14 +281,6 @@ impl MemWin {
         }
     }
 
-    /// 창 표면(프레임버퍼) 바이트 — 호스트가 `Cat::Surfaces`에 더한다.
-    pub(crate) fn surface_bytes(&self) -> u64 {
-        self.window.as_ref().map_or(0, |w| {
-            let s = w.inner_size();
-            u64::from(s.width) * u64::from(s.height) * 4
-        })
-    }
-
     pub(crate) fn handle(&mut self, ev: &WindowEvent) -> MemWinAction {
         match ev {
             WindowEvent::RedrawRequested => MemWinAction::Paint,
