@@ -45,6 +45,7 @@ Hidden columns never appear in copy, text view or ⌘A/Ctrl+A; they are used onl
 | Apply · revert all | Toolbar ✓ / ✕ |
 | View a value (without editing) | **Shift+Enter** · **Shift+double-click**: the value window opens directly, even for read-only results (2026-10-12) |
 | Insert now (date columns) | **Ctrl+;** = now, according to the column type (date · time · date and time + fractional seconds at the column precision) · **Ctrl+Shift+;** = current time (a date-time cell keeps its date) · right-click ▸ **Set to now ▸** Date (today) / Time / Date and time / Timestamp (fractional seconds) / Server time (NOW) · the same keys and menu work in the value window (2026-10-13) |
+| Insert now in the SQL editor (2026-12-10) | **Edit ▸ Insert Now ▸** Date · Time · Date and Time · Timestamp (fractional seconds), also in the command palette — inserts the current moment at each caret (replacing a selection) as a **literal for the current database**: Oracle `DATE '…'` · `TO_DATE('…', 'YYYY-MM-DD HH24:MI:SS')` · `TIMESTAMP '….fff'`, SQL Server `CAST('…' AS date)` …, PostgreSQL/MySQL `DATE`/`TIME`/`TIMESTAMP '…'`, SQLite a quoted string. When not connected it uses the last connected database (Oracle if none). One Undo removes it. |
 
 > **F2 and Ctrl+D (⌘D) do the above only while the result grid has focus.** Outside the grid (in the editor, for example) they keep their usual meaning: F2 = next bookmark · Ctrl+D = select the next occurrence of the word. When another modifier is held (Ctrl+F2, Shift+F2), the grid uses the usual meaning too.
 
