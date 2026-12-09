@@ -115,10 +115,88 @@ pub fn strip_rn(rs: &mut nsql_core::ResultSet) {
     }
 }
 
+/// 부분 질의(파생 테이블)로 감쌀 수 있는 꼴 — SQL Server만 손댄다: 최상위 `ORDER BY`가 있는 질의는 `TOP` · `OFFSET` · `FOR XML` 없이
+/// 파생 테이블 안에 둘 수 없다(Msg 1033) → 끝에 `OFFSET 0 ROWS`를 붙인다(뜻 불변 · SQL Server 2012+). 이미 `TOP` · `OFFSET` · `FOR`가
+/// 최상위에 있거나 `ORDER BY`가 없으면 그대로 · 그 밖의 방언은 그대로(부분 질의 안 `ORDER BY`를 받는다).
+/// 최상위 판정 = 괄호 깊이 0 · 따옴표 글 · `[…]` · `"…"` · 주석 안은 보지 않는다(값 목록 서버 읽기 T-284 실서버 판정 12-10).
+#[must_use]
+pub fn derivable(dialect: Dialect, sql: &str) -> String {
+    let q = core(sql);
+    if dialect != Dialect::Mssql {
+        return q.to_string();
+    }
+    let words = top_level_words(q);
+    let has = |w: &str| words.iter().any(|x| x == w);
+    let order_by = words.windows(2).any(|w| w[0] == "ORDER" && w[1] == "BY");
+    if !order_by || has("TOP") || has("OFFSET") || has("FOR") {
+        return q.to_string();
+    }
+    format!("{q}\nOFFSET 0 ROWS")
+}
+
+/// 괄호 깊이 0에 있는 낱말(대문자) — 따옴표 글 · 대괄호/큰따옴표 식별자 · 주석은 건너뛴다.
+fn top_level_words(sql: &str) -> Vec<String> {
+    let b: Vec<char> = sql.chars().collect();
+    let (mut i, mut depth) = (0usize, 0i32);
+    let mut out: Vec<String> = Vec::new();
+    while i < b.len() {
+        let c = b[i];
+        match c {
+            '\'' | '"' => {
+                // 닫는 따옴표까지(두 번 겹친 따옴표 = 글자).
+                i += 1;
+                while i < b.len() {
+                    if b[i] == c {
+                        if b.get(i + 1) == Some(&c) {
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    i += 1;
+                }
+            }
+            '[' => {
+                while i < b.len() && b[i] != ']' {
+                    i += 1;
+                }
+            }
+            '-' if b.get(i + 1) == Some(&'-') => {
+                while i < b.len() && b[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '/' if b.get(i + 1) == Some(&'*') => {
+                i += 2;
+                while i + 1 < b.len() && !(b[i] == '*' && b[i + 1] == '/') {
+                    i += 1;
+                }
+                i += 1;
+            }
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ if c.is_alphanumeric() || c == '_' => {
+                let s = i;
+                while i < b.len() && (b[i].is_alphanumeric() || b[i] == '_') {
+                    i += 1;
+                }
+                if depth == 0 {
+                    out.push(b[s..i].iter().collect::<String>().to_ascii_uppercase());
+                }
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
 /// `SELECT COUNT(*) FROM (질의) x`.
 #[must_use]
 pub fn count_sql(dialect: Dialect, sql: &str) -> String {
-    let q = core(sql);
+    let q = derivable(dialect, sql);
+    let q = q.as_str();
     match dialect {
         Dialect::Oracle => format!("SELECT COUNT(*) FROM (\n{q}\n)"),
         _ => format!("SELECT COUNT(*) FROM (\n{q}\n) x"),
@@ -139,6 +217,49 @@ pub fn has_order_by(sql: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn derivable_adds_offset_only_for_mssql_top_level_order_by() {
+        let d = |s: &str| derivable(Dialect::Mssql, s);
+        assert_eq!(
+            d("SELECT a FROM t ORDER BY a;"),
+            "SELECT a FROM t ORDER BY a\nOFFSET 0 ROWS"
+        );
+        // ORDER BY가 없거나 · 부분 질의/창 함수 안에만 있으면 그대로.
+        assert_eq!(d("SELECT a FROM t"), "SELECT a FROM t");
+        assert_eq!(
+            d("SELECT a, ROW_NUMBER() OVER (ORDER BY a) rn FROM t"),
+            "SELECT a, ROW_NUMBER() OVER (ORDER BY a) rn FROM t"
+        );
+        // 이미 TOP · OFFSET · FOR XML이 있으면 그대로(TOP + OFFSET은 오류).
+        assert_eq!(
+            d("SELECT TOP 5 a FROM t ORDER BY a"),
+            "SELECT TOP 5 a FROM t ORDER BY a"
+        );
+        assert_eq!(
+            d("SELECT a FROM t ORDER BY a OFFSET 10 ROWS"),
+            "SELECT a FROM t ORDER BY a OFFSET 10 ROWS"
+        );
+        assert_eq!(
+            d("SELECT a FROM t ORDER BY a FOR XML AUTO"),
+            "SELECT a FROM t ORDER BY a FOR XML AUTO"
+        );
+        // 글 · 식별자 · 주석 속 낱말은 보지 않는다.
+        assert_eq!(
+            d("SELECT 'top offset' x, [order by] FROM t /* order by */ ORDER BY 1 -- top"),
+            "SELECT 'top offset' x, [order by] FROM t /* order by */ ORDER BY 1 -- top\nOFFSET 0 ROWS"
+        );
+        // 다른 방언은 손대지 않는다.
+        assert_eq!(
+            derivable(Dialect::Postgres, "select a from t order by a;"),
+            "select a from t order by a"
+        );
+        // 건수 세기도 같은 꼴로 감싼다.
+        assert_eq!(
+            count_sql(Dialect::Mssql, "SELECT a FROM t ORDER BY a"),
+            "SELECT COUNT(*) FROM (\nSELECT a FROM t ORDER BY a\nOFFSET 0 ROWS\n) x"
+        );
+    }
 
     #[test]
     fn strips_semicolon_and_wraps() {

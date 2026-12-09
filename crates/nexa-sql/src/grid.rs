@@ -4401,7 +4401,10 @@ impl Grid {
                 .cond_base
                 .clone()
                 .unwrap_or_else(|| self.source_sql.clone());
-            let sql = crate::condbar::wrap_condition(&base, &c);
+            let sql = crate::condbar::wrap_condition(
+                &nsql_io::paging::derivable(self.dialect, &base),
+                &c,
+            );
             self.cond_base = Some(base);
             self.cond_prev_sql = Some(self.source_sql.clone());
             self.cond_last_sql = Some(sql.clone());
@@ -4412,7 +4415,10 @@ impl Grid {
                 .cond_base
                 .clone()
                 .unwrap_or_else(|| self.source_sql.clone());
-            let sql = crate::condbar::wrap_condition(&base, &self.cond.text());
+            let sql = crate::condbar::wrap_condition(
+                &nsql_io::paging::derivable(self.dialect, &base),
+                &self.cond.text(),
+            );
             self.pending_copy = Some((sql, 1));
         }
     }
@@ -4598,8 +4604,10 @@ impl Grid {
                         .map(|v| cell_text(v, "")),
                     usize::MAX - 1,
                 );
-                if self.col_kind(col) == ColKind::Number {
-                    let num = |s: &String| s.trim().replace(',', "").parse::<f64>().ok();
+                // 수 순 = 수 열이거나, 열 종류를 몰라도(PG 단순 질의 결과 = 글 · T-566) 값이 전부 수로 읽힐 때 — 표시 순서만의 일.
+                let num = |s: &String| s.trim().replace(',', "").parse::<f64>().ok();
+                if self.col_kind(col) == ColKind::Number || values.iter().all(|v| num(v).is_some())
+                {
                     values.sort_by(|a, b| match (num(a), num(b)) {
                         (Some(x), Some(y)) => {
                             x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal)
@@ -4637,7 +4645,7 @@ impl Grid {
         let src = if c.trim().is_empty() {
             base
         } else {
-            crate::condbar::wrap_condition(&base, &c)
+            crate::condbar::wrap_condition(&nsql_io::paging::derivable(self.dialect, &base), &c)
         };
         let mut preds: Vec<String> = Vec::new();
         if self.values_scope_others && !self.filter_or {
@@ -4655,7 +4663,11 @@ impl Grid {
                 }
             }
         }
-        Some(distinct_values_sql(&src, name, &preds))
+        Some(distinct_values_sql(
+            &nsql_io::paging::derivable(self.dialect, &src),
+            name,
+            &preds,
+        ))
     }
 
     /// ★ 열 `ci`의 값 목록 팝업 열기(깔때기 클릭 · 빗금 표식 클릭 · 메뉴 "값 목록…" · 기동 명령 `grid.funnel:<열>`) —
@@ -6619,7 +6631,10 @@ impl Grid {
                 let sql = if c.trim().is_empty() {
                     base.clone()
                 } else {
-                    crate::condbar::wrap_condition(&base, &c)
+                    crate::condbar::wrap_condition(
+                        &nsql_io::paging::derivable(self.dialect, &base),
+                        &c,
+                    )
                 };
                 self.cond_base = Some(base);
                 self.cond_prev_sql = Some(self.source_sql.clone());
@@ -6708,7 +6723,7 @@ impl Grid {
         let with_cond = if c.trim().is_empty() {
             base
         } else {
-            crate::condbar::wrap_condition(&base, &c)
+            crate::condbar::wrap_condition(&nsql_io::paging::derivable(self.dialect, &base), &c)
         };
         self.filter_query_on(&with_cond)
     }
@@ -6719,7 +6734,9 @@ impl Grid {
         if self.filters.is_empty() {
             return None;
         }
-        let src = src_in.trim().trim_end_matches(';').trim();
+        // SQL Server: 최상위 ORDER BY가 있는 출처는 그대로는 부분 질의가 못 된다(Msg 1033) → 감쌀 수 있는 꼴로.
+        let src_d = nsql_io::paging::derivable(self.dialect, src_in);
+        let src = src_d.trim();
         if src.is_empty() {
             return None;
         }
