@@ -658,6 +658,14 @@ pub fn route(sql: &str, has_params: bool, has_outs: bool) -> Route {
         // ★ DML은 파라미터가 있어도 `execute`(영향 행 수 = DONE 합계) — `query`로 보내면 영향 행 수가 없어(None) 그리드 편집의
         //   "영향 1행" 검사가 0으로 보고 되돌렸다(4-DBMS E2E · 09-26).
         "INSERT" | "UPDATE" | "DELETE" | "MERGE" => Route::Execute,
+        // ★ `SELECT … INTO 새표`(파라미터 없음)는 SQL 배치로 — `sp_executesql` 안에서 만든 `#temp`는 돌아오면 사라진다(위 주석과 같은
+        //   이유 · 12-10 실서버: `SELECT … INTO #t` 뒤 다음 문장이 Msg 208). 새 표를 만드는지는 트랜잭션 분류와 같은 판정
+        //   (`TxClass::of_sql` = DdlCreate · 변수 대입 `INTO @v`는 조회). 파라미터가 있으면 종전대로 RPC(임시 표는 못 남긴다).
+        "SELECT" | "WITH"
+            if !has_params && nsql_core::TxClass::of_sql(sql) == nsql_core::TxClass::DdlCreate =>
+        {
+            Route::Batch
+        }
         "SELECT" | "WITH" => Route::Rpc,
         _ if has_params => Route::Rpc,
         _ => Route::Batch,
@@ -1738,6 +1746,21 @@ mod tests {
             Route::Execute
         );
         assert_eq!(route("CREATE TABLE #t (a INT)", false, false), Route::Batch);
+        // 새 표를 만드는 SELECT … INTO = 배치(`#temp`가 남게) · 변수 대입 · 파라미터 있는 것은 종전대로.
+        assert_eq!(route("SELECT a INTO #t FROM s", false, false), Route::Batch);
+        assert_eq!(
+            route(
+                "WITH x AS (SELECT 1 a) SELECT a INTO t2 FROM x",
+                false,
+                false
+            ),
+            Route::Batch
+        );
+        assert_eq!(
+            route("SELECT a INTO #t FROM s WHERE b = @P1", true, false),
+            Route::Rpc
+        );
+        assert_eq!(route("SELECT @v = 1", false, false), Route::Rpc);
         assert_eq!(
             route("IF OBJECT_ID('x') IS NOT NULL DROP TABLE x", false, false),
             Route::Batch
