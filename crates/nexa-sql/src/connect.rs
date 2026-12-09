@@ -619,7 +619,11 @@ impl ConnectPanel {
         if open {
             self.field_focus = Some(Field::Ssh);
         } else if matches!(self.field_focus, Some(Field::Ssh | Field::SshKey)) {
-            self.field_focus = Some(Field::Host);
+            self.field_focus = Some(if self.file_based() {
+                Field::Database
+            } else {
+                Field::Host
+            });
         }
         self.sync_ssh_btn();
         self.layout_inner();
@@ -664,6 +668,24 @@ impl ConnectPanel {
         let text = self.database.text();
         self.database = TextBox::new(self.database_placeholder()).with_text(&text);
         self.layout_inner();
+        self.unhide_focus();
+    }
+
+    /// 포커스가 지금 폼에 없는 칸(파일 기반의 Host · Port · 접힌 SSH · 해당 없는 Schema)에 남아 있으면 보이는 칸으로 옮긴다 —
+    /// 방언을 바꾸거나 프로필을 불러 폼 꼴이 달라질 때(T-239 판정 관찰 12-10: SQLite 프로필 폼의 포커스가 숨은 Host에 있었다).
+    fn unhide_focus(&mut self) {
+        let Some(f) = self.field_focus else {
+            return;
+        };
+        if self.visible_fields().contains(&f) {
+            return;
+        }
+        self.field_focus = Some(if self.file_based() {
+            Field::Database
+        } else {
+            Field::Host
+        });
+        self.sync_focus();
     }
 
     /// 저장소에서 읽은 스펙으로 폼을 채운다.
@@ -2791,6 +2813,13 @@ mod dirty_tests {
             &mut inv,
         );
         assert_eq!(p.field_focus, Some(vis[0]));
+        // 방언이 파일 기반으로 바뀌면 숨는 Host에 포커스가 남지 않는다(→ Database).
+        p.focus_host();
+        assert_eq!(p.field_focus, Some(Field::Host));
+        p.dialect.select_value(&Dialect::Sqlite.to_string());
+        p.apply_dialect(Dialect::Sqlite);
+        assert_eq!(p.field_focus, Some(Field::Database));
+        assert!(p.visible_fields().contains(&Field::Database));
         // SQLite(파일): 경로 칸은 제자리(줄 전체) · 서버 유형이 마지막 줄 전체.
         let mut q = ConnectPanel::new(vec![Dialect::Sqlite]);
         q.set_bounds(Rect::new(0, 0, 292, 600), 1.0);
