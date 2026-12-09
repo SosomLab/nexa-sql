@@ -764,9 +764,12 @@ impl TxClass {
         let w = first_keyword(sql);
         match w.as_str() {
             "" => TxClass::None,
-            "SELECT" | "WITH" | "SHOW" | "DESC" | "DESCRIBE" | "EXPLAIN" | "VALUES" | "TABLE" => {
-                TxClass::Read
-            }
+            // ★ 조회 머리로 시작해도 **쓰는** 문장이 있다(T-567 · 12-10 실서버 SQL Server): `SELECT … INTO 새표`(SQL Server · PostgreSQL ·
+            //   `#temp` · MySQL `INTO OUTFILE`) · `WITH … INSERT/UPDATE/DELETE/MERGE` · 데이터를 바꾸는 CTE(PG `WITH d AS (DELETE …
+            //   RETURNING *) SELECT …`). 조회로 분류하면 수동 커밋 모드의 읽기 트랜잭션 자동 종료(롤백)에 휩쓸려 만든 표 · 바꾼 행이
+            //   말없이 사라지고, 읽기 전용 프로필 · AI 가드 · 운영 확인도 그냥 지나간다.
+            "SELECT" | "WITH" => select_write_class(sql).unwrap_or(TxClass::Read),
+            "SHOW" | "DESC" | "DESCRIBE" | "EXPLAIN" | "VALUES" | "TABLE" => TxClass::Read,
             "INSERT" | "REPLACE" | "COPY" | "IMPORT" => TxClass::Insert,
             "UPDATE" | "MERGE" | "UPSERT" => TxClass::Update,
             "DELETE" => TxClass::Delete,
@@ -809,6 +812,111 @@ impl TxClass {
             TxClass::DdlCreate | TxClass::DdlDrop | TxClass::Truncate
         )
     }
+}
+
+/// `SELECT` · `WITH`로 시작하지만 쓰는 문장이면 그 분류([`TxClass::of_sql`]의 보조 · 순수):
+/// ① 괄호 밖(최상위)의 `INTO <대상>` — 대상이 변수(`:v` · `@v` · `&v`)가 아니면 [`TxClass::DdlCreate`](새 표 · 임시 표 · 파일)
+/// ② `WITH` 문의 본 동사(괄호 밖 첫 `SELECT`/`INSERT`/`UPDATE`/`DELETE`/`MERGE`)가 DML이면 그 분류
+/// ③ 괄호를 연 바로 뒤가 `INSERT`/`UPDATE`/`DELETE`/`MERGE`면(데이터를 바꾸는 CTE) 그 분류.
+/// 따옴표 글 · `"…"` · `[…]` · `` `…` `` 식별자 · 주석 안은 보지 않는다. `SELECT … FOR UPDATE`의 `UPDATE`는 본 동사가 아니다
+/// (본 동사는 첫 것만 본다). 해당 없으면 `None` = 조회.
+fn select_write_class(sql: &str) -> Option<TxClass> {
+    let dml = |w: &str| match w {
+        "INSERT" => Some(TxClass::Insert),
+        "UPDATE" | "MERGE" => Some(TxClass::Update),
+        "DELETE" => Some(TxClass::Delete),
+        _ => None,
+    };
+    let b: Vec<char> = sql.chars().collect();
+    let (mut i, mut depth) = (0usize, 0i32);
+    // 괄호를 연 바로 뒤의 첫 낱말을 기다리는 중 · 본 동사를 이미 봤다 · 직전 최상위 낱말이 INTO다.
+    let (mut paren_first, mut main_seen, mut after_into) = (false, false, false);
+    let mut found: Option<TxClass> = None;
+    while i < b.len() {
+        let c = b[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        // 주석은 건너뛴다(상태를 바꾸지 않는다).
+        if c == '-' && b.get(i + 1) == Some(&'-') {
+            while i < b.len() && b[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '/' && b.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == '*' && b[i + 1] == '/') {
+                i += 1;
+            }
+            i = (i + 2).min(b.len());
+            continue;
+        }
+        // 최상위 INTO 바로 뒤 = 대상의 첫 글자: 변수 표식이면 대입(조회) · 아니면 새 표.
+        if after_into {
+            after_into = false;
+            if !matches!(c, ':' | '@' | '&') {
+                return Some(TxClass::DdlCreate);
+            }
+        }
+        match c {
+            '\'' | '"' | '`' => {
+                i += 1;
+                while i < b.len() {
+                    if b[i] == c {
+                        if b.get(i + 1) == Some(&c) {
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    i += 1;
+                }
+                paren_first = false;
+            }
+            '[' => {
+                while i < b.len() && b[i] != ']' {
+                    i += 1;
+                }
+                paren_first = false;
+            }
+            '(' => {
+                depth += 1;
+                paren_first = true;
+            }
+            ')' => {
+                depth -= 1;
+                paren_first = false;
+            }
+            _ if c.is_alphanumeric() || c == '_' => {
+                let s0 = i;
+                while i < b.len() && (b[i].is_alphanumeric() || b[i] == '_') {
+                    i += 1;
+                }
+                let w: String = b[s0..i].iter().collect::<String>().to_ascii_uppercase();
+                if std::mem::take(&mut paren_first) {
+                    if let Some(k) = dml(&w) {
+                        found = found.or(Some(k));
+                    }
+                } else if depth == 0 {
+                    if w == "INTO" && main_seen {
+                        after_into = true;
+                    } else if !main_seen {
+                        if w == "SELECT" {
+                            main_seen = true;
+                        } else if let Some(k) = dml(&w) {
+                            return Some(k);
+                        }
+                    }
+                }
+                continue;
+            }
+            _ => paren_first = false,
+        }
+        i += 1;
+    }
+    found
 }
 
 /// 사용자가 **직접** 트랜잭션을 통제한 문장인가(docs/56 L1 — 읽기 트랜잭션 자동 종료의 예외·초기화 근거).
@@ -1950,6 +2058,33 @@ mod tests {
             TxClass::Read
         );
         assert_eq!(TxClass::of_sql("insert into t values (1)"), TxClass::Insert);
+        // ★ 조회 머리로 시작하는 쓰기(T-567): 새 표를 만드는 `SELECT … INTO` · `WITH` 뒤의 DML · 데이터를 바꾸는 CTE.
+        for (sql, want) in [
+            ("SELECT TOP 3 id INTO NSQLT_X FROM sys.all_objects", TxClass::DdlCreate),
+            ("select a, b\n  into [dbo].[t2]\n  from t", TxClass::DdlCreate),
+            ("SELECT * INTO #tmp FROM t", TxClass::DdlCreate),
+            ("SELECT * INTO \"New T\" FROM t", TxClass::DdlCreate),
+            ("WITH x AS (SELECT 1 a) SELECT a INTO t3 FROM x", TxClass::DdlCreate),
+            ("SELECT a INTO OUTFILE '/tmp/x' FROM t", TxClass::DdlCreate),
+            ("WITH x AS (SELECT 1 a) INSERT INTO t SELECT a FROM x", TxClass::Insert),
+            ("WITH x AS (SELECT 1 a) UPDATE t SET a = 1", TxClass::Update),
+            ("WITH x AS (SELECT 1 a)\nDELETE FROM t WHERE a IN (SELECT a FROM x)", TxClass::Delete),
+            ("WITH x AS (SELECT 1 a) MERGE INTO t USING x ON (1=1) WHEN MATCHED THEN UPDATE SET a = 1", TxClass::Update),
+            ("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", TxClass::Delete),
+            ("WITH i AS ( /* c */ INSERT INTO t VALUES (1) RETURNING a) SELECT a FROM i", TxClass::Insert),
+            // 변수 대입 · 글/주석/식별자 속 낱말 · 잠금 조회는 조회 그대로.
+            ("SELECT 10 INTO :v", TxClass::Read),
+            ("SELECT a, b INTO :A, :B FROM t WHERE a = 2", TxClass::Read),
+            ("SELECT a INTO @v FROM t", TxClass::Read),
+            ("SELECT 'x INTO t' AS s, [into] FROM t -- into t9", TxClass::Read),
+            ("SELECT a /* INTO t */ FROM t", TxClass::Read),
+            ("SELECT * FROM t WHERE a = 1 FOR UPDATE", TxClass::Read),
+            ("SELECT * FROM (SELECT a FROM t) x WHERE a IN (SELECT 1)", TxClass::Read),
+            ("WITH x AS (SELECT 'delete' AS d) SELECT * FROM x", TxClass::Read),
+            ("SELECT (SELECT COUNT(*) FROM t) AS n", TxClass::Read),
+        ] {
+            assert_eq!(TxClass::of_sql(sql), want, "{sql}");
+        }
         assert_eq!(
             TxClass::of_sql("MERGE INTO t USING s ON (1=1)"),
             TxClass::Update
