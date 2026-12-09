@@ -1026,6 +1026,9 @@ pub(crate) struct Explorer {
     /// 백그라운드 메타 스레드(미리 읽기·선적재 · 자기 세션 · 09-24).
     tx_bg: mpsc::Sender<Req>,
     rx: mpsc::Receiver<Resp>,
+    /// 지금 메타 스레드 둘의 핸들(T-191) — 시험에서는 `Drop`이 채널을 닫고 끝나기를 기다린다. 다시 만들면 앞 것은 떼어 둔다
+    /// (요청 채널이 닫혀 스스로 끝난다).
+    meta_threads: Vec<std::thread::JoinHandle<()>>,
     /// UI 깨우기(메타 스레드를 교체할 때 다시 쓴다).
     wake: Arc<Mutex<Box<dyn Fn() + Send>>>,
     gen: u64,
@@ -2697,6 +2700,23 @@ fn sub_icon_kind(icon: SubIcon) -> IconKind {
     }
 }
 
+/// ★ T-191(09-24 게이트의 간헐 SIGSEGV): 메타 스레드를 떼어 둔 채 시험 프로세스가 끝나면, 스레드가 아직 정리 중일 때 런타임이
+/// 내려가 죽는 일이 있었다 → **시험 빌드에서만** 요청 채널을 닫고 두 스레드가 끝나기를 기다린다(시험의 메타 스레드는 접속이 없어
+/// 곧바로 끝난다). 실제 앱은 기다리지 않는다 — 긴 질의에 갇힌 메타 스레드가 창 닫기·종료를 붙잡으면 안 된다(즉시 해제 규약 09-16).
+impl Drop for Explorer {
+    fn drop(&mut self) {
+        if !cfg!(test) {
+            return;
+        }
+        // 보내는 쪽을 버려 채널을 닫는다(빈 채널로 바꿔치기) → `recv`가 끝나 스레드가 나온다.
+        self.tx = mpsc::channel().0;
+        self.tx_bg = mpsc::channel().0;
+        for h in self.meta_threads.drain(..) {
+            let _ = h.join();
+        }
+    }
+}
+
 impl Explorer {
     /// 메타 스레드 **둘** 시작(급한 것 · 백그라운드 — 요청 채널 둘 · 응답 채널 하나).
     /// ★ 09-24(사용자 "테이블 1개 컬럼 캐싱이 느리다"): 우선순위 큐로도 **실행 중인** 긴 질의(스키마 미리 읽기 `ALL_OBJECTS` · 사전
@@ -2704,7 +2724,12 @@ impl Explorer {
     ///   트리·팝업이 기다리는 요청은 급한 세션이 즉시 처리한다. 연결 +1은 백그라운드 요청이 실제로 있을 때만(26 §8).
     fn spawn_meta(
         wake: &Arc<Mutex<Box<dyn Fn() + Send>>>,
-    ) -> (mpsc::Sender<Req>, mpsc::Sender<Req>, mpsc::Receiver<Resp>) {
+    ) -> (
+        mpsc::Sender<Req>,
+        mpsc::Sender<Req>,
+        mpsc::Receiver<Resp>,
+        Vec<std::thread::JoinHandle<()>>,
+    ) {
         let (tx, req_rx) = mpsc::channel::<Req>();
         let (tx_bg, bg_rx) = mpsc::channel::<Req>();
         let (resp_tx, rx) = mpsc::channel::<Resp>();
@@ -2717,19 +2742,24 @@ impl Explorer {
             })
         };
         let wake_fn = mk_wake(Arc::clone(wake));
-        let _ = std::thread::Builder::new()
-            .name("nsql-explorer".into())
-            .spawn(move || meta_thread(req_rx, resp_tx, wake_fn, false));
+        let mut threads = Vec::with_capacity(2);
+        threads.extend(
+            std::thread::Builder::new()
+                .name("nsql-explorer".into())
+                .spawn(move || meta_thread(req_rx, resp_tx, wake_fn, false)),
+        );
         let wake_bg = mk_wake(Arc::clone(wake));
-        let _ = std::thread::Builder::new()
-            .name("nsql-explorer-bg".into())
-            .spawn(move || meta_thread(bg_rx, resp_bg, wake_bg, true));
-        (tx, tx_bg, rx)
+        threads.extend(
+            std::thread::Builder::new()
+                .name("nsql-explorer-bg".into())
+                .spawn(move || meta_thread(bg_rx, resp_bg, wake_bg, true)),
+        );
+        (tx, tx_bg, rx, threads)
     }
 
     pub(crate) fn new(wake: Box<dyn Fn() + Send>, visible: bool) -> Self {
         let wake = Arc::new(Mutex::new(wake));
-        let (tx, tx_bg, rx) = Self::spawn_meta(&wake);
+        let (tx, tx_bg, rx, meta_threads) = Self::spawn_meta(&wake);
         let mut e = Explorer {
             nodes: Vec::new(),
             bounds: Rect::default(),
@@ -2743,6 +2773,7 @@ impl Explorer {
             tx,
             tx_bg,
             rx,
+            meta_threads,
             wake,
             gen: 0,
             dialect: None,
@@ -3703,10 +3734,11 @@ impl Explorer {
         self.missing_cols.clear();
         let _ = self.tx.send(Req::Close);
         let _ = self.tx_bg.send(Req::Close);
-        let (tx, tx_bg, rx) = Self::spawn_meta(&self.wake);
+        let (tx, tx_bg, rx, threads) = Self::spawn_meta(&self.wake);
         self.tx = tx;
         self.tx_bg = tx_bg;
         self.rx = rx;
+        self.meta_threads = threads;
         self.live_inflight = false;
         self.source_abandon();
         for n in &mut self.nodes {
@@ -3809,10 +3841,11 @@ impl Explorer {
         self.reset_tree();
         let _ = self.tx.send(Req::Close);
         let _ = self.tx_bg.send(Req::Close);
-        let (tx, tx_bg, rx) = Self::spawn_meta(&self.wake);
+        let (tx, tx_bg, rx, threads) = Self::spawn_meta(&self.wake);
         self.tx = tx;
         self.tx_bg = tx_bg;
         self.rx = rx;
+        self.meta_threads = threads;
         self.live_inflight = false;
     }
 
