@@ -85,6 +85,9 @@ struct ValueState {
     /// 표시 상한(`grid.lob_view_max_mb`) — 넘으면 앞부분만 16진수로.
     max_bytes: usize,
     image_on: bool,
+    /// 값의 글을 지금 본문(`tb`)이 들고 있다 = `v.text`는 비어 있다(T-555 · 긴 값의 사본을 둘 들지 않는다).
+    /// 본문을 다른 것(16진수 · 빈 상태)으로 바꾸기 전에 [`SqlPrevWin::stash_value_text`]로 되찾는다.
+    tb_holds: bool,
 }
 
 const CB_MSGS: [Msg; 5] = [
@@ -394,6 +397,7 @@ impl SqlPrevWin {
             img_err: None,
             max_bytes,
             image_on,
+            tb_holds: false,
         });
         self.decode_image();
         self.refresh_value_view();
@@ -546,6 +550,7 @@ impl SqlPrevWin {
         s.v.bytes = bytes;
         if let Some(t) = text {
             s.v.text = t;
+            s.tb_holds = false;
         }
         s.kind =
             s.v.bytes
@@ -585,9 +590,20 @@ impl SqlPrevWin {
         }
     }
 
+    /// 본문이 들고 있는 값의 글을 `v.text`로 되찾는다(편집분 포함) — 본문을 바꾸기 전에 부른다.
+    fn stash_value_text(&mut self) {
+        if let Some(s) = self.value.as_mut() {
+            if s.tb_holds {
+                s.v.text = self.tb.text();
+                s.tb_holds = false;
+            }
+        }
+    }
+
     /// 보기(글/16진수/이미지)에 맞춰 본문·버튼·안내 줄을 다시 놓는다.
     fn refresh_value_view(&mut self) {
-        let Some(s) = self.value.as_ref() else { return };
+        self.stash_value_text();
+        let Some(s) = self.value.as_mut() else { return };
         let nullness = s.nullness;
         let empty_is_null = s.v.empty_is_null;
         let now_kind = s.v.now_kind;
@@ -598,7 +614,11 @@ impl SqlPrevWin {
             ValueMode::Text => match nullness {
                 Nullness::Null => (String::new(), t(Msg::SpNoteNull).to_string()),
                 Nullness::Empty => (String::new(), t(Msg::SpNoteEmpty).to_string()),
-                Nullness::Value => (s.v.text.clone(), String::new()),
+                Nullness::Value => {
+                    // 본문으로 옮긴다(복사하지 않는다) — 되찾는 것은 `stash_value_text`.
+                    s.tb_holds = true;
+                    (std::mem::take(&mut s.v.text), String::new())
+                }
             },
             ValueMode::Hex => {
                 let b = s.v.bytes.as_deref().unwrap_or(&[]);
@@ -748,11 +768,11 @@ impl SqlPrevWin {
 
     /// ★ 값 상태 3택 전환(설계 B · 버튼 · 기동 명령 `cellview.null:`): 값 상태를 떠날 때 본문 편집분은 보관(돌아오면 그대로).
     pub(crate) fn set_nullness(&mut self, k: Nullness) {
-        let cur = self.tb.text();
+        if self.value.as_ref().is_some_and(|s| s.nullness == k) {
+            return;
+        }
+        self.stash_value_text();
         if let Some(s) = self.value.as_mut() {
-            if s.nullness == Nullness::Value {
-                s.v.text = cur;
-            }
             if s.nullness == k {
                 return;
             }

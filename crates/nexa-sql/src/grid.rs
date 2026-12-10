@@ -2564,8 +2564,7 @@ impl Grid {
                 .rs
                 .as_ref()
                 .and_then(|rs| rs.row(r))
-                .and_then(|row| row.get(ci))
-                .cloned(),
+                .and_then(|row| row.get(ci)),
             RowRef::Inserted(_) => None,
         };
         let over = self
@@ -2574,10 +2573,11 @@ impl Grid {
             .and_then(|e| e.cs.cell(rref, ci).cloned());
         // ★ NULL은 글자("NULL")가 아니라 **상태**로 넘긴다(사용자 10-12 설계 B · 값 창 3택) — 덧그림 NULL 또는 원본 NULL(덧그림 없음).
         let is_null = matches!(
-            (&pending_blob, &orig, &over),
+            (&pending_blob, orig, &over),
             (None, _, Some(None)) | (None, Some(Value::Null), None)
         );
-        let (text, bytes) = match (pending_blob, &orig, over) {
+        // 원본 값은 빌려서 본다(T-555 · 긴 값을 여기서 한 번 더 복사하지 않는다).
+        let (text, bytes) = match (pending_blob, orig, over) {
             (Some(b), _, _) => (String::new(), Some(b)),
             (None, Some(Value::Bytes(b)), None) => (String::new(), Some(b.clone())),
             (None, _, Some(Some(s))) => (s, None),
