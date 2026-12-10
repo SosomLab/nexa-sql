@@ -32,6 +32,7 @@ impl App {
         }
         if server {
             self.tx_unsettle();
+            self.sess.binds_index = None;
         }
         let stmt = text.unwrap_or_else(|| {
             self.sess
@@ -195,8 +196,12 @@ impl App {
         self.refetch_warned.remove(&k);
         // ★ AI 도구 `run_query`/`explain`/`/query`가 기다리면 글로 잡아 둔다(docs/110 · 11-11).
         self.ai_capture_result(&rs);
+        let text_values = dial == Dialect::Postgres && self.sess.binds_index != Some(index);
         if let Some(g) = self.grid_for(k) {
             g.set_result(rs);
+            // ★ T-566: 바인드 없는 PostgreSQL 조회 = 값이 글로 온 결과(드라이버가 열 타입 이름을 채워도 값은 글이다) — 편집 뒤 재조회가
+            //   같은 글로 받게 그리드에 알린다(종전 신호 = "타입 이름이 전부 빈 글"은 타입 이름이 채워지면 쓸 수 없다).
+            g.set_text_values(text_values);
             g.set_dialect(dial);
             g.set_prod(prod);
             g.set_more(more);

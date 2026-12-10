@@ -117,6 +117,9 @@ pub(crate) struct Sess {
     /// 방금 끝난 문장을 대기 목록에 올렸으면 그 항목 번호(`tx_on_done`) — 호출 뒤 확인(`CallTxDirty`)이 같은 문장을 두 번
     /// 올리지 않게. 다음 서버 문장이 시작되면 비운다.
     pub tx_done_index: Option<usize>,
+    /// ★ 바인드가 실린 문장의 번호(T-566 · `RunEvent::Binds`) — PostgreSQL은 바인드가 있으면 바이너리(값이 종류별로 온다) ·
+    ///   없으면 글로 온다. 결과 그리드가 "글로 온 결과"인지 아는 근거(문장이 서버로 나갈 때 비운다).
+    pub binds_index: Option<usize>,
     /// 이번 실행이 끝날 때 상태줄 오류 요약 뒤에 이어 붙일 안내(호출 뒤 "미커밋 변경 없음" · 실행 끝에서 한 번 쓰고 비운다).
     pub run_note: Option<String>,
     pub tx_stale_logged: bool,
@@ -296,6 +299,7 @@ impl Sess {
             tx_read: false,
             tx_settled: false,
             tx_done_index: None,
+            binds_index: None,
             run_note: None,
             tx_stale_logged: false,
             tx_diff_logged: None,

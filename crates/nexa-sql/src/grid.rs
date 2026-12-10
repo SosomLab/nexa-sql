@@ -719,6 +719,8 @@ pub(crate) struct Grid {
     inject_sent: bool,
     /// 운영(PROD) 접속 — 편집 불가.
     prod: bool,
+    /// ★ 값이 글로 온 결과인가(T-566 · PostgreSQL 바인드 없는 조회) — 편집 열 명세의 타입 이름을 비워 재조회가 글로 받게 한다.
+    text_values: bool,
     /// 호스트가 알려 주는 Shift 상태(Tab 방향 · `Char('\t')`에는 수식키가 없다).
     shift: bool,
     /// 호스트가 알려 주는 키보드 포커스(그리드 = 활성 선택색 · 다른 곳 = 비활성 선택색 · 88 §3 2 · T-232).
@@ -925,6 +927,7 @@ impl Default for Grid {
             inject_tried: None,
             inject_sent: false,
             prod: false,
+            text_values: false,
             shift: false,
             focused: true,
             live_scale: 1.0,
@@ -1350,7 +1353,14 @@ impl Grid {
                             let mut spec = CellSpec::new(c.name.clone(), kind)
                                 .with_tz(CellSpec::tz_from_type_name(&c.type_name));
                             spec.max_len = CellSpec::max_len_from_type_name(&c.type_name);
-                            ColMeta::new(c.name.clone(), spec, c.type_name.clone())
+                            // ★ T-566: 글로 온 결과면 타입 이름을 비운다 — 재조회의 "글 결과" 신호(`pg_text_result` = 전 열 타입 이름이
+                            //   빈 글)를 지킨다(드라이버가 이제 타입 이름을 채운다 · 값은 여전히 글).
+                            let wire = if self.text_values {
+                                String::new()
+                            } else {
+                                c.type_name.clone()
+                            };
+                            ColMeta::new(c.name.clone(), spec, wire)
                         })
                         .collect();
                     // 숨은 열 = 뒤쪽 n개(주입 순서 그대로) — 화면 열 순서에서 뺀다.
@@ -1409,6 +1419,11 @@ impl Grid {
     ///   값이 바뀌고 결과가 이미 있으면 **재실행 없이** 편집 가능 여부를 다시 판정한다(사용자 "PRD가 아닌 상태로 바꾸면 바로 가능").
     ///   미저장 편집이 있으면(비운영 → 운영 전환 중) 변경 집합을 버리지 않고 다음 판정(재조회·재실행)에 맡긴다 — 적용 길은 세션
     ///   게이트(`run.prod_confirm` · `tx.prod_*`)가 따로 지킨다.
+    /// 값이 글로 온 결과인가(T-566) — 결과를 넣은 직후 · 바탕 문장을 알리기 전에 부른다.
+    pub(crate) fn set_text_values(&mut self, on: bool) {
+        self.text_values = on;
+    }
+
     pub(crate) fn set_prod(&mut self, on: bool) {
         if self.prod == on {
             return;
@@ -6423,11 +6438,32 @@ impl Grid {
             (0..n).collect()
         };
         if !dirty && !self.sort_keys.is_empty() {
-            let keys = self.sort_keys.clone();
+            // ★ T-566: 수 열인데 값이 글로 온 결과(PostgreSQL 바인드 없는 조회)는 수로 읽어 견준다 — 글자 자연 정렬은 음수 · 소수에서 틀린다.
+            let type_rows = self.tuning.type_sample_rows;
+            let keys: Vec<(usize, bool, bool)> = self
+                .sort_keys
+                .iter()
+                .map(|&(col, asc)| {
+                    let number = rs.columns().get(col).is_some_and(|c| {
+                        let n = rs.len().min(type_rows);
+                        ColKind::infer(&c.type_name, (0..n).map(|r| rs.cell(r, col).clone()))
+                            == ColKind::Number
+                    });
+                    (col, asc, number)
+                })
+                .collect();
             order.sort_by(|&a, &b| {
-                for (col, asc) in &keys {
+                for (col, asc, number) in &keys {
                     let (va, vb) = (rs.cell(a, *col), rs.cell(b, *col));
-                    let o = cmp_value(va, vb);
+                    let o = match (number, va, vb) {
+                        (true, Value::Str(_), Value::Str(_)) => match (num_of(va), num_of(vb)) {
+                            (Some(x), Some(y)) => {
+                                x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal)
+                            }
+                            _ => cmp_value(va, vb),
+                        },
+                        _ => cmp_value(va, vb),
+                    };
                     if o != std::cmp::Ordering::Equal {
                         return if *asc { o } else { o.reverse() };
                     }
@@ -10911,6 +10947,50 @@ mod tests {
 
     fn grid_with(cols: &[i32]) -> Grid {
         grid_with_rows(cols, 1)
+    }
+
+    /// T-566: 수 열(타입 이름 있음)인데 값이 글로 온 결과(PostgreSQL 바인드 없는 조회)의 정렬 = 수 순 — 글자 자연 정렬은 음수 · 소수에서 틀린다.
+    ///   글 열은 종전(자연 정렬) · 글로 온 결과의 편집 열 명세는 타입 이름을 비운다(재조회의 "글 결과" 신호).
+    #[test]
+    fn text_values_of_number_columns_sort_as_numbers() {
+        let mut g = Grid::default();
+        let vals = ["10", "-5", "2.5", "2.10", "100", "-20"];
+        g.set_result(ResultSet {
+            columns: vec![
+                Column {
+                    name: "n".into(),
+                    type_name: "numeric".into(),
+                },
+                Column {
+                    name: "t".into(),
+                    type_name: "text".into(),
+                },
+            ],
+            rows: vals
+                .iter()
+                .map(|v| vec![Value::Str((*v).into()), Value::Str((*v).into())])
+                .collect(),
+        });
+        let shown = |g: &Grid, col: usize| -> Vec<String> {
+            let rs = g.rs.as_ref().unwrap();
+            g.row_order
+                .iter()
+                .map(|&r| rs.cell(r, col).display())
+                .collect()
+        };
+        g.sort_by_col_cmd(0);
+        assert_eq!(shown(&g, 0), ["-20", "-5", "2.10", "2.5", "10", "100"]);
+        // 필터도 수 비교(`> 2.2` = 2.5 · 10 · 100).
+        assert_eq!(g.col_kind(0), ColKind::Number);
+        assert_eq!(g.col_kind(1), ColKind::Text);
+        // 글로 온 결과 = 편집 열 명세의 타입 이름을 비운다 · 아니면 그대로.
+        g.set_dialect(Dialect::Postgres);
+        for (text, want) in [(true, ""), (false, "numeric")] {
+            g.set_text_values(text);
+            g.edit_prepare("SELECT n, t FROM tt", true);
+            let got = g.edit.as_ref().map(|e| e.cols[0].type_name.clone());
+            assert_eq!(got.as_deref(), Some(want), "text_values={text}");
+        }
     }
 
     /// ★ 서버 유형 변경 게이트(10-15): 결과가 있는 그리드는 `set_prod`만으로 재실행 없이 편집 가능 여부가 바뀐다(운영 = 읽기 전용 ·

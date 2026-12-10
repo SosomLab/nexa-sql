@@ -597,6 +597,7 @@ fn apply_fetch_settings(runner: &mut Runner) {
     // 부하원 스위치(39 §3): 호출 서명 조회 · PG 커서 이름 풀기.
     runner.signature_lookup = s.get("vars.signature_lookup").is_none_or(|v| v == "on");
     runner.refcursor_expand = s.get("pg.refcursor_expand").is_none_or(|v| v == "on");
+    runner.pg_describe_types = s.get("pg.describe_types").is_none_or(|v| v == "on");
     // T-153: `${이름:형식}` 치환 · 돌아온 값의 크기 상한.
     runner.engine.settings.brace_subst = s.get("vars.brace_subst").is_none_or(|v| v == "on");
     runner.engine.settings.env_subst = s.get("vars.env_subst").is_none_or(|v| v == "on");

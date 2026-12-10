@@ -623,6 +623,7 @@ fn apply_load_switches(runner: &mut Runner) {
     if let Ok(s) = settings_cached() {
         runner.signature_lookup = s.get("vars.signature_lookup").is_none_or(|v| v == "on");
         runner.refcursor_expand = s.get("pg.refcursor_expand").is_none_or(|v| v == "on");
+        runner.pg_describe_types = s.get("pg.describe_types").is_none_or(|v| v == "on");
         runner.engine.settings.env_subst = s.get("vars.env_subst").is_none_or(|v| v == "on");
         runner.engine.settings.expand_at_use = s.get("vars.expand_at") == Some("use");
     }

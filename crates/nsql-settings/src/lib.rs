@@ -6580,6 +6580,15 @@ pub const REGISTRY: &[Entry] = &[
         kind: SettingKind::Bool,
         default: "on",
     },
+    // T-566: 단순 질의 결과의 열 타입을 커서에서 한 번 묻는다(왕복 1 · 부하원 스위치 39 §3).
+    Entry {
+        key: "pg.describe_types",
+        cat: Msg::CatDbmsPostgres,
+        label: nsql_i18n::area::SetPgMsg::LblDescribeTypes.msg(),
+        desc: nsql_i18n::area::SetPgMsg::DescDescribeTypes.msg(),
+        kind: SettingKind::Bool,
+        default: "on",
+    },
     // T-153: `${이름:형식}` 치환 · 돌아온 값의 크기 상한(기본 1 MB — SQL*Plus VARCHAR2 32 KB · CLOB는 무제한 · DBeaver 상한 없음의 사이).
     Entry {
         key: "vars.brace_subst",

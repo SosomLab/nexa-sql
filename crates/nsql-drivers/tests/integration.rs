@@ -664,6 +664,64 @@ fn pg_session_variables_procedure_out_and_notice() {
     assert_eq!(sets[2].rows[0][0], Value::Str("1234.5".into()));
 }
 
+/// T-566 — 바인드 없는 조회(서버 커서 · 값은 글)의 결과에 **열 타입 이름**이 붙는다(`FETCH FORWARD 0`을 준비만 해서 받는다).
+/// 수동 커밋의 미커밋 변경이 그 조회 뒤에도 살아 있다(세이브포인트가 트랜잭션을 건드리지 않는다) · 설정을 끄면 종전(빈 글).
+#[test]
+fn pg_cursor_result_carries_column_types() {
+    let Some(r) = runner_for("NSQL_PG_URL", Dialect::Postgres) else {
+        return;
+    };
+    let mut r = r.with_max_rows(3);
+    let q = "SELECT g::int4 AS i, (g::numeric / 2) AS n, now() AS ts, 'x' || g AS t, (g % 2 = 0) AS b, ARRAY[g] AS arr FROM generate_series(1, 5) g;\n";
+    let types = |ev: &[RunEvent]| -> Vec<String> {
+        first_rs(ev)
+            .unwrap()
+            .columns
+            .iter()
+            .map(|c| c.type_name.clone())
+            .collect()
+    };
+    let want = ["int4", "numeric", "timestamptz", "text", "bool", "_int4"];
+    for mode in ["SET AUTOCOMMIT ON", "SET AUTOCOMMIT OFF"] {
+        run(&mut r, &format!("{mode}\n"));
+        let ev = run(&mut r, q);
+        assert_eq!(types(&ev), want, "{mode}");
+        // 값은 글 그대로(단순 질의) · 상한(3)에서 잘려 커서가 남는다.
+        let rs = first_rs(&ev).unwrap();
+        assert_eq!(rs.rows.len(), 3, "{mode}");
+        assert!(
+            rs.rows[0]
+                .iter()
+                .all(|v| matches!(v, nsql_core::Value::Str(_))),
+            "{mode}: {:?}",
+            rs.rows[0]
+        );
+    }
+    // 수동 커밋: 미커밋 변경 → 조회(타입 조회 포함) → 변경이 그대로 보이고 ROLLBACK으로 걷힌다.
+    run(
+        &mut r,
+        "SET AUTOCOMMIT ON
+CREATE TEMP TABLE nsql_it_ty (a INT);
+SET AUTOCOMMIT OFF
+INSERT INTO nsql_it_ty VALUES (7);
+",
+    );
+    let ev = run(&mut r, "SELECT a, a::text AS s FROM nsql_it_ty;\n");
+    assert_eq!(types(&ev), ["int4", "text"]);
+    assert_eq!(first_rs(&ev).unwrap().rows.len(), 1, "미커밋 행이 보인다");
+    let ev = run(&mut r, "ROLLBACK;\nSELECT COUNT(*) AS c FROM nsql_it_ty;\n");
+    assert_eq!(first_rs(&ev).unwrap().rows[0][0].display(), "0");
+    // 끄면 추가 왕복 없이 종전대로(타입 이름 빈 글).
+    let mut r = {
+        r.pg_describe_types = false;
+        r.with_max_rows(3)
+    };
+    run(&mut r, "SET AUTOCOMMIT ON\n");
+    let ev = run(&mut r, q);
+    assert!(types(&ev).iter().all(String::is_empty), "{:?}", types(&ev));
+    run(&mut r, "DROP TABLE nsql_it_ty;\n");
+}
+
 /// docs/56 L1 — 수동 커밋 모드에서 조회만 하면 트랜잭션이 남지 않는다(`idle in transaction` 아님) · 변경 뒤에는 남는다.
 #[test]
 fn pg_read_only_transaction_ends_in_manual_mode() {

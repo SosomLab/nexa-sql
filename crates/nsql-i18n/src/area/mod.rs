@@ -16,6 +16,7 @@ mod grid_filter;
 mod pathvars;
 mod set_ext;
 mod set_mssql;
+mod set_pg;
 mod set_project;
 mod tbe2;
 pub use ai_files::AiFilesMsg;
@@ -26,6 +27,7 @@ pub use grid_filter::GridFilterMsg;
 pub use pathvars::PathVarsMsg;
 pub use set_ext::SetExtMsg;
 pub use set_mssql::SetMssqlMsg;
+pub use set_pg::SetPgMsg;
 pub use set_project::SetProjectMsg;
 pub use tbe2::Tbe2Msg;
 
@@ -41,6 +43,7 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
     (EditNowMsg::AREA, "edit_now", EditNowMsg::ROWS),
     (GridFilterMsg::AREA, "grid_filter", GridFilterMsg::ROWS),
     (ConnEnvMsg::AREA, "conn_env", ConnEnvMsg::ROWS),
+    (SetPgMsg::AREA, "set_pg", SetPgMsg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

@@ -727,6 +727,8 @@ pub struct Runner {
     pub signature_lookup: bool,
     /// PostgreSQL 커서 이름 풀기(T-150 · 설정 `pg.refcursor_expand` · 기본 켬) — 드라이버 옵션으로 내려간다.
     pub refcursor_expand: bool,
+    /// PostgreSQL 결과 열 타입 조회(T-566 · 설정 `pg.describe_types` · 기본 켬) — 드라이버 옵션으로 내려간다.
+    pub pg_describe_types: bool,
     /// `run_script_in` 중첩 깊이(`@스크립트`) — 변수 사건은 가장 바깥에서만.
     run_depth: u32,
     /// 러너가 수동 모드를 위해 연 트랜잭션이 살아 있는가([`manual_begin_sql`] · 커밋/롤백/접속에서 내림).
@@ -1031,6 +1033,7 @@ impl Runner {
             auto_cursor: true,
             signature_lookup: true,
             refcursor_expand: true,
+            pg_describe_types: true,
             sig_cache: std::collections::HashMap::new(),
             run_depth: 0,
             tx_open: false,
@@ -3772,6 +3775,10 @@ impl Runner {
             let _ = s.set_option(
                 "refcursor_expand",
                 if self.refcursor_expand { "on" } else { "off" },
+            );
+            let _ = s.set_option(
+                "describe_types",
+                if self.pg_describe_types { "on" } else { "off" },
             );
             if fetch_size > 0 {
                 let _ = s.set_option("fetch_size", &fetch_size.to_string());

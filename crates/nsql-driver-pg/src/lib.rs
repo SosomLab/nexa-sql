@@ -360,6 +360,9 @@ pub struct PgSession {
     max_rows: usize,
     /// 결과의 글자 값이 열린 커서 이름이면 풀어서 결과로(T-150 · 설정 `pg.refcursor_expand` · 끄면 이름 그대로 = 추가 왕복 0).
     refcursor_expand: bool,
+    /// ★ 커서 결과의 열 타입을 한 번 묻는다(T-566 · 설정 `pg.describe_types` · 끄면 추가 왕복 0 · 타입 이름 빈 글 = 종전).
+    ///   준비가 한 번 실패하면 이 세션에서는 끈다(같은 실패를 조회마다 되풀이하지 않는다).
+    describe_types: bool,
     /// 사용자가 `BEGIN`으로 연 트랜잭션 안인가(문장 머리로 추적 · 커서 트랜잭션 소유 판정용).
     in_txn: bool,
     cursor: Option<PgCursor>,
@@ -586,6 +589,7 @@ impl PgSession {
             notices,
             max_rows: 0,
             refcursor_expand: true,
+            describe_types: true,
             in_txn: false,
             cursor: None,
             next_cursor: 1,
@@ -1207,6 +1211,12 @@ fn strip_semicolon(sql: &str) -> &str {
     s
 }
 
+/// 열 타입 조회(T-566)의 고정 문장들 — 커서 이름 · 세이브포인트 이름은 드라이버 것.
+const DESCRIBE_SQL: &str = "FETCH FORWARD 0 FROM nsql_cur";
+const DESCRIBE_SAVEPOINT: &str = "SAVEPOINT nsql_describe";
+const DESCRIBE_ROLLBACK: &str = "ROLLBACK TO SAVEPOINT nsql_describe";
+const DESCRIBE_RELEASE: &str = "RELEASE SAVEPOINT nsql_describe";
+
 fn declare_sql(sql: &str) -> String {
     format!(
         "DECLARE {CURSOR_NAME} NO SCROLL CURSOR WITHOUT HOLD FOR {}",
@@ -1425,6 +1435,7 @@ impl Session for PgSession {
         match name {
             "max_rows" => self.max_rows = value.parse().unwrap_or(0),
             "refcursor_expand" => self.refcursor_expand = value != "off",
+            "describe_types" => self.describe_types = value != "off",
             // 기본 스키마 = `search_path`(`?schema=` · 사용자 09-18) — 뒤에 public을 남겨 공용 객체는 그대로 보이게.
             "schema" => {
                 let sql = format!("SET search_path TO \"{}\", public", value.replace('"', ""));
@@ -1586,8 +1597,15 @@ impl PgSession {
             }
             return Err(d);
         }
+        let types = self.cursor_types();
         let max = self.max_rows;
-        let (columns, mut rows) = match self.simple_rows(&fetch_sql(max + 1)) {
+        // 타입을 받았으면 세이브포인트가 남아 있다 → 해제를 첫 FETCH와 **한 번에** 보낸다(왕복을 늘리지 않는다 · 결과는 FETCH 것만 읽힌다).
+        let first = if types.is_some() {
+            format!("{DESCRIBE_RELEASE}; {}", fetch_sql(max + 1))
+        } else {
+            fetch_sql(max + 1)
+        };
+        let (mut columns, mut rows) = match self.simple_rows(&first) {
             Ok(x) => x,
             Err(e) => {
                 let _ = self.client.simple_query(&close_sql());
@@ -1597,6 +1615,12 @@ impl PgSession {
                 return Err(e);
             }
         };
+        // 열 수가 맞을 때만 타입 이름을 붙인다(값은 글 그대로 — 호스트는 "글로 온 결과"임을 따로 안다).
+        if let Some(t) = types.filter(|t| t.len() == columns.len()) {
+            for (c, name) in columns.iter_mut().zip(t) {
+                c.type_name = name;
+            }
+        }
         let mut result = ExecResult::default();
         if rows.len() > max {
             let carry = rows.pop();
@@ -1620,6 +1644,36 @@ impl PgSession {
             }
         }
         Ok(result)
+    }
+
+    /// ★ 열린 커서의 **열 타입 이름**(T-566): 단순 질의는 값을 글로 주고 라이브러리는 열 이름만 넘긴다 → 수 열의 필터 · 정렬이
+    /// 글자 순이 됐다. 커서를 연 직후 `FETCH FORWARD 0 FROM nsql_cur`를 **준비만**(Parse + Describe · 실행 없음 · 왕복 1) 해서 결과 열의
+    /// 타입을 받는다 — 사용자 SQL이 아니라 우리가 만든 고정 문장이라 사용자 SQL 때문에 실패하지 않는다. 그래도 실패하면 트랜잭션이
+    /// 중단 상태가 되므로(미커밋 변경을 잃는다) **세이브포인트로 감싼다**: 실패 = 세이브포인트로 되돌리고(커서는 그 앞에 열려 남는다)
+    /// 이 세션에서는 다시 묻지 않는다. 추가 왕복 = 세이브포인트 1 + 준비 1(해제는 부른 쪽이 첫 FETCH와 함께 보낸다) — 설정으로 끌 수 있다.
+    /// `Some` = 세이브포인트가 **아직 남아 있다**(부른 쪽이 해제) · `None` = 남은 것 없음.
+    fn cursor_types(&mut self) -> Option<Vec<String>> {
+        if !self.describe_types {
+            return None;
+        }
+        self.client.simple_query(DESCRIBE_SAVEPOINT).ok()?;
+        match self.client.prepare(DESCRIBE_SQL) {
+            Ok(st) => {
+                let names = st
+                    .columns()
+                    .iter()
+                    .map(|c| c.type_().name().to_string())
+                    .collect();
+                // 세이브포인트 해제는 부른 쪽이 첫 FETCH와 함께 보낸다.
+                Some(names)
+            }
+            Err(_) => {
+                self.describe_types = false;
+                let _ = self.client.simple_query(DESCRIBE_ROLLBACK);
+                let _ = self.client.simple_query(DESCRIBE_RELEASE);
+                None
+            }
+        }
     }
 
     /// 결과 속의 커서 이름을 그 커서의 **내용**으로 바꾼다(T-150): 후보 → `pg_cursors`로 확인 → `FETCH … IN "이름"` → `CLOSE`.
