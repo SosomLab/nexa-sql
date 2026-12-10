@@ -93,6 +93,8 @@ pub(crate) enum ConnWinAction {
     TestProfile(String),
     /// 목록에서 프로필 삭제.
     Delete(String),
+    /// ★ 운영 유형 내리기 확인 띠의 [변경](T-570): (프로필 · 바꿀 유형 · 폼 저장에서 왔는가).
+    EnvConfirmed(String, Option<nsql_script::ConnEnv>, bool),
     /// 우클릭 메뉴 Duplicate — `<이름>_Copied`로 복제(비밀번호 포함 · 사용자 09-14).
     Duplicate(String),
     /// 우클릭 메뉴 Copy connection string — 클립보드로(호스트가 쓴다).
@@ -216,6 +218,22 @@ fn cell_of(p: &Profile, col: usize, session: &SessionPw) -> String {
 
 // 헤더 클릭 정렬 키 규칙 = 목록 창 공용 부품(`listhead` · 11-13 — 트랜잭션 로그·변수 창과 같은 함수).
 use crate::listhead::toggle_sort_key;
+
+/// ★ 운영 유형 내리기 확인 띠(T-570 · 사용자 12-11 "로그인 창 아래 클릭 안 되는 토스트"): 저장된 운영 프로필을 다른 유형으로
+/// 내리려 하면 저장하지 않고 **이 창 안**(목록 아래쪽)에 띠를 띄운다 — 빨간 [변경](게이지 · Delete와 같은 시간) · [취소].
+/// 만료 · Esc · [취소] · 띠 밖 클릭 = 그대로 둔다(저절로 저장되는 일은 없다).
+struct EnvArm {
+    name: String,
+    cur: Option<nsql_script::ConnEnv>,
+    env: Option<nsql_script::ConnEnv>,
+    /// 폼 [저장]에서 왔다(확인되면 저장을 다시 보낸다) · 아니면 목록 우클릭 메뉴.
+    save: bool,
+    apply: TimeoutButton,
+    cancel: Button,
+    epoch: Instant,
+    /// 키보드 포커스가 [변경]에 있는가(기본 = [취소] — Enter 연타로 넘어가지 않게).
+    on_apply: bool,
+}
 
 /// 결합 정렬(안정 · 대소문자 무관 · 빈 값은 뒤) — 표시 인덱스 벡터만 재배열.
 fn sort_shown(
@@ -342,6 +360,8 @@ pub(crate) struct ConnWin {
     focus_btn: usize,
     /// ★ 삭제 2단 확인 — 첫 클릭으로 무장(빨간 타이머 버튼 · 5초 카운트다운) · 그 안에 재클릭 = 삭제 · 만료/Esc = 해제.
     del_arm: Option<(TimeoutButton, Instant)>,
+    /// ★ 운영 유형 내리기 확인 띠(T-570).
+    env_arm: Option<EnvArm>,
     /// 행 우클릭 메뉴(nexa-ctl 공용 · 항목 id만 돌려준다) + 대상 프로필 + 라벨 폭(페인트 때 실측).
     menu: CtxMenu,
     /// 잃는 순간 지킴이(T-131): 폼에 저장하지 않은 변경이 있을 때 미뤄 둔 동작(저장/버림 뒤 이어서).
@@ -423,6 +443,7 @@ impl ConnWin {
             focus: WFocus::Filter,
             focus_btn: 0,
             del_arm: None,
+            env_arm: None,
             menu: CtxMenu::new(),
             guard: None,
             ctx_target: None,
@@ -1077,7 +1098,21 @@ impl ConnWin {
             }
             None => false,
         };
-        a || b || c || d || tip_due
+        // 유형 내리기 확인 띠 — 만료면 그대로 둔 채 걷는다.
+        let e = match self.env_arm.as_mut() {
+            Some(arm) => {
+                let changed = arm.apply.tick(arm.epoch.elapsed().as_millis() as u64)
+                    | arm.cancel.tick(now_ms);
+                if arm.apply.fired_by_timeout() {
+                    self.disarm_env();
+                    true
+                } else {
+                    changed
+                }
+            }
+            None => false,
+        };
+        a || b || c || d || e || tip_due
     }
 
     pub(crate) fn bars_visible(&self) -> bool {
@@ -1087,6 +1122,7 @@ impl ConnWin {
     pub(crate) fn hover_animating(&self) -> bool {
         self.window.is_some()
             && (self.del_arm.is_some()
+                || self.env_arm.is_some()
                 || self.hover_fade.is_animating()
                 || self.btn_new.is_animating()
                 || self.btn_edit.is_animating()
@@ -1318,6 +1354,7 @@ impl ConnWin {
             Rect::new(bx + ws[0] + ws[1] + ws[2] + gap * 3, y1, ws[3], row),
             &mut inv,
         );
+        self.layout_env_arm();
         for c in [
             &mut self.btn_new,
             &mut self.btn_edit,
@@ -1593,6 +1630,197 @@ impl ConnWin {
         ]
         .iter()
         .position(|b| b.contains(p))
+    }
+
+    /// 확인 띠의 자리 — 목록 안쪽 아래(목록 폭 · 버튼 높이 + 여백).
+    fn env_band(&self) -> Rect {
+        let h = self.s(28.0) + self.s(12.0);
+        Rect::new(
+            self.list.x + 1,
+            (self.list.bottom() - 1 - h).max(self.list.y),
+            (self.list.w - 2).max(0),
+            h,
+        )
+    }
+
+    /// 띠의 두 버튼 배치(오른쪽부터 [취소] · [변경] — 폭은 상단 버튼과 같다).
+    fn layout_env_arm(&mut self) {
+        let band = self.env_band();
+        let (bw, bh, gap) = (self.btn_close.bounds().w, self.s(28.0), self.s(6.0));
+        let s = self.scale;
+        let Some(arm) = self.env_arm.as_mut() else {
+            return;
+        };
+        let mut inv = Invalidations::default();
+        let y = band.y + (band.h - bh) / 2;
+        let cx = band.right() - gap - bw;
+        arm.cancel.set_bounds(Rect::new(cx, y, bw, bh), &mut inv);
+        arm.apply
+            .set_bounds(Rect::new(cx - gap - bw, y, bw, bh), &mut inv);
+        arm.cancel.set_scale(s);
+        arm.apply.set_scale(s);
+    }
+
+    /// ★ 운영 유형 내리기 확인 띠를 띄운다(T-570) — 저장은 호스트가 [변경] 사건(`EnvConfirmed`)을 받은 뒤에만.
+    /// 포커스 링은 띠의 버튼 하나만(다른 컨트롤의 링은 띠가 걷힐 때 되돌린다).
+    pub(crate) fn arm_env(
+        &mut self,
+        name: &str,
+        cur: Option<nsql_script::ConnEnv>,
+        env: Option<nsql_script::ConnEnv>,
+        save: bool,
+    ) {
+        use nsql_i18n::area::ConnEnvMsg;
+        let mut apply = TimeoutButton::new(
+            t(ConnEnvMsg::BtnChange.msg()),
+            self.tuning.delete_confirm_ms,
+        )
+        .with_warn(true)
+        .with_suffix(t(Msg::UnitSecShort))
+        .with_show_remaining(false);
+        apply.start(0);
+        let mut cancel = Button::new(t(Msg::BtnCancel));
+        cancel.set_focused(true);
+        self.disarm_delete();
+        self.env_arm = Some(EnvArm {
+            name: name.to_string(),
+            cur,
+            env,
+            save,
+            apply,
+            cancel,
+            epoch: Instant::now(),
+            on_apply: false,
+        });
+        // 링은 하나만: 다른 컨트롤의 포커스 표시를 걷는다(`self.focus`는 그대로 — 걷힐 때 되돌린다).
+        self.panel.set_focused(false);
+        self.filter.set_focused(false);
+        for b in [
+            &mut self.btn_new,
+            &mut self.btn_edit,
+            &mut self.btn_delete,
+            &mut self.btn_close,
+        ] {
+            b.set_focused(false);
+        }
+        self.layout_env_arm();
+        self.redraw();
+    }
+
+    /// 확인 띠를 걷는다(만료 · Esc · [취소] · 띠 밖 클릭 · 확인 뒤) — 떠 있었으면 참.
+    pub(crate) fn disarm_env(&mut self) -> bool {
+        if self.env_arm.take().is_none() {
+            return false;
+        }
+        let f = self.focus;
+        self.set_focus(f);
+        self.redraw();
+        true
+    }
+
+    /// 띠의 [변경] — 호스트에 알리고 걷는다.
+    pub(crate) fn env_arm_confirm(&mut self, out: &mut Vec<ConnWinAction>) {
+        if let Some(arm) = self.env_arm.take() {
+            out.push(ConnWinAction::EnvConfirmed(arm.name, arm.env, arm.save));
+            let f = self.focus;
+            self.set_focus(f);
+            self.redraw();
+        }
+    }
+
+    /// 띠가 떠 있는 동안의 키: Esc = 취소 · Tab = [취소] ↔ [변경] · Enter/Space = 포커스 버튼 · 그 밖 = 무시.
+    fn env_arm_key(&mut self, key: &Key<&str>, out: &mut Vec<ConnWinAction>) {
+        match key {
+            Key::Named(NamedKey::Escape) => {
+                self.disarm_env();
+            }
+            Key::Named(NamedKey::Tab) => {
+                if let Some(arm) = self.env_arm.as_mut() {
+                    arm.on_apply = !arm.on_apply;
+                    arm.apply.set_focused(arm.on_apply);
+                    arm.cancel.set_focused(!arm.on_apply);
+                }
+                self.redraw();
+            }
+            Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                if self.env_arm.as_ref().is_some_and(|a| a.on_apply) {
+                    self.env_arm_confirm(out);
+                } else {
+                    self.disarm_env();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 띠의 마우스 — 두 버튼에 먹이고 클릭을 거둔다. 참 = 이 사건은 띠가 먹었다(뒤 컨트롤로 보내지 않는다).
+    fn env_arm_mouse(&mut self, ev: &InputEvent, out: &mut Vec<ConnWinAction>) -> bool {
+        let band = self.env_band();
+        let Some(arm) = self.env_arm.as_mut() else {
+            return false;
+        };
+        let mut inv = Invalidations::default();
+        if matches!(
+            ev,
+            InputEvent::MouseDown { .. }
+                | InputEvent::MouseUp { .. }
+                | InputEvent::MouseMove { .. }
+        ) {
+            arm.apply.on_event(ev, &mut inv);
+            arm.cancel.on_event(ev, &mut inv);
+        }
+        let fired = arm.apply.take_fired();
+        let cancelled = arm.cancel.take_clicked();
+        match fired {
+            Some(FiredBy::Click) => {
+                self.env_arm_confirm(out);
+                return true;
+            }
+            Some(FiredBy::Timeout) => {
+                self.disarm_env();
+                return true;
+            }
+            None => {}
+        }
+        if cancelled {
+            self.disarm_env();
+            return true;
+        }
+        match *ev {
+            InputEvent::MouseDown { x, y, .. } | InputEvent::RightDown { x, y } => {
+                if band.contains(Point { x, y }) {
+                    self.redraw();
+                    true
+                } else {
+                    // 띠 밖 클릭 = 그대로 둔 채 걷고, 그 클릭은 그대로 진행한다(팝업 규칙과 같다).
+                    self.disarm_env();
+                    false
+                }
+            }
+            InputEvent::MouseMove { .. } | InputEvent::MouseUp { .. } => {
+                self.redraw();
+                false
+            }
+            // 키·글자 = 띠가 떠 있는 동안 뒤 컨트롤로 보내지 않는다(키는 `env_arm_key`가 이미 처리).
+            InputEvent::Wheel { .. } => false,
+            _ => true,
+        }
+    }
+
+    /// 자체 시험용 한 줄 — `env_arm=none` 또는 `env_arm=<프로필>|cur=…|to=…|save=…|focus=cancel|apply`.
+    pub(crate) fn env_arm_dump(&self) -> String {
+        let nm = |e: Option<nsql_script::ConnEnv>| e.map_or("none", nsql_script::ConnEnv::as_str);
+        match &self.env_arm {
+            None => "env_arm=none".to_string(),
+            Some(a) => format!(
+                "env_arm={}|cur={}|to={}|save={}|focus={}",
+                a.name,
+                nm(a.cur),
+                nm(a.env),
+                a.save,
+                if a.on_apply { "apply" } else { "cancel" }
+            ),
+        }
     }
 
     /// 삭제 무장 — Delete 자리에 빨간 타이머 버튼(5초). 한 번 더 누르면 삭제.
@@ -1934,6 +2162,8 @@ impl ConnWin {
                     None
                 };
                 match kev.logical_key.as_ref() {
+                    // ★ 유형 내리기 확인 띠가 떠 있으면 키는 띠만 받는다(T-570).
+                    k if self.env_arm.is_some() => self.env_arm_key(&k, &mut out),
                     Key::Named(NamedKey::Escape) if !self.panel.popup_open() => {
                         if self.del_arm.is_some() {
                             self.disarm_delete();
@@ -2141,6 +2371,10 @@ impl ConnWin {
         let mut inv = Invalidations::default();
         // 접속 중 막 — 마우스·키 전부 막는다(창 X 닫기만 허용 · 시도는 계속되고 결과는 상태줄/로그로).
         if self.veil.is_some() {
+            return;
+        }
+        // ★ 유형 내리기 확인 띠(T-570) — 띠 안의 사건은 띠가 먹는다 · 띠 밖 클릭은 걷고 그대로 진행.
+        if self.env_arm.is_some() && self.env_arm_mouse(&ev, out) {
             return;
         }
         // 우클릭 직전 — 편집 메뉴의 "붙여넣기" 활성 여부.
@@ -3095,6 +3329,36 @@ impl ConnWin {
                         dc.text(tx, ty, Rect::new(tx, nr.y, tw, nr.h), &line, th.text);
                     }
                 }
+            }
+            // ★ 유형 내리기 확인 띠(T-570) — 목록 아래쪽 · 위 테두리와 왼쪽 띠 = 경고색.
+            if let Some(arm) = &self.env_arm {
+                use nsql_i18n::area::ConnEnvMsg;
+                let band = Rect::new(
+                    list.x + 1,
+                    (list.bottom() - 1 - (arm.cancel.bounds().h + (12.0 * s).round() as i32))
+                        .max(list.y),
+                    (list.w - 2).max(0),
+                    arm.cancel.bounds().h + (12.0 * s).round() as i32,
+                );
+                dc.fill_rect(band, th.panel_bg);
+                dc.fill_rect(Rect::new(band.x, band.y, band.w, 1), th.danger);
+                let bar = (3.0 * s).round() as i32;
+                dc.fill_rect(Rect::new(band.x, band.y, bar, band.h), th.danger);
+                dc.select_font(FontSlot::Base, false);
+                let line = tf(
+                    ConnEnvMsg::Body.msg(),
+                    &[
+                        &arm.name,
+                        &crate::app::drop::env_label(arm.cur),
+                        &crate::app::drop::env_label(arm.env),
+                    ],
+                );
+                let tx = band.x + bar + pad;
+                let tw = (arm.apply.bounds().x - pad - tx).max(0);
+                let ty = dc.text_center_y(band.y, band.h);
+                dc.text(tx, ty, Rect::new(tx, band.y, tw, band.h), &line, th.text);
+                arm.apply.paint(&mut dc, th);
+                arm.cancel.paint(&mut dc, th);
             }
             if let Some((tg, text)) = &tip_ready {
                 let sw = rh;

@@ -1035,10 +1035,7 @@ mod tests {
         assert_eq!(c("run_command", true, "run.all"), Risk::Protection);
         // ★ 유형(운영 표식) 변경 길(T-357 G8): 세션 메뉴 · 저장 프로필의 유형 강제 · 삭제 되돌리기.
         assert_eq!(c("run_command", true, "session.env:dev"), Risk::Protection);
-        assert_eq!(
-            c("run_command", true, "profile.env_force:dev:APPDB_PRD"),
-            Risk::Protection
-        );
+        assert_eq!(c("run_command", true, "conn.env_confirm"), Risk::Protection);
         assert_eq!(
             c("run_command", true, "profile.undo:APPDB_PRD"),
             Risk::Protection

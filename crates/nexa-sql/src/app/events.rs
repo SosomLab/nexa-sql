@@ -124,6 +124,26 @@ impl App {
                 // 저장하지 않더라도 입력된 비밀번호는 세션에 보관(사용자 09-14).
                 let typed = self.conn_win.panel.password_text();
                 self.conn_win.remember_pw(&name, &spec, &typed);
+                // ★ 폼 [저장]으로 운영 유형을 내리는 길도 같은 확인(T-570 · 종전 = 확인 없이 저장): 저장본(이름을 바꿨으면 옛 이름)이
+                //   운영인데 다른 유형으로 저장하려 하면 저장하지 않고 확인 띠 → [변경]이면 `profile_env_ok`를 세워 다시 들어온다.
+                let stored = rename_from.as_deref().unwrap_or(&name);
+                let cur_env = Vault::open_default()
+                    .and_then(|v| v.get(stored))
+                    .ok()
+                    .flatten()
+                    .and_then(|sp| sp.env);
+                if !std::mem::take(&mut self.profile_env_ok)
+                    && crate::sessions::env_change_needs_confirm(
+                        cur_env,
+                        spec.env,
+                        self.settings.flag("run.prod_confirm"),
+                    )
+                {
+                    self.conn_win.after_save(false);
+                    self.conn_win.arm_env(stored, cur_env, spec.env, true);
+                    self.redraw();
+                    return;
+                }
                 // ★ 저장은 파일 쓰기뿐 — 워커(순차 · Test/Connect 뒤에 줄 섬)를 거치지 않고 즉시(사용자 09-14
                 //   "Save에서 접속 테스트를 하지 않도록": 실제로는 앞선 Test의 20초 타임아웃을 기다리던 것). 접속 검증 없음 · 포트가 틀려도 저장.
                 // 이름 변경(사용자 09-16): 새 이름으로 저장이 성공한 뒤에만 옛 항목을 지운다(실패 시 옛 프로필 보존).

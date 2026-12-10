@@ -18,6 +18,18 @@ impl App {
             ConnWinAction::Delete(name) => self.delete_profile(&name),
             ConnWinAction::Duplicate(name) => self.duplicate_profile(&name),
             ConnWinAction::SetEnv(name, env) => self.set_profile_env_step(&name, env, false),
+            // ★ 확인 띠의 [변경](T-570): 메뉴에서 왔으면 바로 저장 · 폼 [저장]에서 왔으면 확인 표식을 세우고 저장을 다시 보낸다.
+            ConnWinAction::EnvConfirmed(name, env, save) => {
+                if save {
+                    self.profile_env_ok = true;
+                    if let Some(a) = self.conn_win.panel.save_action() {
+                        self.handle_panel_action(a);
+                    }
+                    self.profile_env_ok = false;
+                } else {
+                    self.set_profile_env_step(&name, env, true);
+                }
+            }
             ConnWinAction::CopyText(text) => {
                 if !clipboard::write_text(&text) {
                     self.sess.status = t(Msg::ErrClipboard).into();
@@ -287,9 +299,10 @@ impl App {
         self.sess_ui_dirty = true;
     }
 
-    /// ★ 저장된 프로필의 유형 변경(목록 우클릭 메뉴 · T-357 G8): **운영을 다른 유형으로 내릴 때**는 2단 — 첫 선택은 무장만
-    /// (상태줄 + 토스트 [실행] 3초 · 폼의 유형 칸은 저장본으로 되돌림) · 3초 안에 같은 항목을 다시 고르거나 토스트 [실행]
-    /// (`profile.env_force:<유형>:<이름>` = `forced`)이면 저장. 판정 = `sessions::profile_env_step`(세션 유형 해제 E4와 같은 설정 `run.prod_confirm`).
+    /// ★ 저장된 프로필의 유형 변경(목록 우클릭 메뉴 · T-357 G8 · T-570): **운영을 다른 유형으로 내릴 때**는 2단 — 첫 선택은
+    /// 저장하지 않고 **접속 창 안의 확인 띠**를 띄운다(`ConnWin::arm_env` · 폼의 유형 칸은 저장본으로 되돌림) · 띠의 [변경]
+    /// (`forced`)이면 저장. 종전의 본창 토스트 [실행] · "3초 안에 같은 항목 재선택"은 접속 창이 떠 있는 동안 누를 수 없어 걷었다
+    /// (사용자 12-11). 판정 = `sessions::profile_env_step`(세션 유형 해제 E4와 같은 설정 `run.prod_confirm`).
     pub(crate) fn set_profile_env_step(
         &mut self,
         name: &str,
@@ -297,7 +310,6 @@ impl App {
         forced: bool,
     ) {
         use crate::sessions::ProfileEnvStep;
-        const WINDOW: Duration = Duration::from_secs(3);
         let cur = match Vault::open_default().and_then(|v| v.get(name)) {
             Ok(Some(spec)) => spec.env,
             Ok(None) => return,
@@ -307,45 +319,24 @@ impl App {
                 return;
             }
         };
-        let env_name = env.map_or("none", nsql_script::ConnEnv::as_str);
-        let key = nexa_fs::watch::content_hash(format!("profile.env:{env_name}:{name}").as_bytes());
-        let armed_same = self
-            .profile_env_arm
-            .is_some_and(|(k, at)| k == key && at.elapsed() <= WINDOW);
         let step = crate::sessions::profile_env_step(
             cur,
             env,
             self.settings.flag("run.prod_confirm"),
-            armed_same,
+            false,
             forced,
         );
         match step {
             ProfileEnvStep::Noop => {
-                self.profile_env_arm = None;
+                self.conn_win.disarm_env();
             }
             ProfileEnvStep::Arm => {
-                self.profile_env_arm = Some((key, Instant::now()));
                 // 메뉴가 폼의 유형 칸을 먼저 새 값으로 맞춰 두었다 → 아직 저장하지 않았으니 저장본으로 되돌린다.
                 self.conn_win.panel.set_env_if_loaded(name, cur);
-                let line = tf(
-                    Msg::StProdEnvConfirm,
-                    &[&super::drop::env_label(cur), &super::drop::env_label(env)],
-                );
-                self.sess.status = line.clone();
-                self.toasts.push_button_timed(
-                    toast::ToastKind::Error,
-                    t(Msg::StProdConfirmTitle),
-                    line,
-                    t(Msg::MnRun),
-                    &format!("profile.env_force:{env_name}:{name}"),
-                    WINDOW,
-                );
-                self.conn_win.redraw();
-                self.redraw();
+                self.conn_win.arm_env(name, cur, env, false);
             }
             ProfileEnvStep::Apply => {
-                self.profile_env_arm = None;
-                // 강제(토스트) 길은 메뉴를 거치지 않았다 → 폼의 유형 칸을 여기서 맞춘다.
+                // 확인 띠 길은 메뉴를 거치지 않았다 → 폼의 유형 칸을 여기서 맞춘다.
                 self.conn_win.panel.set_env_if_loaded(name, env);
                 self.set_profile_env(name, env);
             }

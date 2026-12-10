@@ -10,6 +10,7 @@
 
 mod ai_files;
 mod cli_project;
+mod conn_env;
 mod edit_now;
 mod grid_filter;
 mod pathvars;
@@ -19,6 +20,7 @@ mod set_project;
 mod tbe2;
 pub use ai_files::AiFilesMsg;
 pub use cli_project::CliProjectMsg;
+pub use conn_env::ConnEnvMsg;
 pub use edit_now::EditNowMsg;
 pub use grid_filter::GridFilterMsg;
 pub use pathvars::PathVarsMsg;
@@ -38,6 +40,7 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
     (AiFilesMsg::AREA, "ai_files", AiFilesMsg::ROWS),
     (EditNowMsg::AREA, "edit_now", EditNowMsg::ROWS),
     (GridFilterMsg::AREA, "grid_filter", GridFilterMsg::ROWS),
+    (ConnEnvMsg::AREA, "conn_env", ConnEnvMsg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

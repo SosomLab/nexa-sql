@@ -2142,6 +2142,41 @@ tab={}
         }
         // ★ T-357 G8 자체 시험(12-04): `conn.env:<프로필>:<유형>` = 접속 창 목록 우클릭 메뉴의 유형 선택과 같은 길(운영을 내릴 때 2단) —
         //   결과는 프로필 파일의 `env=` 줄로 확인(V1 `conn-env-confirm`).
+        // ★ T-570 자체 시험: 접속 창 확인 띠 — `conn.env_confirm` = [변경] · `conn.env_cancel` = [취소] · `conn.env_dump:<파일>` = 띠 상태 한 줄.
+        if id == "conn.env_confirm" {
+            let mut out = Vec::new();
+            self.conn_win.env_arm_confirm(&mut out);
+            for a in out {
+                self.handle_conn_win_action(a);
+            }
+            return;
+        }
+        if id == "conn.env_cancel" {
+            self.conn_win.disarm_env();
+            return;
+        }
+        // `conn.save_env:<프로필>:<유형>` = 프로필을 폼에 불러와 유형 칸만 바꾸고 [저장]과 같은 길(운영을 내리면 확인 띠).
+        if let Some(rest) = id.strip_prefix("conn.save_env:") {
+            if let Some((name, env)) = rest.split_once(':') {
+                if let Ok(Some(spec)) = Vault::open_default().and_then(|v| v.get(name)) {
+                    let vars = crate::connect::profile_vars(name);
+                    self.conn_win.capture_open_detail(name);
+                    self.conn_win.panel.fill(name, &spec, vars);
+                    self.conn_win
+                        .panel
+                        .set_env_if_loaded(name, nsql_script::ConnEnv::from_name(env));
+                    if let Some(a) = self.conn_win.panel.save_action() {
+                        self.handle_panel_action(a);
+                    }
+                    self.conn_win.redraw();
+                }
+            }
+            return;
+        }
+        if let Some(path) = id.strip_prefix("conn.env_dump:") {
+            let _ = std::fs::write(path, self.conn_win.env_arm_dump());
+            return;
+        }
         if let Some(rest) = id.strip_prefix("conn.env:") {
             if let Some((name, env)) = rest.split_once(':') {
                 self.set_profile_env_step(name, nsql_script::ConnEnv::from_name(env), false);
