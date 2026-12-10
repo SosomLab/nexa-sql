@@ -10972,7 +10972,7 @@ mod tests {
                 .collect(),
         });
         let shown = |g: &Grid, col: usize| -> Vec<String> {
-            let rs = g.rs.as_ref().unwrap();
+            let rs = g.rs.as_ref().expect("result");
             g.row_order
                 .iter()
                 .map(|&r| rs.cell(r, col).display())
