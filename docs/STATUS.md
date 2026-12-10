@@ -2,7 +2,7 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
-> ★ **12-11 새벽 4 · T-555 2단계 값 창 사본 제거 push · 다음 세션 시작점**([journal 12-11 §6 · §7](journal/2026-12-11.md)) = nexa-sql main 45bbc621(e95b692d 값 창 사본 제거 · 3cf5b0c0 검증 기록 + 새 V1 cellview-state 66/0 · 45bbc621 실행 비트) · nexa-ui main 6d7d7f5 · 둘 다 push ✓ · Debug 32 MB 한 줄 열린 뒤 +34 MB · HWM 187 MB(1차 뒤 +66 · 221 · 출발 +322 · 605) · CI = nexa-ui ✓ · nexa-sql integration ✓ · ci Windows · Ubuntu · gui · deny ✓ · **macOS 미검증**(러너 미배정 4회 · 다음 push CI에서 확인) · **T-555 🚧** 남음 = 고정폭 공식 · IME · Release 재측정 · **T-571**(새 · P3) = 121-122 e2e ⑩ 한글 정규식 판정 고치기 · 실제 설정 Debug PID 41578.
+> ★ **12-11 새벽 4 · T-555 2단계 값 창 사본 제거 push · 다음 세션 시작점**([journal 12-11 §6 · §7](journal/2026-12-11.md)) = nexa-sql main 45bbc621(e95b692d 값 창 사본 제거 · 3cf5b0c0 검증 기록 + 새 V1 cellview-state 66/0 · 45bbc621 실행 비트) · nexa-ui main 6d7d7f5 · 둘 다 push ✓ · Debug 32 MB 한 줄 열린 뒤 +34 MB · HWM 187 MB(1차 뒤 +66 · 221 · 출발 +322 · 605) · CI = nexa-ui ✓ · nexa-sql integration ✓ · ci ✓ attempt 5(macOS 러너 미배정 4회 뒤 통과 · 문서만 바꾼 push는 ci를 일으키지 않음) · **T-555 🚧** 남음 = 고정폭 공식 · IME · Release 재측정 · **T-571**(새 · P3) = 121-122 e2e ⑩ 한글 정규식 판정 고치기 · 실제 설정 Debug PID 41578.
 >
 > ★ **12-11 새벽 3 · 합친 main 최종 검증 · 다음 세션 시작점**([journal 12-11 §5](journal/2026-12-11.md)) = nexa-ui main 6d7d7f5(T-555 2단계 1차 병합) · nexa-sql main c61c1db4(T-72 f3650897 · feb0c3e5 + T-566 c61c1db4) · 미push · 검증 = nexa-ui 724/0 · 단위 785/0 · 통합 65/0 · **V1 60 시나리오 1,231/0/10** · T-566 실서버 PG 22/0(수 필터 · 정렬 · off = 종전 · 편집 재조회 · 수동 커밋) · 조회 추가 시간 ≈ +140 ms(원격 · 왕복 2) · T-72 힙 값 정상 · **✗ clippy 1건** `grid.rs:10975` `unwrap()`(T-566 시험 코드) = 개발 수정 → check3os --quick → push · 실제 설정 Debug PID 17323 · **T-566 ✅ · T-72 ⏳**(다음 릴리스 게이트에서 Windows · macOS · 옛 배포판 실기) · T-568 = 다음 릴리스 때 SQL Server + PG 드라이버 게시.
 >
