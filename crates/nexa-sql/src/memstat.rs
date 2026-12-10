@@ -584,8 +584,55 @@ mod os {
         fordblks: usize,
         keepcost: usize,
     }
+    /// 옛 `mallinfo`(glibc 2.33 전 · 칸이 `int`라 2 GiB를 넘으면 넘친다 — `mallinfo2`가 없을 때만 쓴다).
+    #[repr(C)]
+    #[derive(Default)]
+    struct MallInfo {
+        arena: i32,
+        ordblks: i32,
+        smblks: i32,
+        hblks: i32,
+        hblkhd: i32,
+        usmblks: i32,
+        fsmblks: i32,
+        uordblks: i32,
+        fordblks: i32,
+        keepcost: i32,
+    }
     extern "C" {
-        fn mallinfo2() -> MallInfo2;
+        fn mallinfo() -> MallInfo;
+        fn dlsym(
+            handle: *mut std::ffi::c_void,
+            symbol: *const std::ffi::c_char,
+        ) -> *mut std::ffi::c_void;
+    }
+
+    /// ★ `mallinfo2`는 glibc 2.33부터 있다 — 직접 링크하면 설치본이 2.33 미만 배포판(RHEL 8 · Debian 11 · Ubuntu 20.04)에서 뜨지
+    /// 않는다(T-72 · glibc 2.28 기준 링크에서 `undefined symbol: mallinfo2`). 실행 중에 찾아(있으면 그것 · 없으면 옛 `mallinfo`) 쓴다.
+    /// 돌려주는 값 = (쓰는 힙 바이트 `uordblks + hblkhd`, 놓지 않은 빈 힙 바이트 `fordblks`).
+    fn heap_stats() -> (u64, u64) {
+        static NEW: std::sync::OnceLock<Option<unsafe extern "C" fn() -> MallInfo2>> =
+            std::sync::OnceLock::new();
+        let new = *NEW.get_or_init(|| {
+            // SAFETY: `RTLD_DEFAULT`(널)에서 이름으로 찾는다 · 찾은 주소는 glibc의 `struct mallinfo2 mallinfo2(void)`.
+            let p = unsafe { dlsym(std::ptr::null_mut(), c"mallinfo2".as_ptr()) };
+            (!p.is_null()).then(|| unsafe {
+                std::mem::transmute::<*mut std::ffi::c_void, unsafe extern "C" fn() -> MallInfo2>(p)
+            })
+        });
+        match new {
+            Some(f) => {
+                // SAFETY: 인자 없는 glibc 통계 호출.
+                let mi = unsafe { f() };
+                ((mi.uordblks + mi.hblkhd) as u64, mi.fordblks as u64)
+            }
+            None => {
+                // SAFETY: 인자 없는 glibc 통계 호출(옛 판).
+                let mi = unsafe { mallinfo() };
+                let u = |v: i32| u64::from(v as u32);
+                (u(mi.uordblks) + u(mi.hblkhd), u(mi.fordblks))
+            }
+        }
     }
 
     /// 가벼운 요약(`/proc/self/statm` 한 번) — 힙 통계는 0.
@@ -614,10 +661,7 @@ mod os {
     /// 전체(요약 + `mallinfo2` · 아레나 잠금) — 호스트가 `mem.heap_refresh_ms`마다만.
     pub(super) fn sys() -> SysMem {
         let mut s = sys_lite();
-        // SAFETY: 인자 없는 glibc 2.33+ 통계 호출.
-        let mi = unsafe { mallinfo2() };
-        s.heap_used = (mi.uordblks + mi.hblkhd) as u64;
-        s.heap_held = mi.fordblks as u64;
+        (s.heap_used, s.heap_held) = heap_stats();
         s
     }
 
