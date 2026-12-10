@@ -81,8 +81,9 @@ if [ -z "$P" ]; then echo "SKIP $V1_NAME f env 없음(NSQL_PG_PROFILE · NSQL_MS
     expect_eq "f-$D-one-card" "$(ncard f-t1)" "1"
     expect_eq "f-$D-promoted" "$(hv f-g2 promoted)" "true"
     expect_eq "f-$D-server-rows-equal-match-count(src · more=$(hv f-g3 more))" "$(hv f-g3 src)" "4950"
-    # 관찰(12-10): PG 단순 질의 결과는 칸이 글이라 남은 로컬 필터 `a > 50`이 글자 비교 → 보이는 행 550(글자 비교 계산과 같음) · 별개 결함 후보
-    echo "INFO $V1_NAME f 보이는 행(rows) = $(hv f-g3 rows) · 원본(src) = $(hv f-g3 src)(로컬 필터가 숫자를 글로 비교하면 550)"
+    # 12-10 관찰 = PG 단순 질의 결과 칸이 글이라 남은 로컬 필터 `a > 50`이 글자 비교 → 보이는 행 550 → T-566(c61c1db4 · `pg.describe_types` 기본 켬)으로
+    #   열 타입 이름이 붙어 수 비교 = 4,950(12-11 · SQL Server는 종전부터 수)
+    expect_eq "f-$D-local-filter-numeric(rows)" "$(hv f-g3 rows)" "4950"
     printf 'DROP TABLE %s;\nCOMMIT;\n' "$T" | "$V1_NSQL" run -c "$P" --no-prompt - >/dev/null 2>&1
     echo "INFO $V1_NAME f 임시 표 삭제 뒤 남은 수 = $(printf "SELECT COUNT(*) FROM information_schema.tables WHERE table_name IN ('$T', '$(echo "$T" | tr 'A-Z' 'a-z')');\n" | "$V1_NSQL" run -c "$P" --no-prompt -f tsv - 2>/dev/null | tail -n 1 | tr -d '\r')"
   fi

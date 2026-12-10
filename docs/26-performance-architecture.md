@@ -1110,6 +1110,7 @@ R5(refcursor) = 실서버 필요 · 미측정(종전과 같음).
 | **드라이버 다운로드 직전 도달 게이트**(11-10 · D-473) | DNS 해석 1 + TCP SYN 1(데이터 0 · 프록시가 있으면 프록시 호스트) | 다운로드 **행위당 1회**(설치 하나 · 접속 1회 = 설치+갱신+재시도 · CLI 명령 1회) · 예산 `driver.net_check_ms` 1500 ms | 없음(실패는 기억 안 함 · 다음 행위에서 다시) · 끄기 = `driver.net_check_ms=0` | `nsql_drivers::ext::install::net_gate` · `nsql_net::probe_reachable` · `NetAction` |
 | **Db2 · Access**(10-25 · D-359/360 · Db2 네이티브 DRDA = D-361 예정 시 이 행 갱신) | 새 트래픽 경로 0 — 내장 ODBC 어댑터 경로 재사용(접속·질의·SQLCancel) | 사용자 동작마다 | 없음 | `nsql-driver-odbc` |
 | **ClickHouse 드라이버 HTTP**(10-24 · T-415) | 요청 1(사용자 실행 · 탐색기 조회 · ■ 취소 = `KILL QUERY` 1) · 소켓 요청마다 새로 | 사용자 동작마다 · 세션당 1 + 취소 1 · 상주 0 · 폴링 0 | 없음 | `nsql-driver-clickhouse` · `nsql-net` |
+| **PostgreSQL 결과 열 타입 조회**(12-11 · T-566) | 왕복 2(`SAVEPOINT` 1 + `FETCH FORWARD 0` 준비 1 · 데이터 0 · 실행 없음) | 서버 커서를 쓰는 사용자 조회마다 1회 · 상주 0 · 폴링 0 · `pg.describe_types` 끔 = 0 | 없음(실패 = 세이브포인트로 되돌리고 그 세션에서 끔) | `nsql-driver-pg` `cursor_types` |
 | **객체 용량**(09-30) | 사전 질의 1(스키마·종류당 · `object_sizes`) | 테이블·MV·인덱스 폴더가 읽힐 때 한 번(백그라운드 메타 세션 · 우선순위 4) · `explorer.sizes` 끔 = 0 · 향상 모드 = 끔 | 없음(실패 = 표시 없음) | `explorer.rs` `Req::Sizes` · `nsql-catalog::object_sizes` |
 | 신호등 주기 확인 | TCP SYN 1(+ 실패 시 ICMP 1) | 접속 성공 프로필당 `probe.interval`(60s) · **창이 열려 있을 때만** · 동시 `MAX_INFLIGHT` 16 | 없음(주기) | `conn_win::tick` · `probe::ProbePolicy` |
 | 실패 뒤 재확인 | 동일 | `probe.retry_delay_ms`(10 s) × 2^(n−1) · `probe.max_retries`(5)번 뒤 상한 유지(32분) | 지수 백오프 | `ProbeEntry::apply` · `failure_wait` |
