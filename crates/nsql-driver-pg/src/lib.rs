@@ -1173,7 +1173,16 @@ fn returns_rows(sql: &str) -> bool {
 fn cursorable(sql: &str) -> bool {
     let up = sql.trim_start().to_ascii_uppercase();
     let head = up.split_whitespace().next().unwrap_or("");
-    matches!(head, "SELECT" | "WITH" | "VALUES" | "TABLE") && !up.contains(" INTO ")
+    matches!(head, "SELECT" | "WITH" | "VALUES" | "TABLE") && !up.contains(" INTO ") && !writes(sql)
+}
+
+/// 조회 머리로 시작하지만 **데이터를 바꾸는** 문장인가 — 데이터를 바꾸는 CTE(`WITH d AS (DELETE … RETURNING *) SELECT …`).
+/// 서버는 이런 문장의 커서를 거절한다(`0A000: DECLARE CURSOR must not contain data-modifying statements in WITH` · T-569
+/// 12-11 실서버) → 커서 없이 그대로 보낸다(결과는 한 번에 온다 · 바뀐 행 수만큼이라 페이지가 필요 없다).
+fn writes(sql: &str) -> bool {
+    use nsql_core::TxClass;
+    let class = TxClass::of_sql_in(sql, Some(nsql_core::Dialect::Postgres));
+    matches!(class, TxClass::Insert | TxClass::Update | TxClass::Delete) || class.is_ddl()
 }
 
 /// 트랜잭션 경계 문장의 머리 → `Some(true)` = 열림 · `Some(false)` = 닫힘 · `None` = 무관.
@@ -1941,6 +1950,20 @@ mod tests {
         assert!(!cursorable("SHOW search_path"));
         assert!(!cursorable("EXPLAIN SELECT 1"));
         assert!(!cursorable("INSERT INTO t VALUES (1) RETURNING id"));
+        // T-569: 데이터를 바꾸는 CTE는 커서로 감싸지 않는다(서버가 0A000으로 거절) · 읽기만 하는 CTE는 그대로.
+        assert!(!cursorable(
+            "WITH d AS (DELETE FROM t WHERE id <= 2 RETURNING *) SELECT COUNT(*) FROM d"
+        ));
+        assert!(!cursorable(
+            "with u as (update t set a = 1 returning id) select * from u"
+        ));
+        assert!(!cursorable(
+            "WITH i AS (INSERT INTO t VALUES (1) RETURNING id) SELECT id FROM i"
+        ));
+        assert!(cursorable(
+            "WITH x AS (SELECT 'delete from t' AS s) SELECT * FROM x"
+        ));
+        assert!(cursorable("TABLE t"));
         assert_eq!(
             declare_sql("select * from t;"),
             "DECLARE nsql_cur NO SCROLL CURSOR WITHOUT HOLD FOR select * from t"
