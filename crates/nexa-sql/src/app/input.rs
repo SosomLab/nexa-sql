@@ -3005,7 +3005,7 @@ mod exclusive_tests {
 
 /// ★ 메인 창 IME 허용 판정(순수 함수 · 10-15 · 사용자 "객체 탐색기 검색란 한글이 낱자로"): 앱 조합 모드(`system_ime` 거짓)면 늘 끔 ·
 ///   팔레트 열림 = 허용 · 편집기/찾기/검색/확장 = 허용 · 그리드 = 글 상자(값 목록 검색 · 조건 바)가 IME를 바랄 때만 ·
-///   **패널(프로젝트·북마크·아웃라인·객체 탐색기) = 글 입력 상자가 포커스일 때만**(목록 포커스 = 타입어헤드 → IME 끊고 앱이 자판→자모).
+///   **패널(프로젝트·북마크·아웃라인·객체 탐색기·AI 세션 목록) = 글 입력 상자가 포커스일 때만**(목록 포커스 = 타입어헤드 → IME 끊고 앱이 자판→자모).
 ///   새 패널에 글 입력 상자를 넣으면 이 표와 시험(`ime_tests`)에 함께 올린다 — 빠뜨리면 그 상자는 조합 없는 자모를 받는다.
 pub(crate) fn ime_allow(
     system_ime: bool,
@@ -3020,7 +3020,7 @@ pub(crate) fn ime_allow(
             || (f == Focus::Grid && grid_wants)
             || (matches!(
                 f,
-                Focus::Project | Focus::Bookmarks | Focus::Outline | Focus::Explorer
+                Focus::Project | Focus::Bookmarks | Focus::Outline | Focus::Explorer | Focus::Ai
             ) && !typeahead))
 }
 
@@ -3048,12 +3048,13 @@ mod ime_tests {
     /// MC/DC: 조건마다 그것만 뒤집었을 때 결과가 바뀌는 쌍.
     #[test]
     fn ime_allow_panels_only_with_text_input_focus() {
-        // 패널 넷 = 글 상자 포커스(타입어헤드 아님)면 허용 · 목록 포커스(타입어헤드)면 끔 — 객체 탐색기 포함(10-15 결함).
+        // 패널 다섯(AI = 12-18 · 이름 바꾸기·세션 검색에 한글이 안 들어가던 결함) = 글 상자 포커스(타입어헤드 아님)면 허용 · 목록 포커스(타입어헤드)면 끔 — 객체 탐색기 포함(10-15 결함).
         for f in [
             Focus::Project,
             Focus::Bookmarks,
             Focus::Outline,
             Focus::Explorer,
+            Focus::Ai,
         ] {
             assert!(ime_allow(true, false, f, false, false), "{f:?} 글 상자");
             assert!(!ime_allow(true, false, f, false, true), "{f:?} 타입어헤드");

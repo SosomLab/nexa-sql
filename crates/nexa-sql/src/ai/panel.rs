@@ -304,8 +304,16 @@ impl AiPanel {
         }
     }
 
+    /// IME 조합·확정 글자는 호스트가 상자에 바로 넣는다 → 조합 중 글자까지 다시 거른다(다른 패널 검색과 같은 규칙).
+    pub(crate) fn query_changed(&mut self) {
+        if self.filter.is_focused() {
+            let _ = self.filter.take_changed();
+            self.refilter();
+        }
+    }
+
     fn refilter(&mut self) {
-        let q = self.filter.text().to_lowercase();
+        let q = self.filter.display_text().to_lowercase();
         self.filtered = self
             .st
             .sessions
