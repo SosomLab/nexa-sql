@@ -7362,7 +7362,7 @@ impl Msg {
             Msg::BmGroupDefaultName => ["Default", "기본"],
             Msg::BmNewGroupName => ["Group", "그룹"],
             Msg::BmTabGone => ["(closed tab #{0})", "(닫힌 탭 #{0})"],
-            Msg::StBookmarkUndo => ["Click to undo (5 s)", "클릭하면 되돌립니다(5초)"],
+            Msg::StBookmarkUndo => ["Click to undo ({0} s)", "클릭하면 되돌립니다({0}초)"],
             Msg::StBookmarkRestored => ["{0} bookmark(s) restored", "북마크 {0}개 되살림"],
             Msg::StBookmarkGroupNew => ["Group created (#{0}) - rename it in the panel", "그룹을 만들었습니다(#{0}) - 패널에서 이름을 바꾸세요"],
             Msg::StBookmarkGroupDefault => ["The default group cannot be deleted - set another group as default first", "기본 그룹은 지울 수 없습니다 - 먼저 다른 그룹을 기본으로"],

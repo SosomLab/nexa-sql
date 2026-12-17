@@ -6,7 +6,7 @@
 //! ★ 남은 시간 표시(사용자 09-22 "진척에 따라 더 투명해지며 사라지는 느낌" → "이미 있는 왼쪽 세로선을 그대로 활용 · 위에서 아래로" →
 //! "지나간 부분은 70% 투명한 같은 색" · `ui.toast_progress`): **왼쪽 색 막대**의 남은 시간만큼이 진하고([`bar_remaining`] · 아래 고정) 지나간
 //! 위쪽은 같은 색을 `ui.toast_bar_spent`(기본 30%)로 · 카드 불투명도는 [`life_alpha`] 곡선(제곱 이징 — 앞부분은 또렷하고 끝으로 갈수록 빨리
-//! `ui.toast_fade_to`까지) → 마지막 300ms에 0. 새 타이머 없음 — 카드가 있는 동안 도는 30ms 틱이 그대로 그린다. 실행 상태 카드
+//! `ui.toast_fade_to`까지) → 마지막 300ms에 0. 틱은 그림이 바뀔 때만 깬다([`Toasts::tick`] · T-575). 실행 상태 카드
 //! ([`crate::runtoast`])도 같은 두 함수를 쓴다.
 
 use nexa_ctl::draw::DrawCtx;
@@ -46,7 +46,14 @@ struct Toast {
     sticky: bool,
     /// ★ 카드별 수명(10-31 · 북마크 되돌리기 `bookmark.undo_secs`) — None = 전역 `ui.toast_ms`.
     ttl: Option<Duration>,
+    /// 마지막으로 그린 그림의 번호([`Toasts::frame_of`]) — 번호가 바뀔 때만 다시 그린다 · [`STALE`] = 아직/다시 그려야 함.
+    shown: u64,
 }
+
+/// 내용이 바뀌어 다음 틱에 꼭 그려야 하는 카드의 번호.
+const STALE: u64 = u64::MAX;
+/// 움직이는 동안(마감 게이지 · 마지막 페이드)의 그림 간격.
+const FRAME_MS: u64 = 33;
 
 const MAX_TOASTS: usize = 5;
 const FADE_MS: u64 = 300;
@@ -89,6 +96,8 @@ pub(crate) struct Toasts {
     spent: f32,
     /// 클릭된 토스트의 동작 id(1회성 · `take_action`).
     taken: Option<String>,
+    /// 카드가 지워졌다(다음 틱에 한 번 그린다).
+    dirty: bool,
 }
 
 impl Toasts {
@@ -102,6 +111,7 @@ impl Toasts {
             fade_to: 0.35,
             spent: 0.3,
             taken: None,
+            dirty: false,
         }
     }
 
@@ -144,6 +154,7 @@ impl Toasts {
             btn_deadline: None,
             sticky: false,
             ttl: None,
+            shown: STALE,
         });
         while self.items.len() > MAX_TOASTS {
             self.items.remove(0);
@@ -225,6 +236,7 @@ impl Toasts {
         for t in self.items.iter_mut() {
             if t.button.as_ref().is_some_and(|(_, a)| a == action) {
                 t.btn_deadline = Some((at, total));
+                t.shown = STALE;
                 hit = true;
             }
         }
@@ -259,6 +271,7 @@ impl Toasts {
         for t in self.items.iter_mut() {
             if t.button.as_ref().is_some_and(|(_, a)| a == action) {
                 t.button2 = Some((label.clone(), action2.to_string()));
+                t.shown = STALE;
                 hit = true;
             }
         }
@@ -277,6 +290,7 @@ impl Toasts {
             if let Some((l, a)) = t.button.as_mut() {
                 if a == action && *l != label {
                     *l = label.clone();
+                    t.shown = STALE;
                     hit = true;
                 }
             }
@@ -293,7 +307,10 @@ impl Toasts {
             .iter_mut()
             .filter(|t| t.button.as_ref().is_some_and(|(_, a)| a == action))
         {
-            t.body = body.clone();
+            if t.body != body {
+                t.body = body.clone();
+                t.shown = STALE;
+            }
             hit = true;
         }
         hit
@@ -301,8 +318,10 @@ impl Toasts {
 
     /// 그 동작의 카드를 지운다(보류가 해결됐을 때 · 무장 만료).
     pub(crate) fn dismiss_action(&mut self, action: &str) {
+        let before = self.items.len();
         self.items
             .retain(|t| t.button.as_ref().is_none_or(|(_, a)| a != action));
+        self.dirty |= self.items.len() != before;
     }
 
     pub(crate) fn take_action(&mut self) -> Option<String> {
@@ -350,16 +369,59 @@ impl Toasts {
         t.action.filter(|_| t.button.is_none())
     }
 
-    /// 만료 제거 — 남은 카드가 있으면(페이드 애니메이션) true = 30ms 틱 유지.
-    pub(crate) fn tick(&mut self, now: Instant) -> bool {
-        let ttl = self.ttl;
-        self.items
-            .retain(|t| t.sticky || now.duration_since(t.born) < t.ttl.unwrap_or(ttl));
-        !self.items.is_empty()
+    /// 이 카드가 지금 보여야 할 **그림 번호**와 그 그림이 바뀌는 시각(`None` = 가만히 있는 카드). 번호가 같으면 다시 그릴 것이 없다.
+    /// - 고정 카드 = 안 변한다 · 마감 게이지가 차는 동안 = [`FRAME_MS`]마다.
+    /// - 수명 카드 = 막대·투명도를 수명의 1/100마다(33~250 ms) · 마지막 [`FADE_MS`]는 [`FRAME_MS`]마다 · `ui.toast_progress`가 꺼져
+    ///   있으면 페이드 전까지 안 변한다.
+    fn frame_of(t: &Toast, ttl: Duration, progress: bool, now: Instant) -> (u64, Option<Instant>) {
+        let ms = Duration::from_millis;
+        let age = now.duration_since(t.born).as_millis() as u64;
+        let gauge = t
+            .btn_deadline
+            .is_some_and(|(at, total)| now.duration_since(at) <= total);
+        let full = ttl.as_millis() as u64;
+        let fade_at = full.saturating_sub(FADE_MS);
+        let fading = !t.sticky && age >= fade_at;
+        // 그림마다 다른 번호대(움직임 종류가 바뀌는 순간에도 번호가 바뀐다).
+        if gauge || fading {
+            let n = age / FRAME_MS;
+            let at = t.born + ms((n + 1) * FRAME_MS);
+            return ((1 << 40) + n, Some(at));
+        }
+        if t.sticky {
+            return (0, None);
+        }
+        if !progress {
+            return (1, Some(t.born + ms(fade_at)));
+        }
+        let step = (full / 100).clamp(FRAME_MS, 250);
+        let n = age / step;
+        (
+            (2 << 40) + n,
+            Some(t.born + ms(((n + 1) * step).min(fade_at))),
+        )
     }
 
-    pub(crate) fn animating(&self) -> bool {
-        !self.items.is_empty()
+    /// 만료 제거 — (다시 그려야 하는가 · 다음에 깨울 시각). ★ 그림이 **바뀔 때만** true(T-575): 종전엔 카드가 있는 동안 늘 true라
+    /// 그리기 → 틱 → 그리기…가 쉬지 않고 돌아 CPU 한 코어를 썼다(고정 카드 = 닫을 때까지 · `runtoast`의 133차와 같은 규칙).
+    pub(crate) fn tick(&mut self, now: Instant) -> (bool, Option<Instant>) {
+        let (ttl, progress) = (self.ttl, self.progress);
+        let before = self.items.len();
+        self.items
+            .retain(|t| t.sticky || now.duration_since(t.born) < t.ttl.unwrap_or(ttl));
+        let mut redraw = std::mem::take(&mut self.dirty) || self.items.len() != before;
+        let mut next: Option<Instant> = None;
+        for t in &mut self.items {
+            let (n, at) = Self::frame_of(t, t.ttl.unwrap_or(ttl), progress, now);
+            if n != t.shown {
+                t.shown = n;
+                redraw = true;
+            }
+            if let Some(at) = at {
+                next = Some(next.map_or(at, |x| x.min(at)));
+            }
+        }
+        (redraw, next)
     }
 
     /// 점 아래 카드(index) — 누름/놓음 짝 맞추기용(동작은 [`Self::pick`]).
@@ -392,6 +454,7 @@ impl Toasts {
             return;
         }
         let t = self.items.remove(i);
+        self.dirty = true;
         if t.close_rect.contains(p) {
             return;
         }
@@ -423,7 +486,6 @@ impl Toasts {
 
         let lh = dc.text_height();
         let now = Instant::now();
-        let ttl_ms = self.ttl.as_millis().max(1) as f32;
         let mut y = bottom - gap;
         for t in self.items.iter_mut().rev() {
             // 고정 카드 = 늘 갓 태어난 것처럼(막대 가득 · 투명해지지 않음).
@@ -432,13 +494,15 @@ impl Toasts {
             } else {
                 now.duration_since(t.born)
             };
-            let left = self.ttl.saturating_sub(age).as_millis() as u64;
+            // ★ 수명 = 카드 것이 먼저(만료와 같은 값) — 전역 값으로 그리면 긴 수명의 버튼 카드가 3초 뒤 배경만 사라지고 글자가 남는다.
+            let ttl = t.ttl.unwrap_or(self.ttl);
+            let left = ttl.saturating_sub(age).as_millis() as u64;
             let fade = if left < FADE_MS {
                 left as f32 / FADE_MS as f32
             } else {
                 1.0
             };
-            let life = (age.as_millis() as f32 / ttl_ms).clamp(0.0, 1.0);
+            let life = (age.as_millis() as f32 / ttl.as_millis().max(1) as f32).clamp(0.0, 1.0);
             let a = self.alpha * life_alpha(life, self.fade_to, self.progress) * fade;
             // ★ 본문 단어 단위 줄바꿈(사용자 10-07 "토스트 내용이 길면 word wrap") — 폭 안에서 · 긴 토큰은 글자 단위 · 최대 6줄(마지막 …) ·
             //   높이 = 제목 1줄 + 본문 줄 수.
@@ -729,6 +793,60 @@ mod tests {
         assert_eq!(plain, "something odd");
     }
 
+    /// 60초 동안 호스트 루프처럼 "다음 시각까지 자고 틱"을 돌려 그리기 횟수를 센다(T-575).
+    fn redraws(ts: &mut Toasts, secs: u64) -> (usize, usize) {
+        let t0 = Instant::now();
+        let end = t0 + Duration::from_secs(secs);
+        let (mut now, mut draws, mut wakes) = (t0, 0, 0);
+        loop {
+            let (rd, next) = ts.tick(now);
+            draws += usize::from(rd);
+            wakes += 1;
+            // 같은 시각에 다시 불러도 그릴 것이 없다(그리기 → 틱 고리가 멈춘다).
+            assert!(!ts.tick(now).0);
+            match next {
+                Some(n) if n <= end => {
+                    assert!(n > now, "깨울 시각은 늘 앞");
+                    now = n;
+                }
+                _ => return (draws, wakes),
+            }
+        }
+    }
+
+    #[test]
+    fn tick_redraws_only_when_the_picture_changes() {
+        // 고정 카드 = 한 번 그리고 잔다.
+        let mut ts = Toasts::new();
+        ts.push_button_sticky(ToastKind::Info, "a", "b", "Go", "x.y");
+        assert_eq!(redraws(&mut ts, 60), (1, 1));
+        // 본문이 그대로면 안 그리고 · 바뀌면 한 번.
+        let now = Instant::now();
+        ts.set_body_for_action("x.y", "b");
+        assert!(!ts.tick(now).0);
+        ts.set_body_for_action("x.y", "c");
+        assert!(ts.tick(now).0);
+        // 지우면 한 번 그려 걷는다.
+        ts.dismiss_action("x.y");
+        assert_eq!(ts.tick(now), (true, None));
+        assert_eq!(ts.tick(now), (false, None));
+        // 60초 수명 = 250 ms마다(≤ 240) + 마지막 페이드 · 끝나면 걷는 그리기까지.
+        ts.push_action_ttl(ToastKind::Info, "a", "b", "x", Duration::from_secs(60));
+        let (draws, _) = redraws(&mut ts, 61);
+        assert!((200..=260).contains(&draws), "{draws}");
+        assert!(ts.items.is_empty());
+        // 남은 시간 막대를 끄면 페이드 전까지 안 그린다.
+        ts.configure_progress(false, 35, 30);
+        ts.push_action_ttl(ToastKind::Info, "a", "b", "x", Duration::from_secs(60));
+        let (draws, _) = redraws(&mut ts, 61);
+        assert!((8..=13).contains(&draws), "{draws}");
+        // 마감 게이지는 고정 카드에서도 움직이고 · 차면 멎는다.
+        ts.push_button_sticky(ToastKind::Warn, "a", "b", "Go", "x.y");
+        ts.set_button_deadline_for_action("x.y", Instant::now(), Duration::from_secs(3));
+        let (draws, _) = redraws(&mut ts, 60);
+        assert!((80..=95).contains(&draws), "{draws}");
+    }
+
     /// 수명 곡선: 시작 1.0 · 끝 `fade_to` · 단조 감소 · 초반은 완만(제곱 이징 — 절반 지점에서 4분의 1만 내려옴) · 꺼져 있으면 늘 1.0.
     #[test]
     fn life_alpha_curve() {
@@ -764,15 +882,19 @@ mod tests {
         let mut ts = Toasts::new();
         ts.configure(1000, 85);
         ts.push(ToastKind::Error, "a", "b");
-        assert!(ts.animating());
-        assert!(ts.tick(Instant::now()));
-        assert!(!ts.tick(Instant::now() + Duration::from_secs(2)));
+        assert!(!ts.items.is_empty());
+        assert!(ts.tick(Instant::now()).0);
+        // 만료 = 걷는 그리기 한 번 · 그 뒤에는 깨울 일이 없다.
+        assert_eq!(
+            ts.tick(Instant::now() + Duration::from_secs(2)),
+            (true, None)
+        );
         ts.push(ToastKind::Error, "a", "b");
         ts.items[0].rect = Rect::new(0, 0, 10, 10);
         // 놓을 때 동작(10-09): 점 아래 카드 → pick.
         let i = ts.hit(Point { x: 5, y: 5 }).expect("카드 위");
         ts.pick(i, Point { x: 5, y: 5 });
-        assert!(!ts.animating());
+        assert!(ts.items.is_empty());
         assert!(ts.hit(Point { x: 5, y: 5 }).is_none());
     }
 

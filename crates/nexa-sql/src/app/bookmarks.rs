@@ -278,7 +278,7 @@ impl App {
         self.toasts.push_action_ttl(
             toast::ToastKind::Info,
             body,
-            t(Msg::StBookmarkUndo).to_string(),
+            tf(Msg::StBookmarkUndo, &[&secs.to_string()]),
             "bookmark.undo_remove",
             Duration::from_secs(secs),
         );

@@ -378,7 +378,8 @@ impl ApplicationHandler<Wake> for App {
         if redraw {
             self.redraw();
         }
-        if self.toasts.tick(Instant::now()) {
+        let (rd, toasts_next) = self.toasts.tick(Instant::now());
+        if rd {
             self.redraw();
         }
         {
@@ -573,8 +574,7 @@ impl ApplicationHandler<Wake> for App {
             || self.editors.tooltip_pending()
             || self.zoom_hud.visible()
             || self.goto_walk.is_some()
-            || self.palette.animating()
-            || self.toasts.animating();
+            || self.palette.animating();
         // 애니메이션 프레임 간격 = 1000 / `ui.max_fps`(60 = 16ms · 30 = 33ms · 15 = 66ms · 향상 모드 30).
         let frame_ms = (1000 / self.settings.int("ui.max_fps").clamp(5, 240)).max(4) as u64;
         let mut next = if bars_live {
@@ -618,6 +618,9 @@ impl ApplicationHandler<Wake> for App {
             next = next.min(t);
         }
         if let Some(t) = self.run_toast_next {
+            next = next.min(t);
+        }
+        if let Some(t) = toasts_next {
             next = next.min(t);
         }
         // ★ L2 워머 다음 걸음(133차): 빠른 타이머 대신 `warm_idle_ms` 뒤 한 번만 깬다(`Explorer::background_wake_at`).
