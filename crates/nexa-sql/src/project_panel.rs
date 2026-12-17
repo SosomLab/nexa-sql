@@ -1305,6 +1305,7 @@ impl ProjectPanel {
         if needle.is_empty() {
             return;
         }
+        let t0 = Instant::now();
         // 빠른 길 = 옵션·구조 질의 없는 단순 포함(대소문자 무시) → 소문자 캐시 `contains`(할당 0) · 그 밖 = 노드 판정과 같은 술어.
         let simple = !self.filter.is_on(BtnKind::Word)
             && !self.filter.is_on(BtnKind::Regex)
@@ -1338,7 +1339,18 @@ impl ProjectPanel {
         } else {
             crate::filterbar::SearchState::Done
         });
+        let t_rows = Instant::now();
         self.rebuild_rows();
+        if crate::search_panel::trace_search() {
+            eprintln!(
+                "[search] filter us={} rows_us={} files={} hits={} nodes={}",
+                t0.elapsed().as_micros(),
+                t_rows.elapsed().as_micros(),
+                files.len() - from.min(files.len()),
+                self.index_hits,
+                self.nodes.len()
+            );
+        }
     }
 
     /// 색인 파일 하나를 노드 판정과 **같은 술어**로(옵션·경로·구조 질의) — 노드를 만들기 전이라 사실을 경로에서 만든다.

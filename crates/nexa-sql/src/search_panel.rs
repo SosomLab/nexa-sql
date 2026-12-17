@@ -205,6 +205,12 @@ fn fold_step(rows: &[Row], expanded: &dyn Fn(Row) -> bool, sel: usize, left: boo
     }
 }
 
+/// 진단(`NSQL_TRACE_SEARCH=1`): 검색 결과를 합치는 일이 UI 스레드를 얼마나 잡는지 stderr에 한 줄씩.
+pub(crate) fn trace_search() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("NSQL_TRACE_SEARCH").is_some())
+}
+
 pub(crate) struct SearchPanel {
     visible: bool,
     bounds: Rect,
@@ -800,6 +806,13 @@ impl SearchPanel {
                 });
             }
         }
+        if trace_search() {
+            eprintln!(
+                "[search] tabs us={} tabs={}",
+                t0.elapsed().as_micros(),
+                ctx.tabs.len()
+            );
+        }
         if spec.roots.is_empty() {
             self.rebuild_rows();
             self.status = tf(
@@ -860,8 +873,10 @@ impl SearchPanel {
         };
         let mut changed = false;
         let mut done = None;
+        let (t_poll, mut batches) = (Instant::now(), 0usize);
         while let Ok(b) = rx.try_recv() {
             changed = true;
+            batches += 1;
             match b {
                 Batch::Matches(ms) => {
                     let Some(first) = ms.first() else { continue };
@@ -945,7 +960,17 @@ impl SearchPanel {
             }
         }
         if changed {
+            let t_rows = Instant::now();
             self.rebuild_rows();
+            if trace_search() {
+                eprintln!(
+                    "[search] poll us={} rows_us={} batches={batches} files={} rows={}",
+                    t_poll.elapsed().as_micros(),
+                    t_rows.elapsed().as_micros(),
+                    self.files.len(),
+                    self.rows.len()
+                );
+            }
         }
         changed
     }
