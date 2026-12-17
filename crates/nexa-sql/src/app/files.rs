@@ -5,6 +5,9 @@
 use crate::*;
 use nexa_ctl::controls::ctxmenu::CtxItem;
 
+/// 파일 적재 막의 다시 그리기 간격.
+const LOAD_VEIL_STEP: Duration = Duration::from_millis(50);
+
 impl App {
     /// 저장하지 않은 탭을 닫으려 한다(X · Ctrl+W · 탭 메뉴 · 모두 닫기) — 설정 `editor.close_unsaved`: `ask` = 탭 옆 메뉴로 묻는다 ·
     /// `twice` = 종전의 2단 닫기.
@@ -882,6 +885,7 @@ impl App {
             name,
             total: limit.map_or(size, |n| n.min(size)),
             started: Instant::now(),
+            pace: pace::Pace::default(),
             prog,
             ready: None,
             shown_full: false,
@@ -949,8 +953,15 @@ impl App {
         for l in done {
             self.file_loaded(l);
         }
-        // 막이 보이는 동안만 계속 다시 그린다(다른 탭에서 일하는 중에는 프레임을 만들지 않는다).
-        if self.file_loads.iter().any(|j| j.tab == Some(active)) {
+        // 막이 보이는 동안만 · 정한 박자로(T-576) 다시 그린다(다른 탭에서 일하는 중에는 프레임을 만들지 않는다) ·
+        // 다 받았으면 100% 프레임을 바로.
+        let now = Instant::now();
+        let due = self
+            .file_loads
+            .iter_mut()
+            .find(|j| j.tab == Some(active))
+            .is_some_and(|j| j.ready.is_some() || j.pace.due(now, LOAD_VEIL_STEP));
+        if due {
             self.redraw();
         }
     }

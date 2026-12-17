@@ -92,6 +92,7 @@ mod metacache;
 mod objdetail;
 mod order_win;
 mod outline_panel;
+mod pace;
 mod palette;
 mod parwalk;
 mod pathvars_win;
@@ -2736,6 +2737,8 @@ struct LoadJob {
     /// 읽을 양(바이트 · "앞부분만"이면 그만큼).
     total: u64,
     started: Instant,
+    /// 진행 막을 다시 그리는 박자(T-576).
+    pace: pace::Pace,
     prog: std::sync::Arc<fileload::Progress>,
     /// 받았지만 아직 옮겨 넣지 않은 결과(100% 프레임을 기다린다).
     ready: Option<Result<fileload::Loaded, String>>,

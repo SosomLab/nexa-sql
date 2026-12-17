@@ -344,6 +344,8 @@ pub(crate) struct ConnWin {
     /// ★ 접속 중 막(사용자 09-19 "접속이 느리면 아무 메시지 없이 기다린다"): 창 전체를 반투명으로 덮고 입력을 막은 채
     /// 중앙에 대상·단계·경과를 보인다. 성공 = 단계 "접속됨" 뒤 창 닫힘 · 실패 = 막을 걷고 폼/상태줄에 사유.
     veil: Option<Veil>,
+    /// 막을 다시 그리는 박자(경과 시간 · 점 애니메이션 · T-576).
+    veil_pace: crate::pace::Pace,
     /// 툴팁 대상 + 머물기 시작 시각(아이콘 열·행 버튼 위 · 다국어 · 사용자 09-14).
     tip: Option<(TipTarget, Instant)>,
     /// 목록 모드 결과 안내(상세 패널이 닫혀 있을 때 목록 오른쪽 아래 · 사용자 09-16) — (프로필 이름, 상태).
@@ -431,6 +433,7 @@ impl ConnWin {
             session_pw: SessionPw,
             close_at: None,
             veil: None,
+            veil_pace: crate::pace::Pace::default(),
             tip: None,
             note: None,
             filter: TextBox::new(t(Msg::PhFilter)).with_clearable(),
@@ -720,8 +723,10 @@ impl ConnWin {
     fn tick_veil(&mut self, now: Instant) -> Option<Instant> {
         // 접속 중 막의 경과 시간·점 애니메이션(250ms).
         let veil_next = if self.veil.is_some() && self.window.is_some() {
-            self.redraw();
-            Some(now + Duration::from_millis(250))
+            if self.veil_pace.due(now, Duration::from_millis(250)) {
+                self.redraw();
+            }
+            self.veil_pace.next()
         } else {
             None
         };
