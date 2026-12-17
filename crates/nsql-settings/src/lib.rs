@@ -6211,6 +6211,18 @@ pub const REGISTRY: &[Entry] = &[
         // 기본 = SSD 기준 8 MB(한 파일 읽기 ≈ 16 ms @ 500 MB/s) · 향상 모드 = HDD 기준 2 MB(≈ 17 ms @ 120 MB/s + 탐색) — docs/72 §4-1(09-28).
         default: "8192",
     },
+    // ★ 결과 상한(D-598 · docs/135 §6): 넘으면 검색을 멈추고 "더 있음"을 알린다 · [모두 바꾸기]는 막는다 · 0 = 제한 없음.
+    Entry {
+        key: "search.max_matches",
+        cat: Msg::CatFindInFiles,
+        label: nsql_i18n::area::SearchCapMsg::LblMax.msg(),
+        desc: nsql_i18n::area::SearchCapMsg::DescMax.msg(),
+        kind: SettingKind::Int {
+            min: 0,
+            max: 10_000_000,
+        },
+        default: "100000",
+    },
     Entry {
         key: "search.threads",
         cat: Msg::CatFindInFiles,
@@ -10310,6 +10322,7 @@ pub const ADVANCED: &[&str] = &[
     "connect.max_concurrent",
     "ssh.command",
     // 스레드·캐시·프로세스
+    "search.max_matches",
     "search.threads",
     "project.scan_threads",
     "search.gitignore",

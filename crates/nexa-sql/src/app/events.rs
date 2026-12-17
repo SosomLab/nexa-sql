@@ -1154,6 +1154,14 @@ impl App {
                 },
                 Instant::now(),
             );
+            if let RunEvent::Begin {
+                index,
+                server: true,
+                ..
+            } = &ev
+            {
+                self.sess.watch.begin(self.sess.last_run_items.get(*index));
+            }
             match ev {
                 RunEvent::Begin {
                     index,

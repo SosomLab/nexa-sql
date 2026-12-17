@@ -43,10 +43,10 @@ impl WatchKey {
         })
     }
 
-    /// 늘 한 행 — `메타 세션의 인스턴스|상태|마지막 상태 변화 뒤 초`(행이 없으면 뒤 두 칸이 빈다).
+    /// 늘 한 행 — `메타 세션의 인스턴스|상태|마지막 상태 변화 뒤 초|serial#|노드 번호`(세션이 없으면 첫 칸만).
     pub(crate) fn sql(&self) -> String {
         format!(
-            "SELECT {INSTANCE_SQL} || '|' || (SELECT status || '|' || last_call_et FROM v$session WHERE sid = {} AND audsid = {}) FROM dual",
+            "SELECT {INSTANCE_SQL} || '|' || (SELECT status || '|' || last_call_et || '|' || serial# || '|' || SYS_CONTEXT('USERENV','INSTANCE') FROM v$session WHERE sid = {} AND audsid = {}) FROM dual",
             self.sid, self.audsid
         )
     }
@@ -70,6 +70,62 @@ impl WatchKey {
     }
 }
 
+/// 서버 세션을 끝내는 데 필요한 나머지(D-596) — `serial#`과 RAC 노드 번호.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ServerId {
+    serial: u64,
+    node: u64,
+}
+
+impl ServerId {
+    /// [`WatchKey::sql`]의 행에서(세션이 없거나 꼴이 다르면 None).
+    fn read(row: &str) -> Option<Self> {
+        let mut p = row.split('|').skip(3).map(|s| s.trim().parse().ok());
+        Some(ServerId {
+            serial: p.next()??,
+            node: p.next()??,
+        })
+    }
+}
+
+/// 토스트 [종료 문장 열기]의 동작 접두 — 뒤는 `앱 세션 id:sid:serial#:audsid:노드`(접속을 버린 뒤에도 누를 수 있게 값을 싣는다).
+pub(crate) const KILL_ACT: &str = "runwatch.kill:";
+
+/// 동작 글 → (앱 세션 id, 새 탭에 넣을 스크립트). 숫자만 받는다.
+fn kill_script(act: &str) -> Option<(u64, String)> {
+    let v: Vec<u64> = act
+        .strip_prefix(KILL_ACT)?
+        .split(':')
+        .map(|s| s.parse().ok())
+        .collect::<Option<_>>()?;
+    let [sess, sid, serial, audsid, node] = v[..] else {
+        return None;
+    };
+    Some((
+        sess,
+        format!(
+            "-- {}\nSELECT sid, serial#, status, last_call_et, username, program\n  FROM v$session\n WHERE sid = {sid} AND serial# = {serial} AND audsid = {audsid};\n\n-- {}\nALTER SYSTEM KILL SESSION '{sid},{serial},@{node}' IMMEDIATE;\n",
+            t(RunWatchMsg::KillCheck.into()),
+            t(RunWatchMsg::KillNote.into()),
+        ),
+    ))
+}
+
+/// 안에서 스스로 커밋했을 수 있는 문장인가 — 프로시저 호출 · 익명 블록(D-595). 일반 DML은 COMMIT이 따로 가므로 아니다.
+fn self_commits(stmt: &str) -> bool {
+    stmt.trim_start().starts_with("<<")
+        || matches!(
+            nsql_core::first_keyword(stmt).as_str(),
+            "BEGIN" | "DECLARE" | "CALL" | "EXEC" | "EXECUTE"
+        )
+}
+
+/// 같은 문장인지 견줄 꼴(끝의 `;` · `/` · 공백 차이는 같은 문장).
+fn stmt_key(stmt: &str) -> &str {
+    stmt.trim()
+        .trim_end_matches(|c: char| c.is_whitespace() || c == ';' || c == '/')
+}
+
 /// 서버가 본 내 세션.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ServerCall {
@@ -84,10 +140,13 @@ pub(crate) enum ServerCall {
 }
 
 /// 감시 응답 — (세션 id, 실행 번호, 본 것 또는 오류).
-pub(crate) type WatchResult = (u64, u64, Result<ServerCall, String>);
+pub(crate) type WatchResult = (u64, u64, Result<(ServerCall, Option<ServerId>), String>);
 
 /// 메타 스레드에서 한 문장.
-pub(crate) fn watch_query(s: &mut dyn Session, key: &WatchKey) -> Result<ServerCall, String> {
+pub(crate) fn watch_query(
+    s: &mut dyn Session,
+    key: &WatchKey,
+) -> Result<(ServerCall, Option<ServerId>), String> {
     let r = s
         .execute(&nsql_core::ExecRequest {
             sql: key.sql(),
@@ -98,7 +157,10 @@ pub(crate) fn watch_query(s: &mut dyn Session, key: &WatchKey) -> Result<ServerC
         .first()
         .and_then(|rs| rs.rows.first())
         .and_then(|row| row.first())
-        .map_or(ServerCall::Unknown, |v| key.read(&v.display())))
+        .map_or((ServerCall::Unknown, None), |v| {
+            let row = v.display();
+            (key.read(&row), ServerId::read(&row))
+        }))
 }
 
 /// 실행을 끝내는 이유.
@@ -140,6 +202,10 @@ pub(crate) struct RunWatch {
     seen: bool,
     strikes: u8,
     told: bool,
+    /// 지금 도는 문장(스스로 커밋할 수 있는 것만).
+    cur: Option<String>,
+    /// 응답이 유실된 그런 문장 — 같은 문장의 첫 재실행은 한 번 더 묻는다(D-595). 접속을 버려도 남는다.
+    lost: Option<String>,
 }
 
 impl RunWatch {
@@ -157,7 +223,35 @@ impl RunWatch {
             seen: false,
             strikes: 0,
             told: false,
+            cur: None,
+            lost: None,
         }
+    }
+
+    /// 서버행 문장 시작 — [`Self::event`] 뒤에.
+    pub(crate) fn begin(&mut self, stmt: Option<&String>) {
+        self.cur = stmt
+            .filter(|s| self_commits(s))
+            .map(|s| stmt_key(s).to_string());
+    }
+
+    /// 응답이 유실됐다 — 재실행 때 물을 문장으로 적어 둔다.
+    fn mark_lost(&mut self) {
+        if self.cur.is_some() {
+            self.lost = self.cur.take();
+        }
+    }
+
+    /// 이 실행이 응답이 유실된 문장을 다시 보내는가(`whole` = 한 항목으로 보낼 때의 본문).
+    pub(crate) fn repeats_lost(&self, items: &[String], whole: &str) -> bool {
+        self.lost
+            .as_deref()
+            .is_some_and(|l| stmt_key(whole) == l || items.iter().any(|i| stmt_key(i) == l))
+    }
+
+    /// 사용자가 확인하고 다시 실행했다.
+    pub(crate) fn lost_confirmed(&mut self) {
+        self.lost = None;
     }
 
     pub(crate) fn set_key(&mut self, id: &str) {
@@ -186,6 +280,11 @@ impl RunWatch {
     pub(crate) fn event(&mut self, call: Option<bool>, now: Instant) {
         if let Some(c) = call {
             self.in_call = c;
+            // 문장이 끝났다 = 결과를 안다(늦게라도 온 응답이면 물을 것이 없다).
+            let ended = self.cur.take();
+            if ended.is_some() && !c && self.lost == ended {
+                self.lost = None;
+            }
         }
         self.last_event = now;
         self.strikes = 0;
@@ -307,7 +406,7 @@ impl App {
     fn run_watch_apply(
         &mut self,
         run: u64,
-        r: Result<ServerCall, String>,
+        r: Result<(ServerCall, Option<ServerId>), String>,
         every: u64,
         auto: bool,
         front: bool,
@@ -320,7 +419,7 @@ impl App {
         {
             return false;
         }
-        let seen = match r {
+        let (seen, server) = match r {
             Ok(s) => s,
             Err(e) => {
                 // 메타 세션 쪽 네트워크 오류는 다음 차례에 다시 · 그 밖(권한 없음)은 이 접속에서 끈다.
@@ -340,15 +439,16 @@ impl App {
         match self.sess.watch.judge(seen, quiet, every, safe) {
             Act::None => return false,
             Act::Tell => {
+                // 응답이 늦게라도 오면 문장 끝 사건이 지운다 · 사용자가 접속을 끊으면 재실행 때 묻는다.
+                let cur = self.sess.watch.cur.clone();
+                self.sess.watch.mark_lost();
+                self.sess.watch.cur = cur;
+                let kill = self.kill_act(server);
                 let body = tf(RunWatchMsg::ReplyLostManual.into(), &[&self.sess.desc]);
                 self.log_win
                     .push(LogEntry::new(LogKind::Error, body.clone()));
                 self.sess.status = body.clone();
-                self.toasts.push(
-                    toast::ToastKind::Warn,
-                    t(RunWatchMsg::Title.into()).to_string(),
-                    body,
-                );
+                self.lost_toast(t(RunWatchMsg::Title.into()), body, kill);
             }
             Act::Release(lost) => {
                 let short = t(match lost {
@@ -367,6 +467,13 @@ impl App {
                         self.sess.watch.key.as_ref().map_or("?", |k| &k.sid),
                     ],
                 );
+                // 서버에 남는 세션은 응답 유실뿐이다(없음 · KILL은 서버가 이미 치운다).
+                let kill = match lost {
+                    Lost::Reply => self.kill_act(server),
+                    Lost::Gone | Lost::Killed => None,
+                };
+                // 세션이 사라진 것도 응답을 못 받은 것이다 — 그 전에 끝나 커밋했을 수 있다.
+                self.sess.watch.mark_lost();
                 // 카드는 "중지됨"이 아니라 이유로 끝낸다(뒤의 마감은 이미 끝난 카드를 건드리지 않는다).
                 self.run_toast.finish(
                     self.sess.run_card,
@@ -379,14 +486,57 @@ impl App {
                     .push(LogEntry::new(LogKind::Error, body.clone()));
                 self.output_push(self.sess.run_editor, crate::output::OutKind::Error, &body);
                 self.sess.status = body.clone();
-                self.toasts
-                    .push(toast::ToastKind::Warn, short.to_string(), body);
+                self.lost_toast(short, body, kill);
                 self.sync_run_stmt_button();
                 self.sync_sess_ui();
             }
         }
         self.redraw();
         true
+    }
+
+    /// 남은 서버 세션의 [종료 문장 열기] 동작 글(serial#을 모르면 None).
+    fn kill_act(&self, server: Option<ServerId>) -> Option<String> {
+        let (k, s) = (self.sess.watch.key.as_ref()?, server?);
+        Some(format!(
+            "{KILL_ACT}{}:{}:{}:{}:{}",
+            self.sess.id, k.sid, s.serial, k.audsid, s.node
+        ))
+    }
+
+    fn lost_toast(&mut self, title: &str, body: String, kill: Option<String>) {
+        let kind = toast::ToastKind::Warn;
+        match kill {
+            Some(act) => {
+                self.toasts
+                    .push_button(kind, title, body, t(RunWatchMsg::BtnKill.into()), &act)
+            }
+            None => self.toasts.push(kind, title, body),
+        }
+    }
+
+    /// 토스트 [종료 문장 열기](D-596): 확인 조회 + 종료 문장을 **새 탭에 넣기만** 한다(실행은 사용자).
+    pub(crate) fn open_kill_script(&mut self, act: &str) {
+        let Some((sess, text)) = kill_script(act) else {
+            return;
+        };
+        let Some(spec) = self
+            .all_sess()
+            .find(|s| s.id == sess)
+            .and_then(|s| s.spec.clone())
+        else {
+            return;
+        };
+        let before = self.editors.active_id();
+        self.new_tab_on(&spec);
+        // 탭 상한에 걸려 새 탭이 안 생겼으면 보던 탭의 글을 건드리지 않는다.
+        if self.editors.active_id() == before {
+            return;
+        }
+        self.ed_mut()
+            .replace_range(0, 0, &text, &mut crate::Invalidations::default());
+        self.sess.status = t(RunWatchMsg::KillOpened.into()).to_string();
+        self.redraw();
     }
 }
 
@@ -427,6 +577,72 @@ mod tests {
         assert_eq!(k.read("1|CACHED|0"), ServerCall::Unknown);
         // 메타 세션이 다른 노드 = "없음"이 아니라 모름.
         assert_eq!(k.read("2|"), ServerCall::Unknown);
+        assert_eq!(k.read("1|INACTIVE|45|77|2"), ServerCall::Idle(45));
+        assert_eq!(
+            ServerId::read("1|INACTIVE|45|77|2"),
+            Some(ServerId {
+                serial: 77,
+                node: 2
+            })
+        );
+        assert_eq!(ServerId::read("1|"), None);
+    }
+
+    #[test]
+    fn kill_script_takes_numbers_only() {
+        let (sess, text) = kill_script("runwatch.kill:4:513:77:35378:2").expect("act");
+        assert_eq!(sess, 4);
+        assert!(text.contains("ALTER SYSTEM KILL SESSION '513,77,@2' IMMEDIATE;"));
+        assert!(text.contains("sid = 513 AND serial# = 77 AND audsid = 35378;"));
+        for bad in [
+            "runwatch.kill:4:513:77:35378",
+            "runwatch.kill:4:513:77:35378:2:9",
+            "runwatch.kill:4:513:7' OR:35378:2",
+            "other:4:513:77:35378:2",
+        ] {
+            assert!(kill_script(bad).is_none(), "{bad}");
+        }
+    }
+
+    /// D-595: 응답이 유실된 프로시저·블록만 다시 보낼 때 묻는다 · 결과를 알게 되면 묻지 않는다.
+    #[test]
+    fn lost_procedure_is_asked_again_until_its_result_is_known() {
+        let run = |w: &mut RunWatch, s: &str| {
+            w.start(&[s.into()], Instant::now());
+            w.event(Some(true), Instant::now());
+            w.begin(Some(&s.to_string()));
+        };
+        let again = |w: &RunWatch, s: &str| w.repeats_lost(&[s.to_string()], "");
+        let mut w = watch();
+        for dml in [
+            "UPDATE t SET a = 1",
+            "SELECT 1 FROM dual",
+            "CREATE PROCEDURE p IS",
+        ] {
+            run(&mut w, dml);
+            w.mark_lost();
+            assert!(!again(&w, dml), "{dml}");
+        }
+        for p in [
+            "EXEC p(1)",
+            "begin p; end;",
+            "/* c */ DECLARE x INT; BEGIN NULL; END;",
+            "call p()",
+        ] {
+            run(&mut w, p);
+            w.mark_lost();
+            w.forget(); // 접속을 버려도 남는다
+            assert!(again(&w, p) && again(&w, &format!("  {p};\n/")), "{p}");
+            assert!(w.repeats_lost(&[], p), "{p}");
+            assert!(!again(&w, "EXEC other"), "{p}");
+        }
+        // 다른 문장이 끝나도 남고 · 같은 문장의 결과가 오면 지운다.
+        run(&mut w, "EXEC other");
+        w.event(Some(false), Instant::now());
+        assert!(again(&w, "call p()"));
+        run(&mut w, "call p()");
+        w.event(Some(false), Instant::now());
+        assert!(!again(&w, "call p()"));
     }
 
     #[test]

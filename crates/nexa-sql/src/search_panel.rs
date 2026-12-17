@@ -18,6 +18,7 @@ use nexa_ctl::draw::{DrawCtx, FontSlot};
 use nexa_ctl::geom::{Point, Rect};
 use nexa_ctl::theme::Theme;
 use nexa_ctl::{Control, InputEvent, Invalidations, Key as CtlKey, ScrollBars, TextBox, Widget};
+use nsql_i18n::area::SearchCapMsg;
 use nsql_i18n::{t, tf, Msg};
 use nsql_search::{search_text_clip, Batch, CancelHandle, Matcher, Search, SearchOpts, SkipReason};
 use std::path::{Path, PathBuf};
@@ -128,6 +129,8 @@ pub(crate) struct SearchCtx {
     /// 범위 상자가 비었을 때의 폴더 루트(작업 모드별 · 파일 모드 = 없음 · 폴더 = 그 폴더 · 프로젝트 = 프로젝트 폴더 + 추가 폴더).
     pub default_roots: Vec<PathBuf>,
     pub max_file_kb: usize,
+    /// 일치 수 상한(`search.max_matches` · 0 = 없음).
+    pub max_matches: usize,
     pub threads: usize,
     pub gitignore: bool,
     /// 설정 `search.excludes`(콤마 구분).
@@ -255,6 +258,8 @@ pub(crate) struct SearchPanel {
     by_path: std::collections::HashMap<PathBuf, usize>,
     /// 지금까지의 일치 수(모든 파일).
     total: usize,
+    /// 상한에서 멈춘 결과다 — 목록에 없는 파일이 있을 수 있어 [모두 바꾸기]를 막는다(D-598).
+    truncated: bool,
     /// 행을 다음에 다시 짤 시각 — 행이 많아 짜는 데 오래 걸리면 그만큼 드물게(끝에는 늘 한 번).
     rows_due: Option<Instant>,
     job: Option<(Receiver<Batch>, CancelHandle, Instant)>,
@@ -416,6 +421,7 @@ impl SearchPanel {
             tab_paths: std::collections::HashSet::new(),
             by_path: std::collections::HashMap::new(),
             total: 0,
+            truncated: false,
             rows_due: None,
             last_click: None,
             dblclick_ms: 400,
@@ -795,6 +801,10 @@ impl SearchPanel {
         self.matcher = Matcher::new(&q, self.case(), self.word(), self.regex()).ok();
         let t0 = Instant::now();
         let mut tab_matches = 0usize;
+        let cap = match ctx.max_matches {
+            0 => usize::MAX,
+            n => n,
+        };
         if spec.open_tabs {
             for (id, label, text, path) in &ctx.tabs {
                 // 포함/제외 패턴은 열린 탭에도(폴더 걷기와 같은 규칙 · 사용자 09-23 "+*.yaml인데 .sql 탭이 남는다") — 파일 탭은 경로 ·
@@ -807,7 +817,9 @@ impl SearchPanel {
                 if !nsql_search::path_allowed_case(&spec.includes, &exc, &rel, self.where_case()) {
                     continue;
                 }
-                let ms = search_text_clip(text, label, &matcher, LINE_CLIP);
+                let (ms, cut) =
+                    search_text_clip(text, label, &matcher, LINE_CLIP, cap - tab_matches);
+                self.truncated |= cut;
                 if let Some(p) = path {
                     self.tab_paths.insert(p.clone());
                 }
@@ -835,10 +847,12 @@ impl SearchPanel {
                 ctx.tabs.len()
             );
         }
-        if spec.roots.is_empty() {
+        // 탭만으로 상한을 채웠으면 폴더는 훑지 않는다(상한이 딱 찬 경우도 폴더를 안 봤으니 "더 있음").
+        self.truncated |= !spec.roots.is_empty() && tab_matches >= cap;
+        if spec.roots.is_empty() || self.truncated {
             self.rebuild_rows();
             self.status = tf(
-                Msg::StSearchDone,
+                self.done_msg(),
                 &[
                     &ctx.tabs.len().to_string(),
                     &tab_matches.to_string(),
@@ -863,6 +877,10 @@ impl SearchPanel {
             pattern_case: self.where_case(),
             transcode: ctx.transcode,
             line_clip: LINE_CLIP,
+            max_matches: match ctx.max_matches {
+                0 => 0,
+                n => n - tab_matches,
+            },
         };
         match Search::spawn(opts) {
             Ok((rx, cancel)) => {
@@ -891,10 +909,25 @@ impl SearchPanel {
         }
     }
 
+    /// 끝난 검색의 상태 글 — 상한에서 멈췄으면 "더 있음".
+    fn done_msg(&self) -> Msg {
+        if self.truncated {
+            SearchCapMsg::StCapped.into()
+        } else {
+            Msg::StSearchDone
+        }
+    }
+
+    /// 상한에서 멈춘 결과인가(호스트의 [모두 바꾸기] 판정).
+    pub(crate) fn truncated(&self) -> bool {
+        self.truncated
+    }
+
     fn clear_files(&mut self) {
         self.files.clear();
         self.by_path.clear();
         self.total = 0;
+        self.truncated = false;
         self.rows_due = None;
     }
 
@@ -959,11 +992,12 @@ impl SearchPanel {
         if let Some(p) = done {
             let secs = format!("{:.2}", t0.elapsed().as_secs_f32());
             let total = self.total;
-            self.status = if total == 0 {
+            self.truncated |= p.truncated;
+            self.status = if total == 0 && !self.truncated {
                 tf(Msg::StSearchNone, &[&p.files_searched.to_string(), &secs])
             } else {
                 tf(
-                    Msg::StSearchDone,
+                    self.done_msg(),
                     &[&p.files_searched.to_string(), &total.to_string(), &secs],
                 )
             };
@@ -1825,6 +1859,7 @@ mod tests {
             current_dir: None,
             default_roots: vec![dir.clone()],
             max_file_kb: 1024,
+            max_matches: 0,
             threads: 4,
             gitignore: false,
             excludes: Vec::new(),
@@ -1842,6 +1877,33 @@ mod tests {
         assert_eq!(p.rows.len(), 40 + sum);
         let m = &p.files[1].matches[0];
         assert_eq!((m.col, m.len, &*m.text), (2, 5, "가 cd ef"));
+        assert!(!p.truncated());
+        // 상한(D-598): 탭 1 + 폴더 = 딱 그만큼 · "더 있음"이 서고 · 탭만으로 차면 폴더를 훑지 않는다 · 다음 검색에서 풀린다.
+        for (max, want, cut) in [(200, 200, true), (1, 1, true), (0, 39 * 70 + 1, false)] {
+            p.start(SearchCtx {
+                tabs: vec![(7, "f0".into(), "cd one\n".into(), Some(dir.join("f0.sql")))],
+                current_dir: None,
+                default_roots: vec![dir.clone()],
+                max_file_kb: 1024,
+                max_matches: max,
+                threads: 4,
+                gitignore: false,
+                excludes: Vec::new(),
+                transcode: None,
+            });
+            let t0 = Instant::now();
+            while p.searching() && t0.elapsed().as_secs() < 20 {
+                p.poll();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            // f0은 열린 탭이라 폴더 쪽 일치를 버린다 → 그만큼 모자랄 수 있다.
+            assert!(
+                p.total <= want && p.total + 70 >= want,
+                "{max}: {}",
+                p.total
+            );
+            assert_eq!(p.truncated(), cut, "{max}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -356,13 +356,16 @@ impl App {
         let confirm_window = Duration::from_millis(
             self.settings.int("run.prod_confirm_ms").clamp(500, 30_000) as u64,
         );
+        // ★ 응답이 유실된 프로시저·블록의 첫 재실행(D-595 · docs/134): 이미 커밋됐을 수 있어 운영 여부 · 설정과 무관하게 한 번 묻는다.
+        let again = !pre_confirmed && self.sess.watch.repeats_lost(&needed, &src);
         if !pre_confirmed
-            && sessions::prod_confirm_needed(
-                prod,
-                self.settings.flag("run.prod_confirm"),
-                self.sess.dialect,
-                &e3_items,
-            )
+            && (again
+                || sessions::prod_confirm_needed(
+                    prod,
+                    self.settings.flag("run.prod_confirm"),
+                    self.sess.dialect,
+                    &e3_items,
+                ))
         {
             // ★ 키 = 본문 + 실행 방식(11-14): 문장 실행으로 건 확인은 문장 실행으로만 · 전체 실행은 전체 실행으로만 통과한다.
             let key = sessions::prod_arm_key(nexa_fs::watch::content_hash(src.as_bytes()), all);
@@ -378,17 +381,23 @@ impl App {
                 // ★ 툴바 = **무장을 건 쪽** Run 항목 하나만 빨간 무장 + 게이지(10-23 2단 통일 · 11-14 방식별 · 틱이 갱신·만료).
                 self.prod_arm_ui();
                 let secs = (confirm_window.as_millis() as f64 / 1000.0).to_string();
-                self.sess.status = tf(Msg::StProdConfirm, &[&secs]);
-                self.toasts.push(
-                    toast::ToastKind::Error,
-                    t(Msg::StProdConfirmTitle),
-                    tf(Msg::StProdConfirm, &[&secs]),
-                );
+                let (title, body): (Msg, Msg) = if again {
+                    let w = nsql_i18n::area::RunWatchMsg::AgainTitle;
+                    (w.into(), nsql_i18n::area::RunWatchMsg::Again.into())
+                } else {
+                    (Msg::StProdConfirmTitle, Msg::StProdConfirm)
+                };
+                let body = tf(body, &[&secs]);
+                self.sess.status = body.clone();
+                self.toasts.push(toast::ToastKind::Error, t(title), body);
                 self.redraw();
                 return;
             }
             self.sess.prod_armed = None;
             self.prod_arm_ui();
+            if again {
+                self.sess.watch.lost_confirmed();
+            }
         }
         // ★ 객체 변경 전 백업(114 §7-2 · 사용자 10-15): DROP · CREATE OR REPLACE/ALTER · TRUNCATE/RENAME 대상이 있으면 현재 DDL을
         //   먼저 파일로 받고(탐색기 메타 스레드 · 비동기) 끝나면 같은 인자로 재진입한다(건너뜀 깃발 = 재진입 · 삭제 창).

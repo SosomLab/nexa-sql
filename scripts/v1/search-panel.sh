@@ -5,6 +5,7 @@
 #   p3 1 MB 한 줄 파일(일치 40건)            → 40건 전부
 #   p4 CRLF 파일 + 줄 끝까지 닿는 정규식(`cd.*`) → 앱이 죽지 않고 1건(정규식 스위치 = AI 도구 길 · 결과 합치기는 같은 `SearchPanel::poll`)
 #   p5 **화면에 없는 검색**(AI 도구 · 패널 안 엶 · 캐럿 깜빡임 끔 = 깨우는 사건 없음) → 전체 건수로 답한다(12-18 회귀: 일부만 받고 멈춰 답이 없었음)
+#   p6 결과 상한(D-598 · search.max_matches=500)  → 정확히 500건에서 멈추고 "더 있음" · [모두 바꾸기]를 막고 파일을 건드리지 않는다
 #   f1 한 폴더 3,000개에서 필터(`order` 1,500 · `order_0000` 5 · 없는 글 0) → hits가 정확하다
 #   f2 **열거 중 필터**(하위 폴더 하나에 8,000개 · 열자마자 · 일치 4,000) → 여러 번에 나눠 들어와도 열거가 끝난 뒤 hits가 전체와 같다
 #   필터 판정 = `NSQL_TRACE_SEARCH=1`의 `[search] filter … hits=` 줄(글 하나에 줄이 여러 개로 나뉘어도 마지막 줄).
@@ -47,6 +48,14 @@ expect_not "p4-no-panic" "$V1_OUT/sp-crlf.stderr" "panicked"
 v1_home en; v1_set "editor.caret_blink=off"
 v1_gui sp-hidden "@after:1500:ai.tool:search_files|query=needle;where=$W/wide|$O/sp-5.txt,@after:9000:file.exit" 20
 expect "p5-hidden-search-answers-all" "$V1_OUT/sp-5.txt" "80000 match(es) in 8000 file(s)"
+
+v1_home en; v1_set "search.max_matches=500"
+sum_before=$(cat "$WK"/many/*.sql | cksum)
+v1_gui sp-cap "@after:1000:view.search,@after:1500:search.run:needle|$W/many,@after:5000:search.dump:$O/sp-6.txt,@after:5500:search.replace_all:CHANGED,@after:6500:status.dump:$O/sp-6s.txt,@after:7000:file.exit" 20
+expect_eq "p6-stops-at-limit" "$(hits "$V1_OUT/sp-6.txt")" 500
+expect "p6-says-more-exist" "$V1_OUT/sp-6.txt" "stopped at 500 matches, more exist"
+expect "p6-replace-all-blocked" "$V1_OUT/sp-6s.txt" "Replace All was not run"
+expect_eq "p6-files-untouched" "$(cat "$WK"/many/*.sql | cksum)" "$sum_before"
 
 # 필터마다 앱을 따로 띄운다(stderr의 마지막 hits = 그 글의 결과) — <꼬리표> <글> <필터를 넣는 시각 ms> <기대 hits> [트리 · 기본 many]
 filter_case() {

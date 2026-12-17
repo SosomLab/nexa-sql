@@ -4,6 +4,7 @@
 #   ① 대조: 감시 간격보다 긴 정상 실행은 끊지 않는다 ② 응답 유실(자동 커밋) = 실행을 끝낸다 ③ 다른 세션의 KILL = 실행을 끝낸다
 #   ④ 응답 유실(수동 커밋) = 알리기만 하고 접속을 지킨다 ⑤ ② 뒤 다음 실행 = 재접속해 결과가 나온다
 #   ⑥ 감시 끔 = 종전 동작(끝없이 실행 중) 재현 ⑦ 전용 세션(편집기 CONNECT)도 ②와 같다 ⑧ 자동 커밋 UPDATE
+#   ⑨ 응답이 유실된 블록의 재실행 = 한 번 더 묻는다 ⑩ 토스트 [종료 문장 열기] = 새 탭에 넣기만
 # 사용: scripts/run-watch-e2e.sh [-c <컨테이너>] [-e <앱>] [-d thin|oci]
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; . "$ROOT/scripts/lib/timeout.sh"
@@ -35,6 +36,11 @@ chk "② 응답 유실 = 실행을 끝냄(상태줄)" 'response never arrived' "
 cat "$OUT"/lost/toast*.txt > "$OUT/lost/toasts.txt"; chk "② 토스트" 'response was lost' "$OUT/lost/toasts.txt"
 chk "② Output" 'response never arrived' "$OUT/lost/o1.txt"
 chk "⑤ 다음 실행 = 재접속 뒤 조회" '1 row' "$OUT/lost/o2.txt"
+# ⑨ 응답이 유실된 블록을 다시 실행하면 묻고 같은 실행을 되풀이하면 나간다(D-595) · ⑩ [종료 문장 열기] = 새 탭에 넣기만(D-596)
+app again on 60 '@connected:@after:22000:toast.action,@connected:@after:23000:editor.dump:%/kill.sql,@connected:@after:24000:open:%/a.sql,@connected:@after:26000:run.all,@connected:@after:26700:toast.dump:%/ask.txt,@connected:@after:26800:output.dump:%/ask-out.txt,@connected:@after:27500:run.all,@connected:@after:29000:status.dump:%/go.txt' $'BEGIN /*LOSTME*/ DBMS_SESSION.SLEEP(3); END;\n/'
+chk "⑨ 같은 블록 재실행 = 먼저 묻는다" 'may already have committed' "$OUT/again/ask.txt"
+chk "⑨ 되풀이하면 나간다" 'Running' "$OUT/again/go.txt"
+chk "⑩ 종료 문장 = 새 탭" "ALTER SYSTEM KILL SESSION '[0-9]+,[0-9]+,@[0-9]+' IMMEDIATE" "$OUT/again/kill.sql"
 ( sleep 12; echo "BEGIN FOR r IN (SELECT sid, serial# s FROM v\$session WHERE username='NEXA' AND status='ACTIVE' AND event LIKE 'PL/SQL lock timer%') LOOP EXECUTE IMMEDIATE 'ALTER SYSTEM KILL SESSION '''||r.sid||','||r.s||''''; END LOOP; END;
 /" | sys > "$OUT/kill.txt" 2>&1 ) &
 app killed on 52 '@connected:@after:34000:status.dump:%/st.txt' $'BEGIN /*LOSTME*/ DBMS_SESSION.SLEEP(300); END;\n/'

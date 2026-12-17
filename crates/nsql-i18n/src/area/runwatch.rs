@@ -28,6 +28,24 @@ crate::area_msgs! {
             "{0}: the server is no longer running this statement, but its response has not arrived. This session may hold uncommitted changes, so it was left connected. Press Stop twice to drop the connection (uncommitted changes are lost).",
             "{0}: 서버는 이 문장을 더는 돌리지 않는데 응답이 오지 않았습니다. 미커밋 변경이 있을 수 있어 접속을 끊지 않았습니다. 중지를 두 번 누르면 접속을 끊습니다(미커밋 변경은 사라짐)."
         ],
+        BtnKill => ["Open Kill Statement", "종료 문장 열기"],
+        KillCheck => [
+            "Server session left behind by the lost response. Check that it is still there and is the right one.",
+            "응답이 유실돼 서버에 남은 세션입니다. 아직 있는지, 맞는 세션인지 먼저 확인하세요."
+        ],
+        KillNote => [
+            "Ends that session: its uncommitted changes are rolled back and its locks are released. Needs the ALTER SYSTEM privilege.",
+            "그 세션을 끝냅니다. 커밋하지 않은 변경은 롤백되고 잠금이 풀립니다. ALTER SYSTEM 권한이 필요합니다."
+        ],
+        KillOpened => [
+            "Opened the kill statement in a new tab. It was not run.",
+            "종료 문장을 새 탭에 열었습니다. 실행하지는 않았습니다."
+        ],
+        AgainTitle => ["This may already have been applied", "이미 반영됐을 수 있는 실행"],
+        Again => [
+            "The response to this procedure or block was lost last time, so it may already have committed its changes. Check the data first. To run it anyway, run it again the same way within {0}s.",
+            "지난번 이 프로시저(블록)의 응답이 유실되어 변경이 이미 커밋됐을 수 있습니다. 데이터를 먼저 확인하세요. 그래도 실행하려면 {0}초 안에 같은 방법으로 다시 실행하세요."
+        ],
         DiscLost => ["session lost on the server", "서버에서 세션 소실"],
         LogOff => [
             "{0}: long-run check turned off for this connection - {1}",

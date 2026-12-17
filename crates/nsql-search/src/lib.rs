@@ -112,6 +112,8 @@ pub struct SearchOpts {
     /// 결과 줄의 길이 상한(바이트 · 0 = 줄 전체 + 앞뒤 문맥). 화면은 0이 아닌 값으로 — 몇 MB짜리 한 줄에서 일치마다 줄을 통째로
     /// 들지 않게(docs/135). 넘는 줄은 일치 둘레만 담고 문맥 줄은 비운다.
     pub line_clip: usize,
+    /// 일치 수 상한(0 = 없음) — 넘으면 나머지를 버리고 검색을 멈춘다([`Progress::truncated`]).
+    pub max_matches: usize,
 }
 
 impl Default for SearchOpts {
@@ -130,6 +132,7 @@ impl Default for SearchOpts {
             pattern_case: false,
             transcode: None,
             line_clip: 0,
+            max_matches: 0,
         }
     }
 }
@@ -175,6 +178,8 @@ pub struct Progress {
     pub skipped: u64,
     pub elapsed: Duration,
     pub cancelled: bool,
+    /// 상한([`SearchOpts::max_matches`])에서 멈췄다 — 찾은 것이 더 있다.
+    pub truncated: bool,
     pub done: bool,
 }
 
@@ -228,6 +233,9 @@ pub enum Batch {
 #[derive(Debug)]
 struct Shared {
     cancel: AtomicBool,
+    /// 일치 수 상한(`u64::MAX` = 없음)과 거기서 멈췄는가. 멈출 때 `cancel`도 켜서 폴더 걷기를 끝낸다.
+    max: u64,
+    full: AtomicBool,
     done: AtomicBool,
     files_seen: AtomicU64,
     files_searched: AtomicU64,
@@ -239,16 +247,34 @@ struct Shared {
 }
 
 impl Shared {
+    /// 일치 `n`건의 자리를 잡는다 — 반환 = 담아도 되는 수(상한을 넘긴 순간 검색을 멈춘다).
+    fn reserve(&self, n: usize) -> usize {
+        let before = self.matches.fetch_add(n as u64, Ordering::Relaxed);
+        let room = self.max.saturating_sub(before);
+        if n as u64 > room {
+            self.full.store(true, Ordering::Relaxed);
+            // Release = `cancel`을 본 워커는 `full`도 본다(`may_send` — 상한을 취소로 잘못 읽으면 자리 잡은 일치를 버린다).
+            self.cancel.store(true, Ordering::Release);
+        }
+        room.min(n as u64) as usize
+    }
+
+    /// 이미 자리를 잡은 일치를 마저 보낼 것인가 — 상한으로 멈춘 것은 사용자 취소가 아니다.
+    fn may_send(&self) -> bool {
+        !self.cancel.load(Ordering::Acquire) || self.full.load(Ordering::Relaxed)
+    }
+
     fn snapshot(&self) -> Progress {
         Progress {
             files_seen: self.files_seen.load(Ordering::Relaxed),
             files_searched: self.files_searched.load(Ordering::Relaxed),
             matches_files: self.files_matched.load(Ordering::Relaxed),
-            matches: self.matches.load(Ordering::Relaxed),
+            matches: self.matches.load(Ordering::Relaxed).min(self.max),
             errors: self.errors.load(Ordering::Relaxed),
             skipped: self.skipped.load(Ordering::Relaxed),
             elapsed: self.started.elapsed(),
-            cancelled: self.cancel.load(Ordering::Relaxed),
+            cancelled: self.cancel.load(Ordering::Relaxed) && !self.full.load(Ordering::Relaxed),
+            truncated: self.full.load(Ordering::Relaxed),
             done: self.done.load(Ordering::Relaxed),
         }
     }
@@ -296,6 +322,11 @@ impl Search {
         let (tx, rx) = mpsc::channel::<Batch>();
         let shared = Arc::new(Shared {
             cancel: AtomicBool::new(false),
+            max: match opts.max_matches {
+                0 => u64::MAX,
+                n => n as u64,
+            },
+            full: AtomicBool::new(false),
             done: AtomicBool::new(false),
             files_seen: AtomicU64::new(0),
             files_searched: AtomicU64::new(0),
@@ -439,10 +470,11 @@ fn search_file(
         if spans.is_empty() {
             return;
         }
+        spans.truncate(shared.reserve(spans.len()));
+        if spans.is_empty() {
+            return;
+        }
         shared.files_matched.fetch_add(1, Ordering::Relaxed);
-        shared
-            .matches
-            .fetch_add(spans.len() as u64, Ordering::Relaxed);
         let path: Arc<Path> = Arc::from(path);
         let mut batch = Vec::with_capacity(spans.len().min(BATCH_MAX));
         lines::resolve(&path, &body, &spans, line_clip, &mut |m| {
@@ -450,7 +482,7 @@ fn search_file(
             if batch.len() == BATCH_MAX {
                 send(Batch::Matches(std::mem::take(&mut batch)));
             }
-            !shared.cancel.load(Ordering::Relaxed)
+            shared.may_send()
         });
         if !batch.is_empty() {
             send(Batch::Matches(batch));
@@ -502,27 +534,30 @@ pub fn path_allowed_case(
 /// 메모리 본문 검색(열린 탭 · 저장 안 된 버퍼). `label`은 결과의 `path`에 그대로(파일 탭이면 경로 · 메모리 탭이면 제목).
 #[must_use]
 pub fn search_text(text: &str, label: impl AsRef<Path>, matcher: &Matcher) -> Vec<Match> {
-    search_text_clip(text, label, matcher, 0)
+    search_text_clip(text, label, matcher, 0, usize::MAX).0
 }
 
-/// [`search_text`] + 결과 줄의 길이 상한([`SearchOpts::line_clip`]과 같은 뜻).
+/// [`search_text`] + 결과 줄의 길이 상한([`SearchOpts::line_clip`]과 같은 뜻) + 일치 수 상한. 둘째 값 = 상한을 넘어 잘렸다.
 #[must_use]
 pub fn search_text_clip(
     text: &str,
     label: impl AsRef<Path>,
     matcher: &Matcher,
     line_clip: usize,
-) -> Vec<Match> {
+    max: usize,
+) -> (Vec<Match>, bool) {
     let hay = text.as_bytes();
     let mut spans = Vec::new();
     matcher.find_all(hay, &mut spans, &mut || true);
+    let cut = spans.len() > max;
+    spans.truncate(max);
     let path: Arc<Path> = Arc::from(label.as_ref());
     let mut out = Vec::with_capacity(spans.len());
     lines::resolve(&path, hay, &spans, line_clip, &mut |m| {
         out.push(m);
         true
     });
-    out
+    (out, cut)
 }
 
 #[cfg(test)]
@@ -598,6 +633,35 @@ mod tests {
             }
         }
         (ms, errs, skipped, done.expect("Done은 반드시 온다"))
+    }
+
+    /// 상한(D-598): 정확히 그만큼만 오고 "더 있음"을 알린다 · 딱 맞으면 잘린 것이 아니다 · 취소로 보이지 않는다.
+    #[test]
+    fn max_matches_stops_exactly_at_the_limit() {
+        let t = Tree::new("cap");
+        for i in 0..50 {
+            t.file(&format!("f{i}.sql"), &b"needle\n".repeat(100));
+        }
+        for (max, want, cut) in [
+            (0, 5000, false),
+            (130, 130, true),
+            (4999, 4999, true),
+            (5000, 5000, false),
+        ] {
+            let mut o = opts(&t, "needle");
+            (o.max_matches, o.threads) = (max, 8);
+            let (ms, _, p) = collect(o);
+            assert_eq!(
+                (ms.len(), p.matches, p.truncated, p.cancelled),
+                (want, want as u64, cut, false),
+                "max={max}"
+            );
+        }
+        let m = Matcher::new("a", true, false, false).expect("m");
+        for (max, want) in [(3, (3, true)), (4, (4, false))] {
+            let (v, cut) = search_text_clip("a a a a", "x", &m, 0, max);
+            assert_eq!((v.len(), cut), want);
+        }
     }
 
     /// 제외 로그: 큰 파일·이진은 이유와 함께 `Skipped`로 오고 통계 `skipped`에 세어진다 · 일치·오류와 같은 채널(병합).

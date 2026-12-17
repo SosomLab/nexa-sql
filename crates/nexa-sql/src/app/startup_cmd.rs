@@ -1975,6 +1975,11 @@ tab={}
             let _ = std::fs::write(path, self.search.dump_text());
             return;
         }
+        // 자체 시험(D-598): [모두 바꾸기]를 누른 것과 같다(`search.replace_all:<바꿀 글>` · 쓰기 전 원본은 격리 홈의 백업으로).
+        if let Some(with) = id.strip_prefix("search.replace_all:") {
+            self.search_replace_all(with);
+            return;
+        }
         if id == "search.replace_focus" {
             self.search.set_visible(true);
             self.search.focus_replace();

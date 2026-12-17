@@ -117,6 +117,15 @@ pub(crate) struct RunToast {
 
 const FADE_MS: u64 = 300;
 
+/// 실행 중 카드의 갱신 간격(ms) — 1분이 지나면 1초보다 잦지 않게(D-601 · 카드 하나가 창 전체를 다시 그리게 한다).
+fn run_tick(elapsed: Duration, tick: u64) -> u64 {
+    if elapsed >= Duration::from_secs(60) {
+        tick.max(1000)
+    } else {
+        tick
+    }
+}
+
 /// `HH:MM:SS.mmm`(사용자 09-22).
 fn hms(d: Duration) -> String {
     let s = d.as_secs();
@@ -463,6 +472,7 @@ impl RunToast {
                     }
                 }
                 None => {
+                    let tick = run_tick(now.duration_since(r.started), tick);
                     let bucket = now.duration_since(r.started).as_millis() as u64 / tick;
                     if bucket != r.shown_tick {
                         r.shown_tick = bucket;
@@ -963,6 +973,14 @@ mod tests {
         assert_eq!(ids(&rt), vec![1, 3]);
     }
     /// 남은 시간 진척: 진행 중·수동 닫기(0초)는 없음 · 끝난 뒤 0 → 1 · 켜져 있으면 카운트다운 내내 틱.
+    #[test]
+    fn running_card_slows_down_after_a_minute() {
+        let s = Duration::from_secs;
+        assert_eq!(super::run_tick(s(59), 100), 100);
+        assert_eq!(super::run_tick(s(60), 100), 1000);
+        assert_eq!(super::run_tick(s(600), 3000), 3000, "더 느린 설정은 그대로");
+    }
+
     #[test]
     fn hide_progress_and_tick_cadence() {
         let mut rt = RunToast::new();

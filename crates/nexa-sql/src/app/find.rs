@@ -401,6 +401,7 @@ impl App {
                 .and_then(|p| p.parent().map(Path::to_path_buf)),
             default_roots,
             max_file_kb: self.settings.int("search.max_file_kb").max(0) as usize,
+            max_matches: self.settings.int("search.max_matches").max(0) as usize,
             threads: self.settings.int("search.threads").clamp(0, 16) as usize,
             gitignore: self.settings.flag("search.gitignore"),
             excludes,
@@ -422,6 +423,18 @@ impl App {
             self.sess.status = t(Msg::StReplaceNothing).into();
             return;
         };
+        // 상한에서 멈춘 결과 = 목록에 없는 파일이 남는다 → 일부만 바꾸지 않게 막는다(D-598).
+        if self.search.truncated() {
+            let msg = t(nsql_i18n::area::SearchCapMsg::ReplaceBlocked.into()).to_string();
+            self.toasts.push(
+                toast::ToastKind::Warn,
+                t(Msg::MnFindReplaceAll),
+                msg.clone(),
+            );
+            self.sess.status = msg;
+            self.redraw();
+            return;
+        }
         let targets = self.search.replace_targets();
         if targets.is_empty() {
             self.sess.status = t(Msg::StReplaceNothing).into();
