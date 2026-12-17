@@ -9912,7 +9912,7 @@ impl Msg {
             Msg::LblSearchMaxFileKb => ["Find in Files: max file size (KB)", "파일 검색: 파일 크기 상한(KB)"],
             Msg::DescSearchMaxFileKb => ["Files larger than this are skipped (0 = no limit). Default 8192 = SSD budget (~16 ms per file); the performance boost mode forces 2048 = HDD budget", "이보다 큰 파일은 건너뜁니다(0 = 무제한). 기본 8192 = SSD 기준(파일당 ≈16 ms) · 실행 속도 향상 모드는 HDD 기준 2048로 강제"],
             Msg::LblSearchThreads => ["Find in Files: threads", "파일 검색: 스레드 수"],
-            Msg::DescSearchThreads => ["0 = CPU cores (max 16)", "0 = CPU 코어 수(최대 16)"],
+            Msg::DescSearchThreads => ["0 = half of the CPU cores (max 16)", "0 = CPU 코어의 절반(최대 16)"],
             Msg::LblSearchGitignore => ["Find in Files: honor .gitignore", "파일 검색: .gitignore 적용"],
             Msg::DescSearchGitignore => ["Skip files ignored by .gitignore (plus .git, node_modules, target)", ".gitignore가 무시하는 파일을 건너뜁니다(.git · node_modules · target 포함)"],
             Msg::LblSearchExcludes => ["Find in Files: extra excludes", "파일 검색: 추가 제외"],

@@ -10,7 +10,7 @@
 //! - **스트리밍**: `mpsc` 채널로 파일 단위 [`Batch`](≤ [`BATCH_MAX`] 일치) · 취소 [`CancelHandle`] · 진행 통계 [`Progress`].
 //! - **열린 탭**: [`search_text`] — 편집기 버퍼(저장 안 된 본문)를 같은 매처로.
 //!
-//! 외부 crate = `regex`만(D-76 예외) · 네트워크 0 · 자원 = 스레드 `threads`(0 = 코어 수 · 상한 16) · 파일당 읽기 1회.
+//! 외부 crate = `regex`만(D-76 예외) · 네트워크 0 · 자원 = 스레드 `threads`(0 = 코어의 절반 · 상한 16) · 파일당 읽기 1회.
 //!
 //! ```no_run
 //! use nsql_search::{Batch, Search, SearchOpts};
@@ -100,7 +100,7 @@ pub struct SearchOpts {
     pub includes: Vec<String>,
     /// 파일 크기 상한(KB · 0 = 무제한).
     pub max_file_kb: usize,
-    /// 워커 스레드 수(0 = 코어 수 · 상한 [`MAX_THREADS`]).
+    /// 워커 스레드 수(0 = 코어의 절반 · 상한 [`MAX_THREADS`]).
     pub threads: usize,
     /// `.gitignore` 적용(D-55 기본 예).
     pub gitignore: bool,

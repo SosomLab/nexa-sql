@@ -3,7 +3,7 @@
 //! 한 워커가 폴더 하나를 읽어 파일은 그 자리에서 `visit`(읽기·매칭·전송)하고 하위 폴더는 큐에 넣는다.
 //! 큐가 비고 일하는 워커가 0이면 전원 종료. 취소 플래그는 폴더 단위·파일 단위로 본다.
 //!
-//! 자원(docs/39): 스레드 = `threads`(0 = 코어 수 · 상한 [`MAX_THREADS`]) · 열린 파일 = 워커당 1 · 네트워크 0.
+//! 자원(docs/39): 스레드 = `threads`(0 = 코어의 절반 · 상한 [`MAX_THREADS`]) · 열린 파일 = 워커당 1 · 네트워크 0.
 
 use crate::ignore::{IgnoreNode, DEFAULT_EXCLUDES};
 use std::collections::{HashSet, VecDeque};
@@ -110,13 +110,14 @@ impl Queue {
 }
 
 /// 실제 스레드 수.
+/// 0 = 논리 코어의 **절반**(docs/135 실측: 코어 전부와 걸리는 시간은 같고 CPU는 절반 · 전부 쓰면 옆에서 도는 화면 일이 밀린다).
 pub(crate) fn thread_count(requested: usize) -> usize {
     if requested > 0 {
         return requested;
     }
     std::thread::available_parallelism()
-        .map(std::num::NonZeroUsize::get)
-        .unwrap_or(4)
+        .map(|n| n.get() / 2)
+        .unwrap_or(2)
         .clamp(1, MAX_THREADS)
 }
 
