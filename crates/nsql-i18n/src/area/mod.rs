@@ -14,6 +14,7 @@ mod conn_env;
 mod edit_now;
 mod grid_filter;
 mod pathvars;
+mod runwatch;
 mod set_ext;
 mod set_mssql;
 mod set_pg;
@@ -25,6 +26,7 @@ pub use conn_env::ConnEnvMsg;
 pub use edit_now::EditNowMsg;
 pub use grid_filter::GridFilterMsg;
 pub use pathvars::PathVarsMsg;
+pub use runwatch::RunWatchMsg;
 pub use set_ext::SetExtMsg;
 pub use set_mssql::SetMssqlMsg;
 pub use set_pg::SetPgMsg;
@@ -44,6 +46,7 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
     (GridFilterMsg::AREA, "grid_filter", GridFilterMsg::ROWS),
     (ConnEnvMsg::AREA, "conn_env", ConnEnvMsg::ROWS),
     (SetPgMsg::AREA, "set_pg", SetPgMsg::ROWS),
+    (RunWatchMsg::AREA, "runwatch", RunWatchMsg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

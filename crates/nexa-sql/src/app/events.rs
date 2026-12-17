@@ -400,7 +400,9 @@ impl App {
                     }
                 }
                 ConnOutcome::SessionId(sid) => {
-                    self.sess.live_sid = Some(sid);
+                    // Oracle = `SID|AUDSID|인스턴스`(실행 감시용) · 그 밖 = 식별자 하나.
+                    self.sess.watch.set_key(&sid);
+                    self.sess.live_sid = sid.split('|').next().map(str::to_string);
                 }
                 ConnOutcome::Keys(table, info) => {
                     self.sess.aux_done();
@@ -1144,6 +1146,14 @@ impl App {
             }
             // ★ Output 탭(09-30): 사람이 읽는 메시지(PRINT · 서버 출력 · 컴파일 · 경고 · 오류 · 문장 완료)는 실행한 탭의 Output으로.
             self.output_on_event(&ev);
+            self.sess.watch.event(
+                match &ev {
+                    RunEvent::Begin { server, .. } => Some(*server),
+                    RunEvent::Done { .. } | RunEvent::Error { .. } => Some(false),
+                    _ => None,
+                },
+                Instant::now(),
+            );
             match ev {
                 RunEvent::Begin {
                     index,
@@ -1521,6 +1531,9 @@ impl App {
             }
         }
         if self.live_drain() {
+            changed = true;
+        }
+        if self.run_watch_drain() {
             changed = true;
         }
         if self.tx_block_drain() {

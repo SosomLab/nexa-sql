@@ -216,6 +216,8 @@ pub(crate) struct Sess {
     pub fetch_card: Option<(u64, std::time::Instant)>,
     // Oracle 라이브 로그(T-71) — 공유(탐색기와 짝인) 세션만 쓴다 · 워터마크·중복 제거 = `nsql_run::live::LiveState`(11-04 2차 · CLI와 공용).
     pub live_sid: Option<String>,
+    /// ★ 실행 감시(docs/134) — 응답 없는 실행이 서버에서 아직 도는가.
+    pub watch: crate::app::runwatch::RunWatch,
     pub live_next: Instant,
     pub live: nsql_run::live::LiveState,
     pub live_final: bool,
@@ -349,6 +351,7 @@ impl Sess {
             run_card: None,
             fetch_card: None,
             live_sid: None,
+            watch: crate::app::runwatch::RunWatch::new(now),
             live_next: now,
             live: nsql_run::live::LiveState::default(),
             live_final: false,
@@ -869,6 +872,8 @@ pub(crate) enum DiscPath {
     Stop,
     /// 두 번째 ■ 강제 중지(취소가 서버에 안 닿아 접속을 끊음 · 10-09).
     ForceStop,
+    /// 실행 감시가 서버에서 세션이 사라졌거나 응답이 유실됐음을 확인(docs/134).
+    ServerLost,
     Switch,
 }
 
@@ -886,6 +891,7 @@ impl DiscPath {
             DiscPath::TabClose => Msg::DiscPathTabClose,
             DiscPath::Stop => Msg::DiscPathStop,
             DiscPath::ForceStop => Msg::DiscPathForceStop,
+            DiscPath::ServerLost => nsql_i18n::area::RunWatchMsg::DiscLost.into(),
             DiscPath::Switch => Msg::DiscPathSwitch,
         }
     }

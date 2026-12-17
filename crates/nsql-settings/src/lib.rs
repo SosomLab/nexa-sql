@@ -6164,6 +6164,15 @@ pub const REGISTRY: &[Entry] = &[
         kind: SettingKind::Int { min: 0, max: 600 },
         default: "3",
     },
+    // ★ 실행 감시(docs/134): 응답 없는 실행이 서버에서 아직 도는지 메타 세션으로 확인(0 = 끔).
+    Entry {
+        key: "run.watch_secs",
+        cat: Msg::CatServerStatus,
+        label: nsql_i18n::area::RunWatchMsg::LblWatch.msg(),
+        desc: nsql_i18n::area::RunWatchMsg::DescWatch.msg(),
+        kind: SettingKind::Int { min: 0, max: 3600 },
+        default: "30",
+    },
     // ★ 끊김 토스트 억제 창(docs/107 D-266): 같은 끝점 재알림은 이 시간에 한 번.
     Entry {
         key: "net.notify_quiet_secs",
@@ -10259,6 +10268,7 @@ pub const ADVANCED: &[&str] = &[
     "file.external_poll_ms",
     "tx.idle_countdown_secs",
     "tx.block_poll_secs",
+    "run.watch_secs",
     "probe.retry_delay_ms",
     "probe.timeout_ms",
     "probe.stale_secs",

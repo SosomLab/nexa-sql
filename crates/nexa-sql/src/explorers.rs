@@ -1763,6 +1763,26 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
             .collect()
     }
 
+    /// 실행 감시(docs/134) — 그 서버의 메타 세션에 요청(칸이 없으면 안 함).
+    pub(crate) fn run_watch(
+        &mut self,
+        spec: Option<&ConnectSpec>,
+        sess: u64,
+        run: u64,
+        key: crate::app::runwatch::WatchKey,
+    ) {
+        if let Some(i) = spec.and_then(|s| self.find(s)) {
+            self.panes[i].ex.run_watch(sess, run, key);
+        }
+    }
+
+    pub(crate) fn take_run_watch(&mut self) -> Vec<crate::app::runwatch::WatchResult> {
+        self.panes
+            .iter_mut()
+            .flat_map(|p| p.ex.take_run_watch())
+            .collect()
+    }
+
     pub(crate) fn take_live(&mut self) -> Vec<LiveResult> {
         self.panes
             .iter_mut()

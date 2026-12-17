@@ -378,11 +378,29 @@ pub(crate) fn backoff(attempt: u32, base: Duration, cap: Duration) -> Duration {
 /// 문법·권한 오류에 프로브를 낭비하지 않도록 보수적으로 고른다: Oracle ORA-코드(네트워크·세션 단절) · TDS/소켓 계열 문구.
 pub(crate) fn is_connection_error(code: Option<i64>, message: &str) -> bool {
     // Oracle: 00028/01041 세션 종료 · 03113 EOF · 03114 not connected · 03135 lost contact · 03150 통신 채널 ·
+    // 01012 not logged on · 01092 인스턴스 종료 · 02396 유휴 초과 · 02399 접속 시간 초과 · 12537/12547/12571 = 접속이 닫힘(12-18) ·
     // 12170 timeout · 12514 service unknown(리스너는 산 상태 → 프로브 가치 있음) · 12541 no listener · 12543/12545 host · 12560 protocol adapter.
     if let Some(c) = code {
         if matches!(
             c,
-            28 | 1041 | 3113 | 3114 | 3135 | 3150 | 12170 | 12514 | 12541 | 12543 | 12545 | 12560
+            28 | 1012
+                | 1041
+                | 1092
+                | 2396
+                | 2399
+                | 3113
+                | 3114
+                | 3135
+                | 3150
+                | 12170
+                | 12514
+                | 12537
+                | 12541
+                | 12543
+                | 12545
+                | 12547
+                | 12560
+                | 12571
         ) {
             return true;
         }

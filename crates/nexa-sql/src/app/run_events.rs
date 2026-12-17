@@ -388,6 +388,7 @@ impl App {
         };
         self.editors.apply_sql_dialect(dialect, scope);
         self.sess.connected = true;
+        self.sess.watch.autocommit = autocommit;
         self.sess.cur_schema = Some(schema).filter(|s| !s.is_empty());
         let was_broken = std::mem::take(&mut self.sess.broken);
         // ★ 전용 탭 복귀 안내(107 §9-4 · D-270): 전용 세션은 거의 늘 상태가 있다(CONNECT 자체 · ALTER SESSION) → 끊겼다 붙으면 알린다.

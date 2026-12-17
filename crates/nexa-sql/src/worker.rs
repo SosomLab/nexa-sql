@@ -661,6 +661,30 @@ fn server_guard_sql(dialect: Dialect, idle_tx_secs: i64, lock_wait_secs: i64) ->
     out
 }
 
+/// 접속 직후 1회 — 세션 식별자를 읽어 UI로(실패 = 조용히 · 감시·라이브가 꺼질 뿐이다).
+fn send_session_id(runner: &mut Runner, ctx_tx: &mpsc::Sender<ConnOutcome>) {
+    let Some(sql) = session_id_sql(runner.engine.dialect) else {
+        return;
+    };
+    let Some(s) = runner.session.as_mut() else {
+        return;
+    };
+    let req = nsql_core::ExecRequest {
+        sql: sql.into(),
+        params: vec![],
+    };
+    let id = s.execute(&req).ok().and_then(|r| {
+        r.result_sets
+            .first()
+            .and_then(|rs| rs.rows.first())
+            .and_then(|row| row.first())
+            .map(|v| v.display())
+    });
+    if let Some(id) = id {
+        let _ = ctx_tx.send(ConnOutcome::SessionId(id));
+    }
+}
+
 /// ★ D-355 2차: 보류한 `Vars` 둘을 하나로 — 표(local·shared·global·defines)는 나중 것 · `changed`는 합집합(대문자 비교).
 fn merge_vars(prev: RunEvent, next: RunEvent) -> RunEvent {
     match (prev, next) {
@@ -700,7 +724,10 @@ fn merge_vars(prev: RunEvent, next: RunEvent) -> RunEvent {
 /// 라이브 모니터(Oracle)와 막힘 감지(docs/56 L3)가 메타 세션에서 "이 세션 때문에 기다리는 세션"을 찾는 열쇠.
 fn session_id_sql(dialect: Dialect) -> Option<&'static str> {
     match dialect {
-        Dialect::Oracle => Some("SELECT SYS_CONTEXT('USERENV','SID') FROM dual"),
+        // `SID|AUDSID|인스턴스` — SID만으로는 재사용·RAC 다른 노드를 구별할 수 없다(실행 감시 docs/134).
+        Dialect::Oracle => Some(
+            "SELECT SYS_CONTEXT('USERENV','SID') || '|' || SYS_CONTEXT('USERENV','SESSIONID') || '|' || SYS_CONTEXT('USERENV','INSTANCE') FROM dual",
+        ),
         Dialect::Postgres => Some("SELECT pg_backend_pid()"),
         Dialect::Mssql => Some("SELECT @@SPID"),
         Dialect::Mysql => Some("SELECT CONNECTION_ID()"),
@@ -1032,10 +1059,17 @@ pub(crate) fn spawn(
             runner.engine.settings.serveroutput = nsql_settings::Settings::open_default()
                 .map(|s| s.flag("output.serveroutput"))
                 .unwrap_or(true);
+            // ★ 접속이 새로 열렸는데 아직 세션 식별자를 안 읽었다 — 편집기 `CONNECT`(전용 세션)와 자동 재접속은 `Cmd::ConnectSpec`을 지나지
+            //   않아 종전엔 식별자가 없거나 앞 세션 것이었다(docs/134).
+            let id_stale = std::rc::Rc::new(std::cell::Cell::new(false));
             let mut emit = {
                 let etx = etx.clone();
                 let wake = wake_shared.clone();
+                let id_stale = id_stale.clone();
                 move |e: RunEvent| {
+                    if matches!(e, RunEvent::Connected { .. }) {
+                        id_stale.set(true);
+                    }
                     let _ = etx.send(e);
                     if let Ok(w) = wake.lock() {
                         w();
@@ -1249,29 +1283,14 @@ pub(crate) fn spawn(
                                         emit(RunEvent::Message(format!("{sql} - {}", e.message)));
                                     }
                                 }
-                                if let Some(sql) = session_id_sql(dialect) {
-                                    let req = nsql_core::ExecRequest {
-                                        sql: sql.into(),
-                                        params: vec![],
-                                    };
-                                    if let Ok(r) = s.execute(&req) {
-                                        if let Some(v) = r
-                                            .result_sets
-                                            .first()
-                                            .and_then(|rs| rs.rows.first())
-                                            .and_then(|row| row.first())
-                                        {
-                                            let _ =
-                                                ctx_tx.send(ConnOutcome::SessionId(v.display()));
-                                        }
-                                    }
-                                }
                                 // ★ T-431(150차 · 협업 V1-g b2): 접속 직후에는 **커밋을 보내지 않는다** — 종전 "PG의 SET은 트랜잭션에 묶이므로 커밋"은
                                 //   전제가 틀렸다(접속 직후엔 열린 트랜잭션이 없어 SET이 자동 커밋으로 바로 끝난다 · 세션 식별자 SELECT는 드라이버가
                                 //   BEGIN/COMMIT으로 닫는다) → 빈 COMMIT이 "WARNING: there is no transaction in progress"로 남았다. Oracle ALTER SESSION ·
                                 //   SQL Server SET LOCK_TIMEOUT도 트랜잭션과 무관(연결 범위). 러너 상태는 위 `note_tx_ended`가 맞춰 둔다.
                                 let _ = &guards;
                             }
+                            send_session_id(&mut runner, &ctx_tx);
+                            id_stale.set(false);
                         }
                         let _ = dtx.send(None);
                         wake_now();
@@ -2274,6 +2293,10 @@ pub(crate) fn spawn(
                                     });
                             }
                         }
+                        // Oracle만(PostgreSQL 수동 커밋에서는 이 SELECT가 트랜잭션을 연다).
+                        if runner.engine.dialect == Dialect::Oracle && id_stale.replace(false) {
+                            send_session_id(&mut runner, &ctx_tx);
+                        }
                         let trace_run = std::env::var_os("NSQL_TRACE_RUN").is_some();
                         let mut on_ev = |e: RunEvent| {
                             if let RunEvent::Error { error, .. } = &e {
@@ -2331,6 +2354,8 @@ pub(crate) fn spawn(
                         }
                         runner.set_hold(None);
                         run_seq.fetch_add(1, Ordering::Relaxed);
+                        // 오류 문구로 못 알아본 끊김(다른 도구의 KILL 등)도 드라이버가 알면 끊김이다(왕복 0).
+                        conn_err |= errs > 0 && runner.session.as_ref().is_some_and(|s| !s.is_alive());
                         // ★ 전용 세션 재접속 원천(사용자 10-09): 스크립트 안 `CONNECT`로 붙은 접속은 워커의 `active_spec`에 없어
                         //   네트워크 복귀 뒤 `ensure_alive`가 재접속할 사양이 없었다(공유 세션은 `Cmd::ConnectSpec`으로 붙어 있었음) →
                         //   실행이 끝날 때마다 러너가 붙어 있는 대상(**비밀번호 없음**)으로 맞춘다 · 비밀번호는 재접속 때 opener가
@@ -2604,6 +2629,9 @@ mod tests {
         assert_eq!(super::server_guard_sql(Dialect::Oracle, 0, 15).len(), 1);
         assert_eq!(super::server_guard_sql(Dialect::Mysql, 0, 15).len(), 2);
         assert!(super::server_guard_sql(Dialect::Sqlite, 10, 10).is_empty());
+        assert!(
+            super::session_id_sql(Dialect::Oracle).is_some_and(|q| q.matches("'|'").count() == 2)
+        );
         assert!(
             super::session_id_sql(Dialect::Postgres).is_some_and(|q| q.contains("pg_backend_pid"))
         );

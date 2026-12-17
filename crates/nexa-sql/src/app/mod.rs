@@ -48,6 +48,7 @@ mod paint;
 mod project;
 pub(crate) mod run;
 mod run_events;
+pub(crate) mod runwatch;
 mod session;
 mod settings;
 pub(crate) mod split;

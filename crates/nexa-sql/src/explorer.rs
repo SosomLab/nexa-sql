@@ -515,6 +515,13 @@ enum Req {
         gen: u64,
         req: LiveReq,
     },
+    /// 실행 감시(docs/134) — 편집기 세션 `sess`의 실행 `run`이 서버에서 아직 도는가.
+    RunWatch {
+        gen: u64,
+        sess: u64,
+        run: u64,
+        key: crate::app::runwatch::WatchKey,
+    },
     /// 막힘 감지(docs/56 L3) — 편집기 세션(`sid`) 때문에 기다리는 세션 목록을 메타 세션으로 읽는다.
     Blockers {
         gen: u64,
@@ -795,6 +802,10 @@ enum Resp {
     Blockers {
         gen: u64,
         r: BlockersResult,
+    },
+    RunWatch {
+        gen: u64,
+        r: crate::app::runwatch::WatchResult,
     },
     Watermark {
         gen: u64,
@@ -1213,6 +1224,7 @@ pub(crate) struct Explorer {
     /// 막힘 감지 응답(호스트가 가져간다) · 요청 진행 중 표시(docs/56 L3).
     blockers_results: Vec<BlockersResult>,
     blockers_inflight: bool,
+    run_watch_results: Vec<crate::app::runwatch::WatchResult>,
     /// 이 서버에 붙은 세션이 하나도 없어 메타 접속을 닫았다 — **트리(읽어 둔 메타)는 남긴다**(docs/52 §2-2 · 다시 붙으면 새로 읽는다).
     offline: bool,
     /// 메타 세션을 유휴로 닫아 두었다(다음 요청 때 메타 스레드가 다시 연다).
@@ -2302,6 +2314,21 @@ fn meta_thread(
                 let r = with_session(&mut session, |s| blockers_query(s, &sid));
                 Resp::Blockers { gen, r: (sid, r) }
             }
+            Req::RunWatch {
+                gen,
+                sess,
+                run,
+                key,
+            } => {
+                if gen != cur_gen {
+                    continue;
+                }
+                let r = with_session(&mut session, |s| crate::app::runwatch::watch_query(s, &key));
+                Resp::RunWatch {
+                    gen,
+                    r: (sess, run, r),
+                }
+            }
             Req::Watermark { gen, schemas } => {
                 if gen != cur_gen {
                     continue;
@@ -2854,6 +2881,7 @@ impl Explorer {
             live_results: Vec::new(),
             live_inflight: false,
             blockers_results: Vec::new(),
+            run_watch_results: Vec::new(),
             blockers_inflight: false,
             offline: false,
             suspended: false,
@@ -4490,6 +4518,25 @@ impl Explorer {
         std::mem::take(&mut self.live_results)
     }
 
+    /// 실행 감시 요청(docs/134) — 오프라인이면 안 함. 겹침은 간격(`run.watch_secs`)과 실행 번호가 막는다.
+    pub(crate) fn run_watch(&mut self, sess: u64, run: u64, key: crate::app::runwatch::WatchKey) {
+        if self.offline {
+            return;
+        }
+        self.last_used = Instant::now();
+        self.suspended = false;
+        let _ = self.tx.send(Req::RunWatch {
+            gen: self.gen,
+            sess,
+            run,
+            key,
+        });
+    }
+
+    pub(crate) fn take_run_watch(&mut self) -> Vec<crate::app::runwatch::WatchResult> {
+        std::mem::take(&mut self.run_watch_results)
+    }
+
     /// 막힘 감지 요청(메타 세션 · 진행 중이면 무시 · 오프라인이면 안 함 — 접속한 적 없는 서버에 트래픽 0 · 26 §8).
     pub(crate) fn blockers_poll(&mut self, sid: &str) -> bool {
         if self.blockers_inflight || self.offline {
@@ -5356,6 +5403,11 @@ impl Explorer {
                         continue;
                     }
                     self.live_results.push(r);
+                }
+                Resp::RunWatch { gen, r } => {
+                    if gen == self.gen {
+                        self.run_watch_results.push(r);
+                    }
                 }
                 Resp::Blockers { gen, r } => {
                     self.blockers_inflight = false;

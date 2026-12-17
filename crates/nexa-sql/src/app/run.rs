@@ -455,6 +455,9 @@ impl App {
                 refresh_vars: self.vars_win.is_open() && self.settings.flag("vars.refresh_on_run"),
             },
         );
+        self.sess
+            .watch
+            .start(&self.sess.last_run_items, Instant::now());
         self.live_start();
         self.redraw();
     }
@@ -520,6 +523,9 @@ impl App {
         self.sess.run_from_doc = true;
         self.sess
             .submit(pass, worker::Cmd::Explain { stmt, analyze });
+        self.sess
+            .watch
+            .start(&self.sess.last_run_items, Instant::now());
         self.live_start();
         self.redraw();
     }

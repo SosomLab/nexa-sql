@@ -624,6 +624,10 @@ impl ApplicationHandler<Wake> for App {
         if let Some(t) = self.explorer.background_wake_at(now) {
             next = next.min(t);
         }
+        // 실행 감시(docs/134) — 응답 없는 실행이 있을 때만 `run.watch_secs` 간격으로 메타 세션에 한 문장.
+        if let Some(t) = self.run_watch_tick(now) {
+            next = next.min(t);
+        }
         // 막힘 감지(docs/56 L3) — 미커밋 세션이 있을 때만 `tx.block_poll_secs` 간격으로 메타 세션에 한 문장.
         if let Some(t) = self.tx_block_tick(now) {
             next = next.min(t);
@@ -1210,6 +1214,7 @@ impl ApplicationHandler<Wake> for App {
                         Focus::Project => self.project_panel.query_changed(),
                         Focus::Bookmarks => self.bm_panel.query_changed(),
                         Focus::Outline => self.outline_panel.query_changed(),
+                        Focus::Ai => self.ai_panel.query_changed(),
                         // 값 목록 팝업 검색 상자(조합 중 글자까지 바로 거른다 · 10-06).
                         Focus::Grid => self.grid.text_input_query_changed(),
                         Focus::Find => self.find_step(true, false),

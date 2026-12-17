@@ -1480,6 +1480,7 @@ impl App {
     /// 접속 계열 결과 `Disconnected`의 UI 반영(워커 이벤트 · 즉시 해제 공용).
     pub(crate) fn on_conn_disconnected(&mut self) {
         self.sess.live_sid = None;
+        self.sess.watch.key = None;
         self.sess.connected = false;
         self.sess.cursor_owner = None;
         self.sess.cursor_close_wait = false;
@@ -1581,7 +1582,7 @@ impl App {
     }
 
     /// 워커를 버린다(죽은 소켓에 logoff를 보내지 않음) — `path` = 로그에 남길 해제 경로(끊긴 접속 ■ · 강제 중지 ■■).
-    fn abandon_worker_via(&mut self, path: sessions::DiscPath) {
+    pub(crate) fn abandon_worker_via(&mut self, path: sessions::DiscPath) {
         let (w, ev) = self.spawn_worker();
         self.log_disconnect(path);
         self.sess.control(worker::Cmd::Disconnect);
