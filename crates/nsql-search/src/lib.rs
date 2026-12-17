@@ -109,6 +109,9 @@ pub struct SearchOpts {
     pub pattern_case: bool,
     /// ★ T-81e: UTF-8이 아닌 본문의 변환기(없으면 바이트 그대로).
     pub transcode: Option<Transcoder>,
+    /// 결과 줄의 길이 상한(바이트 · 0 = 줄 전체 + 앞뒤 문맥). 화면은 0이 아닌 값으로 — 몇 MB짜리 한 줄에서 일치마다 줄을 통째로
+    /// 들지 않게(docs/135). 넘는 줄은 일치 둘레만 담고 문맥 줄은 비운다.
+    pub line_clip: usize,
 }
 
 impl Default for SearchOpts {
@@ -126,6 +129,7 @@ impl Default for SearchOpts {
             gitignore: true,
             pattern_case: false,
             transcode: None,
+            line_clip: 0,
         }
     }
 }
@@ -139,6 +143,11 @@ pub struct Match {
     pub line_no: usize,
     /// 줄 안의 바이트 열(1부터 · ripgrep `--column` 규약).
     pub col: usize,
+    /// 줄 안의 글자 열(0부터 · 줄 전체 기준 — `line`이 잘렸어도)과 일치 길이(글자).
+    pub char_col: usize,
+    pub char_len: usize,
+    /// `line`이 잘렸으면([`SearchOpts::line_clip`]) 앞에서 뺀 글자 수 — `char_col - cut_chars` = `line` 안의 글자 위치.
+    pub cut_chars: usize,
     /// `line` 안의 일치 바이트 범위(강조용 · 여러 줄에 걸친 정규식 일치는 줄 끝에서 자른다).
     pub span: (usize, usize),
     /// 일치 줄(개행·`\r` 제외 · 잘못된 UTF-8은 U+FFFD).
@@ -332,6 +341,7 @@ fn run(opts: SearchOpts, matcher: Matcher, tx: Sender<Batch>, shared: Arc<Shared
         search_file(
             path,
             max_bytes,
+            opts.line_clip,
             &matcher,
             transcode.as_ref(),
             &shared,
@@ -368,6 +378,7 @@ thread_local! {
 fn search_file(
     path: PathBuf,
     max_bytes: u64,
+    line_clip: usize,
     matcher: &Matcher,
     transcode: Option<&Transcoder>,
     shared: &Shared,
@@ -434,7 +445,7 @@ fn search_file(
             .fetch_add(spans.len() as u64, Ordering::Relaxed);
         let path: Arc<Path> = Arc::from(path);
         let mut batch = Vec::with_capacity(spans.len().min(BATCH_MAX));
-        lines::resolve(&path, &body, &spans, &mut |m| {
+        lines::resolve(&path, &body, &spans, line_clip, &mut |m| {
             batch.push(m);
             if batch.len() == BATCH_MAX {
                 send(Batch::Matches(std::mem::take(&mut batch)));
@@ -491,12 +502,23 @@ pub fn path_allowed_case(
 /// 메모리 본문 검색(열린 탭 · 저장 안 된 버퍼). `label`은 결과의 `path`에 그대로(파일 탭이면 경로 · 메모리 탭이면 제목).
 #[must_use]
 pub fn search_text(text: &str, label: impl AsRef<Path>, matcher: &Matcher) -> Vec<Match> {
+    search_text_clip(text, label, matcher, 0)
+}
+
+/// [`search_text`] + 결과 줄의 길이 상한([`SearchOpts::line_clip`]과 같은 뜻).
+#[must_use]
+pub fn search_text_clip(
+    text: &str,
+    label: impl AsRef<Path>,
+    matcher: &Matcher,
+    line_clip: usize,
+) -> Vec<Match> {
     let hay = text.as_bytes();
     let mut spans = Vec::new();
     matcher.find_all(hay, &mut spans, &mut || true);
     let path: Arc<Path> = Arc::from(label.as_ref());
     let mut out = Vec::with_capacity(spans.len());
-    lines::resolve(&path, hay, &spans, &mut |m| {
+    lines::resolve(&path, hay, &spans, line_clip, &mut |m| {
         out.push(m);
         true
     });
@@ -872,6 +894,15 @@ mod tests {
         assert_eq!(v[0].path.to_str(), Some("Script_3"));
         assert_eq!(v[0].before.as_deref(), Some("SELECT *"));
         assert_eq!(v[0].after.as_deref(), Some("-- fromage"));
+    }
+
+    /// CRLF 파일 + 줄 끝까지 닿는 정규식(`cd.*`) — 실제 매처가 준 범위로도 `line` 안이다.
+    #[test]
+    fn crlf_regex_to_end_of_line_is_sliceable() {
+        let m = Matcher::new("cd.*", false, false, true).expect("m");
+        let v = search_text("ab cd ef\r\nnext\r\n", "x.sql", &m);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].line.get(v[0].span.0..v[0].span.1), Some("cd ef"));
     }
 
     /// 벤치 — 이 저장소 전체에서 `cargo`(대소문자 무시) · `cargo test -p nsql-search -- --ignored --nocapture`.

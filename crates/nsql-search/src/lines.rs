@@ -20,13 +20,36 @@ fn line_at(hay: &[u8], pos: usize) -> LineSpan {
     LineSpan { start, end }
 }
 
+/// 줄의 바이트(끝의 `\r` 제외).
+#[inline]
+fn body(hay: &[u8], l: LineSpan) -> &[u8] {
+    let b = &hay[l.start..l.end];
+    b.strip_suffix(b"\r").unwrap_or(b)
+}
+
 #[inline]
 fn text(hay: &[u8], l: LineSpan) -> String {
-    let mut b = &hay[l.start..l.end];
-    if let Some(stripped) = b.strip_suffix(b"\r") {
-        b = stripped;
+    String::from_utf8_lossy(body(hay, l)).into_owned()
+}
+
+/// 바이트 조각의 글자 수 = 화면에 나올 글([`text`]와 같은 손실 변환)의 글자 수.
+fn chars_in(b: &[u8]) -> usize {
+    match std::str::from_utf8(b) {
+        Ok(s) => s.chars().count(),
+        Err(_) => String::from_utf8_lossy(b).chars().count(),
     }
-    String::from_utf8_lossy(b).into_owned()
+}
+
+/// `at`이 UTF-8 글자 가운데면 그 글자의 처음으로 물린다(최대 3바이트).
+fn char_floor(b: &[u8], at: usize) -> usize {
+    let mut i = at.min(b.len());
+    for _ in 0..3 {
+        if i == 0 || i == b.len() || b[i] & 0xC0 != 0x80 {
+            break;
+        }
+        i -= 1;
+    }
+    i
 }
 
 fn prev_line(hay: &[u8], l: LineSpan) -> Option<String> {
@@ -47,16 +70,24 @@ fn next_line(hay: &[u8], l: LineSpan) -> Option<String> {
 /// 직전 일치의 줄(같은 줄의 다음 일치는 재계산하지 않는다).
 struct Current {
     span: LineSpan,
-    line: Arc<str>,
+    /// 줄 전체의 글 — 상한(`clip`)을 넘는 줄이면 `None`(일치마다 둘레만 잘라 낸다).
+    line: Option<Arc<str>>,
+    /// 글자 수를 센 지점(줄 안 바이트 · 그때까지의 글자 수) — 일치는 오름차순이라 이어서 센다(긴 줄에서 일치 수 × 줄 길이 방지).
+    counted: (usize, usize),
     before: Option<Arc<str>>,
     after: Option<Arc<str>>,
 }
 
+/// 잘라 낸 줄에서 일치 앞에 남기는 바이트(화면은 일치 앞 24글자를 보인다).
+const CLIP_LEAD: usize = 200;
+
 /// 정렬된 `(start, end)` 바이트 범위를 [`Match`]로. `sink`가 false를 돌려주면 멈춘다(취소·배치 상한).
+/// `clip` > 0 = 화면용: 그보다 긴 줄(바이트)은 일치 둘레만 담고 앞뒤 문맥 줄은 만들지 않는다 · 0 = 줄 전체 + 문맥.
 pub(crate) fn resolve(
     path: &Arc<Path>,
     hay: &[u8],
     spans: &[(usize, usize)],
+    clip: usize,
     sink: &mut dyn FnMut(Match) -> bool,
 ) {
     let mut line_no = 1usize;
@@ -72,24 +103,54 @@ pub(crate) fn resolve(
             .is_some_and(|c| s >= c.span.start && s <= c.span.end);
         if !reuse {
             let l = line_at(hay, s);
+            let long = clip > 0 && body(hay, l).len() > clip;
             cur = Some(Current {
                 span: l,
-                line: Arc::from(text(hay, l)),
-                before: prev_line(hay, l).map(Arc::from),
-                after: next_line(hay, l).map(Arc::from),
+                line: (!long).then(|| Arc::from(text(hay, l))),
+                counted: (0, 0),
+                before: (clip == 0)
+                    .then(|| prev_line(hay, l).map(Arc::from))
+                    .flatten(),
+                after: (clip == 0)
+                    .then(|| next_line(hay, l).map(Arc::from))
+                    .flatten(),
             });
         }
-        let Some(c) = cur.as_ref() else {
+        let Some(c) = cur.as_mut() else {
             unreachable!()
         };
-        let rel_s = s - c.span.start;
-        let rel_e = e.min(c.span.end) - c.span.start;
+        let lb = body(hay, c.span);
+        // `\r`을 뺀 줄 안으로(CRLF 줄에서 `.*`는 `\r`까지 걸친다).
+        let rel_s = (s - c.span.start).min(lb.len());
+        let rel_e = (e.min(c.span.end) - c.span.start).clamp(rel_s, lb.len());
+        let (at, n) = c.counted;
+        let char_col = if rel_s >= at {
+            n + chars_in(&lb[at..rel_s])
+        } else {
+            chars_in(&lb[..rel_s])
+        };
+        c.counted = (rel_s, char_col);
+        let (line, from, cut_chars) = match &c.line {
+            Some(l) => (Arc::clone(l), 0, 0),
+            None => {
+                let from = char_floor(lb, rel_s.saturating_sub(CLIP_LEAD));
+                let to = char_floor(lb, from + clip).max(from);
+                let part: Arc<str> = Arc::from(String::from_utf8_lossy(&lb[from..to]));
+                (part, from, char_col - chars_in(&lb[from..rel_s]))
+            }
+        };
         let m = Match {
             path: Arc::clone(path),
             line_no,
             col: rel_s + 1,
-            span: (rel_s, rel_e),
-            line: Arc::clone(&c.line),
+            char_col,
+            char_len: chars_in(&lb[rel_s..rel_e]),
+            cut_chars,
+            span: (
+                (rel_s - from).min(line.len()),
+                (rel_e - from).min(line.len()),
+            ),
+            line,
             before: c.before.clone(),
             after: c.after.clone(),
         };
@@ -106,11 +167,47 @@ mod tests {
     fn collect(hay: &[u8], spans: &[(usize, usize)]) -> Vec<Match> {
         let p: Arc<Path> = Arc::from(Path::new("x.sql"));
         let mut v = Vec::new();
-        resolve(&p, hay, spans, &mut |m| {
+        resolve(&p, hay, spans, 0, &mut |m| {
             v.push(m);
             true
         });
         v
+    }
+
+    /// 긴 줄 자르기(화면용): 일치 둘레만 · 글자 열은 줄 전체 기준 · 한글 경계에서 안 깨진다 · 짧은 줄은 그대로 공유.
+    #[test]
+    fn clip_keeps_a_window_around_each_match() {
+        let pad = "가나다 ".repeat(500); // 한 벌 = 4글자 10바이트
+        let src = format!("{pad}needle{pad}needle{pad}\nshort needle needle\n");
+        let hay = src.as_bytes();
+        let spans: Vec<(usize, usize)> = src
+            .match_indices("needle")
+            .map(|(i, w)| (i, i + w.len()))
+            .collect();
+        let p: Arc<Path> = Arc::from(Path::new("x"));
+        let mut v = Vec::new();
+        resolve(&p, hay, &spans, 1000, &mut |m| {
+            v.push(m);
+            true
+        });
+        assert_eq!(v.len(), 4);
+        assert_eq!((v[0].char_col, v[0].char_len), (2000, 6));
+        assert_eq!(v[1].char_col, 2000 + 6 + 2000);
+        for m in &v {
+            assert!(m.line.len() <= 1000);
+            assert!(!m.line.contains('\u{FFFD}'));
+            assert_eq!(m.line.get(m.span.0..m.span.1), Some("needle"));
+            let shown: String = m
+                .line
+                .chars()
+                .skip(m.char_col - m.cut_chars)
+                .take(m.char_len)
+                .collect();
+            assert_eq!(shown, "needle", "자른 만큼을 빼면 화면 안 위치");
+            assert!(m.before.is_none() && m.after.is_none());
+        }
+        assert_eq!((v[2].cut_chars, &*v[2].line), (0, "short needle needle"));
+        assert!(Arc::ptr_eq(&v[2].line, &v[3].line), "같은 줄은 공유");
     }
 
     #[test]
@@ -133,12 +230,23 @@ mod tests {
         assert_eq!((first[0].line_no, first[0].before.is_none()), (1, true));
     }
 
+    /// CRLF 줄에서 `.*`처럼 `\r`까지 걸치는 일치 — 범위는 `\r`을 뺀 `line`을 넘지 않는다(넘으면 받는 쪽의 자르기가 패닉).
+    #[test]
+    fn span_stays_inside_the_crlf_stripped_line() {
+        let hay = b"ab cd\r\nnext\r\n";
+        let v = collect(hay, &[(3, 6), (5, 6)]);
+        for m in &v {
+            assert!(m.line.get(m.span.0..m.span.1).is_some(), "{:?}", m.span);
+        }
+        assert_eq!((&*v[0].line, v[0].span), ("ab cd", (3, 5)));
+    }
+
     #[test]
     fn sink_can_stop() {
         let hay = b"a a a a";
         let p: Arc<Path> = Arc::from(Path::new("x"));
         let mut n = 0;
-        resolve(&p, hay, &[(0, 1), (2, 3), (4, 5)], &mut |_| {
+        resolve(&p, hay, &[(0, 1), (2, 3), (4, 5)], 0, &mut |_| {
             n += 1;
             n < 2
         });

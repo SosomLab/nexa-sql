@@ -90,7 +90,7 @@ impl Drop for Scan {
 }
 
 /// 틱 하나가 트리 합치기에 쓰는 시간 예산(ms) — 그 뒤는 다음 틱(입력이 밀리지 않게).
-const SCAN_APPLY_BUDGET_MS: u128 = 6;
+pub(crate) const SCAN_APPLY_BUDGET_MS: u128 = 6;
 
 pub(crate) struct ProjectPanel {
     visible: bool,
@@ -160,6 +160,8 @@ pub(crate) struct ProjectPanel {
     index_more: usize,
     index_scanning: bool,
     index_excluded: bool,
+    /// 시간 예산에서 멈춰 아직 거르지 않은 색인이 남았다(틱을 계속 돌린다 · docs/135).
+    index_left: bool,
     /// 읽지 못한 폴더(경로 · 사유) — 도착 순 병합 · 호스트가 `take_scan_log`로 로그 창에 옮긴다.
     scan_log: Vec<(PathBuf, String)>,
     /// 이번 필터 열거에서 읽지 못한 폴더 수(안내 한 줄).
@@ -262,6 +264,7 @@ impl ProjectPanel {
             index_more: 0,
             index_scanning: false,
             index_excluded: false,
+            index_left: false,
             scan_log: Vec::new(),
             scan_errors: 0,
             path_index: std::collections::HashMap::new(),
@@ -1286,7 +1289,7 @@ impl ProjectPanel {
     /// ★ 호스트가 파일 색인을 민다(Ctrl+P와 같은 원천): `files`·`lower`(파일 이름 소문자 · 같은 길이) · `from` = 이번에 새로 볼 시작 번호
     /// (**증분** · 0 = 처음부터 = 일치 수 초기화 · 열거가 자라는 동안 새 파일만 판정 · 협업 bin45 "틱마다 전체를 다시 거름 = CPU 1코어") ·
     /// `scanning` = 아직 읽는 중 · `excluded` = 제외 폴더 규칙이 있다(안내). 일치 파일만 **조상 노드와 함께** 트리에 만들고 행을 다시 짠다 ·
-    /// 상한 [`INDEX_HITS_MAX`](누적).
+    /// 상한 [`INDEX_HITS_MAX`](누적) · `budget_ms`를 넘기면 거기서 멈추고 **다음에 볼 번호**를 돌려준다(다 봤으면 `files.len()` · docs/135).
     pub(crate) fn apply_index(
         &mut self,
         files: &[PathBuf],
@@ -1294,7 +1297,8 @@ impl ProjectPanel {
         from: usize,
         scanning: bool,
         excluded: bool,
-    ) {
+        budget_ms: u128,
+    ) -> usize {
         self.index_scanning = scanning;
         self.index_excluded = excluded;
         if from == 0 {
@@ -1303,7 +1307,7 @@ impl ProjectPanel {
         }
         let needle = self.filter_text.trim().to_string();
         if needle.is_empty() {
-            return;
+            return files.len();
         }
         let t0 = Instant::now();
         // 빠른 길 = 옵션·구조 질의 없는 단순 포함(대소문자 무시) → 소문자 캐시 `contains`(할당 0) · 그 밖 = 노드 판정과 같은 술어.
@@ -1313,7 +1317,13 @@ impl ProjectPanel {
             && !self.filter.has_structured_query();
         let case = self.filter.is_on(BtnKind::Case);
         let needle_lower = needle.to_lowercase();
+        let mut done = files.len();
+        let mut touched: Vec<usize> = Vec::new(); // 자식이 늘어난 폴더 — 정렬은 끝에 폴더마다 한 번
         for (k, p) in files.iter().enumerate().skip(from) {
+            if (k - from) % 64 == 63 && t0.elapsed().as_millis() >= budget_ms {
+                done = k;
+                break;
+            }
             let hit = if simple {
                 if case {
                     p.file_name()
@@ -1332,13 +1342,20 @@ impl ProjectPanel {
                 self.index_more += 1;
                 continue;
             }
-            self.ensure_node(p);
+            self.ensure_node(p, &mut touched);
         }
-        self.filter.set_search_state(if scanning {
-            crate::filterbar::SearchState::Running
-        } else {
-            crate::filterbar::SearchState::Done
-        });
+        touched.sort_unstable();
+        touched.dedup();
+        for i in touched {
+            self.sort_children(i);
+        }
+        self.index_left = done < files.len();
+        self.filter
+            .set_search_state(if scanning || self.index_left {
+                crate::filterbar::SearchState::Running
+            } else {
+                crate::filterbar::SearchState::Done
+            });
         let t_rows = Instant::now();
         self.rebuild_rows();
         if crate::search_panel::trace_search() {
@@ -1346,11 +1363,26 @@ impl ProjectPanel {
                 "[search] filter us={} rows_us={} files={} hits={} nodes={}",
                 t0.elapsed().as_micros(),
                 t_rows.elapsed().as_micros(),
-                files.len() - from.min(files.len()),
+                done - from.min(done),
                 self.index_hits,
                 self.nodes.len()
             );
         }
+        done
+    }
+
+    /// 자식 순서 = 정식 열거와 같게(폴더 먼저 · 이름 대소문자 무시).
+    fn sort_children(&mut self, i: usize) {
+        let mut kids = std::mem::take(&mut self.nodes[i].children);
+        kids.sort_by(|&a, &b| {
+            self.nodes[b]
+                .is_dir
+                .cmp(&self.nodes[a].is_dir)
+                .then_with(|| {
+                    nexa_ctl::natural::cmp_names(&self.nodes[a].name, &self.nodes[b].name)
+                })
+        });
+        self.nodes[i].children = kids;
     }
 
     /// 색인 파일 하나를 노드 판정과 **같은 술어**로(옵션·경로·구조 질의) — 노드를 만들기 전이라 사실을 경로에서 만든다.
@@ -1401,7 +1433,8 @@ impl ProjectPanel {
 
     /// 경로의 노드를 보장한다 — 루트에서 내려가며 없는 조상 폴더·파일 노드를 만든다(폴더는 `loaded = false` 그대로 = 펼치면 정식 열거가
     /// 자식을 다시 채운다). 돌려주는 값 = 그 노드.
-    fn ensure_node(&mut self, p: &Path) -> Option<usize> {
+    /// 자식이 늘어난 폴더는 `touched`에 넣는다 — 정렬은 호출자가 끝에 폴더마다 한 번(하나 넣을 때마다 형제 전체를 정렬하면 제곱).
+    fn ensure_node(&mut self, p: &Path, touched: &mut Vec<usize>) -> Option<usize> {
         if let Some(&k) = self.path_index.get(p) {
             return Some(k);
         }
@@ -1440,17 +1473,7 @@ impl ProjectPanel {
             });
             self.path_index.insert(cur_path.clone(), k);
             self.nodes[cur].children.push(k);
-            // 자식 순서 = 정식 열거와 같게(폴더 먼저 · 이름 대소문자 무시).
-            let mut kids = std::mem::take(&mut self.nodes[cur].children);
-            kids.sort_by(|&a, &b| {
-                self.nodes[b]
-                    .is_dir
-                    .cmp(&self.nodes[a].is_dir)
-                    .then_with(|| {
-                        nexa_ctl::natural::cmp_names(&self.nodes[a].name, &self.nodes[b].name)
-                    })
-            });
-            self.nodes[cur].children = kids;
+            touched.push(cur);
             cur = k;
         }
         Some(cur)
@@ -1622,7 +1645,10 @@ impl ProjectPanel {
 
     pub(crate) fn animating(&self) -> bool {
         self.visible
-            && (self.filter.is_animating() || self.scan.is_some() || self.flash_animating())
+            && (self.filter.is_animating()
+                || self.scan.is_some()
+                || (self.index_left && self.index_wanted().is_some())
+                || self.flash_animating())
     }
 
     /// 플래시가 **페이드 프레임**을 요구하는가 = 보이는 중 + 페이드 구간(유지 중·즉시 모드 = 거짓 → 호스트는 [`Self::flash_deadline`]에 한 번만 깬다).
@@ -2538,7 +2564,7 @@ mod tests {
             .iter()
             .map(|f| f.file_name().unwrap().to_string_lossy().to_lowercase())
             .collect();
-        p.apply_index(&files, &lower, 0, false, true);
+        p.apply_index(&files, &lower, 0, false, true, u128::MAX);
         let names: Vec<&str> = p.rows.iter().map(|&n| p.nodes[n].name.as_str()).collect();
         // 루트 다음 = 일치 파일과 그 조상만(폴더 먼저 · 이름순) · `one.sql`은 없다 · 노드도 일치분만.
         assert_eq!(
@@ -2555,7 +2581,7 @@ mod tests {
             .iter()
             .map(|f| f.file_name().unwrap().to_string_lossy().to_lowercase())
             .collect();
-        p.apply_index(&many, &many_lower, 0, true, false);
+        p.apply_index(&many, &many_lower, 0, true, false, u128::MAX);
         assert_eq!(p.index_more, 5);
         assert!(p.index_scanning);
         // 증분: 뒤에 붙은 새 파일만 판정 · 일치 수는 이어 센다(상한 밖 +2).
@@ -2565,9 +2591,32 @@ mod tests {
         let mut grown_lower = many_lower.clone();
         grown_lower.push("two_extra_a.sql".into());
         grown_lower.push("two_extra_b.sql".into());
-        p.apply_index(&grown, &grown_lower, many.len(), false, false);
+        p.apply_index(&grown, &grown_lower, many.len(), false, false, u128::MAX);
         assert_eq!(p.index_more, 7);
         assert!(!p.index_scanning);
+        // 시간 예산 0 = 64개씩 끊겨도 이어 부르면 한 번에 한 것과 같다(행 순서까지).
+        let want: Vec<PathBuf> = p.rows.iter().map(|&n| p.nodes[n].path.clone()).collect();
+        let mut q = ProjectPanel::new();
+        q.set_project(Some("t".into()), std::slice::from_ref(&dir), None);
+        q.set_index_mode(true);
+        q.set_filter_text("two");
+        let (mut at, mut calls) = (0, 0);
+        while at < grown.len() {
+            let next = q.apply_index(&grown, &grown_lower, at, false, false, 0);
+            assert!(next > at, "한 번에 조금은 나아간다");
+            at = next;
+            calls += 1;
+        }
+        assert!(calls > 10, "{calls}");
+        let got: Vec<PathBuf> = q
+            .rows
+            .iter()
+            .map(|&n| q.nodes[n].path.clone())
+            .filter(|p| !p.ends_with("two.sql") && !p.ends_with("twofold.txt"))
+            .collect();
+        let want: Vec<PathBuf> = want.into_iter().filter(|p| got.contains(p)).collect();
+        assert_eq!(got, want);
+        assert_eq!((q.index_hits, q.index_more), (INDEX_HITS_MAX + 7, 7));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -2743,15 +2743,22 @@ impl App {
             return;
         }
         let from = if full { 0 } else { prev_len };
-        self.project_index_key = (rev, len, scanning, at);
         self.project_index_last = Instant::now();
         let excluded =
             !super::goto::exclude_names(self.settings.get(super::goto::EXCLUDE_KEY).unwrap_or(""))
                 .is_empty();
         let files = std::mem::take(&mut self.goto_files);
         let lower = std::mem::take(&mut self.goto_lower);
-        self.project_panel
-            .apply_index(&files, &lower, from, scanning, excluded);
+        // 시간 예산까지만 거르고 남은 것은 다음 틱에 이어서(본 데까지를 길이로 적어 두면 "목록이 자랐다"와 같은 길 · docs/135).
+        let done = self.project_panel.apply_index(
+            &files,
+            &lower,
+            from,
+            scanning,
+            excluded,
+            crate::project_panel::SCAN_APPLY_BUDGET_MS,
+        );
+        self.project_index_key = (rev, done, scanning, at);
         self.goto_files = files;
         self.goto_lower = lower;
         self.redraw();

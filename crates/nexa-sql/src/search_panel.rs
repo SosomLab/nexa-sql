@@ -19,7 +19,7 @@ use nexa_ctl::geom::{Point, Rect};
 use nexa_ctl::theme::Theme;
 use nexa_ctl::{Control, InputEvent, Invalidations, Key as CtlKey, ScrollBars, TextBox, Widget};
 use nsql_i18n::{t, tf, Msg};
-use nsql_search::{search_text, Batch, CancelHandle, Matcher, Search, SearchOpts, SkipReason};
+use nsql_search::{search_text_clip, Batch, CancelHandle, Matcher, Search, SearchOpts, SkipReason};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
@@ -154,8 +154,28 @@ struct MatchRow {
     /// 문자 열(0 기준)과 길이(문자).
     col: usize,
     len: usize,
-    text: String,
+    /// `text`가 잘린 줄이면 앞에서 뺀 글자 수(`col - cut` = `text` 안의 위치).
+    cut: usize,
+    /// 일치 줄 — 검색 엔진이 만든 것을 **공유**한다(같은 줄의 일치끼리 하나 · 긴 줄은 [`LINE_CLIP`]까지 · docs/135).
+    text: std::sync::Arc<str>,
 }
+
+impl From<&nsql_search::Match> for MatchRow {
+    fn from(m: &nsql_search::Match) -> Self {
+        MatchRow {
+            line_no: m.line_no,
+            col: m.char_col,
+            len: m.char_len,
+            cut: m.cut_chars,
+            text: std::sync::Arc::clone(&m.line),
+        }
+    }
+}
+
+/// 결과 줄의 길이 상한(바이트) — 넘는 줄은 일치 둘레만(몇 MB짜리 한 줄을 일치마다 들고 프레임마다 재던 것 · docs/135).
+const LINE_CLIP: usize = 2000;
+/// 한 틱에 결과를 합치는 시간 상한 — 남은 묶음은 다음 틱(탐색기 열거 `SCAN_APPLY_BUDGET_MS`와 같은 규칙 · docs/135).
+const POLL_BUDGET_MS: u128 = 4;
 
 struct FileEntry {
     path: Option<PathBuf>,
@@ -231,6 +251,12 @@ pub(crate) struct SearchPanel {
     where_btns: Vec<FindBtn>,
     files: Vec<FileEntry>,
     rows: Vec<Row>,
+    /// 파일 결과의 자리(경로 → `files` 번호) — 묶음마다 목록을 훑지 않는다(파일 2만 개에서 14초 멈춤 · docs/135).
+    by_path: std::collections::HashMap<PathBuf, usize>,
+    /// 지금까지의 일치 수(모든 파일).
+    total: usize,
+    /// 행을 다음에 다시 짤 시각 — 행이 많아 짜는 데 오래 걸리면 그만큼 드물게(끝에는 늘 한 번).
+    rows_due: Option<Instant>,
     job: Option<(Receiver<Batch>, CancelHandle, Instant)>,
     status: String,
     error: Option<String>,
@@ -247,7 +273,7 @@ pub(crate) struct SearchPanel {
     tooltip_ms: u128,
     clamp_w: i32,
     /// 마지막 검색어(같은 경로 파일은 열린 탭 우선 중복 제외).
-    tab_paths: Vec<PathBuf>,
+    tab_paths: std::collections::HashSet<PathBuf>,
     /// 더블클릭 감지(행 · 첫 클릭 시각) · 간격 = `ui.dblclick_ms`(프로젝트 탐색기·북마크 패널과 같은 규칙).
     last_click: Option<(usize, Instant)>,
     dblclick_ms: u128,
@@ -387,7 +413,10 @@ impl SearchPanel {
             open: None,
             tooltip_ms: 600,
             clamp_w: i32::MAX / 2,
-            tab_paths: Vec::new(),
+            tab_paths: std::collections::HashSet::new(),
+            by_path: std::collections::HashMap::new(),
+            total: 0,
+            rows_due: None,
             last_click: None,
             dblclick_ms: 400,
             history: None,
@@ -738,7 +767,7 @@ impl SearchPanel {
     /// 검색 시작 — 열린 탭은 즉시, 폴더는 스트리밍.
     pub(crate) fn start(&mut self, ctx: SearchCtx) {
         self.cancel();
-        self.files.clear();
+        self.clear_files();
         self.rows.clear();
         self.skipped.clear();
         self.sel = None;
@@ -778,9 +807,9 @@ impl SearchPanel {
                 if !nsql_search::path_allowed_case(&spec.includes, &exc, &rel, self.where_case()) {
                     continue;
                 }
-                let ms = search_text(text, label, &matcher);
+                let ms = search_text_clip(text, label, &matcher, LINE_CLIP);
                 if let Some(p) = path {
-                    self.tab_paths.push(p.clone());
+                    self.tab_paths.insert(p.clone());
                 }
                 if ms.is_empty() {
                     continue;
@@ -794,18 +823,11 @@ impl SearchPanel {
                         None => format!("{label} ({})", t(Msg::SearchMemoryTab)),
                     },
                     expanded: true,
-                    matches: ms
-                        .iter()
-                        .map(|m| MatchRow {
-                            line_no: m.line_no,
-                            col: byte_to_char_col(&m.line, m.span.0),
-                            len: m.line[m.span.0..m.span.1].chars().count(),
-                            text: m.line.to_string(),
-                        })
-                        .collect(),
+                    matches: ms.iter().map(MatchRow::from).collect(),
                 });
             }
         }
+        self.total = tab_matches;
         if trace_search() {
             eprintln!(
                 "[search] tabs us={} tabs={}",
@@ -840,6 +862,7 @@ impl SearchPanel {
             gitignore: ctx.gitignore,
             pattern_case: self.where_case(),
             transcode: ctx.transcode,
+            line_clip: LINE_CLIP,
         };
         match Search::spawn(opts) {
             Ok((rx, cancel)) => {
@@ -866,41 +889,45 @@ impl SearchPanel {
         }
     }
 
-    /// 배치 수신(호스트 틱) — 새 결과가 있으면 `true`.
+    fn clear_files(&mut self) {
+        self.files.clear();
+        self.by_path.clear();
+        self.total = 0;
+        self.rows_due = None;
+    }
+
+    /// 배치 수신(호스트 틱) — 새 결과가 있으면 `true`. 한 번에 [`POLL_BUDGET_MS`]까지만 합친다(화면 스레드 · docs/135).
     pub(crate) fn poll(&mut self) -> bool {
+        self.poll_within(POLL_BUDGET_MS)
+    }
+
+    fn poll_within(&mut self, budget_ms: u128) -> bool {
         let Some((rx, _, t0)) = self.job.as_ref() else {
             return false;
         };
         let mut changed = false;
         let mut done = None;
         let (t_poll, mut batches) = (Instant::now(), 0usize);
-        while let Ok(b) = rx.try_recv() {
+        while t_poll.elapsed().as_millis() < budget_ms {
+            let Ok(b) = rx.try_recv() else { break };
             changed = true;
             batches += 1;
             match b {
                 Batch::Matches(ms) => {
                     let Some(first) = ms.first() else { continue };
-                    let path: PathBuf = first.path.to_path_buf();
+                    let path: &Path = &first.path;
                     // 열린 탭으로 이미 검색한 파일은 버퍼 결과를 남긴다(중복 제외).
-                    if self.tab_paths.iter().any(|p| p == &path) {
+                    if self.tab_paths.contains(path) {
                         continue;
                     }
-                    let rows: Vec<MatchRow> = ms
-                        .iter()
-                        .map(|m| MatchRow {
-                            line_no: m.line_no,
-                            col: byte_to_char_col(&m.line, m.span.0),
-                            len: m.line[m.span.0..m.span.1].chars().count(),
-                            text: m.line.to_string(),
-                        })
-                        .collect();
-                    if let Some(f) = self
-                        .files
-                        .iter_mut()
-                        .find(|f| f.path.as_deref() == Some(&path))
-                    {
+                    self.total += ms.len();
+                    let rows = ms.iter().map(MatchRow::from);
+                    if let Some(f) = self.by_path.get(path).and_then(|&i| self.files.get_mut(i)) {
                         f.matches.extend(rows);
                     } else {
+                        let path = path.to_path_buf();
+                        self.by_path.insert(path.clone(), self.files.len());
+                        let rows = rows.collect();
                         self.files.push(FileEntry {
                             label: nexa_fs::path::display(&path),
                             path: Some(path),
@@ -929,7 +956,7 @@ impl SearchPanel {
         }
         if let Some(p) = done {
             let secs = format!("{:.2}", t0.elapsed().as_secs_f32());
-            let total: usize = self.files.iter().map(|f| f.matches.len()).sum();
+            let total = self.total;
             self.status = if total == 0 {
                 tf(Msg::StSearchNone, &[&p.files_searched.to_string(), &secs])
             } else {
@@ -952,7 +979,7 @@ impl SearchPanel {
         } else if changed {
             if let Some((_, c, _)) = self.job.as_ref() {
                 let p = c.progress();
-                let total: usize = self.files.iter().map(|f| f.matches.len()).sum();
+                let total = self.total;
                 self.status = tf(
                     Msg::StSearchProgress,
                     &[&p.files_searched.to_string(), &total.to_string()],
@@ -961,7 +988,11 @@ impl SearchPanel {
         }
         if changed {
             let t_rows = Instant::now();
-            self.rebuild_rows();
+            // 끝났으면 늘 · 도중에는 짜는 데 든 시간의 10배를 쉬고(행 수십만이어도 틱을 채우지 않게).
+            if self.job.is_none() || self.rows_due.is_none_or(|t| t_rows >= t) {
+                self.rebuild_rows();
+                self.rows_due = Some(Instant::now() + t_rows.elapsed() * 10);
+            }
             if trace_search() {
                 eprintln!(
                     "[search] poll us={} rows_us={} batches={batches} files={} rows={}",
@@ -1377,7 +1408,7 @@ impl SearchPanel {
         }
         if q_changed && self.query.text().trim().is_empty() {
             self.cancel();
-            self.files.clear();
+            self.clear_files();
             self.skipped.clear();
             self.rows.clear();
             self.status.clear();
@@ -1540,12 +1571,13 @@ impl SearchPanel {
                     let line = m.text.trim_end();
                     // 일치 구간 강조(반투명) — 앞 문맥이 길면 일치가 보이도록 왼쪽을 자른다.
                     let chars: Vec<char> = line.chars().collect();
-                    let cut = m.col.saturating_sub(24);
+                    let at = m.col.saturating_sub(m.cut); // 잘린 줄 안의 위치
+                    let cut = at.saturating_sub(24);
                     let shown: String = chars.iter().skip(cut).collect();
                     let mut w = Vec::new();
                     dc.text_prefix_widths(&shown, &mut w);
                     let total = w.last().copied().unwrap_or(0);
-                    let a = m.col - cut;
+                    let a = at - cut;
                     let e = (a + m.len).min(chars.len().saturating_sub(cut));
                     let hx0 = tx + w.get(a).copied().unwrap_or(0);
                     let hx1 = tx + w.get(e).copied().unwrap_or(0);
@@ -1566,7 +1598,8 @@ impl SearchPanel {
                     let mut end = tx + total;
                     if self.replace_open {
                         let with = self.replace.text();
-                        if !with.is_empty() {
+                        // 잘린 줄은 미리보기를 내지 않는다(줄 처음·끝 정규식이 잘린 자리에 맞을 수 있다).
+                        if !with.is_empty() && m.cut == 0 && m.text.len() < LINE_CLIP - 3 {
                             if let Some((newline, _)) = self
                                 .matcher
                                 .as_ref()
@@ -1703,12 +1736,6 @@ impl SearchPanel {
     }
 }
 
-/// 바이트 오프셋 → 문자 열(줄 안).
-fn byte_to_char_col(line: &str, byte: usize) -> usize {
-    line.get(..byte.min(line.len()))
-        .map_or(0, |s| s.chars().count())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1776,7 +1803,44 @@ mod tests {
         let w = parse_where("<current file>", None, &[]);
         assert!(!w.open_tabs);
         assert!(w.roots.is_empty());
-        assert_eq!(byte_to_char_col("가나다x", 6), 2);
+    }
+
+    /// 결과 합치기(docs/135): 여러 틱에 나눠 받아도 파일마다 한 항목 · 일치 수 = 합 · CRLF 줄 끝까지 닿는 정규식도 패닉 없이.
+    #[test]
+    fn poll_merges_batches_per_file_across_ticks() {
+        let dir = std::env::temp_dir().join(format!("nsql-spoll-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        for i in 0..40 {
+            // 파일마다 일치 70 = 묶음 둘(64 + 6).
+            std::fs::write(dir.join(format!("f{i}.sql")), "가 cd ef\r\n".repeat(70)).expect("w");
+        }
+        let mut p = SearchPanel::new();
+        p.set_toggles(false, false, true, false);
+        p.set_query_text("cd.*");
+        p.start(SearchCtx {
+            tabs: vec![(7, "f0".into(), "cd one\n".into(), Some(dir.join("f0.sql")))],
+            current_dir: None,
+            default_roots: vec![dir.clone()],
+            max_file_kb: 1024,
+            threads: 4,
+            gitignore: false,
+            excludes: Vec::new(),
+            transcode: None,
+        });
+        let t0 = Instant::now();
+        while p.searching() && t0.elapsed().as_secs() < 20 {
+            p.poll();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(!p.searching());
+        assert_eq!(p.files.len(), 40, "열린 탭의 파일은 버퍼 결과 하나만");
+        let sum: usize = p.files.iter().map(|f| f.matches.len()).sum();
+        assert_eq!((sum, p.total), (39 * 70 + 1, 39 * 70 + 1));
+        assert_eq!(p.rows.len(), 40 + sum);
+        let m = &p.files[1].matches[0];
+        assert_eq!((m.col, m.len, &*m.text), (2, 5, "가 cd ef"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 범위 필터(사용자 09-23): `*.sql`/`?` 글롭·`+pat` = 포함(OR) · `-pat` = 제외 · 경로는 그대로 루트 · 패턴만 있으면 기본 범위에 얹음 ·
