@@ -4,6 +4,7 @@
 #   p2 일치 0                                → 파일 줄 0
 #   p3 1 MB 한 줄 파일(일치 40건)            → 40건 전부
 #   p4 CRLF 파일 + 줄 끝까지 닿는 정규식(`cd.*`) → 앱이 죽지 않고 1건(정규식 스위치 = AI 도구 길 · 결과 합치기는 같은 `SearchPanel::poll`)
+#   p5 **화면에 없는 검색**(AI 도구 · 패널 안 엶 · 캐럿 깜빡임 끔 = 깨우는 사건 없음) → 전체 건수로 답한다(12-18 회귀: 일부만 받고 멈춰 답이 없었음)
 #   f1 한 폴더 3,000개에서 필터(`order` 1,500 · `order_0000` 5 · 없는 글 0) → hits가 정확하다
 #   f2 **열거 중 필터**(하위 폴더 하나에 8,000개 · 열자마자 · 일치 4,000) → 여러 번에 나눠 들어와도 열거가 끝난 뒤 hits가 전체와 같다
 #   필터 판정 = `NSQL_TRACE_SEARCH=1`의 `[search] filter … hits=` 줄(글 하나에 줄이 여러 개로 나뉘어도 마지막 줄).
@@ -20,7 +21,7 @@ awk -v f="$WK/line/one.json" 'BEGIN { s = sprintf("%25000s", ""); gsub(/ /, "x",
 printf 'ab cd ef\r\n' > "$WK/crlf/a.txt"
 printf '{"version": 1, "folders": [{"path": "."}]}\n' > "$WK/many/p.nsql-project"
 cp "$WK/many/p.nsql-project" "$WK/wide/"
-awk -v d="$WK/wide/flat" 'BEGIN { for (i = 0; i < 8000; i++) { f = sprintf("%s/%s_%05d.sql", d, i % 2 ? "stock" : "order", i); printf "" > f; close(f) } }'
+awk -v d="$WK/wide/flat" 'BEGIN { for (i = 0; i < 8000; i++) { f = sprintf("%s/%s_%05d.sql", d, i % 2 ? "stock" : "order", i); for (k = 0; k < 10; k++) print "-- needle " k > f; close(f) } }'
 files() { grep -c "$(printf '\t')" "$1" 2>/dev/null; }                                   # 덤프의 파일 줄 수(이름 <탭> 건수)
 hits() { awk -F'\t' 'NF == 2 { n += $2 } END { print n + 0 }' "$1" 2>/dev/null; }        # 일치 합
 last_hits() { sed -n 's/.*\[search\] filter .* hits=\([0-9]*\).*/\1/p' "$1" | tail -1; }  # 마지막 필터 줄의 hits
@@ -42,6 +43,10 @@ expect "p4-crlf-regex-ok" "$V1_OUT/sp-4.txt" "ok=true"
 expect "p4-crlf-regex-one-match" "$V1_OUT/sp-4.txt" "1 match(es) in 1 file(s)"
 expect "p4-crlf-regex-line" "$V1_OUT/sp-4.txt" "a.txt:1:4"
 expect_not "p4-no-panic" "$V1_OUT/sp-crlf.stderr" "panicked"
+
+v1_home en; v1_set "editor.caret_blink=off"
+v1_gui sp-hidden "@after:1500:ai.tool:search_files|query=needle;where=$W/wide|$O/sp-5.txt,@after:9000:file.exit" 20
+expect "p5-hidden-search-answers-all" "$V1_OUT/sp-5.txt" "80000 match(es) in 8000 file(s)"
 
 # 필터마다 앱을 따로 띄운다(stderr의 마지막 hits = 그 글의 결과) — <꼬리표> <글> <필터를 넣는 시각 ms> <기대 hits> [트리 · 기본 many]
 filter_case() {
