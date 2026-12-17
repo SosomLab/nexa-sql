@@ -49,7 +49,7 @@ for kind in ed ro; do
   v1_gui "cs-$kind-gh" "$c,$(ex 12600)" 40 lite
   expect_not "$kind-gh-no-panic" "$V1_OUT/cs-$kind-gh.stderr" "panicked"
 done
-same() { if cmp -s "$V1_OUT/$2" "$V1_OUT/$3"; then v1_pass "$1"; else v1_failmsg "$1" "$2 $(wc -c < "$V1_OUT/$2" 2>/dev/null || echo 없음)B ≠ $3 $(wc -c < "$V1_OUT/$3")B"; fi; }
+same() { if cmp -s "$V1_OUT/$2" "$V1_OUT/$3"; then v1_pass "$1"; else v1_failmsg "$1" "$2 $(wc -c < "$V1_OUT/$2" 2>/dev/null || echo 없음)B ≠ $3 $(wc -c < "$V1_OUT/$3" | tr -d " ")B"; fi; }
 for kind in ed ro; do
   want=$([ $kind = ed ] && echo true || echo false)
   expect "$kind-editable-$want" "$V1_OUT/cs-$kind-v-d0.txt" "editable=$want"
@@ -66,7 +66,7 @@ for kind in ed ro; do
     same "$p-e-reselect-value-original" "cs-$p-e.bin" "cs-exp-$x.bin"
     expect "$p-e-still-value" "$V1_OUT/cs-$p-d4.txt" "mode=Text null=Value"
   done
-  n=$(wc -c < "$V1_OUT/cs-exp-b.bin")
+  n=$(wc -c < "$V1_OUT/cs-exp-b.bin" | tr -d " ")
   expect "$kind-g-blob-opens-hex" "$V1_OUT/cs-$kind-g1.txt" "mode=Hex"
   expect "$kind-g-blob-bytes-$n" "$V1_OUT/cs-$kind-g1.txt" "bytes=$n "
   expect "$kind-g-text-mode-switched" "$V1_OUT/cs-$kind-g2.txt" "mode=Text"
@@ -75,7 +75,7 @@ for kind in ed ro; do
   same "$kind-g-save-original-bytes" "cs-$kind-g.bin" "cs-exp-b.bin"
   expect "$kind-h-null-cell" "$V1_OUT/cs-$kind-h1.txt" "null=Null"
   expect "$kind-h-to-value" "$V1_OUT/cs-$kind-h2.txt" "null=Value"
-  expect_eq "$kind-h-save-empty" "$(wc -c < "$V1_OUT/cs-$kind-h.bin" 2>/dev/null || echo 없음)" "0"
+  expect_eq "$kind-h-save-empty" "$({ wc -c < "$V1_OUT/cs-$kind-h.bin" 2>/dev/null || echo 없음; } | tr -d " ")" "0"
 done
 rm -rf "$V1_HOME"; V1_HOME=""
 v1_done

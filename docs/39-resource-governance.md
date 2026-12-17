@@ -189,7 +189,8 @@
 | 툴팁 | `ui.tooltip_delay_ms` · `tabs.tooltip` · `explorer.tooltip` ✅ 09-29 T-249 구현·재등록 | 기존 | — | — | — | — |
 | 슬라이드(패널) | `ui.slide_ms` | `ui.animations` | — | — | 0 | `conn_win` |
 | ★ **플래시 메시지**(09-27 · nexa-ctl `Flash` · 클릭 복사 "복사됨" 등 · 유지 + 페이드 동안 **프레임마다** 그 창만 다시 그림 · 타이머 0) | 끝나면 0 | `ui.flash_hold_ms`(2000) · `ui.flash_ms`(3000) | 2000/3000 | 1000/1500 | **300/200** | `license_win.rs` · nexa-ctl `controls/flash.rs` |
-| 토스트 남은 시간 표시(왼쪽 상태 막대가 위에서부터 옅어짐 + 카드 진척 페이드 · 09-22) | 카드가 떠 있는 동안 30ms 틱(실행 카드는 끝난 뒤 카운트다운 동안만 · 새 타이머 0) | `ui.toast_progress`(신설) · `ui.toast_fade_to`·`ui.toast_bar_spent`(HIDDEN) | 켬 | 켬 | **끔**(향상 모드 = 종전 마지막 300ms 페이드만) | `toast` · `runtoast` |
+| ★ 진행 막 · 토스트의 다시 그리기 박자(12-18 · T-575 · T-576) | **그림이 바뀔 때만**: 접속 중 막 250 ms · 파일 적재 막 50 ms · 시간 토스트 = 수명의 1/100(33~250 ms) · 고정 토스트 = 한 번 · 종전 = 떠 있는 동안 쉬지 않고 그려 CPU 1코어 | (구조 · [30 §2](30-architecture-patterns.md) `Pace`) · 실행 카드 = `run.toast_tick_ms`(100 · D-601 대기) | — | — | — | `pace.rs` · `conn_win.rs` `tick_veil` · `app/files.rs` `file_loads_poll` · `toast.rs` `tick` |
+| 토스트 남은 시간 표시(왼쪽 상태 막대가 위에서부터 옅어짐 + 카드 진척 페이드 · 09-22) | 수명의 1/100마다(33~250 ms · 12-18 T-575 · 종전 30ms 틱) · (실행 카드는 끝난 뒤 카운트다운 동안만 · 새 타이머 0) | `ui.toast_progress`(신설) · `ui.toast_fade_to`·`ui.toast_bar_spent`(HIDDEN) | 켬 | 켬 | **끔**(향상 모드 = 종전 마지막 300ms 페이드만) | `toast` · `runtoast` |
 | 다시 그리기 단위 | 창 전체 · ✅ 11-21 캐럿 깜빡임만 편집기 영역(T-224 · 켬일 때) | **`gfx.partial_redraw`**(Bool · 기본 **끔** · 성능 분류 · 사용자 D-482) — 끄면 종전대로 전체 | 끔 | 끔 | 끔 | `app/damage.rs` `redraw_rect`/`frame_plan` · `app/paint.rs` 클립 · `present.rs` `present_damage` |
 | 글리프 서브픽셀(1/3 px) | `ui.text_snap` 끔일 때만(Windows 기본 snap 켬 = 사실상 끔 · mac/Linux 기본 끔 = 켬) | `ui.text_snap`(기존 키 · 11-21 D-483 = 원안 `ui.text_subpixel` 신설 안 함 · 글자 품질이라 BOOST 제외) | — | — | — | nexa-gfx `GlyphKey.sub` |
 | 아이콘 사전 스케일 캐시 | 크기별 | (구조) | — | — | — | `IconImage::resized` |
@@ -269,7 +270,7 @@
 | **메모리 창 힙 통계**(10-08 · T-310 · [80 §5](80-memory-monitor.md)) | 없음 | 창 열림 동안 `mem.heap_refresh_ms`(5 s)마다 힙 걷기 1회(결과 10만 행 상태 10~21 ms · 그 밖 매초 표본은 `sys_lite` ≈ 3 ms) | — | — | 창 닫힘 = 0 | `mem.heap_refresh_ms`(1~60 s) | 진단 `NSQL_TRACE_MEMWIN` |
 | **루틴 인자 완성 요청**(10-08 · T-317 · [85 §4](85-metadata-layers.md)) | 탐색기 메타 스레드(`Req::Args` · 메타 세션 왕복 1) | 없음(오기 전 "불러오는 중" · 오면 팝업만 갱신) | 루틴별 인자 목록 `ArgState` **한 벌**(L3 · 루틴당 1회 · 오기 전 재요청 없음) | — | L3 회수 규칙 | `intel.enabled`(코드 완성 전체) | 미등재(입력 사건 조건부 · 상시 비용 0) |
 | **★ 다중 인스턴스 시작 모드**(93차) | 없음 | 기동 때 1회 `try_lock` | 잠금 파일 핸들 1개를 프로세스가 보유 | `instance.lock`(0 바이트 · 설정 폴더) | 프로세스 종료 | `project.restore_last`(기본 끔 — 둘째 인스턴스가 프로젝트를 복원하지 않는다) | 미등재(비용 0) |
-| **★ 토스트 진행 막대**(93차) | 없음 | 카드가 떠 있는 동안 30 ms 틱(새 타이머 0) | — | — | 카드가 사라지면 0 | `ui.toast_progress` | ✅ `off` |
+| **★ 토스트 진행 막대**(93차) | 없음 | 수명의 1/100마다(33~250 ms · T-575) | — | — | 카드가 사라지면 0 | `ui.toast_progress` | ✅ `off` |
 | **★ IME 안내**(93차) | 없음 | 가린 칸에 포커스가 있는 동안 150 ms마다 조회 2 | — | — | 포커스가 떠나면 0 | `input.ime_hint`(11-01 정합) | 미등재(포커스 조건부라 상시 비용 0 · low 프리셋에서 off) |
 | **★ Linux IME 감시**(104차 후반) | 없음 | 가린 칸이 있는 창이 열린 동안 자식 프로세스 1 + 스레드 1(메시지 때만 깨어남) | ~2 MB(dbus-monitor) | — | 창이 닫히면 kill = 0 | `input.ime_hint_watch`(11-01 정합) | ✅ `off` |
 | **★ 플래시 메시지**(104차 후반) | 없음 | 유지+페이드(기본 5 s) 동안 그 창 프레임마다 재그리기 | — | — | 끝나면 0 | `ui.flash_hold_ms`·`ui.flash_ms` | ✅ `300`/`200` |

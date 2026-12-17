@@ -4,7 +4,8 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
-| `fix/toast-idle-cpu` | 2026-12-18(macOS · c9cf12ee 위) | 병합 대기(개발) · V1 388/0 · 미push | 2 | 13026a5c fix(toast) 그림이 바뀔 때만 다시 그림(T-575) · 검증 기록 · [journal 12-18 §7](journal/2026-12-18.md) |
+| `fix/veil-idle-cpu` | 2026-12-18(macOS · 5142109e 위) | 병합 대기(개발) · v2 실패 0(V1 404/0) · 미push | 2 | ebbc0b17 fix(ui) 진행 막의 박자 부품 pace(T-576) · 검증 기록 · [journal 12-18 §8](journal/2026-12-18.md) |
+| `fix/toast-idle-cpu` | 2026-12-18(macOS · c9cf12ee 위) | 2026-12-18 → main ff 병합(5142109e) · V1 388/0 · 미push | 2 | 13026a5c fix(toast) 그림이 바뀔 때만 다시 그림(T-575) · 검증 기록 · [journal 12-18 §7](journal/2026-12-18.md) |
 | `fix/search-ui-stall` | 2026-12-18(macOS · 42759d91 위) | 2026-12-18 → main ff 병합(c9cf12ee) · v2 실패 0 · 미push | 4 | e4f7790c perf(search) 결과 합치기 · 87b14352 스레드 자동값 · 48be592c docs/135 · 검증 기록 + V1 search-panel(T-574) · [journal 12-18 §5](journal/2026-12-18.md) |
 | `fix/run-watch-and-ai-ime` | 2026-12-18(macOS · d738a7c1 위) | 2026-12-18 → main ff 병합 · 이어 origin/main(9b7e2633) 위로 옮김 · 합친 판 시험 1,772/0/9 · clippy 경고 0 · check-3os --quick ✓ · 미push | 3 | 75e6ea05 fix(ai) AI 패널 한글 입력(T-573) · 19a19bf0 chore(search) 합치기 시간 진단(T-574) · 405692af fix(run) 실행 감시(T-572) · [journal 12-18](journal/2026-12-18.md) |
 | `backup/main-before-1218` | 2026-12-18(macOS) | 병합 안 함 · **보관**(삭제 = 사용자 확인 뒤) · 로컬만 | — | 옮기기 전 main의 판(188bb3fd) |
