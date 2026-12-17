@@ -402,6 +402,11 @@ impl Toasts {
         )
     }
 
+    /// 틱 뒤에 카드가 바뀌었다(다른 틱이 카드를 지움) — 곧바로 한 번 더 깨야 한다.
+    pub(crate) fn stale(&self) -> bool {
+        self.dirty || self.items.iter().any(|t| t.shown == STALE)
+    }
+
     /// 만료 제거 — (다시 그려야 하는가 · 다음에 깨울 시각). ★ 그림이 **바뀔 때만** true(T-575): 종전엔 카드가 있는 동안 늘 true라
     /// 그리기 → 틱 → 그리기…가 쉬지 않고 돌아 CPU 한 코어를 썼다(고정 카드 = 닫을 때까지 · `runtoast`의 133차와 같은 규칙).
     pub(crate) fn tick(&mut self, now: Instant) -> (bool, Option<Instant>) {

@@ -670,7 +670,7 @@ fn send_session_id(runner: &mut Runner, ctx_tx: &mpsc::Sender<ConnOutcome>) {
         return;
     };
     let req = nsql_core::ExecRequest {
-        sql: sql.into(),
+        sql,
         params: vec![],
     };
     let id = s.execute(&req).ok().and_then(|r| {
@@ -722,23 +722,27 @@ fn merge_vars(prev: RunEvent, next: RunEvent) -> RunEvent {
 
 /// 이 세션의 서버 쪽 식별자를 묻는 문장(Oracle SID · PG backend pid · SQL Server SPID · MySQL connection id) —
 /// 라이브 모니터(Oracle)와 막힘 감지(docs/56 L3)가 메타 세션에서 "이 세션 때문에 기다리는 세션"을 찾는 열쇠.
-fn session_id_sql(dialect: Dialect) -> Option<&'static str> {
-    match dialect {
+fn session_id_sql(dialect: Dialect) -> Option<String> {
+    let sql = match dialect {
         // `SID|AUDSID|인스턴스` — SID만으로는 재사용·RAC 다른 노드를 구별할 수 없다(실행 감시 docs/134).
-        Dialect::Oracle => Some(
-            "SELECT SYS_CONTEXT('USERENV','SID') || '|' || SYS_CONTEXT('USERENV','SESSIONID') || '|' || SYS_CONTEXT('USERENV','INSTANCE') FROM dual",
-        ),
-        Dialect::Postgres => Some("SELECT pg_backend_pid()"),
-        Dialect::Mssql => Some("SELECT @@SPID"),
-        Dialect::Mysql => Some("SELECT CONNECTION_ID()"),
+        Dialect::Oracle => {
+            return Some(format!(
+                "SELECT SYS_CONTEXT('USERENV','SID') || '|' || SYS_CONTEXT('USERENV','SESSIONID') || '|' || {} FROM dual",
+                crate::app::runwatch::INSTANCE_SQL
+            ))
+        }
+        Dialect::Postgres => "SELECT pg_backend_pid()",
+        Dialect::Mssql => "SELECT @@SPID",
+        Dialect::Mysql => "SELECT CONNECTION_ID()",
         // Db2(D-359): 응용 핸들(숫자 · 잠금 모니터 MON_GET_* 열쇠 · 취소 = WLM_CANCEL_ACTIVITY/FORCE APPLICATION 2차).
-        Dialect::Db2 => Some("VALUES MON_GET_APPLICATION_HANDLE()"),
+        Dialect::Db2 => "VALUES MON_GET_APPLICATION_HANDLE()",
         Dialect::Sqlite
         | Dialect::Odbc
         | Dialect::Duckdb
         | Dialect::Clickhouse
-        | Dialect::Access => None,
-    }
+        | Dialect::Access => return None,
+    };
+    Some(sql.to_string())
 }
 
 /// 저장된 프로필 이름(상태줄 안내용 · 실패하면 빈 목록).

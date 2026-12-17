@@ -17,6 +17,11 @@ use std::time::{Duration, Instant};
 /// 판정을 확정하는 데 필요한 연속 관찰 수(응답이 막 오는 중인 찰나를 거른다).
 const CONFIRM: u8 = 2;
 
+/// 이 인스턴스의 번호(숫자만 · RAC 노드 번호 + DB 이름의 해시) — 세션 식별과 감시 물음이 **같은 식**을 쓴다. DB 이름까지 보는 이유:
+/// 스크립트 `CONNECT`로 다른 DB에 붙은 전용 세션은 물음이 원래 서버의 메타 세션으로 간다(노드 번호는 대개 둘 다 1).
+pub(crate) const INSTANCE_SQL: &str =
+    "SYS_CONTEXT('USERENV','INSTANCE') || ORA_HASH(SYS_CONTEXT('USERENV','DB_UNIQUE_NAME'))";
+
 /// 서버 세션 식별(접속 직후 `worker::session_id_sql`의 Oracle 답 `SID|AUDSID|인스턴스`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WatchKey {
@@ -41,7 +46,7 @@ impl WatchKey {
     /// 늘 한 행 — `메타 세션의 인스턴스|상태|마지막 상태 변화 뒤 초`(행이 없으면 뒤 두 칸이 빈다).
     pub(crate) fn sql(&self) -> String {
         format!(
-            "SELECT SYS_CONTEXT('USERENV','INSTANCE') || '|' || (SELECT status || '|' || last_call_et FROM v$session WHERE sid = {} AND audsid = {}) FROM dual",
+            "SELECT {INSTANCE_SQL} || '|' || (SELECT status || '|' || last_call_et FROM v$session WHERE sid = {} AND audsid = {}) FROM dual",
             self.sid, self.audsid
         )
     }
@@ -121,6 +126,8 @@ pub(crate) struct RunWatch {
     pub key: Option<WatchKey>,
     /// 이번 접속이 자동 커밋인가(접속 프로필이 전역 설정과 다를 수 있다).
     pub autocommit: bool,
+    /// 스크립트가 `SET AUTOCOMMIT`을 말했다 — 러너만 그 값을 알아 화면의 미커밋 추적을 믿을 수 없다 → 수동 커밋처럼 다룬다(끊지 않음).
+    script_tx: bool,
     /// 이 접속에서 끔(권한 없음).
     off: bool,
     run: u64,
@@ -140,6 +147,7 @@ impl RunWatch {
         RunWatch {
             key: None,
             autocommit: false,
+            script_tx: false,
             off: false,
             run: 0,
             in_call: false,
@@ -157,10 +165,17 @@ impl RunWatch {
         self.off = false;
     }
 
+    /// 워커를 버렸다 — 옛 접속의 식별자로 새 접속을 판정하지 않게.
+    pub(crate) fn forget(&mut self) {
+        self.key = None;
+        self.script_tx = false;
+    }
+
     pub(crate) fn start(&mut self, items: &[String], now: Instant) {
         self.run += 1;
         self.in_call = false;
         self.skip = items.iter().any(|s| may_reconnect(s));
+        self.script_tx |= items.iter().any(|s| sets_autocommit(s));
         self.last_event = now;
         self.seen = false;
         self.strikes = 0;
@@ -228,6 +243,14 @@ fn may_reconnect(stmt: &str) -> bool {
     s.starts_with('@') || w.starts_with("conn") || w.starts_with("disc") || w == "start"
 }
 
+/// `SET AUTO[COMMIT] …`(SQL*Plus 줄임 포함 · `AUTOTRACE`·`AUTOPRINT`는 아님).
+fn sets_autocommit(stmt: &str) -> bool {
+    let mut w = stmt.split_whitespace().map(str::to_ascii_lowercase);
+    w.next().is_some_and(|s| s == "set")
+        && w.next()
+            .is_some_and(|s| s.len() >= 4 && "autocommit".starts_with(s.as_str()))
+}
+
 fn watching(s: &Sess) -> bool {
     s.busy
         && s.run_tracking
@@ -270,11 +293,12 @@ impl App {
 
     pub(crate) fn run_watch_drain(&mut self) -> bool {
         let mut changed = false;
+        let front = self.sess.id;
         for (id, run, r) in self.explorer.take_run_watch() {
             let every = self.run_watch_every().map_or(0, |d| d.as_secs());
             let auto = self.settings.flag("session.autocommit");
             changed |= self
-                .with_sess(id, |a| a.run_watch_apply(run, r, every, auto))
+                .with_sess(id, |a| a.run_watch_apply(run, r, every, auto, id == front))
                 .unwrap_or(false);
         }
         changed
@@ -286,6 +310,7 @@ impl App {
         r: Result<ServerCall, String>,
         every: u64,
         auto: bool,
+        front: bool,
     ) -> bool {
         // 늦은 답(그 실행은 끝났다) · 그사이 사용자가 끔.
         if every == 0
@@ -309,7 +334,8 @@ impl App {
                 return true;
             }
         };
-        let safe = auto && self.sess.watch.autocommit && self.sess.tx_none();
+        let w = &self.sess.watch;
+        let safe = auto && w.autocommit && !w.script_tx && self.sess.tx_none();
         let quiet = self.sess.watch.last_event.elapsed().as_secs();
         match self.sess.watch.judge(seen, quiet, every, safe) {
             Act::None => return false,
@@ -336,14 +362,17 @@ impl App {
                         Lost::Killed => RunWatchMsg::BodyKilled.into(),
                         Lost::Reply => RunWatchMsg::BodyReply.into(),
                     },
-                    &[&self.sess.desc],
+                    &[
+                        &self.sess.desc,
+                        self.sess.watch.key.as_ref().map_or("?", |k| &k.sid),
+                    ],
                 );
                 // 카드는 "중지됨"이 아니라 이유로 끝낸다(뒤의 마감은 이미 끝난 카드를 건드리지 않는다).
                 self.run_toast.finish(
                     self.sess.run_card,
                     runtoast::Phase::Error(short.to_string()),
                 );
-                self.abandon_worker_via(DiscPath::ServerLost);
+                self.abandon_worker_via(DiscPath::ServerLost, front);
                 self.sess.run_cancel_at = None;
                 self.sess.run_tracking = false;
                 self.log_win
@@ -447,6 +476,32 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(w.judge(ServerCall::Idle(99), 99, 30, false), Act::None);
         }
+    }
+
+    #[test]
+    fn script_autocommit_means_manual_until_the_worker_is_dropped() {
+        for s in ["SET AUTOCOMMIT OFF", "set auto on", "  Set  autocom off"] {
+            assert!(sets_autocommit(s), "{s}");
+        }
+        for s in [
+            "SET AUTOTRACE ON",
+            "set autoprint on",
+            "SET AUT ON",
+            "SELECT 1",
+            "set",
+        ] {
+            assert!(!sets_autocommit(s), "{s}");
+        }
+        let mut w = watch();
+        w.start(
+            &["SET AUTOCOMMIT OFF".into(), "EXEC p".into()],
+            Instant::now(),
+        );
+        // 다음 실행에도 남는다(러너의 값이 이어진다).
+        w.start(&["EXEC p".into()], Instant::now());
+        assert!(w.script_tx);
+        w.forget();
+        assert!(!w.script_tx && w.key.is_none());
     }
 
     #[test]

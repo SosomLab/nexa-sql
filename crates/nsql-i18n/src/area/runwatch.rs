@@ -21,8 +21,8 @@ crate::area_msgs! {
             "{0}: 서버에서 세션이 강제 종료되어 실행을 끝냈습니다. 미커밋 변경은 서버가 롤백합니다(시간이 걸릴 수 있음). 다음 실행 때 다시 접속합니다."
         ],
         BodyReply => [
-            "{0}: the server is no longer running this statement, but its response never arrived, so the run was ended. Whether it succeeded is unknown: check the data before running it again. The next run reconnects.",
-            "{0}: 서버는 이 문장을 더는 돌리지 않는데 응답이 오지 않아 실행을 끝냈습니다. 성공 여부는 알 수 없으니 다시 실행하기 전에 데이터를 확인하세요. 다음 실행 때 다시 접속합니다."
+            "{0}: the server is no longer running this statement, but its response never arrived, so the run was ended. Whether it succeeded is unknown: changes the statement did not commit itself may not have been committed, and the old server session (SID {1}) may keep its locks until the server notices the disconnect. Check the data before running it again. The next run reconnects.",
+            "{0}: 서버는 이 문장을 더는 돌리지 않는데 응답이 오지 않아 실행을 끝냈습니다. 성공 여부는 알 수 없습니다: 문장이 스스로 커밋하지 않은 변경은 커밋되지 않았을 수 있고, 이전 서버 세션(SID {1})이 잠금을 쥐고 있을 수 있습니다. 다시 실행하기 전에 데이터를 확인하세요. 다음 실행 때 다시 접속합니다."
         ],
         ReplyLostManual => [
             "{0}: the server is no longer running this statement, but its response has not arrived. This session may hold uncommitted changes, so it was left connected. Press Stop twice to drop the connection (uncommitted changes are lost).",

@@ -884,6 +884,8 @@ impl SearchPanel {
     pub(crate) fn cancel(&mut self) {
         if let Some((_, c, _)) = self.job.take() {
             c.cancel();
+            // 미뤄 둔 행 짜기를 마친다(안 하면 상태줄의 수와 목록이 어긋난 채 남는다).
+            self.rebuild_rows();
             // 취소 = 완료 표시 없이 원복.
             self.query.set_busy(nexa_ctl::BusyState::Idle);
         }

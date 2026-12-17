@@ -3,7 +3,7 @@
 #   시험용 Oracle 컨테이너(로컬 1521 · compose 기본 계정)만 쓴다. 응답 유실 = scripts/lib/blackhole-proxy.py · 앱 = 헤드리스 · 격리 홈.
 #   ① 대조: 감시 간격보다 긴 정상 실행은 끊지 않는다 ② 응답 유실(자동 커밋) = 실행을 끝낸다 ③ 다른 세션의 KILL = 실행을 끝낸다
 #   ④ 응답 유실(수동 커밋) = 알리기만 하고 접속을 지킨다 ⑤ ② 뒤 다음 실행 = 재접속해 결과가 나온다
-#   ⑥ 감시 끔 = 종전 동작(끝없이 실행 중) 재현 ⑦ 전용 세션(편집기 CONNECT)도 ②와 같다
+#   ⑥ 감시 끔 = 종전 동작(끝없이 실행 중) 재현 ⑦ 전용 세션(편집기 CONNECT)도 ②와 같다 ⑧ 자동 커밋 UPDATE
 # 사용: scripts/run-watch-e2e.sh [-c <컨테이너>] [-e <앱>] [-d thin|oci]
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; . "$ROOT/scripts/lib/timeout.sh"
@@ -41,6 +41,13 @@ app killed on 52 '@connected:@after:34000:status.dump:%/st.txt' $'BEGIN /*LOSTME
 chk "③ 다른 세션의 KILL = 실행을 끝냄" 'was killed on the server|no longer exists' "$OUT/killed/st.txt"
 app manual off 44 '@connected:@after:26000:status.dump:%/st.txt' $'BEGIN /*LOSTME*/ DBMS_SESSION.SLEEP(3); END;\n/'
 chk "④ 수동 커밋 = 알리기만" 'left connected' "$OUT/manual/st.txt"
+# ⑧ 자동 커밋에서 UPDATE의 응답이 유실 = 앱이 COMMIT을 못 보냈다 → 값은 그대로 · 안내도 그렇게 말한다(시험 표는 만들고 지운다)
+echo 'CREATE TABLE nexa.nsqlt_watch AS SELECT 1 AS v FROM dual;' | sys > "$OUT/mk.txt"
+app dml on 44 '@connected:@after:26000:status.dump:%/st.txt' 'UPDATE /*LOSTME*/ nsqlt_watch SET v = 2;'
+chk "⑧ 자동 커밋 UPDATE 응답 유실 = 커밋 안 됐을 수 있다고 안내" 'may not have been committed.*SID [0-9]+' "$OUT/dml/st.txt"
+printf 'SET HEADING OFF FEEDBACK OFF\nSELECT %s||v FROM nexa.nsqlt_watch;\n' "'v='" | sys > "$OUT/dml/v.txt"
+chk "⑧ 서버 값 = 그대로" 'v=1' "$OUT/dml/v.txt"
+echo 'DROP TABLE nexa.nsqlt_watch PURGE;' | sys > "$OUT/rm.txt"
 WATCH=0 app off on 44 '@connected:@after:26000:status.dump:%/st.txt' $'BEGIN /*LOSTME*/ DBMS_SESSION.SLEEP(3); END;\n/'
 chk "⑥ 감시 끔(0) = 수정 전 동작 재현(끝없이 실행 중)" 'Running' "$OUT/off/st.txt"
 # 편집기 CONNECT로 붙은 전용 세션(사용자 캡처의 자리) — 첫 실행이 접속을 열고 둘째 실행이 응답을 잃는다.

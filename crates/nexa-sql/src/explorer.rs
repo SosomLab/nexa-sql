@@ -1225,6 +1225,8 @@ pub(crate) struct Explorer {
     blockers_results: Vec<BlockersResult>,
     blockers_inflight: bool,
     run_watch_results: Vec<crate::app::runwatch::WatchResult>,
+    /// 답을 기다리는 실행 감시 물음(세대 · 편집기 세션).
+    run_watch_inflight: HashSet<(u64, u64)>,
     /// 이 서버에 붙은 세션이 하나도 없어 메타 접속을 닫았다 — **트리(읽어 둔 메타)는 남긴다**(docs/52 §2-2 · 다시 붙으면 새로 읽는다).
     offline: bool,
     /// 메타 세션을 유휴로 닫아 두었다(다음 요청 때 메타 스레드가 다시 연다).
@@ -2882,6 +2884,7 @@ impl Explorer {
             live_inflight: false,
             blockers_results: Vec::new(),
             run_watch_results: Vec::new(),
+            run_watch_inflight: HashSet::new(),
             blockers_inflight: false,
             offline: false,
             suspended: false,
@@ -4520,11 +4523,13 @@ impl Explorer {
 
     /// 실행 감시 요청(docs/134) — 오프라인이면 안 함. 겹침은 간격(`run.watch_secs`)과 실행 번호가 막는다.
     pub(crate) fn run_watch(&mut self, sess: u64, run: u64, key: crate::app::runwatch::WatchKey) {
-        if self.offline {
+        // 앞 물음의 답이 아직이면 쌓지 않는다 — 막혔다 풀리는 순간 여러 답이 한꺼번에 와 "간격을 둔 두 번 확인"이 무너진다.
+        if self.offline || self.run_watch_inflight.contains(&(self.gen, sess)) {
             return;
         }
         self.last_used = Instant::now();
         self.suspended = false;
+        self.run_watch_inflight.insert((self.gen, sess));
         let _ = self.tx.send(Req::RunWatch {
             gen: self.gen,
             sess,
@@ -5405,6 +5410,8 @@ impl Explorer {
                     self.live_results.push(r);
                 }
                 Resp::RunWatch { gen, r } => {
+                    self.run_watch_inflight
+                        .retain(|&(g, s)| g == self.gen && (g, s) != (gen, r.0));
                     if gen == self.gen {
                         self.run_watch_results.push(r);
                     }

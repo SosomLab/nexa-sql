@@ -136,7 +136,11 @@ pub(crate) fn resolve(
                 let from = char_floor(lb, rel_s.saturating_sub(CLIP_LEAD));
                 let to = char_floor(lb, from + clip).max(from);
                 let part: Arc<str> = Arc::from(String::from_utf8_lossy(&lb[from..to]));
-                (part, from, char_col - chars_in(&lb[from..rel_s]))
+                (
+                    part,
+                    from,
+                    char_col.saturating_sub(chars_in(&lb[from..rel_s])),
+                )
             }
         };
         let m = Match {
@@ -239,6 +243,27 @@ mod tests {
             assert!(m.line.get(m.span.0..m.span.1).is_some(), "{:?}", m.span);
         }
         assert_eq!((&*v[0].line, v[0].span), ("ab cd", (3, 5)));
+    }
+
+    /// UTF-8이 아닌 긴 줄(CP949 바이트 · 변환 실패) — 조각의 글자 수가 전체보다 크게 나와도 패닉 없이.
+    #[test]
+    fn clip_survives_invalid_utf8() {
+        let p: Arc<Path> = Arc::from(Path::new("x"));
+        for shift in 0..8 {
+            let mut hay = vec![b'a'; shift];
+            for _ in 0..800 {
+                hay.extend_from_slice(&[0xF0, 0xA1, 0xB0, 0xA1]);
+            }
+            let at = hay.len();
+            hay.extend_from_slice(b"needle");
+            for clip in [50, 203, 1000] {
+                resolve(&p, &hay, &[(at, at + 6)], clip, &mut |m| {
+                    assert!(m.cut_chars <= m.char_col);
+                    assert!(m.line.get(m.span.0..m.span.1).is_some() || m.span.1 > 0);
+                    true
+                });
+            }
+        }
     }
 
     #[test]

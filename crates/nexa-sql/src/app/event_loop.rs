@@ -627,6 +627,10 @@ impl ApplicationHandler<Wake> for App {
         if let Some(t) = self.explorer.background_wake_at(now) {
             next = next.min(t);
         }
+        // 숨은 검색(AI 도구 · 패널을 닫은 검색)도 결과를 나눠 받으므로 끝날 때까지 프레임 간격으로 깬다(docs/135).
+        if self.ai_search.searching() || self.search.searching() {
+            next = next.min(now + Duration::from_millis(frame_ms));
+        }
         // 실행 감시(docs/134) — 응답 없는 실행이 있을 때만 `run.watch_secs` 간격으로 메타 세션에 한 문장.
         if let Some(t) = self.run_watch_tick(now) {
             next = next.min(t);
@@ -871,6 +875,10 @@ impl ApplicationHandler<Wake> for App {
         // ★ Ctrl 홀드 지연 마감(11-25) — 지났으면 링크 분석, 아니면 그때 깨운다.
         if let Some(t) = self.link_hold_tick(now) {
             next = next.min(t);
+        }
+        // 토스트 틱 뒤에 다른 틱이 카드를 바꿨으면(보류 만료 등) 바로 한 바퀴 더 — 지운 카드가 다음 사건까지 남지 않게.
+        if self.toasts.stale() {
+            next = now;
         }
         el.set_control_flow(ControlFlow::WaitUntil(next));
     }

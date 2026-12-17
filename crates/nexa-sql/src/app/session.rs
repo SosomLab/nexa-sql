@@ -1578,11 +1578,12 @@ impl App {
     /// 지금 세션의 워커를 버리고 새 워커로(즉시 해제 규약 09-16 — 죽은 소켓에 갇힌 호출을 기다리지 않는다).
     /// 세션은 **끊김(Broken)으로 남기고 스펙을 지킨다** → 다음 동작 때 판정 뒤 조용히 재접속(`wake_if_idle`).
     fn abandon_worker(&mut self) {
-        self.abandon_worker_via(sessions::DiscPath::Stop);
+        self.abandon_worker_via(sessions::DiscPath::Stop, true);
     }
 
     /// 워커를 버린다(죽은 소켓에 logoff를 보내지 않음) — `path` = 로그에 남길 해제 경로(끊긴 접속 ■ · 강제 중지 ■■).
-    pub(crate) fn abandon_worker_via(&mut self, path: sessions::DiscPath) {
+    /// `front` = 지금 보고 있는 탭의 세션인가 — 뒤에 있는 세션(`with_sess`)이면 화면의 그리드는 남의 것이라 건드리지 않는다.
+    pub(crate) fn abandon_worker_via(&mut self, path: sessions::DiscPath, front: bool) {
         let (w, ev) = self.spawn_worker();
         self.log_disconnect(path);
         self.sess.control(worker::Cmd::Disconnect);
@@ -1594,10 +1595,13 @@ impl App {
         self.sess.connected = false;
         self.sess.idle_closed = true;
         self.sess.run_cancel_requested = false;
+        self.sess.watch.forget();
         self.editors.set_running(self.sess.run_editor, false);
         self.run_toast
             .finish(self.sess.run_card, runtoast::Phase::Stopped { rows: 0 });
-        self.grid.fetch_failed();
+        if front {
+            self.grid.fetch_failed();
+        }
         self.tx_close(TxOutcome::Lost);
     }
 
@@ -1637,7 +1641,7 @@ impl App {
             let wait = Duration::from_secs(self.settings.int("run.force_stop_secs").max(0) as u64);
             if wait.as_secs() > 0 && self.sess.run_cancel_at.is_some_and(|t| t.elapsed() >= wait) {
                 let desc = self.sess.desc.clone();
-                self.abandon_worker_via(sessions::DiscPath::ForceStop);
+                self.abandon_worker_via(sessions::DiscPath::ForceStop, true);
                 self.sess.run_cancel_at = None;
                 self.sess.status = tf(Msg::StRunForceStopped, &[&desc]);
                 self.log_win
