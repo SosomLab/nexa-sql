@@ -4,7 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
-| `feat/decisions-1218` | 2026-12-18(macOS · ce5e7733 위) | 병합 대기(개발) · 미push | 2 | 71a8ad1a feat 결정 구현(D-595 재실행 확인 · D-596 종료 문장 새 탭 · D-598 검색 결과 상한 · D-601 긴 실행 카드 1초) · 결정 기록(D-593~601 확정 · T-577) · [journal 12-18 §10](journal/2026-12-18.md) |
+| `feat/decisions-1218` | 2026-12-18(macOS · ce5e7733 위) | 2026-12-18 → main ff 병합(e18dc661) · push ✓(ce5e7733..e18dc661 · CI = ci 50181592199 ✓ · integration 50181592106 ✓) | 2 | 71a8ad1a feat 결정 구현(D-595 재실행 확인 · D-596 종료 문장 새 탭 · D-598 검색 결과 상한 · D-601 긴 실행 카드 1초) · 결정 기록(D-593~601 확정 · T-577) · [journal 12-18 §10](journal/2026-12-18.md) |
 | `fix/review-1218` | 2026-12-18(macOS · 3048a54f 위) | 2026-12-18 → main ff 병합(ce5e7733) · v2 실패 0 · push ✓(9b7e2633..ce5e7733 · 12-18 15커밋 · CI = ci 50173361123 ✓ · integration 50173360866 ✓) | 2 | 901829b2 fix 독립 검토 8건(T-572 · T-574 · T-575) · 마감 기록 + V1 search-panel p5 · [journal 12-18 §9](journal/2026-12-18.md) |
 | `fix/veil-idle-cpu` | 2026-12-18(macOS · 5142109e 위) | 2026-12-18 → main ff 병합(3048a54f) · v2 실패 0(V1 404/0) · 미push | 2 | ebbc0b17 fix(ui) 진행 막의 박자 부품 pace(T-576) · 검증 기록 · [journal 12-18 §8](journal/2026-12-18.md) |
 | `fix/toast-idle-cpu` | 2026-12-18(macOS · c9cf12ee 위) | 2026-12-18 → main ff 병합(5142109e) · V1 388/0 · 미push | 2 | 13026a5c fix(toast) 그림이 바뀔 때만 다시 그림(T-575) · 검증 기록 · [journal 12-18 §7](journal/2026-12-18.md) |
