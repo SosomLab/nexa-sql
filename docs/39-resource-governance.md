@@ -103,6 +103,7 @@
 | PostgreSQL 결과 열 타입 조회(T-566 · 12-11) | 서버 커서를 쓰는 조회 1회당 **추가 왕복 2**(`SAVEPOINT nsql_describe` 1 + `FETCH FORWARD 0 FROM nsql_cur` 준비 1 · 실행 없음 · 해제는 첫 FETCH와 함께) · 실패하면 세이브포인트로 되돌리고 그 세션에서 끔 · 사용자가 실행한 문장 안에서만(스스로 만드는 트래픽 0) · 실측(협업 12-11 · 원격 PG · 120행) = execute 중앙값 켬 389 ms · 끔 250 ms(최소 302 · 150) | **`pg.describe_types`**(off = 추가 왕복 0 · 열을 글로 취급 = 수 열 필터 · 정렬이 글자 순) | on | on | on | nsql-driver-pg `cursor_types` |
 | 편집 버퍼 `TextBuf`(59 §6 · 탭당) | 본문 UTF-8 + 갭(본문의 1/16 · 4 KB~4 MB) + 줄당 16 B · 줄별 폭·구문 상태 8 B/줄 · 보이지 않는 탭은 회수 때 갭을 접는다 | (회수 설정과 같음) | — | — | — | nexa-ctl `edit/textbuf.rs` |
 | 막힘 감지 폴링(56 L3 · 메타 세션 1문장) | 미커밋 세션당 30s | `tx.block_poll_secs`(0 = 끔 · 향상 모드 0) | 30 | 30 | 0 | `App::tx_block_tick` |
+| 실행 감시(134 §3 · 메타 세션 1문장 · 12-18) | 조용한 실행이 있을 때만 30s | `run.watch_secs`(0 = 끔) | 30 | 30 | 30 | `App::run_watch_tick` |
 | 탐색기 유휴 워터마크(57 T2 · 스키마당 1행) | 300s · 유휴일 때만 | `meta.refresh_secs`(0 = 끔 · 향상 모드 0) · `meta.refresh_scope` | 300 | 600 | 0 | `App::meta_refresh_tick` |
 | 탐색기 DDL 뒤 갱신(57 T1·T4 · 폴더당 1질의) | 사용자 실행에 딸림 | `meta.refresh_on_ddl` · `meta.refresh_on_missing` | 켬 | 켬 | 켬 | `App::meta_flush` |
 | 탐색기 있음 신호 폴더 재조회(57 T4 성공 쪽 · 11-29 · T-138 · 폴더당 1질의 · 성공한 문장마다 이름 분석 = 순수 계산) | 폴더당 60초 1회(못 찾음 신호와 공용) · 같은 이름 1회 · 읽어 둔 폴더만 · 64 KB 초과 문장 제외 | `meta.refresh_on_missing`(끔 = 분석도 하지 않음) | 켬 | 켬 | 켬 | `App::meta_on_ok` · `Explorer::note_present` |
