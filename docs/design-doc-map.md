@@ -87,7 +87,7 @@
 | 외부 변경 | 외부 변경(git식 병합) [15](15-external-file-changes.md) · **외부 변경 정책(병합·확인 빈도·감지 시점·감시 구조 · D-119~124) [58](58-external-change-policy.md)** | [38 파일 줄끝(CRLF/LF) 정책](38-line-endings.md)(11-01 정합) |
 | 세션 복원 · 자동 저장 | 세션/hot exit/프로젝트 [18](18-session-and-projects.md) · [70 자동 저장·저장 큐·프로젝트 복원](70-autosave-and-restore.md)(11-01 정합) | — |
 | 프로젝트(워크스페이스) | [67 프로젝트(워크스페이스) 관리](67-project-workspace.md)(11-01 정합) · 📐 **프로젝트 파일 경로 이식(타 제품 조사 · `${project}`/`${folder:이름}`/`${home}`/`${var}` 앵커 · 자리 탭 · v2 절 구조 · D-186~190) [73](73-project-path-portability.md)** | [67a 조사 원문](67a-project-research.md)(11-01 정합) |
-| 파일 검색 · 선택기 | 파일 검색 탭·프로젝트 [36](36-find-in-files-and-project.md) · 파일 선택기·트리 성능 점검 [37](37-file-picker-performance.md) | [105 OS별 빠른 파일 열거 조사](105-fast-file-enumeration-survey.md)(11-01 정합) |
+| 파일 검색 · 선택기 | 파일 검색 탭·프로젝트 [36](36-find-in-files-and-project.md) · 파일 선택기·트리 성능 점검 [37](37-file-picker-performance.md) | [105 OS별 빠른 파일 열거 조사](105-fast-file-enumeration-survey.md)(11-01 정합) · [135 검색 중에도 편집기가 느려지지 않는 구조](135-search-ui-isolation.md)(12-18 · T-574) |
 
 ## 9. 확장 · 플러그인
 

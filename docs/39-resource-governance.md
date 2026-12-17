@@ -159,7 +159,7 @@
 | 파일 대화상자 열거 | 배치 256 · 워커 | (구조 · 11-21 D-483 = 설정 아님 · 배치는 메시지 단위라 총 작업량 불변) | — | — | — | nexa-fs `lister` |
 | 빈 폴더 셰브론 프로브 | 폴더마다 첫 일치 | `file.probe_chevrons`(신설) | 켬 | 켬 | 끔 | `ListOpts.skip_probe` |
 | OS 아이콘 서비스 | 워커 1 · 캐시 512 · 12 ms/확장자 | `file.os_icons`(신설) | 켬 | 켬 | 끔(코드 도형) | nexa-fs `shell` |
-| 파일 검색(T-81) | 설계 [36](36-find-in-files-and-project.md) | `search.threads` `search.max_file_kb` `search.gitignore`(신설) | CPU−1 · 1024 | CPU/2 · 512 | 1 · 256 | T-81 |
+| 파일 검색(T-81 · 12-18 실제 값으로 정정) | 설계 [36](36-find-in-files-and-project.md) · [135](135-search-ui-isolation.md) | `search.threads`(0 = 자동 = 논리 코어의 절반 · 상한 16 · `walk.rs` `thread_count`) `search.max_file_kb` `search.gitignore` | 0 · 8192 | 0 · 4096 | 1 · 2048 | T-81 · T-574 |
 | settings.json 감시 폴링 | 1 s stat 1회 · 열어 둔 뒤만 | (상한 불필요 · 11-21 D-483 = `settings.watch_ms` 만들지 않음 · T-298 실측 정착 구간 ≤ 0.035코어) | — | — | — | `json_tick` |
 | 접속 테스트 스레드 | 요청당 1 | `connect.max_concurrent` | — | — | — | `spawn_test` |
 | 워커 패닉 격리 | `catch_unwind` | (구조) | — | — | — | 워커 |
@@ -281,7 +281,7 @@
 | **그리드 데이터 편집**(09-26 · 87) | 스레드 0(워커 세션에서 적용·재조회) · 변경 집합 = 바뀐 셀만(`ChangeSet`) · 제자리 갱신 = `Arc::make_mut` 세그먼트 1개 복사(공유 시) · 재조회 = 바뀐 행을 `grid.edit_refetch_batch`행씩 묶은 문장(기본 50 · 1 = 행마다 단문 · 11-29) | `grid.edit`(전부 끔) · `grid.edit_refresh`(rows/requery/local) · `grid.edit_refetch_batch`(1~200 · 묶음 크기) · `grid.edit_hidden_keys`/`grid.edit_rowid`/`grid.edit_all_cols` · `grid.paste_max_rows` | 없음 | 적용 뒤 변경 집합 비움 | (편집 중) | 26 §8 두 행 |
 | **대량 적재 `nsql import`**(09-26 · 89) | 스레드 0(CLI 주 스레드) · 원료 스트리밍(`DelimReader` 64 KB 버퍼 · 파일 전체 안 듦) · 배치 버퍼 = `bulk.batch_rows` 행 · Oracle 배열 버퍼 2× 배치 | `bulk.batch_rows` · `bulk.commit_every` · `bulk.mode`(single = 최소 메모리) | 없음 | 끝나면 전부 | (CLI) | 26 §8 |
 | **텍스트 보기 변환**(29차 · DR-33) | `nsql-textview`(변환 중만) | 없음 | **결과 복제 0**(Arc 공유) · 파생 `text_lines`만 예산에 | — | 보기를 그리드로 되돌리면 | (보기 모드) | — |
-| **파일 검색**(T-81) | `nsql-search` ≤ `search.threads` | 없음 | 스트리밍(파일 전체를 들지 않는다) | 폴더 걷기 | 검색 끝 | `search.threads` · `search.max_file_kb` | — |
+| **파일 검색**(T-81 · T-574) | `nsql-search` ≤ `search.threads`(0 = 논리 코어의 절반) · 결과 합치기 = 화면 스레드(한 틱 4 ms 예산 · 탐색기 열거 · 필터 6 ms · [135 §3](135-search-ui-isolation.md)) | 없음 | 파일은 스트리밍 · 결과 줄은 2,000바이트까지 · 결과 개수 상한 없음(D-598 대기) | 폴더 걷기 | 검색 끝 | `search.threads` · `search.max_file_kb` | — |
 | **신호등**(프로브) | `nsql-probe-collect` ≤ `probe.max_inflight` | 없음 | — | 소켓 SYN | — | `probe.enabled` · `probe.interval` | ✅ 300 s · 동시 1 · ICMP off |
 | **미저장 탭 백업 + 프로젝트 자동 저장 — ⑥ 실측**(T-165 P3 · 11-03 · 70 P3-e · [journal 11-03 §9](journal/2026-11-03.md)) | `backup-writer` 1(스냅숏) · 프로젝트 문서 쓰기 = UI 스레드 `std::fs::write`(빠른 저장 창마다 ≤ 1회) | **실측 0** = 2 MB 탭 80자 타이핑 autosave off 65.1 ↔ on 58.5~60.4 ms/frame(편차 안 · 느려지지 않음) · 100탭 열기 = 프로젝트 쓰기 1회 · 종료 2 | 스냅숏 = dirty 탭당 1(`backups/files`) + 프로젝트 파일 v2 블록(미저장 본문 · 2 MB면 2벌 = D-407 설계) | 프로젝트 쓰기 = `autosave_change_ms` 창마다 ≤ 1 · `autosave_secs` 주기 · 종료 2 | 저장·clean 때 스냅숏 삭제 · 종료 join | `project.autosave`(off = 종료 때 묻기) · `project.unsaved_max_mb` | — |
 

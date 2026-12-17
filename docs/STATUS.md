@@ -2,6 +2,8 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-18 아침 · 검색 중 느려짐 고침(T-574 ⏳) · 다음 세션 시작점**([journal 12-18 §5](journal/2026-12-18.md) · 설계 [135](135-search-ui-isolation.md)) = 일치 파일 2만 개에서 화면 멈춤 14.1초(재측정 11.2초) → 한 번에 4.2 ms · 검색 전체 0.55초 · 검색 스레드 자동값 = 코어의 절반(CPU 약 1/3 감소) · CRLF 정규식 검색의 앱 종료도 고침(공개 판 v0.13.2에 같은 코드) · v2 실패 0(통합 시험은 프로필 env 없어 SKIP) · 새 V1 search-panel 21/0 · 브랜치 `fix/search-ui-stall`(main 병합 = 개발) · 미push · 실제 설정 Debug PID 70791 · **새 결함 T-575(P1)** = 토스트가 떠 있는 동안 CPU 1코어 계속 사용(09-16부터 · 검색 수정과 무관 · 미수정) · **사용자 결정 대기** = D-593~600 · `backup/main-before-1218` 삭제 · push · **사용자 실기** = Windows에서 파일 검색 · 탐색기 검색 중 편집.
+>
 > ★ **12-18 · 실행 감시(T-572) · AI 패널 한글(T-573) · 검색 부하 측정(T-574) · 다음 세션 시작점**([journal 12-18](journal/2026-12-18.md)) = main **미push**(d0a4c0a0 · 75e6ea05 · 19a19bf0 · 405692af + 이 기록) · 서버에서 끝났거나 kill된 실행이 "실행 중"으로 남던 것 = `run.watch_secs`(30초 · 0 = 끔 · Oracle) · 합친 판 시험 1,772/0/9 · run-watch-e2e Thin 10/10 · OCI 10/10 · **다음** = T-574 검색 결과 합치기(일치 파일 2만 개에서 UI 스레드 14초 멈춤 · 제곱 비용) 설계 docs/135 → 구현 → 같은 측정 재실행 · **사용자 결정 대기** = D-593~596 · 로컬 브랜치 `backup/main-before-1218` 삭제 · push · **사용자 실기** = Windows 실행 감시 · AI 세션 이름 바꾸기 한글 자판.
 >
 > ★ **12-11 새벽 4 · T-555 2단계 값 창 사본 제거 push · 다음 세션 시작점**([journal 12-11 §6 · §7](journal/2026-12-11.md)) = nexa-sql main 45bbc621(e95b692d 값 창 사본 제거 · 3cf5b0c0 검증 기록 + 새 V1 cellview-state 66/0 · 45bbc621 실행 비트) · nexa-ui main 6d7d7f5 · 둘 다 push ✓ · Debug 32 MB 한 줄 열린 뒤 +34 MB · HWM 187 MB(1차 뒤 +66 · 221 · 출발 +322 · 605) · CI = nexa-ui ✓ · nexa-sql integration ✓ · ci ✓ attempt 5(macOS 러너 미배정 4회 뒤 통과 · 문서만 바꾼 push는 ci를 일으키지 않음) · **T-555 🚧** 남음 = 고정폭 공식 · IME · Release 재측정 · **T-571**(새 · P3) = 121-122 e2e ⑩ 한글 정규식 판정 고치기 · 실제 설정 Debug PID 41578.
