@@ -4,7 +4,9 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
-| `feat/decisions-1218` | 2026-12-18(macOS · ce5e7733 위) | 2026-12-18 → main ff 병합(e18dc661) · push ✓(ce5e7733..e18dc661 · CI = ci 50181592199 ✓ · integration 50181592106 ✓) | 2 | 71a8ad1a feat 결정 구현(D-595 재실행 확인 · D-596 종료 문장 새 탭 · D-598 검색 결과 상한 · D-601 긴 실행 카드 1초) · 결정 기록(D-593~601 확정 · T-577) · [journal 12-18 §10](journal/2026-12-18.md) |
+| `release-0.14.0` | 2026-12-19(macOS · 8f5d991a 위) | 2026-12-19 → main ff 병합(ec16065e) · 삭제 · check-3os 전체 ✓ · push ✓(c990993d..ec16065e) · CI ✓(ci 50353946314 · integration 50353946196) · 태그 drivers-v0.1.21 = ec16065e · v0.14.0 = 5329bc1d(봇 색인) | 2 | ce3baac6 DRIVER_VERSION 0.1.21 · ec16065e 버전 0.14.0 · [journal 12-19 §3](journal/2026-12-19.md) |
+| `fix/menu-scale-mac` | 2026-12-18(macOS · c990993d 위) | 2026-12-19 → main ff 병합(6148b0ae) · 삭제 · push ✓(c990993d..ec16065e에 포함) | 2 | 7aa122f1 우클릭 메뉴 네 곳 배율 · 6148b0ae macOS 창 투명도 = 창 틀 뷰 알파(D-466 정정) · [journal 12-19 §1](journal/2026-12-19.md) |
+| `feat/decisions-1218` | 2026-12-18(macOS · ce5e7733 위) | 2026-12-18 → main ff 병합(e18dc661) · 삭제 · push ✓(ce5e7733..e18dc661 · CI = ci 50181592199 ✓ · integration 50181592106 ✓) | 2 | 71a8ad1a feat 결정 구현(D-595 재실행 확인 · D-596 종료 문장 새 탭 · D-598 검색 결과 상한 · D-601 긴 실행 카드 1초) · 결정 기록(D-593~601 확정 · T-577) · [journal 12-18 §10](journal/2026-12-18.md) |
 | `fix/review-1218` | 2026-12-18(macOS · 3048a54f 위) | 2026-12-18 → main ff 병합(ce5e7733) · v2 실패 0 · push ✓(9b7e2633..ce5e7733 · 12-18 15커밋 · CI = ci 50173361123 ✓ · integration 50173360866 ✓) | 2 | 901829b2 fix 독립 검토 8건(T-572 · T-574 · T-575) · 마감 기록 + V1 search-panel p5 · [journal 12-18 §9](journal/2026-12-18.md) |
 | `fix/veil-idle-cpu` | 2026-12-18(macOS · 5142109e 위) | 2026-12-18 → main ff 병합(3048a54f) · v2 실패 0(V1 404/0) · 미push | 2 | ebbc0b17 fix(ui) 진행 막의 박자 부품 pace(T-576) · 검증 기록 · [journal 12-18 §8](journal/2026-12-18.md) |
 | `fix/toast-idle-cpu` | 2026-12-18(macOS · c9cf12ee 위) | 2026-12-18 → main ff 병합(5142109e) · V1 388/0 · 미push | 2 | 13026a5c fix(toast) 그림이 바뀔 때만 다시 그림(T-575) · 검증 기록 · [journal 12-18 §7](journal/2026-12-18.md) |
