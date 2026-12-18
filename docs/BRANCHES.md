@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `perf-size-baseline-0140` | 2026-12-19(macOS · ced3b5e2 위) | 2026-12-19 → main ff 병합(f284e6f8) · 삭제 · check-3os --quick ✓ | 1 | f284e6f8 macOS 크기 기준선 `size.*` 8줄 갱신(사용자 승인 · `size.gui_bytes` +2.5 % · `size.cli_bytes` +1.5 % · 시간 · 메모리 · `env.*` 줄 불변) · [journal 12-19 §4](journal/2026-12-19.md) |
 | `release-0.14.0` | 2026-12-19(macOS · 8f5d991a 위) | 2026-12-19 → main ff 병합(ec16065e) · 삭제 · check-3os 전체 ✓ · push ✓(c990993d..ec16065e) · CI ✓(ci 50353946314 · integration 50353946196) · 태그 drivers-v0.1.21 = ec16065e · v0.14.0 = 5329bc1d(봇 색인) | 2 | ce3baac6 DRIVER_VERSION 0.1.21 · ec16065e 버전 0.14.0 · [journal 12-19 §3](journal/2026-12-19.md) |
 | `fix/menu-scale-mac` | 2026-12-18(macOS · c990993d 위) | 2026-12-19 → main ff 병합(6148b0ae) · 삭제 · push ✓(c990993d..ec16065e에 포함) | 2 | 7aa122f1 우클릭 메뉴 네 곳 배율 · 6148b0ae macOS 창 투명도 = 창 틀 뷰 알파(D-466 정정) · [journal 12-19 §1](journal/2026-12-19.md) |
 | `feat/decisions-1218` | 2026-12-18(macOS · ce5e7733 위) | 2026-12-18 → main ff 병합(e18dc661) · 삭제 · push ✓(ce5e7733..e18dc661 · CI = ci 50181592199 ✓ · integration 50181592106 ✓) | 2 | 71a8ad1a feat 결정 구현(D-595 재실행 확인 · D-596 종료 문장 새 탭 · D-598 검색 결과 상한 · D-601 긴 실행 카드 1초) · 결정 기록(D-593~601 확정 · T-577) · [journal 12-18 §10](journal/2026-12-18.md) |
