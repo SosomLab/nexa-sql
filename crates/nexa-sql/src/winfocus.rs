@@ -90,7 +90,7 @@ pub(crate) fn opacity_alpha(pct: u8) -> u8 {
 
 /// ★ 창 전체 OS 합성 투명도(nexa-dir3 DR-22 반영 · 사용자 11-06 · 설정 `window.transparency`/`window.transparency_blur` = 투명도 %):
 /// Windows = `WS_EX_LAYERED` + `SetLayeredWindowAttributes(LWA_ALPHA)`(0 %면 레이어드 스타일 해제 = 종전 그대로 · user32 FFI · DR-3) ·
-/// macOS = `NSWindow alphaValue` · X11 = `_NET_WM_WINDOW_OPACITY`(쓰고 `check`로 왕복 = dir3 GAP-028 쓰기 유실 대비) · Wayland = 미지원(조용히).
+/// macOS = 창 틀 뷰 알파(창 알파는 1.0 유지 = 캡처 도구가 창으로 인식 · 12-19) · X11 = `_NET_WM_WINDOW_OPACITY`(쓰고 `check`로 왕복 = dir3 GAP-028 쓰기 유실 대비) · Wayland = 미지원(조용히).
 pub(crate) fn set_window_opacity_pct(w: &Window, pct: u8) {
     let pct = pct.min(OPACITY_MAX_PCT);
     #[cfg(target_os = "windows")]
@@ -123,10 +123,41 @@ pub(crate) fn set_window_opacity_pct(w: &Window, pct: u8) {
     }
     #[cfg(target_os = "macos")]
     {
+        // ★ 창 알파(`NSWindow alphaValue`)가 아니라 **창 틀 뷰(NSThemeFrame)의 알파**로 건다(12-19 · 사용자 Shottr 실측 · 선례 = nexa-clip
+        //   `nclip-plat/src/opacity.rs` 12-12): 창 알파가 1 미만이면 창 서버의 `kCGWindowAlpha`가 1 미만으로 보고돼 캡처 도구의 창 모드가
+        //   이 창을 후보에서 뺀다(투명도 5 % = 전체 화면처럼 찍힘 · 0 % = 정상). 틀 뷰 알파는 창 안 합성이라 창 서버가 보는 알파는 1.0 그대로 ·
+        //   창은 비불투명 + 투명 배경으로 바꿔 뒤가 비치게 한다(0 %면 원복).
         if let Some(nsw) = ns_window(w) {
-            // SAFETY: 메인 스레드(winit 사건 루프) · winit이 준 살아 있는 NSWindow · 알파 값만 바꾼다(CI macOS 11-07: objc2-app-kit 0.2에서 unsafe fn).
+            use objc2::runtime::{AnyObject, Bool};
+            use objc2::{class, msg_send};
+            let alpha = f64::from(opacity_alpha(pct)) / 255.0;
+            let opaque = pct == 0;
+            // SAFETY: 메인 스레드(winit 사건 루프) · winit이 준 살아 있는 NSWindow · `contentView`/`superview`는 객체 또는 nil ·
+            //   `setAlphaValue:`는 CGFloat(f64) · `setOpaque:`는 BOOL · `setBackgroundColor:`는 NSColor(자동 해제 객체).
             unsafe {
-                nsw.setAlphaValue(f64::from(opacity_alpha(pct)) / 255.0);
+                let win: *const objc2_app_kit::NSWindow = &*nsw;
+                let win = win.cast_mut().cast::<AnyObject>();
+                let content: *mut AnyObject = msg_send![win, contentView];
+                let frame: *mut AnyObject = if content.is_null() {
+                    core::ptr::null_mut()
+                } else {
+                    msg_send![content, superview]
+                };
+                if frame.is_null() {
+                    // 틀 뷰를 못 찾으면 종전 방식(창 알파)으로라도 건다 — 투명도 자체는 유지.
+                    nsw.setAlphaValue(alpha);
+                } else {
+                    nsw.setAlphaValue(1.0); // 종전 방식의 잔여 값 제거
+                    let color: *mut AnyObject = if opaque {
+                        msg_send![class!(NSColor), windowBackgroundColor]
+                    } else {
+                        msg_send![class!(NSColor), clearColor]
+                    };
+                    let _: () = msg_send![win, setOpaque: Bool::new(opaque)];
+                    let _: () = msg_send![win, setBackgroundColor: color];
+                    let _: () = msg_send![frame, setAlphaValue: alpha];
+                    let _: () = msg_send![win, invalidateShadow];
+                }
             }
         }
     }
