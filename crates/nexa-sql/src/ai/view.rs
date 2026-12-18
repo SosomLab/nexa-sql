@@ -456,6 +456,7 @@ impl AiView {
             }
         }
         self.scale = scale;
+        self.attach_menu.set_scale(scale);
     }
 
     fn boxes_mut(&mut self) -> Vec<&mut TextBox> {

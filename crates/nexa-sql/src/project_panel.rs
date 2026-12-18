@@ -925,6 +925,7 @@ impl ProjectPanel {
     pub(crate) fn set_bounds(&mut self, b: Rect, scale: f32) {
         self.bounds = b;
         self.scale = scale;
+        self.menu.set_scale(scale);
         let px = |v: f32| (v * scale).round() as i32;
         let pad = px(PAD);
         let ih = px(INPUT_H);

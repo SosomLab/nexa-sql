@@ -245,6 +245,8 @@ impl AiPanel {
             }
         }
         self.scale = scale;
+        // 우클릭 메뉴도 같은 배율로(빠뜨리면 레티나에서 1배 크기 = 줄 간격이 좁다 · 사용자 12-18).
+        self.menu.set_scale(scale);
     }
     pub(crate) fn set_clamp_width(&mut self, w: i32) {
         self.clamp_w = w;
