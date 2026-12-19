@@ -255,29 +255,7 @@ impl ApplicationHandler<Wake> for App {
         }
         // ★ 헤드리스(D-436): 숨은 주 창은 OS가 RedrawRequested를 보내지 않는다 → 표식이 서 있으면 여기서 직접 그린다(캡처 포함).
         if crate::winfocus::headless() && self.headless_dirty.replace(false) {
-            // ★ 216차: 결과 탭·그리드 동기화를 **paint 바깥**에서 먼저 — 헤드리스는 OS 사건(Resized·Focused)이 없어 첫 paint 안에서
-            //   `Grid::fresh_like`(Debug 프레임 수백 KB)까지 내려가 Windows 주 스레드 스택(1 MB)이 넘쳤다(11-01 V1 · 백트레이스 =
-            //   about_to_wait → paint → sync_grid_tab → fresh_like → … → TextBox::new). 스택 자체는 build.rs `/STACK` 8 MB로 키움.
-            self.sync_grid_tab();
-            self.paint();
-            self.findobj_paint_trace();
-            // ★ 2차(217차): 보조 창도 OS 재그리기 사건이 없다 → 살아 있는 보조 창 전부에 RedrawRequested를 직접 넣는다(캡처 포함 ·
-            //   시험 전용 비용 · 주 창은 위에서 그렸다).
-            let main_id = self.window.as_ref().map(|w| w.id());
-            let aux: Vec<WindowId> = self
-                .capture_windows()
-                .into_iter()
-                .map(Window::id)
-                .filter(|id| Some(*id) != main_id)
-                .collect();
-            for id in aux {
-                winit::application::ApplicationHandler::window_event(
-                    self,
-                    el,
-                    id,
-                    WindowEvent::RedrawRequested,
-                );
-            }
+            self.headless_paint_all(el);
         }
         // ★ T-350: 이 묶음의 사건을 다 처리한 뒤 **지금 상태로 다시 판정하고** IME 허용 값을 한 번만 OS에(끄기 지연 · 켜기는
         //   `ime_refresh`가 즉시). 다시 판정하는 이유(사용자 10-15 2차 "조건 바에 들어갈 때만"): 조건 바 클릭은 `set_focus(Grid)`가
@@ -1374,8 +1352,15 @@ impl ApplicationHandler<Wake> for App {
                 self.tmark("RedrawRequested");
                 // ★ 헤드리스(12-20): 주 창은 `about_to_wait`가 직접 그린다 — 여기서도 그리면 요청 하나가 두 번 그려진다(macOS는 숨은
                 //   창에도 이 사건을 보낸다 · 실측 = 직접 34회 + 사건 36회). 표식만 세우고 그 한 곳에서 그린다.
+                //   먼저 온 쪽이 그린다: 표식이 서 있으면(요청이 이미 있다) 지금 그리고 내린다 — 첫 프레임이 창 생성 사건에서 바로
+                //   나가던 시점을 지킨다(표식만 세우면 헤드리스 기동 첫 그리기가 60 ms 늦어졌다 · perf `start.*.paint_min_ms`).
+                //   표식이 없으면(그리기 안에서 부른 OS 요청 등) 세워 두고 이 묶음 끝의 `about_to_wait`가 그린다.
                 if crate::winfocus::headless() {
-                    self.headless_dirty.set(true);
+                    if self.headless_dirty.replace(false) {
+                        self.headless_paint_all(el);
+                    } else {
+                        self.headless_dirty.set(true);
+                    }
                     return;
                 }
                 self.paint();
@@ -1390,6 +1375,36 @@ impl ApplicationHandler<Wake> for App {
         }
         // 사건 처리 중에 쌓인 "창 열기/닫기·종료" 요청을 한 번에 — `open_requested_windows`.
         self.open_requested_windows(el);
+    }
+}
+
+impl App {
+    /// 헤드리스 한 프레임(D-436): 주 창을 직접 그리고 보조 창에는 재그리기 사건을 넣는다 — `about_to_wait`와 주 창
+    /// `RedrawRequested` 중 **먼저 온 쪽**이 표식(`headless_dirty`)을 내리고 부른다(요청 하나에 한 번 · 12-20).
+    fn headless_paint_all(&mut self, el: &ActiveEventLoop) {
+        // ★ 216차: 결과 탭·그리드 동기화를 **paint 바깥**에서 먼저 — 헤드리스는 OS 사건(Resized·Focused)이 없어 첫 paint 안에서
+        //   `Grid::fresh_like`(Debug 프레임 수백 KB)까지 내려가 Windows 주 스레드 스택(1 MB)이 넘쳤다(11-01 V1 · 백트레이스 =
+        //   about_to_wait → paint → sync_grid_tab → fresh_like → … → TextBox::new). 스택 자체는 build.rs `/STACK` 8 MB로 키움.
+        self.sync_grid_tab();
+        self.paint();
+        self.findobj_paint_trace();
+        // ★ 2차(217차): 보조 창도 OS 재그리기 사건이 없다 → 살아 있는 보조 창 전부에 RedrawRequested를 직접 넣는다(캡처 포함 ·
+        //   시험 전용 비용 · 주 창은 위에서 그렸다).
+        let main_id = self.window.as_ref().map(|w| w.id());
+        let aux: Vec<WindowId> = self
+            .capture_windows()
+            .into_iter()
+            .map(Window::id)
+            .filter(|id| Some(*id) != main_id)
+            .collect();
+        for id in aux {
+            winit::application::ApplicationHandler::window_event(
+                self,
+                el,
+                id,
+                WindowEvent::RedrawRequested,
+            );
+        }
     }
 }
 
