@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `opt/dock-icon-after-paint` | 2026-12-20 04:47(macOS · aae8a8a8 위) | 2026-12-20 05:03 → main ff 병합(a4d1cfb2) · 삭제 · check-3os --quick ✓ | 1 | a4d1cfb2 Dock 아이콘 설정을 첫 화면 뒤로(창 뜨기 전 ≈70 ms 제거 · 시험 798/0/6) · 미push · [journal 12-20 §5](journal/2026-12-20.md) |
 | `opt/headless-first-paint` | 2026-12-20 04:26(macOS · b9069272 위) | 2026-12-20 04:27 → main ff 병합(d91d482e) · 삭제 · check-3os --quick ✓ | 2 | ecf5713b 헤드리스 "먼저 온 쪽이 한 번 그린다"(기동 첫 그리기 시점 유지) · d91d482e perf.sh rows100k 시각표 +2 s · V1 62개 1,203/0/20 · 미push · [journal 12-20 §4](journal/2026-12-20.md) |
 | (main 직접) | 2026-12-20 | — | 1 | b9069272 v1.sh `[stall]` 경고를 이번 실행이 쓴 stderr만으로(스크립트 한 파일 · 브랜치 없이 main에 직접 커밋) |
 | `opt/menu-scale-arg` | 2026-12-20 03:17(macOS · 3ad78ec3 위) | 2026-12-20 03:18 → main ff 병합(5e864983) · 삭제 | 1 | 5e864983 메뉴 여는 공용 입구가 배율을 인자로(A5 · 호출 36곳 · 누락 = 컴파일 오류) · 미push |
