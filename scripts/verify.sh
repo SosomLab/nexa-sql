@@ -50,7 +50,11 @@ def_of() { case "$1" in fmt-ui) echo 120;; todo|restart) echo 60;; check3os|test
 median() { awk -F'\t' -v l="$LEVEL" -v s="$1" '$1==l && $2==s {a[++n]=$3} END { if (!n) { print ""; exit } m=0; k=0; for (i=n; i>=1 && k<3; i--) b[++k]=a[i]; for (i=2; i<=k; i++) { v=b[i]+0; for (j=i-1; j>=1 && b[j]+0>v; j--) b[j+1]=b[j]; b[j+1]=v } print b[int((k+1)/2)] }' "$HIST"; }
 # test 하한 300 s(11-24 · 처음부터 다시 컴파일하는 판이 121 s로 120 s 상한에 걸려 TIMEOUT — 재실행은 rc 0).
 # 단계별 하한(11-22 · v1은 시나리오가 늘면 지난 이력 × 3이 모자라 TIMEOUT — 9개 시나리오 판이 120 s에 잘림 · 하한 600 s).
-min_of() { case "$1" in v1) echo 600;; build) echo 900;; test) echo 300;; *) echo 120;; esac; }
+# ★ v1 하한 = 시나리오 수에 비례(12-20): 종전 600초 고정은 `--v1 all`(62개 · 순차 합계 실측 1,517초)에서 늘 TIMEOUT이었다 —
+#   단계 소요 이력의 중앙값이 "시나리오 한두 개"짜리 실행에서 나와 상한이 그 3배 = 하한 600으로 떨어졌기 때문.
+#   시나리오당 60초(실측 평균 24초 · 최장 199초)로 잡는다 · 맨 위 상한 3600은 그대로.
+v1_count() { local l=$V1LIST; [ "$l" = all ] && l=$(ls scripts/v1/*.sh 2>/dev/null | tr '\n' ','); l=${l//,/ }; set -- $l; echo $#; }
+min_of() { case "$1" in v1) local n; n=$(($(v1_count) * 60)); [ $n -lt 600 ] && n=600; echo $n;; build) echo 900;; test) echo 300;; *) echo 120;; esac; }
 limit() { local m lo; lo=$(min_of "$1"); m=$(median "$1"); if [ -z "$m" ]; then def_of "$1"; else m=$((m * 3)); [ $m -lt $lo ] && m=$lo; [ $m -gt 3600 ] && m=3600; echo $m; fi; }
 PLAN=(); STEPN=0
 remaining() { local s t=0 i m; for ((i=STEPN; i<${#PLAN[@]}; i++)); do s=${PLAN[$i]}; m=$(median "$s"); t=$((t + ${m:-0})); done; echo $t; }
