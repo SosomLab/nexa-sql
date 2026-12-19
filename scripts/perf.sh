@@ -314,7 +314,9 @@ s_memory() {
   "$NSQL" config set grid.max_rows 100000 >/dev/null 2>&1
   local O="$OUT"
   # 시점: 조회 전 → 조회 직후 정점(+6.5 s · 창 표면이 부풀어 있다) → 안정(+16.5 s · 유휴 표면 해제 뒤) → 결과 탭 닫은 뒤 → 줄인 뒤.
-  run_app rows100k 44 "open:$DATA/rows100k.sql,@after:3000:mem.dump:$O/m0.txt,@after:3500:run.all,@after:9500:status.dump:$O/q-status.txt,@after:10000:mem.dump:$O/m1.txt,@after:20000:mem.dump:$O/m4.txt,@after:21000:result.tab.close,@after:23000:mem.dump:$O/m2.txt,@after:24000:mem.trim,@after:38000:mem.dump:$O/m3.txt" Local
+  # ★ 시각표 +2 s(12-20): 조회 전 덤프가 기동 +3.0 s였는데 유휴 표면 해제는 마지막 그리기 +1.5 s라, 기동이 느린 실행(빌드 직후 첫 실행 ·
+  #   다른 부하)에서는 해제 전에 재어 `mem.rows100k.before_mb`가 표면 3장(+40 MB)으로 튀었다(12-20 두 번). 조회 뒤 간격은 그대로.
+  run_app rows100k 46 "open:$DATA/rows100k.sql,@after:5000:mem.dump:$O/m0.txt,@after:5500:run.all,@after:11500:status.dump:$O/q-status.txt,@after:12000:mem.dump:$O/m1.txt,@after:22000:mem.dump:$O/m4.txt,@after:23000:result.tab.close,@after:25000:mem.dump:$O/m2.txt,@after:26000:mem.trim,@after:40000:mem.dump:$O/m3.txt" Local
   "$NSQL" config set grid.max_rows 200 >/dev/null 2>&1
   local i k
   for i in 0:before 1:peak 4:settled 2:closed 3:trimmed; do
