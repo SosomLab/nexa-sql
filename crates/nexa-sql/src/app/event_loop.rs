@@ -9,9 +9,19 @@ impl ApplicationHandler<Wake> for App {
         if self.window.is_some() {
             return;
         }
-        // macOS Dock 아이콘 — 이벤트 루프 생성 직후에 넣으면 winit의 applicationDidFinishLaunching(활성화 정책 Regular)이
+        // ★ 기동 구간 계측 2부(09-24 mac 전수 · 창까지 592 ms 가운데 `App` 뒤 320 ms가 어디인가): resumed 안의 단계별 누적 ms.
+        let boot = self.frame_trace.as_ref().map(|f| f.boot);
+        let mut rmarks: Vec<(&str, u128)> = Vec::new();
+        let rmark = |what: &'static str, v: &mut Vec<(&str, u128)>| {
+            if let Some(b) = boot {
+                v.push((what, b.elapsed().as_millis()));
+            }
+        };
+        rmark("enter", &mut rmarks);
+        // macOS Dock 아이콘 — 여기서는 **예약만**: 실제 설정(256px 래스터 20 ms + AppKit 50 ms · 12-20 실측)은 첫 화면을 그린
+        //   다음 유휴 진입에서(`about_to_wait` → `icon::dock_icon_idle`) — 창이 뜨기 전 주 스레드를 70 ms 막지 않게. 이벤트 루프 생성 직후에 넣으면 winit의 applicationDidFinishLaunching(활성화 정책 Regular)이
         // Dock 타일을 다시 만들며 덮는다(09-16 실기: 호출은 되나 `exec` 그대로) → 기동이 끝난 첫 resumed에서. 다른 OS no-op.
-        icon::set_dock_icon();
+        icon::request_dock_icon();
         // macOS ⌘Q · 앱 메뉴 Quit = `terminate:` 대신 앱 종료 흐름으로(`macquit` · 11-30). 메뉴가 없으면(자체 시험 · 헤드리스) 그대로.
         let quit_proxy = std::sync::Mutex::new(self.wake_proxy.clone());
         let quit_hooked = crate::macquit::install(move || {
@@ -46,14 +56,6 @@ impl ApplicationHandler<Wake> for App {
                     winit::dpi::LogicalSize::new(w, h)
                 }),
         );
-        // ★ 기동 구간 계측 2부(09-24 mac 전수 · 창까지 592 ms 가운데 `App` 뒤 320 ms가 어디인가): resumed 안의 단계별 누적 ms.
-        let boot = self.frame_trace.as_ref().map(|f| f.boot);
-        let mut rmarks: Vec<(&str, u128)> = Vec::new();
-        let rmark = |what: &'static str, v: &mut Vec<(&str, u128)>| {
-            if let Some(b) = boot {
-                v.push((what, b.elapsed().as_millis()));
-            }
-        };
         rmark("resumed", &mut rmarks);
         let Ok(win) = el.create_window(crate::winfocus::attrs_headless(attrs)) else {
             eprintln!("{}", t(Msg::ErrNoWindow));
@@ -253,6 +255,8 @@ impl ApplicationHandler<Wake> for App {
             self.finish_exit(el);
             return;
         }
+        // 첫 화면을 그린 뒤 한 번 — 예약해 둔 Dock 아이콘(macOS · 그 밖 no-op).
+        icon::dock_icon_idle();
         // ★ 헤드리스(D-436): 숨은 주 창은 OS가 RedrawRequested를 보내지 않는다 → 표식이 서 있으면 여기서 직접 그린다(캡처 포함).
         if crate::winfocus::headless() && self.headless_dirty.replace(false) {
             self.headless_paint_all(el);
@@ -1364,6 +1368,7 @@ impl ApplicationHandler<Wake> for App {
                     return;
                 }
                 self.paint();
+                icon::dock_icon_painted();
                 // 객체 찾기 미리보기 계측 사슬의 끝 = 본문이 실린 첫 프레임(10-16).
                 self.findobj_paint_trace();
                 return;
@@ -1387,6 +1392,7 @@ impl App {
         //   about_to_wait → paint → sync_grid_tab → fresh_like → … → TextBox::new). 스택 자체는 build.rs `/STACK` 8 MB로 키움.
         self.sync_grid_tab();
         self.paint();
+        icon::dock_icon_painted();
         self.findobj_paint_trace();
         // ★ 2차(217차): 보조 창도 OS 재그리기 사건이 없다 → 살아 있는 보조 창 전부에 RedrawRequested를 직접 넣는다(캡처 포함 ·
         //   시험 전용 비용 · 주 창은 위에서 그렸다).

@@ -186,9 +186,46 @@ pub(crate) fn with_icon(attrs: winit::window::WindowAttributes) -> winit::window
 /// Dock 아이콘(macOS) — 번들 없이 실행하면(`cargo run` · `target/*/nexa-sql`) Dock에 셸 실행 파일 아이콘(`exec`)이
 /// 뜬다(사용자 09-16). `NSApplication.setApplicationIconImage`로 같은 코드 아이콘(256px)을 넣는다 — `.app` 번들이면
 /// `.icns`와 같은 그림이라 덮어써도 무해. **메인 스레드 · 이벤트 루프 생성 뒤**(NSApp 존재). 다른 OS no-op · 실패 = 조용히.
-pub(crate) fn set_dock_icon() {
-    imp::set_dock_icon();
+///
+/// ★ 세 단계(12-20 · 기동 70 ms): `resumed`가 **예약** → 주 창의 첫 그리기가 **그렸음** 표시 → 그 다음 유휴 진입이 **설정**.
+/// 창을 만들기 전에 하면 첫 화면이 그만큼 늦는다(`[startup:resumed]` enter → resumed 70 ms 실측).
+pub(crate) fn request_dock_icon() {
+    DOCK_STATE.store(DOCK_REQUESTED, Ordering::Relaxed);
 }
+
+/// 주 창을 그렸다 — 예약이 있으면 다음 유휴 진입에서 설정하게 한다.
+pub(crate) fn dock_icon_painted() {
+    let _ = DOCK_STATE.compare_exchange(
+        DOCK_REQUESTED,
+        DOCK_PAINTED,
+        Ordering::Relaxed,
+        Ordering::Relaxed,
+    );
+}
+
+/// 유휴 진입(`about_to_wait`)마다 — 첫 화면 뒤 한 번만 실제로 설정한다(그 밖에는 원자 값 한 번 읽기).
+pub(crate) fn dock_icon_idle() {
+    if dock_icon_due() {
+        imp::set_dock_icon();
+    }
+}
+
+fn dock_icon_due() -> bool {
+    DOCK_STATE
+        .compare_exchange(
+            DOCK_PAINTED,
+            DOCK_DONE,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        )
+        .is_ok()
+}
+
+use std::sync::atomic::{AtomicU8, Ordering};
+const DOCK_REQUESTED: u8 = 1;
+const DOCK_PAINTED: u8 = 2;
+const DOCK_DONE: u8 = 3;
+static DOCK_STATE: AtomicU8 = AtomicU8::new(0);
 
 #[cfg(target_os = "macos")]
 mod imp {
@@ -256,6 +293,21 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dock_icon_waits_for_first_paint_and_runs_once() {
+        // 예약 전 · 그리기 전에는 하지 않는다 → 그린 뒤 한 번 → 다시는 하지 않는다.
+        assert!(!dock_icon_due());
+        dock_icon_painted();
+        assert!(!dock_icon_due(), "예약 없이 그리기만으로는 하지 않는다");
+        request_dock_icon();
+        assert!(!dock_icon_due(), "첫 그리기 전");
+        dock_icon_painted();
+        assert!(dock_icon_due());
+        assert!(!dock_icon_due(), "한 번만");
+        dock_icon_painted();
+        assert!(!dock_icon_due());
+    }
 
     #[test]
     fn corners_transparent_center_red_badge_ink() {
