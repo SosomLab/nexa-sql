@@ -438,6 +438,17 @@ impl Intel {
         self.editor_tab = tab;
     }
 
+    /// 닫힌 탭의 문서 캐시(아웃라인 · 낱말)를 놓는다 — `live` = 지금 열려 있는 탭 id. 종전에는 탭이 32개를 넘을 때만 걷어
+    /// 닫은 탭의 낱말 목록이 그때까지 남았다(12-20 · docs/39 §3).
+    pub(crate) fn retain_tabs(&mut self, live: &[u64]) {
+        if self.docs.keys().any(|k| !live.contains(k)) {
+            self.docs.retain(|k, _| live.contains(k));
+            if self.docs.is_empty() {
+                self.docs = HashMap::new();
+            }
+        }
+    }
+
     pub(crate) fn set_cfg(&mut self, cfg: IntelCfg) {
         if !cfg.enabled {
             self.close();

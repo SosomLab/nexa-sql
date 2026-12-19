@@ -2775,6 +2775,8 @@ impl App {
         // 탭 닫힘 뒤 자동 선택된 탭(사용자 10-07 ②): 미리보기/뷰 탭 닫힘 = `tabs.close_preview_focus`(기본 keep = 선택만 · 프로젝트 폴더
         //   탐색을 이어 가려는 뜻) · 편집기 탭 닫힘 = `tabs.close_editor_focus`(기본 move = 탭을 클릭한 것처럼).
         if let Some(kind) = self.editors.take_closed_kind() {
+            // 닫힌 탭의 인텔리센스 문서 캐시를 놓는다(12-20).
+            self.intel.retain_tabs(&self.editors.tab_ids());
             quiet |= close_keeps_focus(
                 kind,
                 self.settings

@@ -1024,9 +1024,11 @@ impl ConnectPanel {
             &mut self.user,
             &mut self.password,
             &mut self.name,
+            &mut self.quick,
         ] {
             c.set_scale(scale);
         }
+        self.quick_btn.set_scale(scale);
         self.dialect.set_scale(scale);
         self.env.set_scale(scale);
         self.role.set_scale(scale);

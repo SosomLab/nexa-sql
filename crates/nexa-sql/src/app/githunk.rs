@@ -115,6 +115,7 @@ impl GitHunkPopup {
         let br = self.btn_rect();
         if let Some(btn) = self.btn.as_mut() {
             let mut inv = nexa_ctl::Invalidations::default();
+            btn.set_scale(scale);
             btn.set_bounds(br, &mut inv);
             btn.paint(dc, th);
         }

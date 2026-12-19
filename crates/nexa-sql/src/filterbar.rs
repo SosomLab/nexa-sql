@@ -995,7 +995,11 @@ mod search_anim_tests {
         assert!(f.tick(1010), "첫 tick에 시작 시각을 잡는다");
         assert!(f.tick(1010 + BLINK_MS * BLINK_PHASES - 1), "네 위상 동안");
         assert!(
-            !f.tick(1010 + BLINK_MS * BLINK_PHASES + 1),
+            f.tick(1010 + BLINK_MS * BLINK_PHASES + 1),
+            "끝난 순간 멈춘 그림을 한 번 그린다(12-20)"
+        );
+        assert!(
+            !f.tick(1010 + BLINK_MS * BLINK_PHASES + 2),
             "끝나면 멈춘다(완료 테두리는 정적)"
         );
         assert_eq!(f.search_state(), SearchState::Done);

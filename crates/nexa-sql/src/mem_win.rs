@@ -418,6 +418,10 @@ impl MemWin {
             //   [상세] [최상위]| ← 창 오른쪽 여백. 종전 고정폭(96·80)은 짧은 라벨 뒤에 공백이 남았다.
             let sw_h = th_txt + px(4.0);
             let mut inv = Invalidations::default();
+            // 배율(12-20): 머리의 세 컨트롤은 배율을 받지 못해 레티나에서 1배 모서리 · 여백으로 그려졌다.
+            self.top_switch.set_scale(s);
+            self.detail_switch.set_scale(s);
+            self.trim_btn.set_scale(s);
             let sw_w = self.top_switch.wanted_width(&mut dc);
             let tsx = wi - pad - sw_w;
             self.top_switch

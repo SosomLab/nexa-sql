@@ -7080,7 +7080,8 @@ impl Grid {
         self.edit = None;
         self.read_only = None;
         self.col_order.clear();
-        self.row_order.clear();
+        // 행 수에 비례하는 버퍼는 용량까지 놓는다(`clear`는 10만 행의 순서 표 0.8 MB를 쥔 채였다 · 12-20).
+        self.row_order = Vec::new();
         self.sort_keys.clear();
         self.filters.clear();
         self.menu_cell = None;

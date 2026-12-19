@@ -817,6 +817,16 @@ impl OrderWin {
             let bx = wi - pad - side_w;
             let bh = px(BTN_H);
             let mut inv = Invalidations::default();
+            // 배율(12-20): 옆 버튼 다섯 개는 배율을 받지 못했다(입력란만 받았다).
+            for b in [
+                &mut self.up,
+                &mut self.down,
+                &mut self.reset,
+                &mut self.add,
+                &mut self.remove,
+            ] {
+                b.set_scale(self.scale);
+            }
             self.up.set_bounds(Rect::new(bx, top, side_w, bh), &mut inv);
             self.down
                 .set_bounds(Rect::new(bx, top + bh + px(6.0), side_w, bh), &mut inv);
