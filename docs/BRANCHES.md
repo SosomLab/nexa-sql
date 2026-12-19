@@ -4,6 +4,9 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `opt/headless-first-paint` | 2026-12-20 04:26(macOS · b9069272 위) | 2026-12-20 04:27 → main ff 병합(d91d482e) · 삭제 · check-3os --quick ✓ | 2 | ecf5713b 헤드리스 "먼저 온 쪽이 한 번 그린다"(기동 첫 그리기 시점 유지) · d91d482e perf.sh rows100k 시각표 +2 s · V1 62개 1,203/0/20 · 미push · [journal 12-20 §4](journal/2026-12-20.md) |
+| (main 직접) | 2026-12-20 | — | 1 | b9069272 v1.sh `[stall]` 경고를 이번 실행이 쓴 stderr만으로(스크립트 한 파일 · 브랜치 없이 main에 직접 커밋) |
+| `opt/menu-scale-arg` | 2026-12-20 03:17(macOS · 3ad78ec3 위) | 2026-12-20 03:18 → main ff 병합(5e864983) · 삭제 | 1 | 5e864983 메뉴 여는 공용 입구가 배율을 인자로(A5 · 호출 36곳 · 누락 = 컴파일 오류) · 미push |
 | `opt/headless-paint-once` | 2026-12-20(macOS · 71597375 위) | 2026-12-20 → main ff 병합(a9027679) · 삭제 · check-3os --quick ✓ | 3 | b51216bb 헤드리스 주 창 한 번만 그리기 · 5f8b5565 결과 세그먼트 바깥 벡터 shrink(B6) · a9027679 verify.sh v1 하한 = max(600, 시나리오 × 60) · 시험 1,781/0/9 · V1 전체 1,203/0/20 · 미push · [journal 12-20 §3](journal/2026-12-20.md) |
 | `opt/idle-mem-scale` | 2026-12-20 01:10(macOS · 5f1037b6 위) | 2026-12-20 01:53 → main ff 병합(2b4dde65 · `opt/package-compression`이 그 위로 rebase) · 삭제 · check-3os --quick ✓ | 3 | 3ebc1bf2 perf.sh `--only` 갱신 `env.*` 보호(T-545 ①) · 97ef250e 아이콘 692장 재압축(−290 KB) · 2b4dde65 닫힌 탭 캐시 · `row_order` 회수 · 배율 누락 컨트롤 · 시험 797/0/6 · V1 13개 240/0/2 · 미push · [journal 12-20 §2](journal/2026-12-20.md) |
 | `opt/package-compression` | 2026-12-20 00:45(macOS · 5f1037b6 위) | 2026-12-20 01:53 → main ff 병합(0ff81006 · 57400577을 `opt/idle-mem-scale` 위로 rebase) · 삭제 | 1 | 0ff81006 설치본 압축 강화(pkg latest · dmg ULMO · deb · rpm xz 9 · 129 §4-4) · 미push |
