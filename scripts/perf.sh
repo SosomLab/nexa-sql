@@ -503,15 +503,21 @@ tol_of() {
 }
 if [ "$UPDATE" = 1 ]; then
   mkdir -p "$ROOT/perf"
-  { printf '# perf 기준선 · %s · Release lite · %s · %s(갱신 = scripts/perf.sh --update-baseline · 사유는 커밋 메시지에 · docs/129)\n' "$OS" "$COMMIT" "$(date +%F)"
+  # ★ 일부 단계만 잰 갱신(--only · T-545 · 12-20): 눈금 · 환경(`env.*`)은 단계와 무관하게 늘 재지만 **시간 지표의 판정 기준**이라
+  #   시간 단계를 다시 뜨지 않은 갱신이 덮어쓰면 안 된다(12-19 `--only size` 갱신이 env.* 5줄과 머리 주석을 바꿨다) →
+  #   --only 갱신은 env.* 줄과 머리 주석을 종전 것 그대로 둔다(기준선 파일이 없던 첫 갱신만 예외).
+  UPD="$MET"
+  if [ -n "$ONLY" ] && [ -f "$BASE" ]; then UPD="$OUT/metrics-update.tsv"; grep -v '^env\.' "$MET" > "$UPD"; fi
+  { if [ "$UPD" != "$MET" ] && grep -q '^# perf' "$BASE"; then grep -m1 '^# perf' "$BASE"
+    else printf '# perf 기준선 · %s · Release lite · %s · %s(갱신 = scripts/perf.sh --update-baseline · 사유는 커밋 메시지에 · docs/129)\n' "$OS" "$COMMIT" "$(date +%F)"; fi
     printf '# key\tvalue\tunit\ttol_pct\tdir\tbuild\tcommit\tdate\n'
     # 이번에 재지 않은 키(--only · quick)는 종전 기준선 줄을 그대로 둔다.
-    if [ -f "$BASE" ]; then awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen)' "$MET" "$BASE"; fi
+    if [ -f "$BASE" ]; then awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen)' "$UPD" "$BASE"; fi
     while IFS=$'\t' read -r k v u n sp; do
       dir=lower; case "$k" in palette.candidates|start.phase.*|start.floor.*|start.login.over_floor_ms|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
       case "$k" in query.100k.frame_max_ms) dir=lower;; esac
       printf '%s\t%s\t%s\t%s\t%s\tlite\t%s\t%s\n' "$k" "$v" "$u" "$(tol_of "$u" "$k")" "$dir" "$COMMIT" "$(date +%F)"
-    done < "$MET"; } | sort -t$'\t' -k1,1 -s | awk '/^#/ {print; next} {body[++n]=$0} END {for (i=1;i<=n;i++) print body[i]}' > "$BASE.new"
+    done < "$UPD"; } | sort -t$'\t' -k1,1 -s | awk '/^#/ {print; next} {body[++n]=$0} END {for (i=1;i<=n;i++) print body[i]}' > "$BASE.new"
   # 머리 주석 두 줄을 맨 위로.
   { grep '^# perf' "$BASE.new"; grep '^# key' "$BASE.new"; grep -v '^#' "$BASE.new"; } > "$BASE"; rm -f "$BASE.new"
   log "기준선 갱신: $BASE($(grep -vc '^#' "$BASE")개 지표)"
