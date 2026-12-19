@@ -4,6 +4,9 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `opt/idle-mem-scale` | 2026-12-20 01:10(macOS · 5f1037b6 위) | 2026-12-20 01:53 → main ff 병합(2b4dde65 · `opt/package-compression`이 그 위로 rebase) · 삭제 · check-3os --quick ✓ | 3 | 3ebc1bf2 perf.sh `--only` 갱신 `env.*` 보호(T-545 ①) · 97ef250e 아이콘 692장 재압축(−290 KB) · 2b4dde65 닫힌 탭 캐시 · `row_order` 회수 · 배율 누락 컨트롤 · 시험 797/0/6 · V1 13개 240/0/2 · 미push · [journal 12-20 §2](journal/2026-12-20.md) |
+| `opt/package-compression` | 2026-12-20 00:45(macOS · 5f1037b6 위) | 2026-12-20 01:53 → main ff 병합(0ff81006 · 57400577을 `opt/idle-mem-scale` 위로 rebase) · 삭제 | 1 | 0ff81006 설치본 압축 강화(pkg latest · dmg ULMO · deb · rpm xz 9 · 129 §4-4) · 미push |
+| (nexa-ui) `opt/idle-ui` | 2026-12-20(macOS · 6d7d7f5 위 · 앞선 `opt/busy-ring-pace`는 커밋 없이 전환) | 2026-12-20 → nexa-ui main ff 병합(57e9e44) · 삭제 | 1 | 57e9e44 진행 표시 다시 그리기 33 ms 간격 · 유휴 해제 · `resize` 때 staging 버퍼도 놓음(nexa-ctl 506/0 · nexa-sys 11/0) · 미push |
 | `perf-size-baseline-0140` | 2026-12-19(macOS · ced3b5e2 위) | 2026-12-19 → main ff 병합(f284e6f8) · 삭제 · check-3os --quick ✓ | 1 | f284e6f8 macOS 크기 기준선 `size.*` 8줄 갱신(사용자 승인 · `size.gui_bytes` +2.5 % · `size.cli_bytes` +1.5 % · 시간 · 메모리 · `env.*` 줄 불변) · [journal 12-19 §4](journal/2026-12-19.md) |
 | `release-0.14.0` | 2026-12-19(macOS · 8f5d991a 위) | 2026-12-19 → main ff 병합(ec16065e) · 삭제 · check-3os 전체 ✓ · push ✓(c990993d..ec16065e) · CI ✓(ci 50353946314 · integration 50353946196) · 태그 drivers-v0.1.21 = ec16065e · v0.14.0 = 5329bc1d(봇 색인) | 2 | ce3baac6 DRIVER_VERSION 0.1.21 · ec16065e 버전 0.14.0 · [journal 12-19 §3](journal/2026-12-19.md) |
 | `fix/menu-scale-mac` | 2026-12-18(macOS · c990993d 위) | 2026-12-19 → main ff 병합(6148b0ae) · 삭제 · push ✓(c990993d..ec16065e에 포함) | 2 | 7aa122f1 우클릭 메뉴 네 곳 배율 · 6148b0ae macOS 창 투명도 = 창 틀 뷰 알파(D-466 정정) · [journal 12-19 §1](journal/2026-12-19.md) |

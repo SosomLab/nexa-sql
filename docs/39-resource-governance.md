@@ -89,7 +89,7 @@
 | TCP keepalive 빈 세그먼트(PG·MSSQL · 53) | 60s | `net.keepalive_secs`(0 = 끔) | — | — | — | 드라이버 `set_keepalive_secs` |
 | 메모리 회수(힙 → OS · 보이지 않는 탭의 그리기 캐시 해제 · 59 §2) | 큰 것을 놓은 1초 뒤 1회 + 유휴 300s(수 ms · UI 스레드) | `mem.trim_on_release` · `mem.trim_secs`(0 = 끔) · `mem.release_results_on_disconnect` | 300 | 300 | 300 | `App::mem_tick` · `memtrim.rs` |
 | 변수 표 보존 파일(`<설정 폴더>/vars/<경로 해시>.sql` · 실행이 그 탭의 변수를 바꿨을 때만 · 수백 바이트 · 63 V4) | 실행당 ≤ 1회 쓰기 · 파일 열 때 1회 읽기(≤ 4 MB) | `vars.persist`(off = 끔) · `vars.persist_days` | on | on | on | `varsfile.rs` |
-| macOS 화면 내보내기 표면 풀(IOSurface ≤ 4장(10-17 · 213차 = 3 → 4) × 창 픽셀 × 4 B + 폭이 16px 배수가 아니면 중간 버퍼 1장 · 62 §2-1) | 창마다 ≤ 4벌(레티나 메인 창 ≈ 21 MB/장) · 유휴 해제 `gfx.mac_present_trim_ms` 1500 → 창마다 앞 장만(10-10 실측 3장 62.4 MB → 1장 20.8 MB · footprint −41 MB) · **12-09 T-549(939bf00d) = 모든 창에 적용**(종전 = 메인 창만 → 보조 창 풀이 닫힐 때까지 남음 · `present.rs` 등록부 `trim_idle_all` · `next_idle_deadline` · `surfaces_bytes` · 로그인 화면 footprint 65.9 → 51.0 MB · 메모리 창 "표면" = 전 창 합계) | `gfx.mac_present`(`softbuffer` = 끔 = 기본) | softbuffer | softbuffer | softbuffer | `present.rs` · nexa-sys `layer_present` |
+| macOS 화면 내보내기 표면 풀(IOSurface ≤ 4장(10-17 · 213차 = 3 → 4) × 창 픽셀 × 4 B + 폭이 16px 배수가 아니면 중간 버퍼 1장 · 62 §2-1) | 창마다 ≤ 4벌(레티나 메인 창 ≈ 21 MB/장) · 유휴 해제 `gfx.mac_present_trim_ms` 1500 → 창마다 앞 장만(10-10 실측 3장 62.4 MB → 1장 20.8 MB · footprint −41 MB) · **12-09 T-549(939bf00d) = 모든 창에 적용**(종전 = 메인 창만 → 보조 창 풀이 닫힐 때까지 남음 · `present.rs` 등록부 `trim_idle_all` · `next_idle_deadline` · `surfaces_bytes` · 로그인 화면 footprint 65.9 → 51.0 MB · 메모리 창 "표면" = 전 창 합계) · **12-20(nexa-ui 57e9e44) = 중간 버퍼(staging · 창 폭이 행 정렬과 어긋날 때 1장 = 로그인 창 @2x ≈ 7.75 MB)도 유휴 해제 · `resize` 때 놓음**(종전 = 창이 닫힐 때까지 유지 · `surfaces_bytes`는 staging을 세지 않음 · 로그인 51.4 → 43.4 MB) | `gfx.mac_present`(`softbuffer` = 끔 = 기본) | softbuffer | softbuffer | softbuffer | `present.rs` · nexa-sys `layer_present` |
 | 편집기 그리기 캐시(본문 UTF-8 사본 + 행당 28 B · 세대 열쇠) | 탭당 ≈ 파일 크기 + 1 MB/4만 줄 · 보이지 않는 탭은 회수 때 해제 | (회수 설정과 같음) | — | — | — | nexa-ctl `TextBox::release_caches` |
 | 외부 파일 변경 감시 스레드 `file-watch`(58 · stat 서명 + 달라졌을 때만 읽기) | 활성 창의 보이는 탭 2s · 비활성 0 | `file.external_change`(off) · `file.external_check`(focus) · `file.external_poll_ms`(0 · 향상 모드 0) | 2000 | 2000 | 0 | `App::ext_tick` · `nexa_fs::watch` |
 | IME 안내 조회(journal 09-22 §34 · 가린 칸에 포커스가 있는 동안 150 ms마다 `GetKeyboardLayout`+`WM_IME_CONTROL` 둘 · 아니면 0) | 포커스 동안만 · 새 타이머 없음(창 tick) | `input.ime_hint`(끄면 0 · 옛 `ui.ime_hint` = `RENAMED` · 11-01 정합) | on | on | off | `imehint.rs` · `conn_win`/`input_win` `tick` |
@@ -225,6 +225,7 @@
 | 로그 창 | (신설 상한) | `log.max_lines` | 초과 시 앞에서 버림 |
 | 실행 취소 | (신설 상한) | `editor.undo_max` | 탭 닫힘 |
 | ★ AI 대화 줄 배치 캐시(11-14 · a80ed442 · [110](110-ai-assistant-plugin-design.md)) — 세션별 배치 `stash` + 메시지별 코드 블록 `mcodes` | 세션 `ai.layout_cache_sessions`개(기본 6 · 0~32) · 한 세션 = 그 대화의 배치 줄 전부(협업 실측 2000메시지 첫 배치 ≈52 ms · Debug) | `ai.layout_cache_sessions`(0 = 끔 · 돌아올 때마다 다시 배치) | 상한 초과 = 오래된 세션부터 버림 · 프로세스 종료 |
+| ★ Intel 문서 캐시 `DocCache`(탭별 아웃라인 · 낱말 ≤ 5000개 · `intel.rs`) | 32항목(넘으면 retain) | 없음(자연 상한 = 열린 탭 · 32) | **탭 닫힘(12-20 2b4dde65 `Intel::retain_tabs`)** · 32 초과 |
 | 최근 파일·폴더 | `file.recent` 개수 | 기존(10) | — |
 | 탐색기 노드 | 펼친 것만 | — | 접기/해제 |
 | 폰트 mmap | 파일 기반(공유 페이지) | — | 26 §7 착시 주의 |
