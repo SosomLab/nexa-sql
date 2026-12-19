@@ -1836,7 +1836,15 @@ impl AiView {
                 ];
                 let host = Rect::new(0, 0, self.bounds.right(), i32::MAX / 4);
                 let (ay, tw) = (anchor.y - self.s(4.0), self.s(200.0));
-                crate::menu_icons::open_at(&mut self.attach_menu, anchor.x, ay, items, host, tw);
+                crate::menu_icons::open_at(
+                    &mut self.attach_menu,
+                    anchor.x,
+                    ay,
+                    items,
+                    host,
+                    tw,
+                    self.scale,
+                );
             }
             Btn::Profiles => self.actions.push(ViewAction::ShowPage(Page::Profiles)),
             Btn::RemoveAttachment(i) => self.actions.push(ViewAction::RemoveAttachment(i)),

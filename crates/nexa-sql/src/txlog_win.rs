@@ -479,6 +479,7 @@ impl TxLogWin {
                             ],
                             host,
                             (220.0 * self.scale) as i32,
+                            self.scale,
                         );
                         self.redraw();
                     }

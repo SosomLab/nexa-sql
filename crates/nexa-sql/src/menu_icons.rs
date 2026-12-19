@@ -9,7 +9,7 @@ use crate::toolicons as ti;
 use nexa_ctl::controls::ctxmenu::{menu_icons_enabled, ContextMenu, CtxItem, MenuIcon};
 use nexa_ctl::geom::Rect;
 
-/// 모든 우클릭 메뉴의 열기 입구 — 아이콘을 붙인 뒤 `ContextMenu::open_at`.
+/// 모든 우클릭 메뉴의 열기 입구 — 배율을 넘기고 아이콘을 붙인 뒤 `ContextMenu::open_at`.
 pub(crate) fn open_at(
     menu: &mut ContextMenu,
     x: i32,
@@ -17,7 +17,11 @@ pub(crate) fn open_at(
     items: Vec<CtxItem>,
     host: Rect,
     text_w: i32,
+    scale: f32,
 ) {
+    // ★ 배율은 여는 자리에서 꼭 받는다(12-20) — 따로 `set_scale`을 부르게 두면 빠뜨린 메뉴가 레티나에서 1배로 그려진다
+    //   (12-19 "맥에서 메뉴 줄 간격이 좁다" = 네 곳 누락). 인자라서 빠뜨리면 컴파일이 안 된다.
+    menu.set_scale(scale);
     menu.open_at(x, y, decorate(items), host, text_w);
 }
 

@@ -203,6 +203,7 @@ impl SessionsWin {
             items,
             host,
             (240.0 * self.scale) as i32,
+            self.scale,
         );
         self.redraw();
     }

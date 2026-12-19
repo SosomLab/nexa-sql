@@ -3809,7 +3809,7 @@ impl Grid {
         self.menu_is_view = true;
         {
             let host = self.menu_host();
-            crate::menu_icons::open_at(&mut self.menu, x, y, items, host, text_w)
+            crate::menu_icons::open_at(&mut self.menu, x, y, items, host, text_w, scale)
         };
     }
 
@@ -5942,7 +5942,7 @@ impl Grid {
         self.menu_is_view = false;
         {
             let host = self.menu_host();
-            crate::menu_icons::open_at(&mut self.menu, x, y, items, host, text_w)
+            crate::menu_icons::open_at(&mut self.menu, x, y, items, host, text_w, scale)
         };
     }
 
@@ -6290,7 +6290,7 @@ impl Grid {
         self.menu_is_view = false;
         {
             let host = self.menu_host();
-            crate::menu_icons::open_at(&mut self.menu, x, y, items, host, text_w)
+            crate::menu_icons::open_at(&mut self.menu, x, y, items, host, text_w, scale)
         };
     }
 

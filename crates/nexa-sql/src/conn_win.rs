@@ -1926,7 +1926,15 @@ impl ConnWin {
             items.push(CtxItem::item("guard_discard", t(Msg::MnGuardDiscard)));
             items.push(CtxItem::item("guard_cancel", t(Msg::MnGuardCancel)));
             self.menu.set_scale(self.scale);
-            crate::menu_icons::open_at(&mut self.menu, x, y, items, host, self.ctx_text_w);
+            crate::menu_icons::open_at(
+                &mut self.menu,
+                x,
+                y,
+                items,
+                host,
+                self.ctx_text_w,
+                self.scale,
+            );
             self.redraw();
             return false;
         }
@@ -2534,6 +2542,7 @@ impl ConnWin {
                     ],
                     host,
                     self.ctx_text_w,
+                    self.scale,
                 );
                 self.redraw();
                 return;
@@ -2576,6 +2585,7 @@ impl ConnWin {
                         vec![CtxItem::item("revert_all", t(Msg::MnRevertChanges))],
                         host,
                         self.ctx_text_w,
+                        self.scale,
                     );
                 }
                 self.redraw();
@@ -2600,6 +2610,7 @@ impl ConnWin {
                     vec![CtxItem::item("new", t(Msg::BtnNew))],
                     host,
                     self.ctx_text_w,
+                    self.scale,
                 );
                 self.redraw();
                 return;
@@ -2650,6 +2661,7 @@ impl ConnWin {
                     },
                     host,
                     self.ctx_text_w,
+                    self.scale,
                 );
                 self.redraw();
                 return;

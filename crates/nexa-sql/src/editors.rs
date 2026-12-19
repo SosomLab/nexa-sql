@@ -1224,7 +1224,7 @@ impl Editors {
         self.menu_is_badge = true;
         let host = Rect::new(0, 0, i32::MAX / 2, i32::MAX / 2);
         let text_w = (self.tuning.badge_menu_w * self.scale) as i32;
-        crate::menu_icons::open_at(&mut self.menu, x, y, items, host, text_w);
+        crate::menu_icons::open_at(&mut self.menu, x, y, items, host, text_w, self.scale);
     }
 
     /// 표식 메뉴를 **다른 자리**(툴바 탭 연결정보 항목 아래)에 연다 — 고르기·닫기 흐름은 탭 표식 메뉴와 같다(09-28).
@@ -1240,6 +1240,7 @@ impl Editors {
             items,
             host,
             text_w,
+            self.scale,
         );
     }
 
@@ -3368,7 +3369,7 @@ impl Editors {
         }
         let host = Rect::new(0, 0, i32::MAX / 2, i32::MAX / 2);
         let text_w = (self.tuning.tab_menu_w * self.scale) as i32;
-        crate::menu_icons::open_at(&mut self.menu, p.x, p.y, items, host, text_w);
+        crate::menu_icons::open_at(&mut self.menu, p.x, p.y, items, host, text_w, self.scale);
     }
 
     /// 우클릭 메뉴(팝업 층 · 호스트가 맨 마지막에).

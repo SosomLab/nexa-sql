@@ -2801,6 +2801,7 @@ impl App {
             items,
             host,
             px(100.0, self.scale),
+            self.scale,
         );
         self.redraw();
     }

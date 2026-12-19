@@ -473,6 +473,7 @@ impl LogWin {
             items,
             host,
             (self.row_h * 10).max(self.tuning.menu_min_w),
+            self.scale,
         );
         self.redraw();
     }

@@ -641,6 +641,7 @@ impl CondBar {
             entries,
             host,
             (160.0 * self.scale) as i32,
+            self.scale,
         );
         // 선택 없이 연다(편집기와 같음 — 고른 항목이 없으면 Enter/Tab은 통과 · ↓로 고른다).
     }

@@ -352,6 +352,7 @@ impl Recall {
             items,
             self.host,
             b.w.max(1),
+            self.scale,
         );
         if hover_first {
             let _ = self.menu.on_event(&InputEvent::Key {

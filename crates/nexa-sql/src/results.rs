@@ -425,7 +425,7 @@ impl ResultPanel {
         // 창 크기를 모르는 자리 — 메뉴 부품이 그리는 시점에 표면 안으로 스스로 들어온다(nexa-ctl `place_popup` · 61 §2-2 팝업 규칙).
         let host = Rect::new(0, 0, i32::MAX / 2, i32::MAX / 2);
         let text_w = (menu_w() * self.scale) as i32;
-        crate::menu_icons::open_at(&mut self.menu, p.x, p.y, items, host, text_w);
+        crate::menu_icons::open_at(&mut self.menu, p.x, p.y, items, host, text_w, self.scale);
     }
 
     pub(crate) fn paint_bar(&self, dc: &mut dyn DrawCtx, th: &Theme) {

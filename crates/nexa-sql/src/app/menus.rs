@@ -88,6 +88,7 @@ impl App {
             items,
             host,
             px(80.0, self.scale),
+            self.scale,
         );
     }
 
@@ -139,6 +140,7 @@ impl App {
             items,
             host,
             px(80.0, self.scale),
+            self.scale,
         );
     }
 
@@ -178,6 +180,7 @@ impl App {
             items,
             host,
             px(80.0, self.scale),
+            self.scale,
         );
     }
 
@@ -240,6 +243,7 @@ impl App {
             items,
             host,
             px(80.0, self.scale),
+            self.scale,
         );
     }
 
@@ -1470,6 +1474,7 @@ impl App {
             items,
             host,
             px(width, self.scale),
+            self.scale,
         );
     }
 

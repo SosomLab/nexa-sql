@@ -50,6 +50,7 @@ impl App {
             items,
             host,
             px(220.0, self.scale),
+            self.scale,
         );
         self.status_menu_band = 1;
         self.status_menu_item = None;
@@ -131,6 +132,7 @@ impl App {
             items,
             host,
             px(220.0, self.scale),
+            self.scale,
         );
         self.status_menu_band = 2;
         self.status_menu_item = None;

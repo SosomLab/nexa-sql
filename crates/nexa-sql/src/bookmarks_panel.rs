@@ -848,7 +848,7 @@ impl BookmarksPanel {
         let text_w = (self.row_h * 10).max(180);
         // host = 아는 한 창 전체(팝업 배치 규칙 ③) — 패널은 창 높이를 모르므로 폭만 clamp · 세로는 그리는 시점의 표면 안전망에 기댄다.
         let host = Rect::new(0, 0, self.clamp_w, i32::MAX / 4);
-        crate::menu_icons::open_at(&mut self.menu, p.x, p.y, items, host, text_w);
+        crate::menu_icons::open_at(&mut self.menu, p.x, p.y, items, host, text_w, self.scale);
     }
 
     fn menu_pick(&mut self, id: &str) {

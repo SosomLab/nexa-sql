@@ -1192,6 +1192,7 @@ impl FindObjWin {
             items,
             host,
             (220.0 * self.scale) as i32,
+            self.scale,
         );
         self.redraw();
     }
@@ -1227,6 +1228,7 @@ impl FindObjWin {
             items,
             host,
             (240.0 * self.scale) as i32,
+            self.scale,
         );
         self.redraw();
         FoAction::None
@@ -1258,6 +1260,7 @@ impl FindObjWin {
             items,
             host,
             (220.0 * self.scale) as i32,
+            self.scale,
         );
         self.redraw();
     }
