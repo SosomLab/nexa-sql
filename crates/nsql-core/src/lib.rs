@@ -1411,9 +1411,14 @@ impl ResultData {
         self.push_rows(page.rows);
     }
 
-    fn push_rows(&mut self, rows: Vec<Vec<Value>>) {
+    fn push_rows(&mut self, mut rows: Vec<Vec<Value>>) {
         if rows.is_empty() {
             return;
+        }
+        // 드라이버가 넉넉히 잡아 둔 바깥 벡터의 남는 자리를 놓는다(행 하나 = 24 B 자리 · 두 배로 자란 벡터면 10만 행에 2.4 MB까지 —
+        // `bytes`는 길이로만 세어 이 몫이 보이지 않았다 · 12-20). 1/8 넘게 남을 때만(재할당 비용).
+        if rows.capacity() - rows.len() > rows.len() / 8 {
+            rows.shrink_to_fit();
         }
         self.bytes += rows_approx_bytes(&rows);
         self.starts.push(self.len);
