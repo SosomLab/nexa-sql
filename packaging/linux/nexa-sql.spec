@@ -5,6 +5,9 @@
 %global debug_package %{nil}
 %global __strip /bin/true
 %global __os_install_post %{nil}
+# ★ 압축(12-20 · docs/129 §4-4): 페이로드 xz 9(러너 rpmbuild 기본 = gzip이었다 · v0.14.0 = 18,759,467 B → deb와 같은 ≈11.6 MB 기대).
+#   xz 페이로드는 RHEL 6 이후 모든 rpm이 읽는다.
+%global _binary_payload w9.xzdio
 
 Name:           nexa-sql
 Version:        %{_version}

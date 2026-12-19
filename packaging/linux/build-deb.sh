@@ -75,7 +75,9 @@ cp "$PKG/DEBIAN/postinst" "$PKG/DEBIAN/postrm"; chmod 0755 "$PKG/DEBIAN/postinst
 
 step "dpkg-deb --build"
 mkdir -p "$OUT"; rm -f "$FINAL"
-dpkg-deb --build --root-owner-group "$PKG" "$FINAL" >/dev/null
+# ★ 압축(12-20 · docs/129 §4-4): xz 최고 단계로 고정 — Ubuntu의 dpkg-deb 기본은 zstd(옛 Debian · dpkg < 1.21.18은 못 읽는다).
+#   실측(v0.14.0 amd64) = 15,274,898 → ≈11.6 MB(−24 %) · xz는 모든 dpkg가 읽는다.
+dpkg-deb -Zxz -z9 -Sextreme --build --root-owner-group "$PKG" "$FINAL" >/dev/null
 note "$(basename "$FINAL") $(du -h "$FINAL" | cut -f1) · sha256 $(sha256_of "$FINAL")"
 
 step "검증(설치 없이)"

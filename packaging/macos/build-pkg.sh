@@ -28,13 +28,20 @@ chmod 0755 "$ROOT/packaging/macos/scripts/postinstall"
 #   사용자가 옮겨 둔 사본)에 있으면 설치기가 /Applications 대신 **그 자리**를 갱신한다 → postinstall이 앱을 못 찾아 CLI 링크 생략.
 pkgbuild --analyze --root "$WORK/root" "$WORK/component.plist" >/dev/null
 /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$WORK/component.plist"
-pkgbuild --root "$WORK/root" \
-         --component-plist "$WORK/component.plist" \
-         --install-location /Applications \
-         --identifier "$BUNDLE_ID" \
-         --version "$VERSION" \
-         --scripts "$ROOT/packaging/macos/scripts" \
-         "$COMPONENT" >/dev/null
+# ★ 압축(12-20 · docs/129 §4-4): `--compression latest` = 최소 OS(11.0 = Info.plist LSMinimumSystemVersion)가 푸는 가장 좋은 압축.
+#   실측(v0.14.0 Universal) = 34,117,620 → 25,488,295 B(−25 %). 옛 pkgbuild(옵션 없음)는 기본 압축으로 내려간다.
+#   도움말에 옵션이 나오지 않아 먼저 옵션을 붙여 만들어 보고, 실패하면(옛 pkgbuild) 기본 압축으로 다시 만든다.
+build_component() {
+    pkgbuild --root "$WORK/root" "$@" \
+             --component-plist "$WORK/component.plist" \
+             --install-location /Applications \
+             --identifier "$BUNDLE_ID" \
+             --version "$VERSION" \
+             --scripts "$ROOT/packaging/macos/scripts" \
+             "$COMPONENT" >/dev/null 2>&1
+}
+if build_component --compression latest --min-os-version 11.0; then note "압축 = latest(최소 OS 11.0)"
+else rm -f "$COMPONENT"; build_component || die "pkgbuild 실패"; note "압축 = 기본(pkgbuild가 --compression을 모름)"; fi
 note "$(basename "$COMPONENT") $(du -h "$COMPONENT" | cut -f1)"
 
 step "product archive (productbuild)"

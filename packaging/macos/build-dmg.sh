@@ -33,7 +33,9 @@ EOF
 
 step "hdiutil create"
 rm -f "$FINAL"
-hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$DROOT" -ov -format UDZO -quiet "$FINAL"
+# ★ 압축(12-20 · docs/129 §4-4): UDZO(zlib) → ULMO(LZMA · macOS 10.15+에서 열림 · 최소 OS 11이라 안전).
+#   실측(v0.14.0 Universal) = 37,341,491 → 26,811,667 B(−28 %). `DMG_FORMAT=UDZO`로 되돌릴 수 있다.
+hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$DROOT" -ov -format "${DMG_FORMAT:-ULMO}" -quiet "$FINAL"
 note "$(basename "$FINAL") $(du -h "$FINAL" | cut -f1) · sha256 $(sha256_of "$FINAL")"
 
 if [ -n "${MACOS_NOTARY_PROFILE:-}" ] && [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
