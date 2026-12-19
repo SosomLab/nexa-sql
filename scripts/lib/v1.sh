@@ -17,6 +17,8 @@ V1_NSQL="${V1_NSQL:-$V1_ROOT/target/debug/nsql$_EXE_SUF}"
 V1_NAME="${V1_NAME:-$(basename "${0%.sh}")}"
 mkdir -p "$V1_OUT"
 _v1_fail=0
+# 이번 실행의 시작 표식 — 끝의 `[stall]` 집계가 이 뒤에 쓰인 stderr만 세게(공용 `target/v1-run`에는 앞 시나리오 파일이 남는다 · 12-20).
+_V1_MARK="$V1_OUT/.v1-start-$$"; : > "$_V1_MARK"
 v1_m() { cygpath -m "$1" 2>/dev/null || echo "$1"; }
 v1_pass() { echo "PASS $V1_NAME $1"; }
 v1_failmsg() { echo "FAIL $V1_NAME $1 :: $2"; _v1_fail=$((_v1_fail + 1)); }
@@ -54,12 +56,14 @@ expect_eq() { if [ "$2" = "$3" ]; then v1_pass "$1"; else v1_failmsg "$1" "기�
 expect_near() { local d=$(( $2 - $3 )); [ "$d" -lt 0 ] && d=$(( -d )); if [ "$d" -le "${4:-1}" ]; then v1_pass "$1"; else v1_failmsg "$1" "기대 '$3'(±${4:-1}) · 실제 '$2'"; fi; }
 
 # 실서버 시나리오 문턱 — <env 이름…>: 비어 있으면 SKIP(종료 0 · 판정 불가 표시).
-v1_need_env() { local e; for e in "$@"; do if [ -z "${!e:-}" ]; then echo "SKIP $V1_NAME env $e 없음(실서버 프로필 이름은 env로 · 익명화)"; exit 0; fi; done; }
+v1_need_env() { local e; for e in "$@"; do if [ -z "${!e:-}" ]; then echo "SKIP $V1_NAME env $e 없음(실서버 프로필 이름은 env로 · 익명화)"; rm -f "$_V1_MARK"; exit 0; fi; done; }
 
 # 끝 — 격리 홈 삭제 · `[stall]` 요약 · 종료 코드 = FAIL 수.
 v1_done() {
   [ -n "${V1_HOME:-}" ] && rm -rf "$V1_HOME"
-  local s; s=$(cat "$V1_OUT"/*.stderr 2>/dev/null | grep -c "\[stall\]")
+  # 이번 실행이 쓴 stderr만(시작 표식보다 새 파일) — 종전에는 폴더 전체를 세어 다른 시나리오의 묵은 줄이 경고로 나왔다.
+  local s; s=$(find "$V1_OUT" -maxdepth 1 -name '*.stderr' -newer "$_V1_MARK" -exec cat {} + 2>/dev/null | grep -c "\[stall\]")
+  rm -f "$_V1_MARK"
   [ "${s:-0}" -gt 0 ] && echo "WARN $V1_NAME [stall] ${s}줄"
   exit $_v1_fail
 }
