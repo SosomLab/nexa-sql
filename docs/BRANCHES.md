@@ -4,6 +4,7 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| `opt/headless-paint-once` | 2026-12-20(macOS · 71597375 위) | 2026-12-20 → main ff 병합(a9027679) · 삭제 · check-3os --quick ✓ | 3 | b51216bb 헤드리스 주 창 한 번만 그리기 · 5f8b5565 결과 세그먼트 바깥 벡터 shrink(B6) · a9027679 verify.sh v1 하한 = max(600, 시나리오 × 60) · 시험 1,781/0/9 · V1 전체 1,203/0/20 · 미push · [journal 12-20 §3](journal/2026-12-20.md) |
 | `opt/idle-mem-scale` | 2026-12-20 01:10(macOS · 5f1037b6 위) | 2026-12-20 01:53 → main ff 병합(2b4dde65 · `opt/package-compression`이 그 위로 rebase) · 삭제 · check-3os --quick ✓ | 3 | 3ebc1bf2 perf.sh `--only` 갱신 `env.*` 보호(T-545 ①) · 97ef250e 아이콘 692장 재압축(−290 KB) · 2b4dde65 닫힌 탭 캐시 · `row_order` 회수 · 배율 누락 컨트롤 · 시험 797/0/6 · V1 13개 240/0/2 · 미push · [journal 12-20 §2](journal/2026-12-20.md) |
 | `opt/package-compression` | 2026-12-20 00:45(macOS · 5f1037b6 위) | 2026-12-20 01:53 → main ff 병합(0ff81006 · 57400577을 `opt/idle-mem-scale` 위로 rebase) · 삭제 | 1 | 0ff81006 설치본 압축 강화(pkg latest · dmg ULMO · deb · rpm xz 9 · 129 §4-4) · 미push |
 | (nexa-ui) `opt/idle-ui` | 2026-12-20(macOS · 6d7d7f5 위 · 앞선 `opt/busy-ring-pace`는 커밋 없이 전환) | 2026-12-20 → nexa-ui main ff 병합(57e9e44) · 삭제 | 1 | 57e9e44 진행 표시 다시 그리기 33 ms 간격 · 유휴 해제 · `resize` 때 staging 버퍼도 놓음(nexa-ctl 506/0 · nexa-sys 11/0) · 미push |
