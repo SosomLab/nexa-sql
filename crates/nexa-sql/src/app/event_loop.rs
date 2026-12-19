@@ -880,6 +880,12 @@ impl ApplicationHandler<Wake> for App {
         if self.toasts.stale() {
             next = now;
         }
+        // ★ 헤드리스(12-20): 이 틱이 다시 그리기를 요청했으면(표식) 기다리지 않고 바로 돌아와 그린다 — 숨은 창은 OS 재그리기
+        //   사건으로 깨지 않는다(`request_frame`이 헤드리스에서는 표식만 세운다).
+        if crate::winfocus::headless() && self.headless_dirty.get() {
+            el.set_control_flow(ControlFlow::Poll);
+            return;
+        }
         el.set_control_flow(ControlFlow::WaitUntil(next));
     }
 
@@ -1366,6 +1372,12 @@ impl ApplicationHandler<Wake> for App {
             }
             WindowEvent::RedrawRequested => {
                 self.tmark("RedrawRequested");
+                // ★ 헤드리스(12-20): 주 창은 `about_to_wait`가 직접 그린다 — 여기서도 그리면 요청 하나가 두 번 그려진다(macOS는 숨은
+                //   창에도 이 사건을 보낸다 · 실측 = 직접 34회 + 사건 36회). 표식만 세우고 그 한 곳에서 그린다.
+                if crate::winfocus::headless() {
+                    self.headless_dirty.set(true);
+                    return;
+                }
                 self.paint();
                 // 객체 찾기 미리보기 계측 사슬의 끝 = 본문이 실린 첫 프레임(10-16).
                 self.findobj_paint_trace();

@@ -1589,9 +1589,11 @@ impl App {
     fn request_frame(&self) {
         if let Some(w) = &self.window {
             self.tmark("request_redraw");
-            w.request_redraw();
+            // 헤드리스 = 표식만(주 창은 `about_to_wait`가 직접 그린다 · OS 사건까지 부르면 두 번 그려진다 · 12-20).
             if crate::winfocus::headless() {
                 self.headless_dirty.set(true);
+            } else {
+                w.request_redraw();
             }
         }
     }
