@@ -4,6 +4,8 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| docs/1223-release | 2026-12-23 | 2026-12-23 → main 병합됨(ff · 삭제) · push ✓(문서만 · CI 미실행) | 1 | 12-22 §3 v0.14.2 릴리스 진행 기록 |
+| release-0.14.2 | 2026-12-23 | 2026-12-23 → main 병합됨(7d66af28 · ff · 삭제) · push ✓(6e0c7757..7d66af28 · CI = integration 51100909242 ✓ · ci 51100909209 ✓ attempt 2 = macOS 러너 미배정 취소 재실행) · 태그 v0.14.2 | 1 | 7d66af28 chore(release): 0.14.2 |
 | docs/1222-push | 2026-12-22 | 2026-12-22 → main 병합됨(ff · 삭제) · push ✓(문서만 · CI 미실행) | 1 | 12-22 §2 push · Debug 재시작 · 진행사항 최신화 |
 | fix/save-crash-hardening | 2026-12-22 | 2026-12-22 → main 병합됨(ff · 삭제) · push ✓(c7711768..46bef339 · CI = ci 51095545506 · integration 51095545666) | 3 | 52030068 패닉 기록 `crash/panic-*.txt` + de55ae12 패닉 부류 전수 감사(T-579 · 결함 10곳 · 적대 입력 시험 둘 · `scripts/panic-audit.sh`) + 기록 · v2 실패 0 · V1 62개 1,203/0/20 |
 | (nexa-ui) fix/save-name-char-boundary | 2026-12-22 | 2026-12-22 → nexa-ui main 병합됨(9e336cc · ff · 삭제) · push ✓(57e9e44..9e336cc · ci 51095518056) | 2 | cf2c456 파일 이름 `shell:` 접두 검사의 문자 경계 패닉(Windows 저장 중 종료 원인) · 같은 꼴 보강 · `known_dir` + 9e336cc NaN SVG · NUL 확장자 · 728/0 |
