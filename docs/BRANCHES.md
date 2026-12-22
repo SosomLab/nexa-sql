@@ -666,4 +666,5 @@
 | (nexa-ui) t555-band-cache | 2026-12-11 | 2026-12-11 → nexa-ui main 병합됨(6d7d7f5 · 삭제) · push ✓(c66c67b..6d7d7f5 · CI ✓ ci 48610618246 attempt 3 = macOS 러너 미배정 2회 재실행) | 2 | 2ccd966 긴 줄 접두 폭 띠 표 + 6d7d7f5 CONSUMER-CHANGES 286(T-555 2단계 1차 · 회귀 ✓) |
 | t569-pg-cte-cursor | 2026-12-10 | 2026-12-11 → main 병합됨(ac438cd1 · 삭제) · push ✓(374406dc..ac438cd1 · CI ✓ ci 48584585109 · integration 48584584795 attempt 2) | 2 | T-569 = d350363f PG 데이터를 바꾸는 CTE를 서버 커서로 감싸지 않음(0A000 거절 수정) + ac438cd1 문서(협업) · v2 실패 0 |
 | t570-conn-env-band | 2026-12-11 | 2026-12-11 → main 병합됨(13662c12 · 삭제) · push ✓(b07f419f..13662c12 · CI = integration 48588862573 ✓ · ci 48588862805 ✓ attempt 2 = macOS 취소 재실행) | 2 | T-570 = eb1071ac 운영 프로필 유형 내리기 확인을 접속 창 띠로(D-591) + 13662c12 문서(협업) · v2 실패 0 |
+| docs/1223-release-done | 2026-12-23 | 2026-12-23 → main 병합됨(삭제) · push ✓(문서만) | 1 | v0.14.2 공개 · 게시 결과 기록(APT · RPM ✓ · winget PR #514487 · choco Submitted · Homebrew = 러너 미배정 대기) |
 | main | 2026-09-12 | — | 1 | 착수(조사·골격·엔진) |
