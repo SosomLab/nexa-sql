@@ -2830,7 +2830,11 @@ pub fn score(candidate: &str, query: &str, mode: MatchMode) -> Option<u32> {
     }
     // 단어 경계(`_` 뒤 · 숫자→글자 · camel 대문자 앞) 시작.
     let bounds = word_starts(candidate);
-    if bounds.iter().any(|&i| c[i..].starts_with(&q)) {
+    //   `bounds`는 **원문**의 바이트 위치다 — 소문자 사본 `c`는 길이가 다를 수 있어(`İ` → `i̇`) `get`으로(경계가 아니면 불일치).
+    if bounds
+        .iter()
+        .any(|&i| c.get(i..).is_some_and(|r| r.starts_with(&q)))
+    {
         return Some(700);
     }
     if let Some(p) = c.find(&q) {
@@ -2842,7 +2846,7 @@ pub fn score(candidate: &str, query: &str, mode: MatchMode) -> Option<u32> {
     // 약어 퍼지: 질의 글자들이 단어 시작들에 순서대로 걸리면 높게, 아니면 부분열이면 낮게.
     let starts_text: String = bounds
         .iter()
-        .filter_map(|&i| c[i..].chars().next())
+        .filter_map(|&i| c.get(i..)?.chars().next())
         .collect();
     if is_subsequence(&q.replace('_', ""), &starts_text) {
         return Some(400);
@@ -2867,10 +2871,10 @@ pub fn match_positions(candidate: &str, query: &str) -> Vec<usize> {
     }
     let bounds: Vec<usize> = {
         // `word_starts`는 바이트 인덱스 → 글자 인덱스로.
-        let bs = word_starts(candidate);
-        let lower = candidate.to_lowercase();
-        bs.iter()
-            .map(|&b| lower[..b.min(lower.len())].chars().count())
+        //   세는 글은 **원문** — 소문자 사본은 바이트 길이가 달라질 수 있어(`İ` → `i̇`) 원문의 바이트 위치로 자르면 글자 중간에서 패닉했다.
+        word_starts(candidate)
+            .iter()
+            .map(|&b| candidate.get(..b).map_or(0, |p| p.chars().count()))
             .collect()
     };
     if let Some(&i) = bounds.iter().find(|&&i| starts_with_at(i)) {

@@ -280,8 +280,8 @@ fn find_top_from(sql: &str) -> Option<usize> {
         }
         if depth == 0
             && (c == b'F' || c == b'f')
-            && sql[i..].len() >= 4
-            && sql[i..i + 4].eq_ignore_ascii_case("from")
+            // 바이트로 견준다 — `sql[i..i + 4]`는 `F_한글명`처럼 i + 4가 글자 중간이면 패닉했다.
+            && b.get(i..i + 4).is_some_and(|w| w.eq_ignore_ascii_case(b"from"))
             && (i == 0 || !is_word_byte(b[i - 1]))
             && b.get(i + 4).is_none_or(|n| !is_word_byte(*n))
         {
@@ -293,7 +293,8 @@ fn find_top_from(sql: &str) -> Option<usize> {
 }
 
 fn is_word_byte(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c == b'#'
+    // 비 ASCII 바이트(한글 등 다바이트 글자의 조각)도 식별자 글자다 — 빼면 `from한` · `한from`의 일부를 예약어로 오인한다(12-22).
+    c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c == b'#' || c >= 0x80
 }
 
 /// 원문 첫 `SELECT` 키워드의 끝 위치(앞 공백·주석은 건너뜀).
@@ -320,7 +321,12 @@ fn select_end(sql: &str) -> Option<usize> {
         }
         break;
     }
-    if sql.len() >= i + 6 && sql[i..i + 6].eq_ignore_ascii_case("select") {
+    // 바이트로 견준다(`WITH 가 AS …`처럼 i + 6이 글자 중간일 수 있다).
+    if sql
+        .as_bytes()
+        .get(i..i + 6)
+        .is_some_and(|w| w.eq_ignore_ascii_case(b"select"))
+    {
         Some(i + 6)
     } else {
         None
@@ -1441,6 +1447,35 @@ pub(crate) fn preview_text(stmts: &[EditStmt], table: &str, key_kind: KeyKind) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ★ 12-22: 예약어 후보(`F…` · `S…`) 바로 뒤가 다바이트 글자여도 패닉하지 않는다 — 종전엔 `sql[i..i + 4]` · `sql[i..i + 6]`이
+    /// 글자 중간을 잘랐다(`F_한글명` 같은 열 이름 · `WITH 가 AS`).
+    #[test]
+    fn keyword_probe_survives_multibyte_text() {
+        for sql in [
+            "SELECT F_한글명 FROM t",
+            "SELECT fa한 FROM t",
+            "SELECT f한, fr한, fro한, from한 FROM t",
+            "SELECT * FROM 한글표 WHERE f😀 = 1",
+            "WITH 가 AS (SELECT 1 x FROM dual) SELECT * FROM 가",
+            "s가나",
+            "  se한",
+            "selec한",
+            "f",
+            "",
+        ] {
+            let _ = analyze(sql);
+            let _ = find_top_from(sql);
+            let _ = select_end(sql);
+        }
+        // 판정은 그대로: 낱말 경계의 FROM만 · 앞 공백 뒤 SELECT의 끝.
+        let s = "SELECT F_한글명, from한 FROM t";
+        assert_eq!(find_top_from(s), s.rfind("FROM"));
+        let s = "SELECT 한from, 한FROM한 FROM 한글표";
+        assert_eq!(find_top_from(s), s.rfind("FROM"));
+        assert_eq!(select_end("  select x"), Some(8));
+        assert_eq!(select_end("  selec한"), None);
+    }
 
     /// ★ 11-06: ClickHouse만 행 단위 DML이 없어 편집을 열지 않는다(다른 방언은 그대로).
     #[test]

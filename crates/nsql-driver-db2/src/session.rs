@@ -117,7 +117,11 @@ fn offset_fetch_supported(prdid: &str) -> bool {
     if p.len() < 7 || !p.starts_with("SQL") {
         return true;
     }
-    let (Ok(major), Ok(minor)) = (p[3..5].parse::<u32>(), p[5..7].parse::<u32>()) else {
+    // 서버가 준 글이다 — 숫자 자리가 ASCII가 아니면(글자 중간) 모르는 것으로 본다.
+    let (Some(Ok(major)), Some(Ok(minor))) = (
+        p.get(3..5).map(str::parse::<u32>),
+        p.get(5..7).map(str::parse::<u32>),
+    ) else {
         return true;
     };
     major > 11 || (major == 11 && minor >= 1)
@@ -1177,6 +1181,9 @@ mod tests {
     /// 157차: PRDID → `OFFSET … FETCH` 지원 판정(11.1+) · 모르는 꼴은 참.
     #[test]
     fn offset_fetch_by_server_prdid() {
+        // ★ 12-22: 숫자 자리가 ASCII가 아닌 글(서버가 준 값) = 패닉 없이 "모름 = 참".
+        assert!(offset_fetch_supported("SQL1é05"));
+        assert!(offset_fetch_supported("SQL가나"));
         assert!(offset_fetch_supported("SQL12012"));
         assert!(offset_fetch_supported("SQL11059"));
         assert!(offset_fetch_supported("SQL11010"));

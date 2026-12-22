@@ -7652,8 +7652,10 @@ impl Grid {
                     let kind = self.drag_sel.unwrap_or(DragSel::Cells);
                     // 영역 밖으로 끌어도 가장 가까운 셀로(자동 확장).
                     let b = self.bounds;
-                    let cx = x.clamp(b.x + self.gutter_w, b.right() - 1);
-                    let cy = y.clamp(b.y + self.header_h, b.y + self.header_h + self.body_h() - 1);
+                    // 위 끝이 아래 끝보다 작으면 `clamp`가 패닉한다(그리드 폭 ≤ 행번호 열 · 끄는 중 본문 높이 0) → 아래 끝으로 묶는다.
+                    let (lx, ly) = (b.x + self.gutter_w, b.y + self.header_h);
+                    let cx = x.clamp(lx, (b.right() - 1).max(lx));
+                    let cy = y.clamp(ly, (ly + self.body_h() - 1).max(ly));
                     if let Some(cell) = self.cell_at_point(cx, cy) {
                         match kind {
                             DragSel::Cells => self.extend_to(cell),

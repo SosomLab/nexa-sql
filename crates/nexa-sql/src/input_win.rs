@@ -738,7 +738,9 @@ impl InputWin {
                 .map(|r| dc.text_width(&label(r)))
                 .max()
                 .unwrap_or(0)
-                .clamp(px(80.0), wi / 2);
+                // `clamp(lo, hi)`는 lo > hi면 패닉한다 — 창을 160 px(배율 1)보다 좁히면 `wi / 2 < px(80)`(크기 조절 창 · 최소 크기 없음).
+                .max(px(80.0))
+                .min((wi / 2).max(0));
             let btn_h = th_txt + px(14.0);
             let btn_y = hi - pad - btn_h;
             let mut y = pad + th_txt * hint_lines.len() as i32 + px(10.0);

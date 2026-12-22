@@ -3261,8 +3261,11 @@ fn extprop_links(
         if matches!(t.kind, Kind::Bind | Kind::Word) && t.text.starts_with('@') {
             let key = t.up();
             if let Some(rest) = key.strip_prefix("@LEVEL") {
-                let (n, what) = rest.split_at(1.min(rest.len()));
-                if let Ok(n) = n.parse::<usize>() {
+                // 첫 **글자**로 가른다 — 바이트 1에서 자르면 `@level가`(렉서는 한글도 이름으로 받는다)에서 글자 중간이라 패닉한다.
+                let mut it = rest.chars();
+                let n = it.next().and_then(|c| c.to_digit(10)).map(|d| d as usize);
+                let what = it.as_str();
+                if let Some(n) = n {
                     if n < 3 {
                         let mut v = j + 1;
                         while v < toks.len() && toks[v].text != "=" {
@@ -3676,6 +3679,18 @@ END cr_item_{i};
 
     /// ★ T-315(사용자 10-08 예문): Oracle `ALTER TABLE t ADD (…)` · `COMMENT ON COLUMN` · 제약(ADD/DROP CONSTRAINT · 컬럼 DEFAULT 제약 ·
     /// `PRIMARY KEY (…)` 목록) · SQL Server 괄호 없는 ADD 목록 · `sp_addextendedproperty` 인자 문자열 속 스키마/테이블/컬럼.
+    /// ★ 12-22: `@level` 뒤가 숫자가 아닌 다바이트 글자여도 패닉하지 않는다(종전 = `split_at(1)`이 글자 중간).
+    #[test]
+    fn extended_property_level_arg_with_multibyte_suffix() {
+        for text in [
+            "EXEC sp_addextendedproperty @level가 = N'x';",
+            "EXEC sp_addextendedproperty @level😀name = N'dbo', @level = N'y', @level1 = N'z';",
+            "EXEC sp_addextendedproperty @level0name = N'dbo', @level1name = N'한글표';",
+        ] {
+            let _ = scan(text, Some(nsql_core::Dialect::Mssql), &Fake);
+        }
+    }
+
     #[test]
     fn ddl_alter_comment_constraints_and_extended_properties() {
         let text = "ALTER TABLE TB_ORDER ADD (NEW_A VARCHAR2(10), ORD_NO VARCHAR2(5) DEFAULT 'P');\n\

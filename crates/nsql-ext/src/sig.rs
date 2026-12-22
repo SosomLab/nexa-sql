@@ -36,7 +36,8 @@ pub fn parse_public_key_file(text: &str) -> Option<(String, [u8; 32])> {
 }
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
+    // ASCII가 아니면 16진이 아니다 — 2바이트씩 자르는 자리가 글자 중간일 수 있다(손상 · 변조된 서명 파일).
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
         return None;
     }
     (0..s.len())
@@ -81,6 +82,18 @@ pub fn verify_index(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ★ 12-22: 16진이 아닌 다바이트 글(손상 · 변조된 서명 파일)은 패닉 없이 `None`.
+    #[test]
+    fn unhex_rejects_non_ascii_without_panic() {
+        assert_eq!(unhex("0aff"), Some(vec![0x0a, 0xff]));
+        assert_eq!(unhex("가a"), None);
+        assert_eq!(unhex("a가"), None);
+        assert_eq!(unhex("😀"), None);
+        assert_eq!(unhex("abc"), None);
+        assert_eq!(unhex("zz"), None);
+        assert_eq!(unhex(""), Some(Vec::new()));
+    }
     use ed25519_dalek::{Signer, SigningKey};
 
     fn hex(b: &[u8]) -> String {

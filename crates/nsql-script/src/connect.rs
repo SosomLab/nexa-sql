@@ -748,7 +748,11 @@ pub fn percent_decode(v: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(x) = u8::from_str_radix(&v[i + 1..i + 3], 16) {
+            // `get` = 문자 경계가 아니면 `None` — `%가`처럼 `%` 뒤가 ASCII가 아니면 `v[i + 1..i + 3]`은 글자 중간이라 패닉했다.
+            if let Some(x) = v
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            {
                 out.push(x);
                 i += 3;
                 continue;
@@ -850,6 +854,17 @@ fn wire_preset_port(scheme: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ★ 12-22: `%` 뒤가 ASCII가 아니어도 패닉하지 않는다(그대로 둔다) · 정상 시퀀스는 종전대로.
+    #[test]
+    fn percent_decode_keeps_non_hex_and_multibyte() {
+        assert_eq!(percent_decode("p%40ss"), "p@ss");
+        assert_eq!(percent_decode("%가"), "%가");
+        assert_eq!(percent_decode("a%4한b"), "a%4한b");
+        assert_eq!(percent_decode("%😀%41"), "%😀A");
+        assert_eq!(percent_decode("%4"), "%4");
+        assert_eq!(percent_decode("%EA%B0%80"), "가");
+    }
 
     /// 10-24(121 P5): PG 와이어 스킴 = Postgres + 기본 포트 · 새 ODBC 벤더 스킴 3 · ClickHouse URL.
     #[test]

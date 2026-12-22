@@ -68,6 +68,8 @@ mod gitstat;
 mod grid;
 mod gridedit_sql;
 mod history;
+#[cfg(test)]
+mod hostile_tests;
 mod icon;
 mod imehint;
 mod imestate;

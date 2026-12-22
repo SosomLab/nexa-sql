@@ -1159,8 +1159,10 @@ fn db_prefix(table: &str) -> String {
         return String::new();
     };
     let db = db.trim();
-    let db = if (db.starts_with('[') && db.ends_with(']'))
-        || (db.starts_with('"') && db.ends_with('"'))
+    // 길이 2 이상일 때만 벗긴다 — `"` 한 글자는 앞뒤 검사를 둘 다 통과해 `[1..0]`으로 패닉했다.
+    let db = if db.len() >= 2
+        && ((db.starts_with('[') && db.ends_with(']'))
+            || (db.starts_with('"') && db.ends_with('"')))
     {
         &db[1..db.len() - 1]
     } else {
@@ -1646,6 +1648,10 @@ mod tests {
         assert_eq!(super::db_prefix("PLANDB_MS.dbo.NSQLT_BULK"), "[PLANDB_MS].");
         assert_eq!(super::db_prefix("[My DB].[dbo].[T]"), "[My DB].");
         assert_eq!(super::db_prefix("\"a]b\".dbo.T"), "[a]]b].");
+        // ★ 12-22: 따옴표 · 대괄호 한 글자는 벗기지 않는다(종전 = `[1..0]` 패닉).
+        assert_eq!(super::db_prefix("\".dbo.T"), "[\"].");
+        assert_eq!(super::db_prefix("[.dbo.T"), "[[].");
+        let _ = super::db_prefix("\"\".dbo.T");
         assert_eq!(super::db_prefix("dbo.T"), "");
         assert_eq!(super::db_prefix("T"), "");
         assert_eq!(super::db_prefix("..T"), "");
