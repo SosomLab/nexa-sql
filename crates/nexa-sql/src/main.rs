@@ -34,6 +34,7 @@ mod colors_win;
 mod conn_win;
 mod connect;
 mod copybtn;
+mod crashlog;
 mod dbms_icons;
 /// ★ 2-pane diff 뷰어(T-283 2단계 · 비교 탭).
 mod ddldecl;
@@ -1754,6 +1755,8 @@ enum Attempt {
 const DEFAULT_DIALECT: Dialect = Dialect::Oracle;
 
 fn main() {
+    // ★ 패닉 글 · 위치를 설정 폴더 `crash/`에 남긴다(GUI 판은 stderr가 없다 · 12-22).
+    crashlog::install();
     // 기동 구간 계측(`NSQL_TRACE_FRAMES=1` · docs/39 S-14 · Linux 09-22): 표시는 `[startup]` 한 줄(누적 ms) — 창이 보이기까지 어디에 쓰였는가.
     let boot = Instant::now();
     // ★ 빌드 변형(`SHOW VERSION` · 10-29): 내장 드라이버 전부 = full · Oracle OCI만 = lite(D-350).

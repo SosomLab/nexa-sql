@@ -84,7 +84,8 @@ impl Entry {
     /// 표시용 시각 `yyyy-MM-dd HH:mm:ss`.
     pub(crate) fn when(&self) -> String {
         let s = &self.stamp;
-        if s.len() >= 14 {
+        // 스탬프는 숫자 14자리지만 파일에서 읽은 값이다 — 깨진 값(비 ASCII)이면 바이트 위치로 자르지 않는다.
+        if s.len() >= 14 && s.is_ascii() {
             format!(
                 "{}-{}-{} {}:{}:{}",
                 &s[0..4],
