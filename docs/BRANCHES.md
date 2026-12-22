@@ -4,6 +4,8 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
+| fix/save-crash-hardening | 2026-12-22 | 2026-12-22 → main 병합됨(ff · 삭제) · 미push | 3 | 52030068 패닉 기록 `crash/panic-*.txt` + de55ae12 패닉 부류 전수 감사(T-579 · 결함 10곳 · 적대 입력 시험 둘 · `scripts/panic-audit.sh`) + 기록 · v2 실패 0 · V1 62개 1,203/0/20 |
+| (nexa-ui) fix/save-name-char-boundary | 2026-12-22 | 2026-12-22 → nexa-ui main 병합됨(9e336cc · ff · 삭제) · 미push | 2 | cf2c456 파일 이름 `shell:` 접두 검사의 문자 경계 패닉(Windows 저장 중 종료 원인) · 같은 꼴 보강 · `known_dir` + 9e336cc NaN SVG · NUL 확장자 · 728/0 |
 | `release-0.14.1` | 2026-12-20(macOS · 3a430e19 위) | 2026-12-20 → main ff 병합(82d582d6) · 삭제 · check-3os 전체 ✓ · push d7da714a..82d582d6 | 1 | 82d582d6 chore(release): 0.14.1 · 태그 v0.14.1 · 공개 2026-12-20T15:17:46Z |
 | `opt/dock-icon-after-paint` | 2026-12-20 04:47(macOS · aae8a8a8 위) | 2026-12-20 05:03 → main ff 병합(a4d1cfb2) · 삭제 · check-3os --quick ✓ | 1 | a4d1cfb2 Dock 아이콘 설정을 첫 화면 뒤로(창 뜨기 전 ≈70 ms 제거 · 시험 798/0/6) · 미push · [journal 12-20 §5](journal/2026-12-20.md) |
 | `opt/headless-first-paint` | 2026-12-20 04:26(macOS · b9069272 위) | 2026-12-20 04:27 → main ff 병합(d91d482e) · 삭제 · check-3os --quick ✓ | 2 | ecf5713b 헤드리스 "먼저 온 쪽이 한 번 그린다"(기동 첫 그리기 시점 유지) · d91d482e perf.sh rows100k 시각표 +2 s · V1 62개 1,203/0/20 · 미push · [journal 12-20 §4](journal/2026-12-20.md) |

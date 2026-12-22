@@ -175,6 +175,8 @@
 | ★ AI 자식 작업 개체(Windows Job Object · 11-20 · T-479 · 028661f5) | CLI(claude) · Codex app-server · 모델 목록 조회 자식 **하나당 핸들 1**(`nsql_ext::procjob::KillJob` · 띄운 직후 `attach` · `reap`/`Drop`에서 닫음 · `KILL_ON_JOB_CLOSE`) · 스레드·폴링 0 · Unix = 빈 값(프로세스 그룹) | `ai.enabled`(off = AI 자식을 띄우지 않으니 핸들 0) | — | — | — | `nsql-ext/src/procjob.rs` · `ai/host.rs` |
 | ★ AI 파일 도구 디스크 I/O(12-06 밤 · 29fbd4ef · T-562 · [110 §21](110-ai-assistant-plugin-design.md)) | AI가 `read_file` · `write_file` · `edit_file`을 부를 때만 1회 동기 읽기 · 쓰기 · 기준 폴더 안만 · 상한 = 읽기 응답 256 KB · 쓰는 글 1 MB · 대상 파일 8 MB(넘으면 거절) · 쓰기는 승인 카드 뒤 · 스레드 · 상주 · 감시 0 | 없음(구조 · AI 도구 호출 때만 · 상한 = 코드 상수) · 탭 경로로 되돌림 = `ai.edit_in_tabs` on | — | — | — | `ai/files.rs` · `app/ai_files.rs` |
 
+> **부하원 등재(12-22 · T-579)**: 패닉 기록(`crates/nexa-sql/src/crashlog.rs`) — **디스크** = 패닉이 났을 때만 설정 폴더 `crash/panic-<unix ms>.txt` 한 파일(수 KB · 역추적 포함) · 평소 쓰기 0 · 스레드 · 타이머 · 네트워크 0(전송 없음) · **상한** = 20개(오래된 것부터 삭제 · 구현 상수 `KEEP`) · **끄는 설정 키 없음**(개발 판단 12-22 — 패닉 훅 안에서 설정을 읽다 다시 패닉하면 프로세스가 abort한다 · 기록이 없으면 GUI 판은 원인이 남지 않는다 · 사용자 확인 대기).
+
 ### 3-4. GFX(화면 · "GPU")
 
 | 부하원 | 지금 상한 | 키 | full | balanced | low | 근거 코드 |
