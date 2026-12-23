@@ -670,4 +670,7 @@
 | docs/1223-homebrew | 2026-12-23 | 2026-12-23 → main 병합됨(삭제) · push ✓(문서만) | 1 | v0.14.2 Homebrew 반영 확인(탭 e7d45b7 · 51120111045 attempt 7) → 게시 넷 완료 기록 |
 | t580-ai-approval-level | 2026-12-24 | 2026-12-24 → main 병합됨(삭제) | 2 | T-580 AI 승인 수준 `ai.approval`(기본 changes) · 자동 표시의 값 없는 변수 = 안내 줄 + 문서 |
 | t580-v1-approval | 2026-12-24 | 2026-12-24 → main 병합됨(삭제) · push ✓ | 2 | T-580 헤드리스 판정 = 기동 명령 `ai.gate:` + `scripts/v1/ai-approval.sh`(15/15) + 기록 · push |
+| docs/1224-restart | 2026-12-24 | 2026-12-24 → main 병합됨(삭제) · push ✓(문서만) | 1 | T-580 커밋 · Debug 재시작 기록 |
+| release-0.15.0 | 2026-12-24 | 2026-12-24 → main 병합됨(b3d76ca7 · 삭제) · push ✓(155670fc..b3d76ca7 · CI = integration 51387043268 ✓ · ci 51387043069 ✓ attempt 8) | 1 | 버전 0.15.0(`Cargo.toml` · 잠금 파일 둘) → 태그 v0.15.0 |
+| docs/1224-release-0150 | 2026-12-24 | 2026-12-24 → main 병합됨(삭제) · push ✓(문서만) | 1 | v0.15.0 공개 · 게시 넷 기록(APT · RPM ✓ · winget PR #515600 · choco Submitted · Homebrew 2145006) |
 | main | 2026-09-12 | — | 1 | 착수(조사·골격·엔진) |
