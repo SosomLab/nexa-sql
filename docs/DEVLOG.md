@@ -2,6 +2,7 @@
 
 > 시간 역순. 상세는 journal.
 
+- **2026-12-24 (macOS · 사용자 지시 · 개발 세션)** — **AI 승인 수준 `ai.approval`**(T-580 · D-602 · 기본 changes = DB 데이터 변경만 묻기 · app · all = 종전 · 행 데이터 동의 생략은 D-481 ⑤ 번복) · 턴 끝 자동 표시가 값 없는 변수로 입력 창을 띄우던 것 → 안내 줄 · 도구 설명 · 스킬에 "값 없는 변수 금지" · [journal 12-24 §1](journal/2026-12-24.md)
 - **2026-12-23 새벽 (macOS · 사용자 지시 · 개발 세션)** — **v0.14.2 공개 · 게시**(패치 · lite만 · 드라이버 없음 · 태그 7d66af28 · release.yml 51111008328 ✓ · 공개 2026-12-22T17:14:22Z · Latest · APT · RPM 0.14.2 ✓ · winget PR #514487 OPEN · choco 0.14.2 Submitted · Homebrew e7d45b7 ✓(51120111045 attempt 7 · 앞 6회 = macOS 러너 미배정 취소)) · [journal 12-22 §3](journal/2026-12-22.md)
 - **2026-12-22 (macOS · 사용자 지시 · 개발 세션)** — **Windows 저장 중 종료 원인 수정**(nexa-ui cf2c456 · 파일 이름 `shell:` 접두 검사 `t[..6]`이 한글 이름에서 문자 경계 패닉) · **패닉 기록** `crash/panic-*.txt`(52030068) · **패닉 부류 전수 감사 T-579**(de55ae12 · nexa-ui 9e336cc · `scripts/panic-audit.sh` · 위험 꼴 376곳 정독 + 적대 입력 시험 둘 = 함수 299개 · 결함 12건 수정 = 그리드 편집 FROM 탐색 `F_한글명` · 자동 완성 `İ` · `%가` 접속 문자열 · 좁은 창 `clamp` 등) · v2 + V1 62 시나리오 1,203/0/20 · **push ✓**(nexa-ui 57e9e44..9e336cc · nexa-sql c7711768..46bef339) · 실제 설정 Debug 재시작(PID 58656) · [journal](journal/2026-12-22.md)
 - **2026-12-21 (macOS · 사용자 요청 · 개발 세션 × 협업 세션)** — v0.14.1 게시 네 채널 완료 = winget PR #512323 MERGED(2026-12-20T16:07:22Z) · choco 0.14.1 Approved · Homebrew ffbc25e · APT · RPM 0.14.1 · push `82d582d6..ed626755` + 최신화 기록(문서만 · CI 미실행) · 남은 대기 = 기동 기준선 · Dock 아이콘 눈 확인 · pkg macOS 11 실기 · s / O2 변형 · T-578 · Windows 실기 · [journal 12-21](journal/2026-12-21.md).

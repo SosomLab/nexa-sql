@@ -668,4 +668,5 @@
 | t570-conn-env-band | 2026-12-11 | 2026-12-11 → main 병합됨(13662c12 · 삭제) · push ✓(b07f419f..13662c12 · CI = integration 48588862573 ✓ · ci 48588862805 ✓ attempt 2 = macOS 취소 재실행) | 2 | T-570 = eb1071ac 운영 프로필 유형 내리기 확인을 접속 창 띠로(D-591) + 13662c12 문서(협업) · v2 실패 0 |
 | docs/1223-release-done | 2026-12-23 | 2026-12-23 → main 병합됨(삭제) · push ✓(문서만) | 1 | v0.14.2 공개 · 게시 결과 기록(APT · RPM ✓ · winget PR #514487 · choco Submitted · Homebrew = 러너 미배정 대기) |
 | docs/1223-homebrew | 2026-12-23 | 2026-12-23 → main 병합됨(삭제) · push ✓(문서만) | 1 | v0.14.2 Homebrew 반영 확인(탭 e7d45b7 · 51120111045 attempt 7) → 게시 넷 완료 기록 |
+| t580-ai-approval-level | 2026-12-24 | 2026-12-24 → main 병합됨(삭제) | 2 | T-580 AI 승인 수준 `ai.approval`(기본 changes) · 자동 표시의 값 없는 변수 = 안내 줄 + 문서 |
 | main | 2026-09-12 | — | 1 | 착수(조사·골격·엔진) |

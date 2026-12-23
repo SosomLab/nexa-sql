@@ -569,6 +569,7 @@ AI 도구 호출(run_query · set_setting · run_command …)
 
 - `ai.guard_auto_write` = off(기본) / dml — 비운영의 일반 변경(Write) 자동 승인. 운영에는 닿지 않는다.
 - `ai.guard_bulk_rows` = 1000(기본) — 영향 행 수가 이 이상이면 Write를 Bulk로 올려 2단계.
+- ★ `ai.approval`(12-24 · D-602 · T-580) = changes(기본) / app / all — 위 정책 표의 **Auto 칸과 행 데이터 동의만** 바꾼다: changes = 앱 쓰기를 Auto처럼(비운영) + 동의 카드 없음 · app = 종전 Auto 토글대로 + 동의 카드 없음 · all = 종전(동의 카드 세션당 한 번). Write 이상 · 운영 줄은 수준과 무관. `/rows off` = 수준과 무관하게 그 세션은 다시 묻는다. 턴 끝 자동 표시가 값 없는 변수를 만나면 입력 창 대신 대화 안내 줄([journal 12-24 §1](journal/2026-12-24.md)).
 
 ### 17-5. 닫은 구멍(e3b675bc · 조사 보고 1·2·3·4·6·7·9)
 

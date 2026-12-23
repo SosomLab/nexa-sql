@@ -349,6 +349,7 @@
 |---|---|---|---|---|
 | `ai.prewarm` | Bool | on | AI | CLI 모드에서 작성 상자에 글을 치기 시작하면 CLI 프로세스를 미리 띄움(세션당 1회 · 요청 안 보냄 · [39 §3-3](39-resource-governance.md)) |
 | `ai.show_result` | Choice auto\|manual | auto | AI | 턴 끝 마지막 답의 마지막 ```sql 조회문을 결과 그리드에 자동 실행(쓰기 제외 · 분할 창에서) |
+| `ai.approval` | Choice changes\|app\|all | changes | AI | 승인 수준(D-602) · changes = DB 데이터 변경만 묻기 · app = 앱 쓰기도 · all = 행 데이터 동의도(종전) · 운영 보호 · 2단계는 불변 · 보호 키(AI가 못 바꿈) |
 | `ai.guard_auto_write` | Choice off\|dml | off | AI | 비운영의 일반 변경(INSERT · WHERE 있는 UPDATE/DELETE) 자동 승인 · 운영에는 안 닿음 · 보호 키(AI가 못 바꿈) |
 | `ai.guard_bulk_rows` | Int | 1000 | AI | 영향 행 수가 이 이상이면 일반 변경도 2단계 · 보호 키 |
 | `format.table_alias_case` | Choice keep\|upper\|lower | keep | SQL 포맷 | 테이블 별칭·CTE 이름 + `별칭.컬럼` 참조의 대소문자 · kiros33 strict = upper |
