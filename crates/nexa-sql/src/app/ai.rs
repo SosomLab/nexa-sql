@@ -3728,10 +3728,13 @@ impl App {
             });
             return;
         };
-        let (auto, rows_allowed) = self
+        let (auto, rows_allowed, rows_blocked) = self
             .ai_cur()
-            .map(|s| (s.auto, s.rows_allowed))
-            .unwrap_or((false, false));
+            .map(|s| (s.auto, s.rows_allowed, s.rows_blocked))
+            .unwrap_or((false, false, false));
+        // ★ 승인 수준(`ai.approval` · D-602): 기본 = DB 데이터 변경만 묻는다 → 앱 쓰기 자동 승인 · 행 데이터 동의 생략.
+        let level = ai::guard::Level::parse(self.settings.get("ai.approval"));
+        let auto = level.app_auto(auto);
         // ★ 에이전트 도구 허용(agents.rs · 11-11): 모델이 전체 목록을 받아도 역할 밖 도구는 여기서 막는다(API·CLI·Codex 공통).
         // ★ 사전 검사(11-14 · 협업 V1 관찰 2회): 대상이 없거나 지금 할 수 없는 요청은 승인 카드를 띄우기 전에 거절한다.
         if let Some(why) = self.ai_precheck(tool.name, &input) {
@@ -3856,7 +3859,10 @@ impl App {
             && risk == ai::guard::Risk::Read
             && self.settings.flag("ai.meta_auto")
             && (ai::guard::is_catalog_query(&arg, dialect) || ai::guard::is_empty_probe(&arg));
-        let need_rows = is_rows && !rows_allowed && !client_only && !meta_free;
+        let need_rows = is_rows
+            && level.needs_rows_consent(rows_allowed, rows_blocked)
+            && !client_only
+            && !meta_free;
         let carded = matches!(
             decision,
             ai::guard::Decision::Card | ai::guard::Decision::TwoStage
@@ -5677,6 +5683,7 @@ impl App {
                 let on = arg.is_empty() || matches!(arg, "on" | "1" | "true");
                 if let Some(s) = self.ai_cur_mut() {
                     s.rows_allowed = on;
+                    s.rows_blocked = !on;
                 }
                 self.ai_push(ChatMsg::new(
                     Kind::Note,

@@ -735,6 +735,8 @@ pub(crate) struct Session {
     pub attachments: Vec<Attachment>,
     /// 이 세션 동안 행 데이터 전송 허용(110 §7).
     pub rows_allowed: bool,
+    /// 사용자가 이 세션에서 행 데이터를 막았다(`/rows off`) — 승인 수준이 동의를 생략해도 다시 묻는다(D-602).
+    pub rows_blocked: bool,
     /// ★ 역할 프리셋(`agents.rs` · `/agent` · 이력에 저장 안 함 · 11-11).
     pub agent: String,
 }
@@ -755,6 +757,7 @@ impl Session {
             cli_session: None,
             attachments: Vec::new(),
             rows_allowed: false,
+            rows_blocked: false,
             agent: "assistant".into(),
         }
     }

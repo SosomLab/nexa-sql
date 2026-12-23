@@ -38,6 +38,39 @@ pub(crate) struct Ctx {
     pub auto_write: bool,
 }
 
+/// ★ 승인 수준(설정 `ai.approval` · 사용자 12-24 · D-602) — 낮은 것 → 자주 묻는 것. DB 데이터를 바꾸는 요청의 판정([`decide`]의
+/// Write 이상)과 운영 보호는 어느 수준에서도 같다: 수준이 바꾸는 것은 앱 쓰기 자동 승인과 행 데이터 동의 둘뿐이다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Level {
+    /// 데이터 변경만 묻는다(기본).
+    Changes,
+    /// + 앱 쓰기(편집기 글 · 일반 설정 · 접속)도 묻는다(세션 Auto면 생략).
+    App,
+    /// + 행 데이터를 AI로 보내기 전에도 세션마다 한 번 묻는다.
+    All,
+}
+
+impl Level {
+    /// 설정 값 → 수준(모르는 값 = 기본).
+    pub(crate) fn parse(v: Option<&str>) -> Level {
+        match v.map(str::trim) {
+            Some("app") => Level::App,
+            Some("all") => Level::All,
+            _ => Level::Changes,
+        }
+    }
+
+    /// [`Ctx::auto`]에 넣을 값 — 기본 수준은 세션 Auto 토글과 무관하게 앱 쓰기를 자동 승인한다(운영은 [`decide`]가 막는다).
+    pub(crate) fn app_auto(self, session_auto: bool) -> bool {
+        session_auto || self == Level::Changes
+    }
+
+    /// 행 데이터 동의 카드가 필요한가 — `all` 수준이거나 사용자가 이 세션에서 막았을 때(`/rows off`)만, 아직 허용하지 않았으면.
+    pub(crate) fn needs_rows_consent(self, rows_allowed: bool, rows_blocked: bool) -> bool {
+        !rows_allowed && (self == Level::All || rows_blocked)
+    }
+}
+
 /// 필요한 검증.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Decision {
@@ -174,7 +207,12 @@ pub(crate) fn is_protection_setting(key: &str) -> bool {
         || k.starts_with("ai.guard_")
         || matches!(
             k.as_str(),
-            "ai.auto" | "ai.codex_auto" | "ai.permission_mode" | "ai.enabled" | "ai.max_rows"
+            "ai.auto"
+                | "ai.codex_auto"
+                | "ai.permission_mode"
+                | "ai.enabled"
+                | "ai.max_rows"
+                | "ai.approval"
         )
 }
 
@@ -1050,6 +1088,55 @@ mod tests {
         assert_eq!(c("set_var", true, ""), Risk::Read);
         // 변수 삭제는 되돌릴 수 없는 앱 상태 변경 = 승인 카드(11-13).
         assert_eq!(c("delete_var", true, ""), Risk::AppWrite);
+    }
+
+    /// 승인 수준(`ai.approval`) — 조건별로 결과를 홀로 뒤집는 쌍(MC/DC) + 수준이 운영 · DB 쓰기 판정을 풀지 못함.
+    #[test]
+    fn approval_level_table() {
+        assert_eq!(Level::parse(None), Level::Changes);
+        assert_eq!(Level::parse(Some("bogus")), Level::Changes);
+        assert_eq!(Level::parse(Some(" app ")), Level::App);
+        assert_eq!(Level::parse(Some("all")), Level::All);
+        // app_auto = 세션 Auto || 기본 수준.
+        assert!(Level::Changes.app_auto(false));
+        assert!(!Level::App.app_auto(false)); // 수준만 바뀜 → 뒤집힘
+        assert!(Level::App.app_auto(true)); // Auto만 바뀜 → 뒤집힘
+        assert!(!Level::All.app_auto(false));
+        // needs_rows_consent = !allowed && (all || blocked).
+        assert!(!Level::Changes.needs_rows_consent(false, false));
+        assert!(Level::All.needs_rows_consent(false, false)); // 수준
+        assert!(Level::Changes.needs_rows_consent(false, true)); // 막음
+        assert!(!Level::All.needs_rows_consent(true, false)); // 허용
+        assert!(!Level::App.needs_rows_consent(false, false));
+        // 기본 수준이어도: 운영의 앱 쓰기는 카드 · DB 쓰기는 카드 · 대량/파괴는 2단계 · 운영 커밋은 거부.
+        for prod in [false, true] {
+            let c = Ctx {
+                prod,
+                auto: Level::Changes.app_auto(false),
+                auto_write: false,
+            };
+            assert_eq!(decide(Risk::Read, c), Decision::Allow);
+            assert_eq!(
+                decide(Risk::AppWrite, c),
+                if prod {
+                    Decision::Card
+                } else {
+                    Decision::Allow
+                }
+            );
+            assert_eq!(decide(Risk::Write, c), Decision::Card);
+            assert_eq!(decide(Risk::Bulk, c), Decision::TwoStage);
+            assert_eq!(decide(Risk::Destructive, c), Decision::TwoStage);
+            assert_eq!(
+                decide(Risk::TxEnd, c),
+                if prod { Decision::Deny } else { Decision::Card }
+            );
+            assert_eq!(
+                decide(Risk::Protection, c),
+                if prod { Decision::Deny } else { Decision::Card }
+            );
+        }
+        assert!(is_protection_setting("ai.approval"));
     }
 
     /// 정책 표 전수(등급 7 × 운영 2 × Auto 2 × 자동 쓰기 2 = 56) + 불변식.

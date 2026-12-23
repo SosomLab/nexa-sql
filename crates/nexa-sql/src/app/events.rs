@@ -1237,6 +1237,20 @@ impl App {
                                 });
                             }
                         }
+                    } else if self.ai.auto_run.is_some() {
+                        // ★ 턴 끝 자동 표시(어시스턴트의 마지막 조회문 · 사용자 12-24): 사용자가 누른 실행이 아니므로 값 입력 창을
+                        //   띄우지 않는다 — 실행을 거두고 대화에 없는 변수 이름을 알린다(블록 ▦로 직접 실행하면 창이 뜬다).
+                        let names: Vec<String> = needs.iter().map(|n| n.name.clone()).collect();
+                        self.sess.worker.input(worker::InputReply::Cancel);
+                        self.ai.auto_run = None;
+                        self.ai.fmt_orig = None;
+                        self.ai_push(crate::ai::ChatMsg::new(
+                            crate::ai::Kind::Note,
+                            tf(
+                                nsql_i18n::area::AiApprovalMsg::AutoShowVarsMissing.msg(),
+                                &[&names.join(", ")],
+                            ),
+                        ));
                     } else {
                         self.sess.status = t(Msg::WinInputs).into();
                         self.input_pending = Some((self.sess.id, needs));

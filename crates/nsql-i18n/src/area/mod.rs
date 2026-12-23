@@ -8,6 +8,7 @@
 //! 영역 번호(`u8`)는 한 번 쓰면 바꾸지 않는다(로그 · 덤프에 찍힌다) · 255는 시험용.
 //! 영역 = 기능 하나(창 · 패널 · 명령 묶음) — 쓰는 파일이 열 개를 넘으면 더 쪼갠다.
 
+mod ai_approval;
 mod ai_files;
 mod cli_project;
 mod conn_env;
@@ -21,6 +22,7 @@ mod set_mssql;
 mod set_pg;
 mod set_project;
 mod tbe2;
+pub use ai_approval::AiApprovalMsg;
 pub use ai_files::AiFilesMsg;
 pub use cli_project::CliProjectMsg;
 pub use conn_env::ConnEnvMsg;
@@ -50,6 +52,7 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
     (SetPgMsg::AREA, "set_pg", SetPgMsg::ROWS),
     (RunWatchMsg::AREA, "runwatch", RunWatchMsg::ROWS),
     (SearchCapMsg::AREA, "search_cap", SearchCapMsg::ROWS),
+    (AiApprovalMsg::AREA, "ai_approval", AiApprovalMsg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

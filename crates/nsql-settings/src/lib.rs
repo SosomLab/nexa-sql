@@ -385,6 +385,11 @@ const AI_REPLACE_OPTS: &[(&str, Msg)] = &[
     ("selection", Msg::ValAiReplaceSel),
     ("statement", Msg::ValAiReplaceStmt),
 ];
+const AI_APPROVAL_OPTS: &[(&str, Msg)] = &[
+    ("changes", nsql_i18n::area::AiApprovalMsg::ValChanges.msg()),
+    ("app", nsql_i18n::area::AiApprovalMsg::ValApp.msg()),
+    ("all", nsql_i18n::area::AiApprovalMsg::ValAll.msg()),
+];
 const AI_GUARD_AUTO_OPTS: &[(&str, Msg)] =
     &[("off", Msg::ValAiGuardOff), ("dml", Msg::ValAiGuardDml)];
 const AI_SHOW_RESULT_OPTS: &[(&str, Msg)] = &[
@@ -6932,6 +6937,15 @@ pub const REGISTRY: &[Entry] = &[
         default: "",
     },
     // ★ 데이터 보호 하네스(guard.rs · 사용자 11-12): 비운영 세션의 일반 변경 자동 승인 · 대량 기준 행 수. 운영 세션에는 닿지 않는다.
+    // ★ 승인 수준(사용자 12-24 · D-602): 기본 = DB 데이터 · 스키마 변경만 묻는다 · app = 앱 쓰기도 · all = 행 데이터 동의도.
+    Entry {
+        key: "ai.approval",
+        cat: Msg::CatAi,
+        label: nsql_i18n::area::AiApprovalMsg::LblApproval.msg(),
+        desc: nsql_i18n::area::AiApprovalMsg::DescApproval.msg(),
+        kind: SettingKind::Choice(AI_APPROVAL_OPTS),
+        default: "changes",
+    },
     Entry {
         key: "ai.guard_auto_write",
         cat: Msg::CatAi,
