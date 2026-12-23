@@ -5931,7 +5931,13 @@ impl App {
             }
             return true;
         }
-        if let Some(rest) = id.strip_prefix("ai.tool:") {
+        // 자체 시험(12-24 · T-580): `ai.gate:<이름>|<k=v;k=v>|<파일>` = `ai.tool:`과 같되 **승인 관문을 거친다**
+        //   (`ai_tool_request` = 분류 · 승인 수준 · 카드). 카드가 뜨면 답 파일은 `ai.approve:yes|no` 뒤에야 생긴다.
+        let gated = id.starts_with("ai.gate:");
+        if let Some(rest) = id
+            .strip_prefix("ai.tool:")
+            .or_else(|| id.strip_prefix("ai.gate:"))
+        {
             if let (Some((name, tail)), true) =
                 (rest.split_once('|'), rest.matches('|').count() >= 2)
             {
@@ -5946,6 +5952,14 @@ impl App {
                         .map(|(k, v)| format!("\"{}\":\"{}\"", esc(k.trim()), esc(v)))
                         .collect();
                     let json = format!("{{{}}}", body.join(","));
+                    if gated {
+                        self.ai_init();
+                        if self.ai.cur.is_none() {
+                            self.ai_new_session();
+                        }
+                        self.ai_tool_request(name.to_string(), json, tx);
+                        return true;
+                    }
                     // 사전 검사는 실제 경로와 같이 먼저 본다(승인 카드만 건너뛴다 · 12-06 파일 도구 판정용).
                     match self.ai_precheck(name, &json) {
                         Some(why) => {
