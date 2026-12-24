@@ -585,6 +585,10 @@ pub(crate) struct Grid {
     tools_has_sel: bool,
     /// 드래그 중(셀 범위 / 행번호 열 = 행 범위).
     drag_sel: Option<DragSel>,
+    /// ★ 지금 선택이 **행 단위로 고른 것**인가(행번호 클릭 · 끌기 · Shift+Space · 행 복사 · 전체 선택) — 그때만 "행 전체 = 행 포커스
+    /// 배경만"(09-22) 규칙을 쓴다. 셀을 끌어 첫 열~끝 열에 닿은 범위는 셀 선택이므로 진한 채움을 그대로 둔다
+    /// (사용자 12-25 "드래그로 선택한 행/열이 취소되는 것 같다 · 배경이 선택 상태가 아닌 것 같음").
+    sel_rows: bool,
     /// 우클릭 메뉴(복사 형식 · 전체 선택).
     menu: CtxMenu,
     /// ★ 우클릭 메뉴 배치 영역(창 전체 · 호스트가 배치 때 넣음 · 0 = 그리드 영역) — 메뉴가 그리드 밖으로 펼쳐지되 창은 안 넘는다(사용자 09-29).
@@ -824,6 +828,7 @@ impl Default for Grid {
             sel_cur: None,
             tools_has_sel: false,
             drag_sel: None,
+            sel_rows: false,
             menu: CtxMenu::new(),
             menu_area: Rect::default(),
             pending_copy: None,
@@ -5374,6 +5379,12 @@ impl Grid {
             .any(|&(r0, r1, c0, c1)| di >= r0 && di <= r1 && c0 == 0 && c1 >= last)
     }
 
+    /// 셀에 선택 채움(진한 배경)을 칠하는가 — 선택 안이고, "행 단위로 고른 행 전체 = 행 포커스 배경만"(09-22)에 해당하지 않을 때.
+    /// 그 예외는 세 조건이 **모두** 참일 때만: 행 포커스 켬 · 행 단위로 고름(`sel_rows`) · 그 행 전체가 선택.
+    fn cell_fill(&self, di: usize, pos: usize) -> bool {
+        self.in_sel(di, pos) && !(self.row_focus && self.sel_rows && self.row_fully_selected(di))
+    }
+
     /// 컬럼(표시 위치)이 선택에 걸리는가(헤더 강조).
     fn col_in_sel(&self, pos: usize) -> bool {
         self.regions
@@ -5391,6 +5402,7 @@ impl Grid {
 
     /// 단일 셀/범위 선택(기존 해제) — 평 클릭·평 이동.
     fn select_only(&mut self, cell: (usize, usize)) {
+        self.sel_rows = false;
         self.regions = vec![Self::rect_of(cell, cell)];
         self.sel_anchor = Some(cell);
         self.sel_cur = Some(cell);
@@ -5398,6 +5410,7 @@ impl Grid {
 
     /// 앵커~셀 범위로 주 구간을 바꾼다(Shift).
     fn extend_to(&mut self, cell: (usize, usize)) {
+        self.sel_rows = false;
         let a = self.sel_anchor.unwrap_or(cell);
         let r = Self::rect_of(a, cell);
         match self.regions.last_mut() {
@@ -5434,6 +5447,7 @@ impl Grid {
         if n == 0 || self.col_order.is_empty() {
             return;
         }
+        self.sel_rows = true;
         self.regions = vec![(0, n - 1, 0, self.last_col())];
         self.sel_anchor = Some((0, 0));
         self.sel_cur = Some((n - 1, self.last_col()));
@@ -6402,6 +6416,7 @@ impl Grid {
                     return;
                 };
                 let last = self.last_col();
+                self.sel_rows = true;
                 self.regions = vec![(v, v, 0, last)];
                 self.sel_anchor = Some((v, 0));
                 self.sel_cur = Some((v, last));
@@ -7565,6 +7580,7 @@ impl Grid {
                 } if !hdr.contains(Point { x, y }) && self.in_gutter(x) => {
                     if let Some(row) = self.row_at_point(x, y) {
                         let last = self.last_col();
+                        self.sel_rows = true;
                         if shift {
                             let a = self.sel_anchor.map_or(row, |a| a.0);
                             let r = self.row_region(a, row);
@@ -7639,6 +7655,7 @@ impl Grid {
                             }
                             self.extend_to(cell);
                         } else if primary {
+                            self.sel_rows = false;
                             self.toggle_region(Self::rect_of(cell, cell));
                             self.sel_anchor = Some(cell);
                             self.sel_cur = Some(cell);
@@ -7786,6 +7803,7 @@ impl Grid {
                 } if self.sel_cur.is_some() && (shift || primary) => {
                     let (r, _) = self.sel_cur.unwrap_or((0, 0));
                     let reg = self.row_region(r, r);
+                    self.sel_rows = true;
                     if primary {
                         self.toggle_region(reg);
                     } else {
@@ -8232,10 +8250,7 @@ impl Grid {
                 if clip.w > 0 && changed {
                     dc.fill_rect_alpha(clip, th.warn, 0.06);
                 }
-                if clip.w > 0
-                    && self.in_sel(di, pos)
-                    && !(self.row_focus && self.row_fully_selected(di))
-                {
+                if clip.w > 0 && self.cell_fill(di, pos) {
                     dc.fill_rect_alpha(clip, th.sel_bg, Self::sel_alphas(self.focused, 0.0).1);
                 }
                 if clip.w > 0 && self.sel_cur == Some((di, pos)) {
@@ -11516,6 +11531,46 @@ mod tests {
     /// DR-33: 복사 = 선택 뷰 → nsql-io 공용 렌더(형식 5종) · NULL 글자는 설정 하나 · 정렬·열 순서(표시 순서) 반영 ·
     /// 추가 페치는 세그먼트로 이어 붙어 같은 세트에서 파생된다.
     /// 복사 결과 끝에 줄바꿈이 없다(단일 셀 = 값만 · 여러 행 = 행 사이만 · 사용자 09-17).
+    /// ★ 선택 채움 판정(사용자 12-25 "드래그로 선택한 행/열이 취소되는 것 같다"): 셀을 끌어 첫 열~끝 열에 닿아도 진한 채움은
+    /// 그대로 · "행 포커스 배경만"은 행 단위로 골랐을 때만. MC/DC = 행 포커스 × 행 단위 × 행 전체 중 하나만 거짓이면 채움.
+    #[test]
+    fn cell_drag_across_all_columns_keeps_the_selection_fill() {
+        let mut g = grid_with(&[100, 80]);
+        let col = |n: &str| Column {
+            name: n.into(),
+            type_name: String::new(),
+        };
+        g.set_result(ResultSet {
+            columns: vec![col("a"), col("b")],
+            rows: (0..3).map(|i| vec![Value::Int(i), Value::Int(i)]).collect(),
+        });
+        assert!(g.row_focus);
+        // 셀 끌기: (0,0) → (1,1) = 두 열 전부.
+        g.select_only((0, 0));
+        g.extend_to((1, 1));
+        assert!(g.row_fully_selected(0) && !g.sel_rows);
+        assert!(
+            g.cell_fill(0, 0) && g.cell_fill(1, 1),
+            "셀 끌기 = 진한 채움"
+        );
+        assert!(!g.cell_fill(2, 0), "선택 밖");
+        // 행 단위(행번호 · 전체 선택) = 행 포커스 배경만.
+        g.select_all();
+        assert!(g.sel_rows && !g.cell_fill(0, 0));
+        // 행 단위지만 행 전체가 아닌 구간 = 채움.
+        g.regions = vec![(0, 0, 0, 0)];
+        assert!(g.cell_fill(0, 0));
+        // 행 포커스 끔 = 채움.
+        g.select_all();
+        g.row_focus = false;
+        assert!(g.cell_fill(0, 0));
+        // 행 단위로 고른 뒤 셀을 다시 고르면 셀 선택으로 돌아온다.
+        g.row_focus = true;
+        g.select_only((1, 0));
+        g.extend_to((1, 1));
+        assert!(g.cell_fill(1, 0));
+    }
+
     #[test]
     fn copy_has_no_trailing_newline() {
         let mut g = grid_with(&[100, 80]);

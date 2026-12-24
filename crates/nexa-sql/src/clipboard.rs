@@ -18,11 +18,21 @@ pub(crate) fn read_text() -> Option<String> {
 
 /// 텍스트 게시. 실패 = `false`.
 /// ★ 클립보드 이미지(docs/110 §14-4 · 11-11 · AI 첨부): Windows `CF_DIB`(24/32bpp 무압축)를 PNG 바이트로 · 다른 OS·형식은 `None`.
+/// 12-25(T-581) = **압축 PNG**로 · API 용량 상한에 맞춰 필요하면 절반씩 줄인다(종전 = 저장 블록이라 화면 캡처가 15 MB).
 #[must_use]
 pub(crate) fn read_image_png() -> Option<Vec<u8>> {
     #[cfg(windows)]
     {
-        imp::read_dib().map(|(w, h, px)| crate::png::encode(w, h, &px))
+        imp::read_dib().map(|(w, h, px)| {
+            crate::png::encode_fit(
+                w,
+                h,
+                &px,
+                crate::ai::IMAGE_OWN_MAX,
+                crate::ai::IMAGE_SIDE_MAX,
+            )
+            .0
+        })
     }
     #[cfg(not(windows))]
     {

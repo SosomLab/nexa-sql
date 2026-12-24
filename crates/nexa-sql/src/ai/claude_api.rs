@@ -749,6 +749,62 @@ pub(crate) fn repair_history(messages: &mut [Json]) -> usize {
     fixed
 }
 
+/// ★ 거절된 첨부 걷어내기(T-581 · 사용자 12-25 "한 번 오류가 나면 더 이상 질의/응답이 불가능"): 요청이 HTTP 400 · 413으로
+/// 거절되면 그 사용자 메시지는 이력에 남아 **다음 요청마다 다시 실린다** — 이미지 · 문서 블록이 원인이면 세션이 끝까지 막힌다.
+/// 마지막 사용자 메시지(`all` = 전체)의 `image` · `document` 블록을 글 블록으로 바꾼다(도구 결과 안의 것도).
+/// 글은 그대로 남아 대화가 이어진다. 돌려주는 값 = 바꾼 블록 수. 순수.
+pub(crate) fn strip_media(messages: &mut [Json], all: bool) -> usize {
+    fn walk(v: &mut Json) -> usize {
+        let Json::Arr(blocks) = v else {
+            return 0;
+        };
+        let mut n = 0;
+        for b in blocks.iter_mut() {
+            let kind = jstr(b, "type");
+            if kind == "image" || kind == "document" {
+                *b = Json::Obj(vec![
+                    ("type".into(), Json::Str("text".into())),
+                    (
+                        "text".into(),
+                        Json::Str(format!(
+                            "[{kind} attachment removed: the request that carried it was rejected]"
+                        )),
+                    ),
+                ]);
+                n += 1;
+            } else if let Json::Obj(f) = b {
+                if let Some((_, c)) = f.iter_mut().find(|(k, _)| k == "content") {
+                    n += walk(c);
+                }
+            }
+        }
+        n
+    }
+    let last_user = messages.iter().rposition(|m| jstr(m, "role") == "user");
+    let mut n = 0;
+    for (i, m) in messages.iter_mut().enumerate() {
+        if jstr(m, "role") != "user" || !(all || Some(i) == last_user) {
+            continue;
+        }
+        if let Json::Obj(f) = m {
+            if let Some((_, c)) = f.iter_mut().find(|(k, _)| k == "content") {
+                n += walk(c);
+            }
+        }
+    }
+    n
+}
+
+/// 거절(HTTP 400 · 413) 뒤 이력 정리의 범위: 거절 아님 = `None` · 오류 글이 첨부를 가리키면 전체(`true` · 앞선 메시지의
+/// 첨부가 원인일 수 있다) · 그 밖의 거절 = 마지막 사용자 메시지만(`false`). 순수.
+pub(crate) fn reject_scope(err: &str) -> Option<bool> {
+    if !(err.starts_with("HTTP 400") || err.starts_with("HTTP 413")) {
+        return None;
+    }
+    let l = err.to_ascii_lowercase();
+    Some(l.contains("image") || l.contains("document") || l.contains("pdf"))
+}
+
 /// 턴 루프(스레드에서) — 도구 호출이 끝날 때까지 되돌고 마지막 조립본을 돌려준다. `messages`는 호출자가 보관(다음 턴에 이어 씀).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_turn(
@@ -812,6 +868,19 @@ pub(crate) fn run_turn(
                 return;
             }
             Err(e) => {
+                // ★ 거절된 첨부는 이력에서 걷어낸다 — 남겨 두면 다음 요청도 같은 400(T-581).
+                let dropped = reject_scope(&e).map_or(0, |all| strip_media(messages, all));
+                let e = if dropped > 0 {
+                    format!(
+                        "{e}\n{}",
+                        nsql_i18n::tf(
+                            nsql_i18n::area::AiAttachMsg::MediaDropped.msg(),
+                            &[&dropped.to_string()]
+                        )
+                    )
+                } else {
+                    e
+                };
                 let _ = tx.send(AiEvent::Error(e));
                 let _ = tx.send(AiEvent::Done {
                     stop: "error".into(),
@@ -950,6 +1019,76 @@ mod tests {
         );
         push_merged(&mut msgs, user_message("third", &[]));
         assert_eq!(msgs.len(), 3);
+    }
+
+    /// 거절 뒤 정리: 범위 판정(MC/DC = 상태 400/413 여부 × 글이 첨부를 가리키는지) · 마지막 사용자 메시지만 / 전체 ·
+    /// 도구 결과 안의 이미지 · 글과 도구 결과 블록은 그대로.
+    #[test]
+    fn rejected_media_is_stripped_so_the_session_keeps_working() {
+        assert_eq!(reject_scope("HTTP 429: rate limited"), None);
+        assert_eq!(reject_scope("HTTP 500: image"), None);
+        assert_eq!(reject_scope("HTTP 400: messages.3: bad"), Some(false));
+        assert_eq!(reject_scope("HTTP 413: too large"), Some(false));
+        assert_eq!(
+            reject_scope(
+                "HTTP 400: messages.18.content.0.image.source.base64: image exceeds 10 MB maximum"
+            ),
+            Some(true)
+        );
+        let img = Attachment::Image {
+            label: "a.png".into(),
+            media: "image/png".into(),
+            bytes: vec![1, 2, 3],
+        };
+        let pdf = Attachment::Pdf {
+            label: "a.pdf".into(),
+            bytes: vec![1],
+        };
+        let build = || {
+            vec![
+                user_message("first", std::slice::from_ref(&img)),
+                Json::Obj(vec![
+                    ("role".into(), Json::Str("assistant".into())),
+                    ("content".into(), Json::Arr(Vec::new())),
+                ]),
+                user_message("second", &[img.clone(), pdf.clone()]),
+            ]
+        };
+        let kinds = |m: &Json| -> Vec<String> {
+            match jget(m, "content") {
+                Some(Json::Arr(a)) => a.iter().map(|b| jstr(b, "type")).collect(),
+                _ => Vec::new(),
+            }
+        };
+        let mut msgs = build();
+        assert_eq!(strip_media(&mut msgs, false), 2);
+        assert_eq!(kinds(&msgs[0]), ["image", "text"]);
+        assert_eq!(kinds(&msgs[2]), ["text", "text", "text"]);
+        assert!(format!("{:?}", msgs[2]).contains("second"));
+        assert_eq!(strip_media(&mut msgs, false), 0);
+        let mut msgs = build();
+        assert_eq!(strip_media(&mut msgs, true), 3);
+        assert_eq!(kinds(&msgs[0]), ["text", "text"]);
+        // 도구 결과 안의 이미지.
+        let mut msgs = vec![Json::Obj(vec![
+            ("role".into(), Json::Str("user".into())),
+            (
+                "content".into(),
+                Json::Arr(vec![Json::Obj(vec![
+                    ("type".into(), Json::Str("tool_result".into())),
+                    ("tool_use_id".into(), Json::Str("t1".into())),
+                    (
+                        "content".into(),
+                        Json::Arr(vec![Json::Obj(vec![(
+                            "type".into(),
+                            Json::Str("image".into()),
+                        )])]),
+                    ),
+                ])]),
+            ),
+        ])];
+        assert_eq!(strip_media(&mut msgs, false), 1);
+        assert_eq!(kinds(&msgs[0]), ["tool_result"]);
     }
 
     #[test]

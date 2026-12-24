@@ -677,6 +677,45 @@ impl Attachment {
     }
 }
 
+/// ★ 첨부 이미지 용량(T-581 · 사용자 12-25 "HTTP 400: image exceeds 10 MB maximum"): API는 이미지 한 장의 base64 길이를
+/// 10 MiB로 막는다(원본 ≈ 7.8 MB). 그대로 통과시키는 상한 = 원본 7.5 MB · 우리가 다시 만드는 PNG의 목표 = 3.5 MB
+/// (base64 5 MB 아래 = 더 엄한 게이트웨이에서도 통과) · 한 변 상한 8,000 px(API 거절 치수).
+pub(crate) const IMAGE_PASS_MAX: usize = 7_500_000;
+pub(crate) const IMAGE_OWN_MAX: usize = 3_500_000;
+pub(crate) const IMAGE_SIDE_MAX: u32 = 8000;
+
+/// [`fit_image`]의 판정.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Fit {
+    /// 그대로 보낸다.
+    Keep,
+    /// 다시 만든 PNG(바이트 · 가로 · 세로 · 절반으로 줄인 횟수).
+    Png(Vec<u8>, u32, u32, u32),
+    /// 상한을 넘고 다시 만들 수도 없다(PNG가 아니거나 풀리지 않음).
+    TooBig,
+}
+
+/// 첨부 이미지를 보낼 수 있는 크기로: 상한 안이고 한 변도 안이면 그대로 · 넘는 PNG는 풀어서 압축 PNG로(그래도 넘으면 절반씩) ·
+/// 넘는 JPEG · GIF · WebP는 디코더가 없어 거절. 순수.
+pub(crate) fn fit_image(media: &str, bytes: &[u8]) -> Fit {
+    let side_ok = image_dims(media, bytes).is_none_or(|(w, h)| w.max(h) <= IMAGE_SIDE_MAX);
+    if bytes.len() <= IMAGE_PASS_MAX && side_ok {
+        return Fit::Keep;
+    }
+    if !media.contains("png") {
+        return Fit::TooBig;
+    }
+    let Some((w, h, rgba)) = crate::png::decode(bytes) else {
+        return Fit::TooBig;
+    };
+    let px = crate::png::rgba_to_px(&rgba);
+    let (png, halved) = crate::png::encode_fit(w, h, &px, IMAGE_OWN_MAX, IMAGE_SIDE_MAX);
+    if png.len() > IMAGE_PASS_MAX {
+        return Fit::TooBig;
+    }
+    Fit::Png(png, (w >> halved).max(1), (h >> halved).max(1), halved)
+}
+
 /// 이미지 머리에서 치수(PNG IHDR · GIF 논리 화면 · JPEG SOF) — 미리보기 칩·툴팁용 · 모르면 None.
 pub(crate) fn image_dims(media: &str, b: &[u8]) -> Option<(u32, u32)> {
     let be32 = |o: usize| {
@@ -1171,6 +1210,51 @@ mod tests {
         assert_eq!(price_per_m_in("", "unknown"), (4.0, 20.0));
         let c = Usage::estimate_cost_in(t, "claude-opus-5-5", 1_000_000, 1_000_000, 0);
         assert!((c - 3.0).abs() < 1e-9);
+    }
+
+    /// 첨부 이미지 맞추기: 작은 것 = 그대로 · 큰 무압축 PNG(클립보드 캡처 꼴) = 치수 그대로 압축 · 압축이 안 되는 큰 PNG = 줄임 ·
+    /// 큰 JPEG = 거절 · PNG라고 했지만 풀리지 않는 큰 것 = 거절.
+    #[test]
+    fn fit_image_keeps_recompresses_shrinks_or_rejects() {
+        assert_eq!(
+            fit_image("image/png", &crate::png::encode(3, 2, &[0; 6])),
+            Fit::Keep
+        );
+        assert_eq!(fit_image("image/jpeg", &vec![0u8; 100_000]), Fit::Keep);
+        // 2000×1400 단색 무압축 = 8.4 MB → 같은 치수의 작은 PNG.
+        let flat = crate::png::encode(2000, 1400, &vec![0x00F0_F0F0; 2000 * 1400]);
+        assert!(flat.len() > IMAGE_PASS_MAX);
+        match fit_image("image/png", &flat) {
+            Fit::Png(b, w, h, n) => {
+                assert_eq!((w, h, n), (2000, 1400, 0));
+                assert!(b.len() < 200_000, "{}", b.len());
+                assert_eq!(image_dims("image/png", &b), Some((2000, 1400)));
+            }
+            other => panic!("{other:?}"),
+        }
+        // 압축이 안 되는 화소 = 절반으로 줄여 목표 안으로.
+        let mut seed = 7u32;
+        let noise: Vec<u32> = (0..2000 * 1400)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                seed >> 8
+            })
+            .collect();
+        match fit_image("image/png", &crate::png::encode(2000, 1400, &noise)) {
+            Fit::Png(b, w, h, n) => {
+                assert_eq!((w, h, n), (1000, 700, 1));
+                assert!(b.len() <= IMAGE_OWN_MAX, "{}", b.len());
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            fit_image("image/jpeg", &vec![0u8; IMAGE_PASS_MAX + 1]),
+            Fit::TooBig
+        );
+        assert_eq!(
+            fit_image("image/png", &vec![0u8; IMAGE_PASS_MAX + 1]),
+            Fit::TooBig
+        );
     }
 
     #[test]

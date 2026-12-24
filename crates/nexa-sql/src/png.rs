@@ -49,23 +49,122 @@ fn zlib_stored(raw: &[u8]) -> Vec<u8> {
 /// `0x00RRGGBB` 프레임 → PNG 바이트(행마다 필터 0).
 #[must_use]
 pub(crate) fn encode(width: u32, height: u32, px: &[u32]) -> Vec<u8> {
+    let raw = raw_rows(width, height, px, false);
+    container(width, height, &zlib_stored(&raw))
+}
+
+/// ★ 압축 PNG(AI 첨부 이미지 · 사용자 12-25 "이미지 용량 오류"): [`encode`]는 저장 블록이라 화면 캡처 한 장이
+/// 가로 × 세로 × 3바이트(2560×2053 = 15.7 MB)가 되어 API의 이미지 상한을 넘었다. 행 필터 Up + deflate(화면 캡처는 수십 분의 일).
+#[must_use]
+pub(crate) fn encode_compact(width: u32, height: u32, px: &[u32]) -> Vec<u8> {
+    let raw = raw_rows(width, height, px, true);
+    container(
+        width,
+        height,
+        &nsql_drivers::ext::zip::deflate_zlib(&raw, 4),
+    )
+}
+
+/// ★ 상한에 맞춘 압축 PNG: 한 변이 `max_side`를 넘거나 바이트가 `max_bytes`를 넘는 동안 가로 · 세로를 절반으로 줄인다
+/// (2×2 평균 · 글자가 뭉개지지 않게 절반씩만). 돌려주는 값 = (PNG · 줄인 횟수).
+#[must_use]
+pub(crate) fn encode_fit(
+    width: u32,
+    height: u32,
+    px: &[u32],
+    max_bytes: usize,
+    max_side: u32,
+) -> (Vec<u8>, u32) {
+    let (mut w, mut h, mut cur, mut halved) = (width, height, px.to_vec(), 0u32);
+    loop {
+        if w.max(h) <= max_side || w.min(h) < 2 {
+            let png = encode_compact(w, h, &cur);
+            if png.len() <= max_bytes || w.min(h) < 2 {
+                return (png, halved);
+            }
+        }
+        let (nw, nh, next) = halve(w, h, &cur);
+        (w, h, cur) = (nw, nh, next);
+        halved += 1;
+    }
+}
+
+/// 가로 · 세로 절반(2×2 평균 · 홀수 끝 줄은 버린다 · 한 변이 1이면 그 변은 그대로).
+fn halve(width: u32, height: u32, px: &[u32]) -> (u32, u32, Vec<u32>) {
     let (w, h) = (width as usize, height as usize);
-    let mut raw = Vec::with_capacity(h * (1 + w * 3));
-    for y in 0..h {
-        raw.push(0);
-        for x in 0..w {
-            let p = px.get(y * w + x).copied().unwrap_or(0);
-            raw.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8]);
+    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+    let at = |x: usize, y: usize| {
+        px.get(y.min(h - 1) * w + x.min(w - 1))
+            .copied()
+            .unwrap_or(0)
+    };
+    let mut out = Vec::with_capacity(nw * nh);
+    for y in 0..nh {
+        for x in 0..nw {
+            let q = [
+                at(x * 2, y * 2),
+                at(x * 2 + 1, y * 2),
+                at(x * 2, y * 2 + 1),
+                at(x * 2 + 1, y * 2 + 1),
+            ];
+            let ch = |sh: u32| (q.iter().map(|p| (p >> sh) & 0xFF).sum::<u32>() + 2) / 4;
+            out.push((ch(16) << 16) | (ch(8) << 8) | ch(0));
         }
     }
-    let mut out = Vec::with_capacity(raw.len() + 64);
+    (nw as u32, nh as u32, out)
+}
+
+/// RGBA 바이트([`decode`]의 결과) → `0x00RRGGBB`(투명은 흰 바탕에 섞는다).
+#[must_use]
+pub(crate) fn rgba_to_px(rgba: &[u8]) -> Vec<u32> {
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| {
+            let a = u32::from(c[3]);
+            let mix = |v: u8| (u32::from(v) * a + 255 * (255 - a) + 127) / 255;
+            (mix(c[0]) << 16) | (mix(c[1]) << 8) | mix(c[2])
+        })
+        .collect()
+}
+
+/// PNG 원시 행(행마다 필터 바이트 + RGB) — `up` = 필터 2(윗줄과의 차 · 화면 캡처의 같은 줄 반복이 0으로).
+fn raw_rows(width: u32, height: u32, px: &[u32], up: bool) -> Vec<u8> {
+    let (w, h) = (width as usize, height as usize);
+    let mut raw = Vec::with_capacity(h * (1 + w * 3));
+    let rgb = |x: usize, y: usize| {
+        let p = px.get(y * w + x).copied().unwrap_or(0);
+        [(p >> 16) as u8, (p >> 8) as u8, p as u8]
+    };
+    for y in 0..h {
+        raw.push(if up { 2 } else { 0 });
+        for x in 0..w {
+            let c = rgb(x, y);
+            if up && y > 0 {
+                let p = rgb(x, y - 1);
+                raw.extend_from_slice(&[
+                    c[0].wrapping_sub(p[0]),
+                    c[1].wrapping_sub(p[1]),
+                    c[2].wrapping_sub(p[2]),
+                ]);
+            } else {
+                raw.extend_from_slice(&c);
+            }
+        }
+    }
+    raw
+}
+
+/// PNG 머리 + IHDR(8비트 RGB) + IDAT(zlib 스트림) + IEND.
+fn container(width: u32, height: u32, zlib: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(zlib.len() + 64);
     out.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
     let mut ihdr = Vec::with_capacity(13);
     ihdr.extend_from_slice(&width.to_be_bytes());
     ihdr.extend_from_slice(&height.to_be_bytes());
     ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8비트 · RGB · deflate · 필터 0 · 비인터레이스
     chunk(&mut out, b"IHDR", &ihdr);
-    chunk(&mut out, b"IDAT", &zlib_stored(&raw));
+    chunk(&mut out, b"IDAT", zlib);
     chunk(&mut out, b"IEND", &[]);
     out
 }
@@ -111,6 +210,63 @@ mod tests {
         let raw = inflate(&png[41..41 + idat_len]);
         assert_eq!(raw.len(), 100 * (1 + 300 * 3));
         assert_eq!(&raw[1..4], &[0x12, 0x34, 0x56]);
+    }
+
+    /// 압축 PNG = 디코더로 되풀면 같은 화소 · 화면 캡처 꼴(넓은 단색 + 약간의 무늬)은 저장 블록의 수십 분의 일.
+    #[test]
+    fn compact_png_round_trips_and_is_much_smaller() {
+        let (w, h) = (640u32, 400u32);
+        let px: Vec<u32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                if y % 20 == 0 || x % 97 == 0 {
+                    0x0033_6699 ^ (y * 7)
+                } else {
+                    0x00F4_F4F4
+                }
+            })
+            .collect();
+        let stored = encode(w, h, &px);
+        let small = encode_compact(w, h, &px);
+        assert!(
+            small.len() * 20 < stored.len(),
+            "{} / {}",
+            small.len(),
+            stored.len()
+        );
+        let Some((dw, dh, rgba)) = decode(&small) else {
+            panic!("decode");
+        };
+        assert_eq!((dw, dh), (w, h));
+        assert_eq!(rgba_to_px(&rgba), px);
+    }
+
+    /// 상한 맞추기: 바이트 상한 · 한 변 상한 중 하나라도 넘으면 절반씩 · 둘 다 안이면 그대로(줄인 횟수 0).
+    #[test]
+    fn fit_halves_until_both_limits_hold() {
+        // 압축이 안 되는 화소(의사 난수) 256×256 ≈ 196 KB.
+        let mut seed = 0x1234_5678u32;
+        let noise: Vec<u32> = (0..256 * 256)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                seed >> 8
+            })
+            .collect();
+        let (png, n) = encode_fit(256, 256, &noise, 10 << 20, 8000);
+        assert_eq!(n, 0);
+        assert!(png.len() > 150_000);
+        // 바이트 상한만 넘음 → 줄인다.
+        let (png, n) = encode_fit(256, 256, &noise, 60_000, 8000);
+        assert!(n >= 1 && png.len() <= 60_000, "{n} {}", png.len());
+        let dims = decode(&png).map(|(w, h, _)| (w, h));
+        assert_eq!(dims, Some((256 >> n, 256 >> n)));
+        // 한 변 상한만 넘음 → 줄인다.
+        let (png, n) = encode_fit(256, 256, &noise, 10 << 20, 100);
+        assert_eq!(n, 2);
+        assert_eq!(decode(&png).map(|(w, h, _)| (w, h)), Some((64, 64)));
+        // 2×2 평균.
+        let (w2, h2, half) = halve(2, 2, &[0x0000_0000, 0x00FF_FFFF, 0x00FF_FFFF, 0x0000_0000]);
+        assert_eq!((w2, h2, half), (1, 1, vec![0x0080_8080]));
     }
 }
 

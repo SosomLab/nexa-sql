@@ -5464,18 +5464,44 @@ impl App {
                 return;
             }
         };
+        // 용량 상한에 맞춰 줄였으면 (가로 · 세로) — 상태줄에 알린다.
+        let mut shrunk: Option<(u32, u32)> = None;
         let a = match ext.as_str() {
-            "png" | "jpg" | "jpeg" | "gif" | "webp" => Attachment::Image {
-                label,
-                media: match ext.as_str() {
+            "png" | "jpg" | "jpeg" | "gif" | "webp" => {
+                let media = match ext.as_str() {
                     "png" => "image/png",
                     "gif" => "image/gif",
                     "webp" => "image/webp",
                     _ => "image/jpeg",
+                };
+                // ★ API 용량 상한(T-581): 넘는 PNG는 압축 · 축소해 싣고, 다시 만들 수 없는 형식은 여기서 거절한다
+                //   (보낸 뒤 400으로 거절되면 그 턴을 잃는다).
+                let bytes = match ai::fit_image(media, &bytes) {
+                    ai::Fit::Keep => bytes,
+                    ai::Fit::Png(b, w, h, n) => {
+                        if n > 0 {
+                            shrunk = Some((w, h));
+                        }
+                        b
+                    }
+                    ai::Fit::TooBig => {
+                        let mb = |n: usize| format!("{:.1}", n as f64 / 1_048_576.0);
+                        let text = tf(
+                            nsql_i18n::area::AiAttachMsg::ImageTooBig.msg(),
+                            &[&mb(bytes.len()), &mb(ai::IMAGE_PASS_MAX)],
+                        );
+                        self.ai_push(ChatMsg::new(Kind::Error, text.clone()));
+                        self.ai.status = text;
+                        self.redraw();
+                        return;
+                    }
+                };
+                Attachment::Image {
+                    label,
+                    media: media.into(),
+                    bytes,
                 }
-                .into(),
-                bytes,
-            },
+            }
             "pdf" => Attachment::Pdf { label, bytes },
             _ => {
                 if bytes.len() > 512 * 1024 {
@@ -5502,6 +5528,11 @@ impl App {
         }
         self.ai.status = if n == 0 {
             t(Msg::AiNoProfile).into()
+        } else if let Some((w, h)) = shrunk {
+            tf(
+                nsql_i18n::area::AiAttachMsg::ImageShrunk.msg(),
+                &[&w.to_string(), &h.to_string()],
+            )
         } else {
             t(Msg::AiAttached).into()
         };

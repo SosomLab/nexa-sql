@@ -136,6 +136,12 @@ fn raw<'a>(data: &'a [u8], e: &Entry) -> Result<&'a [u8], String> {
         .ok_or_else(|| format!("entry data out of range: {}", e.name))
 }
 
+/// zlib 스트림 압축(PNG IDAT · 수준 0~10) — nexa-sql AI 첨부 이미지(12-25 · 무압축 PNG가 API 용량 상한을 넘던 것).
+#[must_use]
+pub fn deflate_zlib(data: &[u8], level: u8) -> Vec<u8> {
+    miniz_oxide::deflate::compress_to_vec_zlib(data, level)
+}
+
 /// 항목 하나를 푼 바이트(CRC 검사 포함).
 /// zlib 스트림 해제(PNG IDAT 같은 것 · 상한 바이트) — nexa-sql AI 첨부 미리보기(11-11)가 쓴다.
 pub fn inflate_zlib(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {

@@ -689,6 +689,10 @@ pub struct Runner {
     pub overlap_check: bool,
     /// 직전 페이지의 꼬리(문장 · 넘긴 행 수 = 다음 OFFSET · 마지막 행) — 겹침 검사의 기준. 실행·페치마다 갱신.
     page_tail: Option<(String, usize, Vec<Value>)>,
+    /// ★ 재질의 기억(사용자 12-25 "내보내기에 변수가 반영이 안 된다"): 조회를 실행할 때 **실제로 드라이버에 보낸 요청**
+    /// (변수를 푼 SQL + 바인드 값)을 원문으로 찾을 수 있게 둔다 — 호스트의 재질의(내보내기 · 건수 · OFFSET 페이지 · 전체 조회 ·
+    /// 값 목록)는 원문만 들고 오므로, 이것이 없으면 `:NAME`이 값 없이 서버로 간다. 최근 [`REQUERY_KEEP`]개.
+    requery_memo: Vec<(String, ExecRequest)>,
     /// 읽기 트랜잭션 자동 종료(설정 `tx.read_end` · docs/56 L1).
     pub read_end: ReadEnd,
     /// ★ 호출 뒤 미커밋 확인(설정 `tx.call_probe` · 기본 켬 · 11-15): 수동 모드에서 CALL·EXEC·블록이 끝나면 `Caps::strict_probe`로
@@ -1013,6 +1017,7 @@ impl Runner {
             cursor_idle_secs: 0,
             overlap_check: true,
             page_tail: None,
+            requery_memo: Vec::new(),
             last_unit: None,
             read_end: ReadEnd::Auto,
             call_probe: true,
@@ -1295,14 +1300,12 @@ impl Runner {
         self.close_cursor();
         let prev = self.max_rows;
         self.set_max_rows(first.max(1));
+        // 변수를 푼 요청으로 보낸다(커서의 열쇠는 원문 `sql` 그대로).
+        let req = self.requery_req(sql);
         let r = match self.session.as_mut() {
             Some(s) => {
                 let t = Instant::now();
-                s.execute(&ExecRequest {
-                    sql: sql.to_string(),
-                    params: Vec::new(),
-                })
-                .map(|res| {
+                s.execute(&req).map(|res| {
                     let rs = res.result_sets.into_iter().next().unwrap_or_default();
                     (rs, res.pending, t.elapsed())
                 })
@@ -2332,13 +2335,70 @@ impl Runner {
         Ok(total)
     }
 
+    /// 조회 실행의 요청을 원문으로 기억한다(실행 성공 · 결과 집합 있음일 때 `execute`가 부른다). 원문과 같은 글에 바인드도
+    /// 없으면 기억할 것이 없다 — 같은 원문의 옛 기억은 지운다(변수 없이 다시 돌린 문장이 옛 값을 끌고 오지 않게).
+    fn remember_requery(&mut self, orig: &str, req: &ExecRequest) {
+        let key = requery_norm(orig).to_string();
+        self.requery_memo.retain(|(k, _)| *k != key);
+        let plain = req.params.is_empty() && requery_norm(&req.sql) == key;
+        let all_in = req
+            .params
+            .iter()
+            .all(|p| p.direction == nsql_core::Direction::In);
+        if key.is_empty() || plain || !all_in {
+            return;
+        }
+        self.requery_memo.push((
+            key,
+            ExecRequest {
+                sql: requery_norm(&req.sql).to_string(),
+                params: req.params.clone(),
+            },
+        ));
+        if self.requery_memo.len() > REQUERY_KEEP {
+            self.requery_memo.remove(0);
+        }
+    }
+
+    /// ★ 재질의 요청: 원문 → 실행 때 보낸 요청(기억 · [`requery_resolve`]) · 기억이 없고 원문에 바인드가 있으면 **지금 변수 표**로
+    /// 준비한다(CLI `export` · 기억이 밀려난 경우) — 표에 없는 이름이 하나라도 있으면 암묵 NULL로 채우지 않고 원문 그대로
+    /// 보낸다(서버가 "값 없음"으로 정직하게 거절).
+    fn requery_req(&mut self, sql: &str) -> ExecRequest {
+        if let Some(req) = requery_resolve(&self.requery_memo, sql) {
+            return req;
+        }
+        let raw = ExecRequest {
+            sql: sql.to_string(),
+            params: Vec::new(),
+        };
+        if nsql_script::bind::extract_binds(sql).is_empty() {
+            return raw;
+        }
+        let caps = self.engine.caps;
+        let prepared = nsql_script::dialect::prepare_with(&caps, sql, &mut self.engine.vars, false);
+        if !prepared.implicit.is_empty() || prepared.mode != PrepareMode::Bind {
+            for n in &prepared.implicit {
+                self.engine.vars.remove(n);
+            }
+            return raw;
+        }
+        prepared.into_request()
+    }
+
     /// `SELECT COUNT(*) FROM (질의) x` — 같은 세션에서 곁가지로(열린 커서는 그대로). 반환 = (건수, Navigate 스팬).
     pub fn count(&mut self, sql: &str) -> Result<(u64, Timeline), DbError> {
         let Some(d) = self.dialect() else {
             return Err(msg_err(t(Msg::NoSession)));
         };
         let t0 = Instant::now();
-        let (rs, _, _) = self.query_once(&nsql_io::paging::count_sql(d, sql), 0)?;
+        let req = self.requery_req(sql);
+        let (rs, _, _) = self.query_req_once(
+            &ExecRequest {
+                sql: nsql_io::paging::count_sql(d, &req.sql),
+                params: req.params,
+            },
+            0,
+        )?;
         let n = rs
             .rows
             .first()
@@ -2374,19 +2434,27 @@ impl Runner {
                 .as_ref()
                 .is_some_and(|(s, served, _)| *served == offset && same_sql(s, sql));
         let (start, extra) = if check { (offset - 1, 1) } else { (offset, 0) };
+        // 변수를 푼 요청으로 감싼다(원문 `sql`은 꼬리 대조의 열쇠로만 쓴다).
+        let req = self.requery_req(sql);
         let (q, max) = if limit == 0 {
             (
-                nsql_io::paging::page_sql_opts(d, sql, start, 0, offset_fetch),
+                nsql_io::paging::page_sql_opts(d, &req.sql, start, 0, offset_fetch),
                 0,
             )
         } else {
             (
-                nsql_io::paging::page_sql_opts(d, sql, start, limit + 1 + extra, offset_fetch),
+                nsql_io::paging::page_sql_opts(d, &req.sql, start, limit + 1 + extra, offset_fetch),
                 limit + extra,
             )
         };
         let t0 = Instant::now();
-        let (mut rs, more, _) = self.query_once(&q, max)?;
+        let (mut rs, more, _) = self.query_req_once(
+            &ExecRequest {
+                sql: q,
+                params: req.params,
+            },
+            max,
+        )?;
         nsql_io::paging::strip_rn(&mut rs);
         if check {
             let expected = self.page_tail.as_ref().map(|t| &t.2);
@@ -3548,6 +3616,10 @@ impl Runner {
                 }
                 let n_sets = result.result_sets.len();
                 let max_rows = self.max_rows;
+                // ★ 조회의 요청을 기억한다 — 재질의(내보내기 · 건수 · 페이지)가 같은 변수 값으로 다시 돈다.
+                if n_sets > 0 && mode == PrepareMode::Bind {
+                    self.remember_requery(&item.text, &request);
+                }
                 // ★ T-116 겹침 검사의 첫 꼬리: 마지막 결과 집합에서 상한 안 마지막 행(호스트가 들고 있는 마지막 행과 같다).
                 // 결과 집합이 없는 실행(DML·DDL)은 꼬리를 건드리지 않는다 — 페이지 사이에 다른 문장을 돌려도 그 조회의 꼬리는 남는다.
                 if n_sets > 0 {
@@ -4264,6 +4336,37 @@ fn text_result_set(cols: &[&str], rows: Vec<Vec<String>>) -> ResultSet {
 }
 
 /// 같은 문장인가 — 앞뒤 공백·끝 `;`만 무시(호스트가 보관한 원문과 러너의 `Item.text` 비교).
+/// 재질의 기억의 개수 상한(결과 탭 여러 개가 각자 재질의할 수 있게 · 값이 큰 바인드는 드물다).
+const REQUERY_KEEP: usize = 16;
+
+/// 재질의 열쇠의 정규화 = 앞뒤 공백 · 끝 `;` 제거([`same_sql`] · `nsql_io::paging`의 감싸기와 같은 규칙).
+fn requery_norm(s: &str) -> &str {
+    let mut s = s.trim();
+    while let Some(rest) = s.strip_suffix(';') {
+        s = rest.trim_end();
+    }
+    s
+}
+
+/// ★ 재질의 원문 → 기억한 요청. ① 원문이 기억과 같으면 그 요청 ② 원문이 기억한 문장을 **품고** 있으면(호스트가 감싼 값 목록
+/// 조회 `SELECT DISTINCT … FROM (원문)`) 그 자리만 바꿔 끼우고 바인드를 붙인다 — 여러 개가 맞으면 가장 긴 것 · 나중 것.
+/// 맞는 기억이 없으면 `None`. 순수.
+fn requery_resolve(memo: &[(String, ExecRequest)], sql: &str) -> Option<ExecRequest> {
+    let norm = requery_norm(sql);
+    if let Some((_, req)) = memo.iter().rev().find(|(k, _)| k == norm) {
+        return Some(req.clone());
+    }
+    let (key, req) = memo
+        .iter()
+        .rev()
+        .filter(|(k, _)| sql.contains(k.as_str()))
+        .max_by_key(|(k, _)| k.len())?;
+    Some(ExecRequest {
+        sql: sql.replacen(key.as_str(), &req.sql, 1),
+        params: req.params.clone(),
+    })
+}
+
 fn same_sql(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.trim().trim_end_matches(';').trim_end().to_string();
     norm(a) == norm(b)
@@ -5794,6 +5897,74 @@ SELECT &v_mx + 1 AS nxt, '&_DIALECT' AS d, length('&_DATE') AS dl;
             "첫 배치 뒤 멈춤: {total}"
         );
         assert!(r.cursor().is_none());
+    }
+
+    /// ★ 재질의가 실행 때의 변수 값을 쓴다(사용자 12-25 "쿼리 실행은 변수를 썼는데 내보내기는 반영이 안 된다" — 원문만 보내
+    /// 서버가 "bind variable … was not provided"로 거절): 바인드가 든 조회를 실행한 뒤 같은 원문으로 내보내기 · 건수 ·
+    /// OFFSET 페이지 · 감싼 조회가 같은 행을 본다 · 그 뒤 변수 값이 바뀌어도 **실행했을 때의 값**(화면의 결과와 같은 행) ·
+    /// 변수 없이 다시 실행하면 옛 기억을 끌고 오지 않는다 · 기억이 없으면 지금 변수 표 · 표에도 없으면 원문 그대로(서버 오류).
+    #[test]
+    fn requery_reuses_the_binds_of_the_executed_statement() {
+        let mut r = seeded(10);
+        let q = "SELECT id FROM t WHERE id <= :LIM ORDER BY id";
+        let (errs, _) = collect(&mut r, &format!("VAR LIM NUMBER = 3\n{q};\n"));
+        assert_eq!(errs, 0);
+        let mut rows = 0usize;
+        let total = r
+            .export_stream(q, &mut |rs| {
+                rows += rs.rows.len();
+                true
+            })
+            .unwrap();
+        assert_eq!((total, rows), (3, 3), "내보내기 = 실행한 값");
+        assert_eq!(r.count(q).unwrap().0, 3, "건수");
+        assert_eq!(
+            r.fetch_offset(q, 1, 0).unwrap().0.rows.len(),
+            2,
+            "OFFSET 페이지"
+        );
+        // 호스트가 감싼 조회(값 목록)도 안쪽 원문의 바인드를 받는다.
+        let wrapped = format!("SELECT DISTINCT id FROM (\n{q}\n) x");
+        assert_eq!(r.fetch_offset(&wrapped, 0, 0).unwrap().0.rows.len(), 3);
+        // 변수 값이 바뀌어도 재질의는 화면의 결과를 만든 값으로.
+        let (errs, _) = collect(&mut r, "EXEC :LIM := 7\n");
+        assert_eq!(errs, 0);
+        assert_eq!(r.count(q).unwrap().0, 3);
+        // 다시 실행하면 새 값.
+        let (errs, _) = collect(&mut r, &format!("{q};\n"));
+        assert_eq!(errs, 0);
+        assert_eq!(r.count(q).unwrap().0, 7);
+        // 기억에 없는 문장 = 지금 변수 표로 · 표에 없는 이름 = 원문 그대로 보내 서버가 거절(암묵 NULL로 채우지 않는다).
+        assert_eq!(r.count("SELECT id FROM t WHERE id > :LIM").unwrap().0, 3);
+        assert!(r.count("SELECT id FROM t WHERE id > :NOPE").is_err());
+        assert!(!r.engine.vars.contains("NOPE"), "변수 표를 더럽히지 않는다");
+        // 순수 판정: 같은 글 · 끝 `;` 무시 · 품은 글 · 없는 글.
+        let req = |sql: &str| ExecRequest {
+            sql: sql.into(),
+            params: Vec::new(),
+        };
+        let memo = vec![
+            ("select :a".to_string(), req("select ?1")),
+            (
+                "select :a from dual".to_string(),
+                req("select ?1 from dual"),
+            ),
+        ];
+        assert_eq!(
+            requery_resolve(&memo, " select :a;\n").map(|r| r.sql),
+            Some("select ?1".into())
+        );
+        assert_eq!(
+            requery_resolve(&memo, "select count(*) from (select :a from dual) x").map(|r| r.sql),
+            Some("select count(*) from (select ?1 from dual) x".into()),
+            "가장 긴 기억"
+        );
+        assert_eq!(requery_resolve(&memo, "select 1"), None);
+        // 변수 없는 문장은 기억하지 않고, 같은 원문의 옛 기억을 지운다.
+        let mut r = seeded(3);
+        let (errs, _) = collect(&mut r, "SELECT id FROM t;\n");
+        assert_eq!(errs, 0);
+        assert!(r.requery_memo.is_empty());
     }
 
     fn seeded(n: usize) -> Runner {
