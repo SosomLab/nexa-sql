@@ -681,4 +681,5 @@
 | t582-dump-order | 2026-12-25 | 2026-12-25 → main 병합됨(삭제) · push ✓ | 1 | 덤프 `run_vars` · `local_var` 줄을 머리 세 줄 뒤로(filter-ask · vpick-server 복구) |
 | release-0.15.1 | 2026-12-25 | 2026-12-25 → main 병합됨(삭제) · push ✓ · 태그 v0.15.1 | 1 | 버전 0.15.1 |
 | docs/1225-release-0151 | 2026-12-25 | 2026-12-25 → main 병합됨(삭제) · push ✓(문서만) | 1 | v0.15.1 공개 · 게시 기록 |
+| docs/1225-publish-confirmed | 2026-12-25 | 2026-12-25 → main 병합됨(삭제) · push ✓(문서만) | 1 | v0.15.1 winget 병합 · choco 승인 확인 기록 |
 | main | 2026-09-12 | — | 1 | 착수(조사·골격·엔진) |
