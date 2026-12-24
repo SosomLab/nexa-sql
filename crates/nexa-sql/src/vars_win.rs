@@ -140,6 +140,11 @@ pub(crate) struct VarsWin {
     /// ★ 머리 줄 정렬·값 필터(공용 부품 · 11-13) · 보이는 줄 → `rows` 자리(필터·정렬 뒤 · `hover`는 보이는 줄 번호).
     head: ListHead,
     view: Vec<usize>,
+    /// ★ 읽기 전용 모드(사용자 12-25 "이미 있는 variables를 읽기 전용으로") = 결과 탭의 **로컬 변수** 창: 이름 · 타입 · 값 세 열만 ·
+    ///   입력란·버튼 없음(아래는 안내 글) · 줄은 호스트가 그릴 때 결과 그리드에서 받는다 · 우클릭 = 복사만.
+    read_only: bool,
+    /// 읽기 전용 창이 지금 보이는 결과의 열쇠(결과가 바뀌면 호스트가 다시 그리게 · `sync_key`).
+    shown_key: usize,
 }
 
 impl VarsWin {
@@ -173,7 +178,37 @@ impl VarsWin {
             menu_row: None,
             head: ListHead::default(),
             view: Vec::new(),
+            read_only: false,
+            shown_key: 0,
         }
+    }
+
+    /// 읽기 전용 창(결과 탭의 로컬 변수 · T-582).
+    pub(crate) fn new_read_only() -> Self {
+        VarsWin {
+            read_only: true,
+            ..Self::new()
+        }
+    }
+
+    /// 이 창의 열(읽기 전용 = 이름 · 타입 · 값).
+    fn cols(&self) -> &'static [(Msg, i32)] {
+        if self.read_only {
+            &COLS[..3]
+        } else {
+            &COLS
+        }
+    }
+
+    /// 읽기 전용 창: 보이는 결과가 바뀌었는가(열려 있을 때만 · 바뀌었으면 선택·스크롤을 풀고 true = 호스트가 다시 그린다).
+    pub(crate) fn sync_key(&mut self, key: usize) -> bool {
+        if self.window.is_none() || self.shown_key == key {
+            return false;
+        }
+        self.shown_key = key;
+        self.selected = None;
+        self.scroll = 0;
+        true
     }
 
     /// 창 전체(팝업 배치의 host).
@@ -216,7 +251,7 @@ impl VarsWin {
                 VarsWinAction::Copy(r.formula.trim().trim_start_matches(":=").trim().to_string())
             }
             "copy_row" => VarsWinAction::Copy(
-                (0..COLS.len())
+                (0..self.cols().len())
                     .map(|c| row_cell(r, c))
                     .collect::<Vec<_>>()
                     .join("\t"),
@@ -254,8 +289,12 @@ impl VarsWin {
                 dy: 120,
                 owner,
                 memo: None,
-                default_size: (640.0, 360.0),
-                ime: true,
+                default_size: if self.read_only {
+                    (520.0, 300.0)
+                } else {
+                    (640.0, 360.0)
+                },
+                ime: !self.read_only,
             },
         ) else {
             return;
@@ -263,15 +302,20 @@ impl VarsWin {
         self.scale = o.scale;
         self.surface = o.surface;
         self.window = Some(o.window);
-        self.edit.set_focused(true);
+        self.edit.set_focused(!self.read_only);
         self.redraw();
     }
 
     fn title(&self) -> String {
-        if self.title_ctx.is_empty() {
-            format!("Nexa SQL - {}", t(Msg::MnVariables))
+        let name = if self.read_only {
+            t(nsql_i18n::area::RunVarsMsg::Title.msg())
         } else {
-            format!("Nexa SQL - {} [{}]", t(Msg::MnVariables), self.title_ctx)
+            t(Msg::MnVariables)
+        };
+        if self.title_ctx.is_empty() {
+            format!("Nexa SQL - {name}")
+        } else {
+            format!("Nexa SQL - {name} [{}]", self.title_ctx)
         }
     }
 
@@ -390,8 +434,10 @@ impl VarsWin {
             return;
         };
         self.selected = Some(name);
-        self.edit.set_text(&text);
-        self.edit.set_focused(true);
+        if !self.read_only {
+            self.edit.set_text(&text);
+            self.edit.set_focused(true);
+        }
     }
 
     pub(crate) fn handle(&mut self, ev: &WindowEvent) -> VarsWinAction {
@@ -479,17 +525,30 @@ impl VarsWin {
                             &mut self.menu,
                             x,
                             y,
-                            vec![
-                                CtxItem::item("copy_name", t(Msg::MnCopyName)),
-                                CtxItem::maybe("copy_value", t(Msg::VarsCopyValue), !r.secret),
-                                CtxItem::maybe(
-                                    "copy_formula",
-                                    t(Msg::VarsCopyFormula),
-                                    !r.formula.is_empty(),
-                                ),
-                                CtxItem::item("copy_row", t(Msg::MnCopyRow)),
-                                CtxItem::maybe("copy_script", t(Msg::VarsCopyScript), !r.secret),
-                            ],
+                            if self.read_only {
+                                // 읽기 전용 = 이름 · 값 · 행 복사만(수식·스크립트는 이 창의 줄이 아니다).
+                                vec![
+                                    CtxItem::item("copy_name", t(Msg::MnCopyName)),
+                                    CtxItem::maybe("copy_value", t(Msg::VarsCopyValue), !r.secret),
+                                    CtxItem::item("copy_row", t(Msg::MnCopyRow)),
+                                ]
+                            } else {
+                                vec![
+                                    CtxItem::item("copy_name", t(Msg::MnCopyName)),
+                                    CtxItem::maybe("copy_value", t(Msg::VarsCopyValue), !r.secret),
+                                    CtxItem::maybe(
+                                        "copy_formula",
+                                        t(Msg::VarsCopyFormula),
+                                        !r.formula.is_empty(),
+                                    ),
+                                    CtxItem::item("copy_row", t(Msg::MnCopyRow)),
+                                    CtxItem::maybe(
+                                        "copy_script",
+                                        t(Msg::VarsCopyScript),
+                                        !r.secret,
+                                    ),
+                                ]
+                            },
                             host,
                             (200.0 * self.scale) as i32,
                             self.scale,
@@ -596,6 +655,11 @@ impl VarsWin {
                         self.edit.set_text("");
                     }
                 }
+                if self.read_only {
+                    // 읽기 전용 = 줄 고르기뿐(입력란·버튼 없음).
+                    self.redraw();
+                    return VarsWinAction::None;
+                }
                 // 편집 메뉴가 떠 있으면(상자 밖) 항목 클릭도 상자로(10-13).
                 if up || self.edit.bounds().contains(p) || self.edit.popup_open() {
                     self.edit.on_event(&e, &mut inv);
@@ -610,6 +674,7 @@ impl VarsWin {
                 self.redraw();
                 return self.button_action();
             }
+            WindowEvent::Ime(_) if self.read_only => {}
             WindowEvent::Ime(Ime::Commit(text)) => {
                 self.edit.set_preedit("", &mut inv);
                 for c in text.chars().filter(|c| !c.is_control()) {
@@ -626,6 +691,9 @@ impl VarsWin {
                 match kev.logical_key.as_ref() {
                     Key::Named(NamedKey::Escape) => {
                         self.close();
+                        return VarsWinAction::None;
+                    }
+                    Key::Named(NamedKey::Enter) if self.read_only => {
                         return VarsWinAction::None;
                     }
                     Key::Named(NamedKey::Enter) => {
@@ -657,7 +725,9 @@ impl VarsWin {
                         return VarsWinAction::None;
                     }
                     Key::Character(_)
-                        if self.primary && crate::input::shortcut_letter(kev) == Some('v') =>
+                        if !self.read_only
+                            && self.primary
+                            && crate::input::shortcut_letter(kev) == Some('v') =>
                     {
                         if let Some(text) = crate::clipboard::read_text() {
                             let line = text.lines().next().unwrap_or("").to_string();
@@ -667,6 +737,9 @@ impl VarsWin {
                         return VarsWinAction::None;
                     }
                     _ => {}
+                }
+                if self.read_only {
+                    return VarsWinAction::None;
                 }
                 if let Some(e) = crate::input::text_key_event(
                     kev,
@@ -755,7 +828,23 @@ impl VarsWin {
             let pad = px(8.0);
             let edit_h = th_txt + px(10.0);
             let btn_h = th_txt + px(12.0);
-            let foot = edit_h + pad + btn_h;
+            // 읽기 전용 = 입력란·버튼 대신 안내 글(창 폭에 맞춰 접는다).
+            let note_gap = px(2.0);
+            let note_lines = if self.read_only {
+                nexa_ctl::controls::wrap_text(
+                    &mut dc,
+                    t(nsql_i18n::area::RunVarsMsg::Note.msg()),
+                    wi - pad * 2,
+                )
+            } else {
+                Vec::new()
+            };
+            let foot = if self.read_only {
+                note_lines.len() as i32 * (th_txt + note_gap)
+            } else {
+                edit_h + pad + btn_h
+            };
+            let cols = self.cols();
             let table = Rect::new(pad, pad, wi - pad * 2, (hi - pad * 3 - foot).max(0));
             dc.fill_rect(table, th.field_bg);
             dc.fill_rect(Rect::new(table.x, table.y, table.w, 1), th.border);
@@ -767,12 +856,23 @@ impl VarsWin {
             dc.fill_rect(Rect::new(table.right() - 1, table.y, 1, table.h), th.border);
             self.row_h = th_txt + px(6.0);
             let row_h = self.row_h;
-            let fixed: i32 = COLS.iter().map(|(_, w)| px(*w as f32)).sum();
-            let flex = (table.w - fixed - px(2.0)).max(px(FLEX_MIN[0] + FLEX_MIN[1]));
-            let value_w = (flex * 3 / 5).max(px(FLEX_MIN[0]));
+            let fixed: i32 = cols.iter().map(|(_, w)| px(*w as f32)).sum();
+            // 유동 열이 하나(읽기 전용 = 값)면 남는 폭을 전부 준다.
+            let one_flex = cols.iter().filter(|(_, w)| *w == 0).count() == 1;
+            let flex_min = if one_flex {
+                px(FLEX_MIN[0])
+            } else {
+                px(FLEX_MIN[0] + FLEX_MIN[1])
+            };
+            let flex = (table.w - fixed - px(2.0)).max(flex_min);
+            let value_w = if one_flex {
+                flex
+            } else {
+                (flex * 3 / 5).max(px(FLEX_MIN[0]))
+            };
             let formula_w = (flex - value_w).max(px(FLEX_MIN[1]));
             let mut flex_i = 0;
-            let widths: Vec<i32> = COLS
+            let widths: Vec<i32> = cols
                 .iter()
                 .map(|(_, w)| {
                     if *w == 0 {
@@ -788,7 +888,7 @@ impl VarsWin {
             dc.fill_rect(hdr, th.chrome_bg);
             let mut cx = hdr.x;
             self.head.begin_paint();
-            for (ci, ((m, _), w)) in COLS.iter().zip(widths.iter()).enumerate() {
+            for (ci, ((m, _), w)) in cols.iter().zip(widths.iter()).enumerate() {
                 let cell = Rect::new(cx, hdr.y, *w, row_h);
                 // 정렬 삼각형 · 깔때기(오른쪽) — 머리 글은 그만큼 잘라 그린다.
                 let used = self.head.paint_cell(&mut dc, th, ci, cell, s);
@@ -828,7 +928,11 @@ impl VarsWin {
                     body.x + px(8.0),
                     body.y + px(8.0),
                     body,
-                    t(Msg::VarsEmpty),
+                    if self.read_only {
+                        t(nsql_i18n::area::RunVarsMsg::NoVars.msg())
+                    } else {
+                        t(Msg::VarsEmpty)
+                    },
                     th.text_dim,
                 );
             }
@@ -902,33 +1006,48 @@ impl VarsWin {
                 y += row_h;
             }
             self.eye_x = eye_x;
-            // 입력란 + 버튼.
-            let inv = &mut Invalidations::default();
-            let ey = table.bottom() + pad;
-            self.edit.set_scale(s);
-            self.edit
-                .set_bounds(Rect::new(pad, ey, wi - pad * 2, edit_h), inv);
-            self.edit.paint(&mut dc, th);
-            let layer_sel = self.selected_row().map(|r| r.layer);
-            // 순환 버튼: 다음 층의 이름(탭 → 공유 · 공유 → 글로벌 · 글로벌 → 탭으로).
-            self.share_btn.set_label(match layer_sel {
-                Some(nsql_script::Layer::Shared) => t(Msg::BtnVarsGlobal),
-                Some(nsql_script::Layer::Global) => t(Msg::BtnVarsLocal),
-                _ => t(Msg::BtnVarsShare),
-            });
-            // 타입 고정(T-420) = 선택 행이 auto 타입이고 프로필 층이 아닐 때만.
-            let fixable = self
-                .selected_row()
-                .is_some_and(|r| r.ty == "auto" && r.layer != nsql_script::Layer::Fixed);
-            self.fix_btn.set_enabled(fixable);
-            let by = ey + edit_h + pad;
-            let bw = ((wi - pad * 2 - px(8.0) * 6) / 7).max(px(52.0));
-            let mut bx = pad;
-            for b in self.buttons() {
-                b.set_scale(s);
-                b.set_bounds(Rect::new(bx, by, bw, btn_h), inv);
-                b.paint(&mut dc, th);
-                bx += bw + px(8.0);
+            if self.read_only {
+                // 안내 글 + 팝업(입력란·버튼 없음).
+                let mut ny = table.bottom() + pad;
+                for line in &note_lines {
+                    dc.text(
+                        pad,
+                        ny,
+                        Rect::new(pad, ny, wi - pad * 2, th_txt + note_gap),
+                        line,
+                        th.text_dim,
+                    );
+                    ny += th_txt + note_gap;
+                }
+            } else {
+                // 입력란 + 버튼.
+                let inv = &mut Invalidations::default();
+                let ey = table.bottom() + pad;
+                self.edit.set_scale(s);
+                self.edit
+                    .set_bounds(Rect::new(pad, ey, wi - pad * 2, edit_h), inv);
+                self.edit.paint(&mut dc, th);
+                let layer_sel = self.selected_row().map(|r| r.layer);
+                // 순환 버튼: 다음 층의 이름(탭 → 공유 · 공유 → 글로벌 · 글로벌 → 탭으로).
+                self.share_btn.set_label(match layer_sel {
+                    Some(nsql_script::Layer::Shared) => t(Msg::BtnVarsGlobal),
+                    Some(nsql_script::Layer::Global) => t(Msg::BtnVarsLocal),
+                    _ => t(Msg::BtnVarsShare),
+                });
+                // 타입 고정(T-420) = 선택 행이 auto 타입이고 프로필 층이 아닐 때만.
+                let fixable = self
+                    .selected_row()
+                    .is_some_and(|r| r.ty == "auto" && r.layer != nsql_script::Layer::Fixed);
+                self.fix_btn.set_enabled(fixable);
+                let by = ey + edit_h + pad;
+                let bw = ((wi - pad * 2 - px(8.0) * 6) / 7).max(px(52.0));
+                let mut bx = pad;
+                for b in self.buttons() {
+                    b.set_scale(s);
+                    b.set_bounds(Rect::new(bx, by, bw, btn_h), inv);
+                    b.paint(&mut dc, th);
+                    bx += bw + px(8.0);
+                }
             }
             // 팝업 = 맨 마지막 층(머리 줄 값 목록 · 행 우클릭 메뉴).
             self.head.paint_popup(&mut dc, th);

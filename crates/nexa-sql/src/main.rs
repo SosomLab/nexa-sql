@@ -411,6 +411,8 @@ struct App {
     pw_once: Option<(u64, nsql_core::Secret, Instant)>,
     /// 변수 창(docs/63 V2) · 마지막 실행에서 바뀐 이름(탭 id, 대문자 이름들 — 그 탭의 줄을 강조).
     vars_win: vars_win::VarsWin,
+    /// ★ 결과 탭의 로컬 변수 창(T-582 · 변수 창의 읽기 전용 모드 · 줄 = 지금 결과 그리드의 `local_var_rows`).
+    local_vars_win: vars_win::VarsWin,
     /// ★ 개발 폴더 wasm 모듈의 id 캐시(146차 · `extensions.dev_dir` · 경로 → (수정 시각, id)).
     ext_dev_ids: std::collections::HashMap<PathBuf, (Option<std::time::SystemTime>, String)>,
     /// ★ 핫 리로드(T-166 · 11-05): 수정 시각이 바뀐 개발 모듈 id(다음 `apply_extensions`가 내렸다 올린다).
@@ -436,6 +438,7 @@ struct App {
     open_mem: bool,
     /// 변수 창을 다음 틱에 연다(메뉴·팔레트·기동 명령은 이벤트 루프 핸들이 없다).
     open_vars: bool,
+    open_local_vars: bool,
     open_txlog: bool,
     /// 우측 하단 토스트(오류 분류 · docs/42).
     toasts: toast::Toasts,
@@ -2160,6 +2163,7 @@ fn main() {
         key_guard: None,
         pw_once: None,
         vars_win,
+        local_vars_win: vars_win::VarsWin::new_read_only(),
         seq: None,
         ext_overlay_depth: 0,
         ext_dev_ids: std::collections::HashMap::new(),
@@ -2177,6 +2181,7 @@ fn main() {
         open_sessions: false,
         open_mem: false,
         open_vars: false,
+        open_local_vars: false,
         open_txlog: false,
         profile_env_ok: false,
         toasts,

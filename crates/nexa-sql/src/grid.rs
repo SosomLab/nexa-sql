@@ -276,6 +276,8 @@ pub(crate) enum EditRequest {
         title: String,
         text: String,
     },
+    /// ★ 로컬 변수 창(T-582 · 변수 창의 읽기 전용 모드) — 줄은 호스트가 그릴 때 `local_var_rows`로 받는다.
+    LocalVars,
     /// ★ 값 보기 창(87 §5 · LOB): 글/이진 · 편집 가능 여부 — 호스트가 값 창(`sqlprev_win` 값 모드)을 연다.
     ViewCell(ValueReq),
     /// 셀 편집기 우클릭 메뉴의 붙여넣기 — 호스트가 클립보드를 읽어 `live_paste`.
@@ -2794,6 +2796,12 @@ impl Grid {
             self.run_pin.is_some(),
             self.run_pin.as_ref().map_or(0, |p| p.req.params.len())
         ));
+        for r in self.local_var_rows() {
+            out.push_str(&format!(
+                "local_var :{} type={} value={}\n",
+                r.name, r.ty, r.value
+            ));
+        }
         // 페치 상태(T-285 진단 · 협업 bin50 b1): 자동 페치 조건의 재료 전부.
         let (_, my) = self.max_scroll();
         out.push_str(&format!(
@@ -5177,76 +5185,46 @@ impl Grid {
         self.run_pin.clone()
     }
 
-    /// ★ 실행 변수 보기의 글(읽기 전용 · 순수): 이름 · 타입 · 값 표 + 안내 한 줄 · 치환(`&X`)으로 SQL이 원문과 달라졌으면 서버로
-    /// 보낸 SQL도 붙인다. 비밀로 보이는 이름의 값은 가린다. 보여 줄 것이 없으면 `None`.
-    pub(crate) fn run_vars_text(&self) -> Option<String> {
-        use nsql_i18n::area::RunVarsMsg as M;
-        let pin = self.run_pin.as_ref()?;
-        let rows: Vec<[String; 3]> = pin
-            .req
+    /// ★ 로컬 변수 창의 줄(읽기 전용 · 순수 · 사용자 12-25 "목록 형태로"): 이 결과를 실행할 때 묶인 바인드를 변수 창과 같은 줄로.
+    /// 비밀로 보이는 이름의 값은 가린다(원문은 싣지 않는다 = 👁·값 복사 없음) · NULL 표기 · 요청이 없으면 빈 목록.
+    pub(crate) fn local_var_rows(&self) -> Vec<crate::vars_win::VarRow> {
+        let Some(pin) = self.run_pin.as_ref() else {
+            return Vec::new();
+        };
+        pin.req
             .params
             .iter()
             .map(|p| {
-                let value = if nsql_script::vars::looks_secret(&p.name) {
+                let secret = nsql_script::vars::looks_secret(&p.name);
+                let value = if secret {
                     nsql_script::macros::SECRET_MASK.to_string()
                 } else if matches!(p.value, Value::Null) {
                     "NULL".to_string()
                 } else {
                     p.value.display()
                 };
-                [p.name.clone(), format!("{:?}", p.ty), value]
+                crate::vars_win::VarRow {
+                    name: p.name.clone(),
+                    ty: p.ty.sql_name(),
+                    edit: if secret { String::new() } else { value.clone() },
+                    value,
+                    layer: nsql_script::Layer::Local,
+                    changed: false,
+                    shadowed: false,
+                    stale: false,
+                    formula: String::new(),
+                    secret,
+                    reveal: None,
+                }
             })
-            .collect();
-        let head = [
-            t(M::ColName.msg()).to_string(),
-            t(M::ColType.msg()).to_string(),
-            t(M::ColValue.msg()).to_string(),
-        ];
-        let width = |i: usize| {
-            rows.iter()
-                .map(|r| r[i].chars().count())
-                .chain(std::iter::once(head[i].chars().count()))
-                .max()
-                .unwrap_or(0)
-        };
-        let (w0, w1) = (width(0), width(1));
-        let pad =
-            |s: &str, w: usize| format!("{s}{}", " ".repeat(w.saturating_sub(s.chars().count())));
-        let mut out = String::new();
-        if !rows.is_empty() {
-            out.push_str(&format!(
-                "{}  {}  {}\n",
-                pad(&head[0], w0),
-                pad(&head[1], w1),
-                head[2]
-            ));
-            out.push_str(&format!(
-                "{}  {}  {}\n",
-                "-".repeat(w0),
-                "-".repeat(w1),
-                "-".repeat(width(2).max(5))
-            ));
-            for r in &rows {
-                out.push_str(&format!(
-                    "{}  {}  {}\n",
-                    pad(&r[0], w0),
-                    pad(&r[1], w1),
-                    r[2]
-                ));
-            }
-            out.push('\n');
-        }
-        out.push_str(t(M::Note.msg()));
-        out.push('\n');
-        // 바인드가 없는데 요청이 있다 = 치환(`&X`)으로 SQL이 달라졌다 → 서버로 보낸 SQL을 보여 준다.
-        if rows.is_empty() {
-            out.push('\n');
-            out.push_str(t(M::SqlSent.msg()));
-            out.push('\n');
-            out.push_str(&pin.req.sql);
-            out.push('\n');
-        }
-        Some(out)
+            .collect()
+    }
+
+    /// 로컬 변수 창이 "보이는 결과가 바뀌었는가"를 가리는 열쇠(요청의 주소 · 없으면 0).
+    pub(crate) fn run_pin_key(&self) -> usize {
+        self.run_pin
+            .as_ref()
+            .map_or(0, |p| std::sync::Arc::as_ptr(p) as usize)
     }
 
     pub(crate) fn set_source_sql(&mut self, sql: &str) {
@@ -6259,7 +6237,7 @@ impl Grid {
             hdr_only,
             adv_item,
             sql_item,
-            // ★ 실행 변수…(T-582 · "SQL로 복사" 바로 아래 · **항상 보인다**): 이 결과를 만든 변수 값(읽기 전용). 처음엔 변수가 있는
+            // ★ 로컬 변수 보기(T-582 · "SQL로 복사" 바로 아래 · **항상 보인다**): 이 결과를 만든 변수 값(읽기 전용 목록 창). 처음엔 변수가 있는
             //   결과에서만 넣었으나 사용자 12-25 "메뉴가 보이지 않아"(변수 없는 쿼리의 결과) → 늘 두고, 없으면 창이 그렇다고 알린다.
             CtxItem::item("run_vars", t(nsql_i18n::area::RunVarsMsg::MnRunVars.msg())),
             // ★ T-8 GUI 2차(10-31): 결과 전체를 파일로(원본 질의를 배치마다 스트리밍 · 수백만 행도 메모리 일정 · 형식 = 하위 메뉴 D-448).
@@ -6407,14 +6385,8 @@ impl Grid {
     /// 우클릭 메뉴 항목 처리(자체 시험 `grid.copy:<id>:<파일>`도 같은 길 · 10-27).
     pub(crate) fn menu_pick(&mut self, id: &str) {
         if id == "run_vars" {
-            // 변수 없이 실행한 결과 = 그렇다고 알린다(빈 창이나 무반응 대신).
-            let text = self
-                .run_vars_text()
-                .unwrap_or_else(|| format!("{}\n", t(nsql_i18n::area::RunVarsMsg::NoVars.msg())));
-            self.edit_reqs.push(EditRequest::Preview {
-                title: t(nsql_i18n::area::RunVarsMsg::Title.msg()).to_string(),
-                text,
-            });
+            // 변수 없이 실행한 결과도 창을 연다(빈 목록에 "변수 없음" 안내 · 무반응 대신).
+            self.edit_reqs.push(EditRequest::LocalVars);
             return;
         }
         if let Some(v) = id.strip_prefix("view:") {
@@ -11640,20 +11612,18 @@ mod tests {
     /// 복사 결과 끝에 줄바꿈이 없다(단일 셀 = 값만 · 여러 행 = 행 사이만 · 사용자 09-17).
     /// ★ 선택 채움 판정(사용자 12-25 "드래그로 선택한 행/열이 취소되는 것 같다"): 셀을 끌어 첫 열~끝 열에 닿아도 진한 채움은
     /// 그대로 · "행 포커스 배경만"은 행 단위로 골랐을 때만. MC/DC = 행 포커스 × 행 단위 × 행 전체 중 하나만 거짓이면 채움.
-    /// ★ 결과 탭의 실행 변수(T-582): 요청이 없으면 메뉴 비활성 · 글 없음 / 있으면 이름 · 타입 · 값 표(비밀 이름은 가림 · NULL 표기) ·
-    /// 메뉴 선택 = 읽기 전용 미리보기 요청 · 치환만 있는 요청은 보낸 SQL을 보여 준다 · 새 결과의 요청으로 통째로 바뀐다.
+    /// ★ 결과 탭의 로컬 변수(T-582): 요청이 없으면 빈 목록 / 있으면 변수 창과 같은 줄(이름 · 타입 · 값 · 비밀 이름은 가리고 원문을
+    /// 싣지 않음 · NULL 표기) · 메뉴 선택 = 로컬 변수 창 요청(변수가 없어도) · 새 결과의 요청으로 통째로 바뀐다.
     #[test]
-    fn run_vars_are_kept_per_result_and_shown_read_only() {
+    fn run_vars_are_kept_per_result_and_listed_read_only() {
         use nsql_core::{BindParam, Direction, ExecRequest, VarType};
         let mut g = grid_with(&[100, 80]);
-        assert!(g.run_pin().is_none() && g.run_vars_text().is_none());
+        assert!(g.run_pin().is_none() && g.local_var_rows().is_empty());
+        assert_eq!(g.run_pin_key(), 0);
         g.menu_pick("run_vars");
         assert!(
-            matches!(
-                g.take_edit_requests().as_slice(),
-                [EditRequest::Preview { text, .. }] if text.contains("without variables")
-            ),
-            "변수 없음 = 그렇다고 알리는 창"
+            matches!(g.take_edit_requests().as_slice(), [EditRequest::LocalVars]),
+            "변수 없음 = 그래도 창을 연다(빈 목록 + 안내)"
         );
         let bind = |name: &str, value: Value| BindParam {
             name: name.into(),
@@ -11661,55 +11631,50 @@ mod tests {
             ty: VarType::Varchar2(4000),
             direction: Direction::In,
         };
-        let pin = |sql: &str, params: Vec<BindParam>| {
-            Some(std::sync::Arc::new(nsql_run::RequeryPin {
-                orig: "select :P from dual".into(),
-                req: ExecRequest {
-                    sql: sql.into(),
-                    params,
-                },
-            }))
-        };
-        g.set_run_pin(pin(
-            "select :P from dual",
-            vec![
-                bind("VS_PROJECT_CD", Value::Str("APPDB".into())),
-                bind("V_PASSWORD", Value::Str("hunter2".into())),
-                bind("V_NONE", Value::Null),
-            ],
-        ));
-        let text = g.run_vars_text().expect("text");
-        assert!(
-            text.contains("VS_PROJECT_CD") && text.contains("APPDB"),
-            "{text}"
+        g.set_run_pin(Some(std::sync::Arc::new(nsql_run::RequeryPin {
+            orig: "select :P from dual".into(),
+            req: ExecRequest {
+                sql: "select :P from dual".into(),
+                params: vec![
+                    bind("VS_PROJECT_CD", Value::Str("APPDB".into())),
+                    bind("V_PASSWORD", Value::Str("hunter2".into())),
+                    bind("V_NONE", Value::Null),
+                ],
+            },
+        })));
+        assert_ne!(g.run_pin_key(), 0);
+        let rows = g.local_var_rows();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            (rows[0].name.as_str(), rows[0].value.as_str()),
+            ("VS_PROJECT_CD", "APPDB")
         );
         assert!(
-            text.contains("******") && !text.contains("hunter2"),
-            "비밀 가림: {text}"
+            rows[0].ty.to_ascii_uppercase().contains("VARCHAR2"),
+            "{}",
+            rows[0].ty
         );
         assert!(
-            text.lines()
-                .any(|l| l.starts_with("V_NONE") && l.ends_with("NULL")),
-            "{text}"
+            rows[1].secret
+                && rows[1].value == "******"
+                && rows[1].edit.is_empty()
+                && rows[1].reveal.is_none(),
+            "비밀 가림 · 원문 없음: {:?}",
+            rows[1]
         );
+        assert_eq!(rows[2].value, "NULL");
         assert!(
-            !text.contains("select :P"),
-            "바인드가 있으면 SQL은 붙이지 않는다"
+            g.dump_edit().contains("local_var :VS_PROJECT_CD"),
+            "덤프에 줄"
         );
         g.menu_pick("run_vars");
-        let reqs = g.take_edit_requests();
-        assert!(
-            matches!(reqs.as_slice(), [EditRequest::Preview { text: t, .. }] if *t == text),
-            "미리보기 요청 하나"
-        );
-        // 치환만(바인드 없음) = 보낸 SQL.
-        g.set_run_pin(pin("select 'X' from dual", Vec::new()));
-        assert!(g
-            .run_vars_text()
-            .is_some_and(|t| t.contains("select 'X' from dual")));
+        assert!(matches!(
+            g.take_edit_requests().as_slice(),
+            [EditRequest::LocalVars]
+        ));
         // 새 결과(변수 없음) = 비움.
         g.set_run_pin(None);
-        assert!(g.run_vars_text().is_none());
+        assert!(g.local_var_rows().is_empty());
     }
 
     #[test]

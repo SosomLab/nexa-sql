@@ -377,6 +377,13 @@ impl ApplicationHandler<Wake> for App {
         if self.vars_win.tick(now_ms) {
             self.vars_win.redraw();
         }
+        // 로컬 변수 창(읽기 전용): 보이는 결과가 바뀌었으면(재실행 · 결과 탭 전환) 다시 그린다 — 열려 있을 때만.
+        if self.local_vars_win.is_open() {
+            self.local_vars_context();
+            if self.local_vars_win.sync_key(self.grid.run_pin_key()) {
+                self.local_vars_win.redraw();
+            }
+        }
         if self.colors_win.tick(now_ms) {
             self.colors_win.redraw();
         }
@@ -1893,6 +1900,22 @@ impl App {
             }
             return true;
         }
+        if self.local_vars_win.is(id) {
+            match self.local_vars_win.handle(event) {
+                vars_win::VarsWinAction::Paint => {
+                    let ui_px = self.settings.font_px("ui.font_size");
+                    let rows = self.grid.local_var_rows();
+                    self.local_vars_win
+                        .paint(&rows, &self.ui_font, &self.theme, ui_px);
+                }
+                vars_win::VarsWinAction::Copy(text) if !clipboard::write_text(&text) => {
+                    self.sess.status = t(Msg::ErrClipboard).into();
+                }
+                // 읽기 전용 = 그 밖의 동작은 나오지 않는다.
+                _ => {}
+            }
+            return true;
+        }
         if self.driver_win.is(id) {
             match self.driver_win.handle(event) {
                 driver_win::DriverWinAction::Paint => {
@@ -2344,6 +2367,9 @@ impl App {
         if std::mem::take(&mut self.open_vars) {
             self.open_vars_window(el);
         }
+        if std::mem::take(&mut self.open_local_vars) {
+            self.open_local_vars_window(el);
+        }
         if std::mem::take(&mut self.open_profvars) {
             self.open_profvars_window(el);
         }
@@ -2620,6 +2646,9 @@ impl App {
         }
         if std::mem::take(&mut self.open_vars) {
             self.open_vars_window(el);
+        }
+        if std::mem::take(&mut self.open_local_vars) {
+            self.open_local_vars_window(el);
         }
         if std::mem::take(&mut self.open_profvars) {
             self.open_profvars_window(el);

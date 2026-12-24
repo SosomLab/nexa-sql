@@ -256,6 +256,7 @@ impl App {
             self.about_win.window(),
             self.drop_win.window(),
             self.vars_win.window(),
+            self.local_vars_win.window(),
             self.driver_win.window(),
             self.mem_win.window(),
             self.findobj_win.window(),
@@ -366,6 +367,46 @@ impl App {
             owner.as_deref(),
         );
         self.vars_win_context();
+    }
+
+    /// ★ 로컬 변수 창(T-582 · 결과 그리드 우클릭 "로컬 변수 보기"): 변수 창의 읽기 전용 모드 · 열려 있으면 앞으로 · 줄은 그릴 때
+    ///   지금 결과 그리드에서 받는다(재실행 · 결과 탭 전환을 따라간다).
+    pub(crate) fn open_local_vars_window(&mut self, el: &ActiveEventLoop) {
+        if let Some(w) = self.local_vars_win.window() {
+            crate::winfocus::focus(w);
+            self.local_vars_win.redraw();
+            return;
+        }
+        let near = self.window.as_ref().and_then(|w| {
+            w.outer_position()
+                .ok()
+                .map(|p| (p.x, p.y, w.outer_size().width))
+        });
+        let owner = self.window.clone();
+        self.local_vars_win.open(
+            el,
+            theme::window_theme(self.settings.theme_mode()),
+            near,
+            owner.as_deref(),
+        );
+        self.local_vars_win.sync_key(self.grid.run_pin_key());
+        self.local_vars_context();
+    }
+
+    /// 로컬 변수 창의 제목 = 지금 편집기 탭(변수 창과 같은 규칙).
+    pub(crate) fn local_vars_context(&mut self) {
+        if !self.local_vars_win.is_open() {
+            return;
+        }
+        let id = self.vars_tab(self.editors.active_id());
+        let title = self
+            .editors
+            .tab_list()
+            .into_iter()
+            .find(|(t, _, _)| *t == id)
+            .map(|(_, title, _)| title)
+            .unwrap_or_default();
+        self.local_vars_win.set_context(&title, id);
     }
 
     /// ★ 프로필 변수 창(T-153 후속 10-27): 접속 창 옆에 · 접속 창이 소유 · 제목 = 폼의 프로필 이름 · 줄은 그릴 때 폼에서 받는다.

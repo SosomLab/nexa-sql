@@ -193,6 +193,10 @@ impl App {
                 grid::EditRequest::Preview { title, text } => {
                     self.sqlprev_plain = Some((title, text));
                 }
+                grid::EditRequest::LocalVars => {
+                    self.open_local_vars = true;
+                    self.redraw();
+                }
                 grid::EditRequest::ViewCell(v) => {
                     self.sqlprev_value = Some(v);
                 }

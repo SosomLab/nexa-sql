@@ -497,6 +497,7 @@ impl App {
         self.mem_win.close();
         self.order_win.close();
         self.vars_win.close();
+        self.local_vars_win.close();
         self.driver_win.close();
         self.colors_win.close();
         self.keys_win.close();

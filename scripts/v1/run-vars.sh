@@ -16,10 +16,12 @@ printf 'SELECT id FROM t ORDER BY id;\n' > "$V1_OUT/rv-b.sql"
 C="@connected:"
 v1_gui rvA "${C}open:$W/rv-a.sql,${C}@after:1500:run.all,${C}@after:5000:grid.dump:$W/rv-a.grid,${C}@after:5500:grid.export:$W/rv-a.csv,${C}@after:10000:file.exit,${C}@after:10500:toolbar.pick:project.exit_skip" 30 lite
 expect "a-result-keeps-run-vars" "$V1_OUT/rv-a.grid" "run_vars pin=true binds=1"
+expect "a-local-var-row" "$V1_OUT/rv-a.grid" "local_var :LIM type=NUMBER value=250"
 expect "a-first-segment-200" "$V1_OUT/rv-a.grid" "rows=200"
 expect_eq "a-export-uses-bind-250-rows" "$(grep -c '^[0-9]' "$V1_OUT/rv-a.csv" 2>/dev/null)" "250"
 v1_gui rvB "${C}open:$W/rv-a.sql,${C}@after:1500:run.all,${C}@after:4500:grid.dump:$W/rv-b0.grid,${C}@after:5000:open:$W/rv-b.sql,${C}@after:6000:run.all,${C}@after:9500:grid.dump:$W/rv-b.grid,${C}@after:10000:file.exit,${C}@after:10500:toolbar.pick:project.exit_skip" 30 lite
 expect "b-first-run-has-vars" "$V1_OUT/rv-b0.grid" "run_vars pin=true binds=1"
 expect "b-rerun-without-vars-clears" "$V1_OUT/rv-b.grid" "run_vars pin=false binds=0"
+expect_not "b-rerun-drops-local-var-rows" "$V1_OUT/rv-b.grid" "local_var :"
 for t in rvA rvB; do expect_not "$t-no-panic" "$V1_OUT/$t.stderr" "panicked"; done
 v1_done
