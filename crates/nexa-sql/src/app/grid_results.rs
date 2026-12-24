@@ -67,8 +67,17 @@ impl App {
                         nsql_i18n::area::GridFilterMsg::CardValues.msg(),
                         &sql,
                     );
-                    self.sess
-                        .submit(pass, worker::Cmd::Distinct { key, col, sql, max });
+                    let pin = self.grid.run_pin();
+                    self.sess.submit(
+                        pass,
+                        worker::Cmd::Distinct {
+                            key,
+                            col,
+                            sql,
+                            max,
+                            pin,
+                        },
+                    );
                     self.sess.aux += 1;
                     self.sess.touch();
                     self.sync_gate();
@@ -396,6 +405,7 @@ impl App {
                 format,
                 null,
                 cancel,
+                pin: self.grid.run_pin(),
             },
         );
         self.redraw();
@@ -1409,6 +1419,7 @@ impl App {
                         strict: self.settings.get("grid.refetch_mode") != Some("offset"),
                         strict_all: self.settings.get("grid.refetch_mode") == Some("strict_all"),
                         confirm,
+                        pin: self.grid.run_pin(),
                     },
                 );
             }
@@ -1429,13 +1440,15 @@ impl App {
                         strict: self.settings.get("grid.refetch_mode") != Some("offset"),
                         strict_all: self.settings.get("grid.refetch_mode") == Some("strict_all"),
                         confirm,
+                        pin: self.grid.run_pin(),
                     },
                 );
             }
             grid::FetchReq::Count => {
                 // 건수 = 새 SQL(`SELECT COUNT(*) …`) → 카드.
                 self.fetch_card_start(key, Msg::CardCount, &sql);
-                self.sess.submit(pass, worker::Cmd::Count { key, sql });
+                let pin = self.grid.run_pin();
+                self.sess.submit(pass, worker::Cmd::Count { key, sql, pin });
             }
         }
         self.sess.aux += 1;

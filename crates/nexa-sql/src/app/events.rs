@@ -1302,6 +1302,9 @@ impl App {
                         ));
                     }
                 }
+                RunEvent::Requery { index, pin } => {
+                    self.sess.run_pin = Some((index, pin));
+                }
                 RunEvent::Binds { index, binds } => {
                     self.sess.binds_index = Some(index);
                     // 실행 직전의 바인드 매핑 → 그 문장 행(3계층 · docs/44 §9).

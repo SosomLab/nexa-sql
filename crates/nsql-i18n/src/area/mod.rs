@@ -16,6 +16,7 @@ mod conn_env;
 mod edit_now;
 mod grid_filter;
 mod pathvars;
+mod run_vars;
 mod runwatch;
 mod search_cap;
 mod set_ext;
@@ -31,6 +32,7 @@ pub use conn_env::ConnEnvMsg;
 pub use edit_now::EditNowMsg;
 pub use grid_filter::GridFilterMsg;
 pub use pathvars::PathVarsMsg;
+pub use run_vars::RunVarsMsg;
 pub use runwatch::RunWatchMsg;
 pub use search_cap::SearchCapMsg;
 pub use set_ext::SetExtMsg;
@@ -56,6 +58,7 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
     (SearchCapMsg::AREA, "search_cap", SearchCapMsg::ROWS),
     (AiApprovalMsg::AREA, "ai_approval", AiApprovalMsg::ROWS),
     (AiAttachMsg::AREA, "ai_attach", AiAttachMsg::ROWS),
+    (RunVarsMsg::AREA, "run_vars", RunVarsMsg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

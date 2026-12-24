@@ -120,6 +120,9 @@ pub(crate) struct Sess {
     /// ★ 바인드가 실린 문장의 번호(T-566 · `RunEvent::Binds`) — PostgreSQL은 바인드가 있으면 바이너리(값이 종류별로 온다) ·
     ///   없으면 글로 온다. 결과 그리드가 "글로 온 결과"인지 아는 근거(문장이 서버로 나갈 때 비운다).
     pub binds_index: Option<usize>,
+    /// ★ 방금 실행한 문장의 실행 요청(T-582 · `RunEvent::Requery` · 문장 번호와 함께) — 그 문장의 결과가 도착하면 결과 탭이
+    /// 가져간다(변수 없는 문장은 오지 않으므로 번호가 다르면 그 결과의 것이 아니다).
+    pub run_pin: Option<(usize, std::sync::Arc<nsql_run::RequeryPin>)>,
     /// 이번 실행이 끝날 때 상태줄 오류 요약 뒤에 이어 붙일 안내(호출 뒤 "미커밋 변경 없음" · 실행 끝에서 한 번 쓰고 비운다).
     pub run_note: Option<String>,
     pub tx_stale_logged: bool,
@@ -302,6 +305,7 @@ impl Sess {
             tx_settled: false,
             tx_done_index: None,
             binds_index: None,
+            run_pin: None,
             run_note: None,
             tx_stale_logged: false,
             tx_diff_logged: None,

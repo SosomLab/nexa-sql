@@ -1738,6 +1738,7 @@ impl Printer {
             | RunEvent::Held { .. }
             | RunEvent::Vars { .. }
             | RunEvent::InputNeeded { .. }
+            | RunEvent::Requery { .. }
             | RunEvent::Binds { .. } => {}
             RunEvent::Timing { timeline, .. } => {
                 if self.timing {

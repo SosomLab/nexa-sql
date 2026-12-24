@@ -272,6 +272,13 @@ pub enum RunEvent {
         more: bool,
         label: Option<String>,
     },
+    /// ★ 이 문장의 결과가 들고 있을 **실행 요청**(T-582 · 사용자 12-25): 변수를 푼 SQL + 바인드 값. 그 문장의 `ResultSet`
+    /// **앞에** 한 번 온다(변수가 없는 문장은 오지 않는다) — 호스트는 결과 탭에 보관했다가 재질의(추가 페이지 · 건수 · 값 목록 ·
+    /// 내보내기) 때 [`Runner::pin_requery`]로 되돌려 준다(탭마다 자기 값 · 지금 변수 표보다 우선).
+    Requery {
+        index: usize,
+        pin: Arc<RequeryPin>,
+    },
     /// **다시 접속하려다 기존 접속을 잃었다**(같은 서버·계정에 다른 자격으로 `CONNECT` → 기존 접속을 먼저 닫음 → 새 접속 실패 ·
     /// 바로 뒤에 그 `Error`가 온다). `Disconnected`(스크립트 `DISCONNECT`)와 구별한다 — 호스트는 `Disconnected`를 보면 전용 세션을
     /// 거두고 탭을 공유 연결로 돌려보내는데, 접속 실패에 그렇게 하면 오류 표시가 세션과 함께 사라지고 탭이 엉뚱한 서버에 붙는다.
@@ -495,6 +502,7 @@ pub fn log_entries_at(ev: &RunEvent, line_base: usize) -> Vec<nsql_log::LogEntry
         | RunEvent::CallTxDirty { .. }
         | RunEvent::Vars { .. }
         | RunEvent::InputNeeded { .. }
+        | RunEvent::Requery { .. }
         | RunEvent::Binds { .. } => Vec::new(),
         RunEvent::Error { line, error, .. } => vec![LogEntry::new(
             LogKind::Error,
@@ -693,6 +701,8 @@ pub struct Runner {
     /// (변수를 푼 SQL + 바인드 값)을 원문으로 찾을 수 있게 둔다 — 호스트의 재질의(내보내기 · 건수 · OFFSET 페이지 · 전체 조회 ·
     /// 값 목록)는 원문만 들고 오므로, 이것이 없으면 `:NAME`이 값 없이 서버로 간다. 최근 [`REQUERY_KEEP`]개.
     requery_memo: Vec<(String, ExecRequest)>,
+    /// ★ 호스트가 이번 재질의에 꽂은 요청(T-582 · 결과 탭이 든 실행 변수) — 기억([`Self::requery_memo`])보다 먼저 본다.
+    requery_pin: Option<Arc<RequeryPin>>,
     /// 읽기 트랜잭션 자동 종료(설정 `tx.read_end` · docs/56 L1).
     pub read_end: ReadEnd,
     /// ★ 호출 뒤 미커밋 확인(설정 `tx.call_probe` · 기본 켬 · 11-15): 수동 모드에서 CALL·EXEC·블록이 끝나면 `Caps::strict_probe`로
@@ -1018,6 +1028,7 @@ impl Runner {
             overlap_check: true,
             page_tail: None,
             requery_memo: Vec::new(),
+            requery_pin: None,
             last_unit: None,
             read_end: ReadEnd::Auto,
             call_probe: true,
@@ -2337,7 +2348,7 @@ impl Runner {
 
     /// 조회 실행의 요청을 원문으로 기억한다(실행 성공 · 결과 집합 있음일 때 `execute`가 부른다). 원문과 같은 글에 바인드도
     /// 없으면 기억할 것이 없다 — 같은 원문의 옛 기억은 지운다(변수 없이 다시 돌린 문장이 옛 값을 끌고 오지 않게).
-    fn remember_requery(&mut self, orig: &str, req: &ExecRequest) {
+    fn remember_requery(&mut self, orig: &str, req: &ExecRequest) -> Option<Arc<RequeryPin>> {
         let key = requery_norm(orig).to_string();
         self.requery_memo.retain(|(k, _)| *k != key);
         let plain = req.params.is_empty() && requery_norm(&req.sql) == key;
@@ -2346,24 +2357,39 @@ impl Runner {
             .iter()
             .all(|p| p.direction == nsql_core::Direction::In);
         if key.is_empty() || plain || !all_in {
-            return;
+            return None;
         }
-        self.requery_memo.push((
-            key,
-            ExecRequest {
-                sql: requery_norm(&req.sql).to_string(),
-                params: req.params.clone(),
-            },
-        ));
+        let kept = ExecRequest {
+            sql: requery_norm(&req.sql).to_string(),
+            params: req.params.clone(),
+        };
+        self.requery_memo.push((key.clone(), kept.clone()));
         if self.requery_memo.len() > REQUERY_KEEP {
             self.requery_memo.remove(0);
         }
+        Some(Arc::new(RequeryPin {
+            orig: key,
+            req: kept,
+        }))
+    }
+
+    /// ★ 호스트: 다음 재질의에 쓸 요청을 꽂는다(결과 탭이 든 실행 변수 · `None` = 뽑기). 재질의 명령마다 그 탭의 것을 꽂고
+    /// 부르므로 탭끼리 섞이지 않는다 — 같은 문장을 다른 값으로 실행한 두 탭도 각자 자기 값(기억은 원문이 열쇠라 나중 값만 안다).
+    pub fn pin_requery(&mut self, pin: Option<Arc<RequeryPin>>) {
+        self.requery_pin = pin;
     }
 
     /// ★ 재질의 요청: 원문 → 실행 때 보낸 요청(기억 · [`requery_resolve`]) · 기억이 없고 원문에 바인드가 있으면 **지금 변수 표**로
     /// 준비한다(CLI `export` · 기억이 밀려난 경우) — 표에 없는 이름이 하나라도 있으면 암묵 NULL로 채우지 않고 원문 그대로
     /// 보낸다(서버가 "값 없음"으로 정직하게 거절).
     fn requery_req(&mut self, sql: &str) -> ExecRequest {
+        // 결과 탭이 꽂은 요청이 먼저(그 탭의 값) · 원문이 맞지 않으면(조건 재조회가 문장을 바꾼 직후) 기억으로.
+        if let Some(p) = self.requery_pin.as_ref() {
+            let one = [(p.orig.clone(), p.req.clone())];
+            if let Some(req) = requery_resolve(&one, sql) {
+                return req;
+            }
+        }
         if let Some(req) = requery_resolve(&self.requery_memo, sql) {
             return req;
         }
@@ -3618,7 +3644,9 @@ impl Runner {
                 let max_rows = self.max_rows;
                 // ★ 조회의 요청을 기억한다 — 재질의(내보내기 · 건수 · 페이지)가 같은 변수 값으로 다시 돈다.
                 if n_sets > 0 && mode == PrepareMode::Bind {
-                    self.remember_requery(&item.text, &request);
+                    if let Some(pin) = self.remember_requery(&item.text, &request) {
+                        emit(RunEvent::Requery { index, pin });
+                    }
                 }
                 // ★ T-116 겹침 검사의 첫 꼬리: 마지막 결과 집합에서 상한 안 마지막 행(호스트가 들고 있는 마지막 행과 같다).
                 // 결과 집합이 없는 실행(DML·DDL)은 꼬리를 건드리지 않는다 — 페이지 사이에 다른 문장을 돌려도 그 조회의 꼬리는 남는다.
@@ -4336,6 +4364,14 @@ fn text_result_set(cols: &[&str], rows: Vec<Vec<String>>) -> ResultSet {
 }
 
 /// 같은 문장인가 — 앞뒤 공백·끝 `;`만 무시(호스트가 보관한 원문과 러너의 `Item.text` 비교).
+/// ★ 결과 하나가 든 실행 요청(T-582): `orig` = 문장 원문(정규화 · 재질의가 들고 오는 글과 맞춰 보는 열쇠) ·
+/// `req` = 그때 드라이버에 보낸 요청(변수를 푼 SQL + 바인드 값).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RequeryPin {
+    pub orig: String,
+    pub req: ExecRequest,
+}
+
 /// 재질의 기억의 개수 상한(결과 탭 여러 개가 각자 재질의할 수 있게 · 값이 큰 바인드는 드물다).
 const REQUERY_KEEP: usize = 16;
 
@@ -5960,6 +5996,32 @@ SELECT &v_mx + 1 AS nxt, '&_DIALECT' AS d, length('&_DATE') AS dl;
             "가장 긴 기억"
         );
         assert_eq!(requery_resolve(&memo, "select 1"), None);
+        // ★ 결과 탭이 꽂은 요청(T-582)이 기억보다 먼저: 같은 원문을 다른 값으로 실행한 두 탭이 각자 자기 값을 쓴다.
+        let mut r = seeded(10);
+        let mut pins: Vec<Arc<RequeryPin>> = Vec::new();
+        for lim in [2, 6] {
+            let (errs, ev) = collect(&mut r, &format!("VAR LIM NUMBER = {lim}\n{q};\n"));
+            assert_eq!(errs, 0);
+            // 요청은 그 문장의 결과보다 먼저 온다.
+            let at = |f: &dyn Fn(&RunEvent) -> bool| ev.iter().position(f);
+            let p = at(&|e| matches!(e, RunEvent::Requery { .. })).expect("Requery");
+            let rs = at(&|e| matches!(e, RunEvent::ResultSet { .. })).expect("ResultSet");
+            assert!(p < rs);
+            if let RunEvent::Requery { pin, .. } = &ev[p] {
+                assert_eq!(pin.orig, q);
+                assert_eq!(pin.req.params.len(), 1);
+                pins.push(pin.clone());
+            }
+        }
+        assert_eq!(r.count(q).unwrap().0, 6, "꽂지 않음 = 기억(나중 값)");
+        r.pin_requery(Some(pins[0].clone()));
+        assert_eq!(r.count(q).unwrap().0, 2, "첫 탭의 값");
+        assert_eq!(r.fetch_offset(&wrapped, 0, 0).unwrap().0.rows.len(), 2);
+        r.pin_requery(Some(pins[1].clone()));
+        assert_eq!(r.count(q).unwrap().0, 6);
+        // 꽂힌 요청의 원문이 다르면(문장이 바뀜) 쓰지 않는다.
+        assert_eq!(r.count("SELECT id FROM t").unwrap().0, 10);
+        r.pin_requery(None);
         // 변수 없는 문장은 기억하지 않고, 같은 원문의 옛 기억을 지운다.
         let mut r = seeded(3);
         let (errs, _) = collect(&mut r, "SELECT id FROM t;\n");

@@ -99,6 +99,8 @@ pub(crate) enum Cmd {
         format: nsql_io::Format,
         null: String,
         cancel: Arc<AtomicBool>,
+        /// 그 결과 탭이 든 실행 요청(T-582).
+        pin: Option<std::sync::Arc<nsql_run::RequeryPin>>,
     },
     /// ★ 탭 작업 단위로 세션을 **조용히** 맞춘다(10-01 ⑯ · 탭 전환 때) — 드라이버 `set_option("schema")`(SQL Server/MySQL `USE` ·
     ///   Oracle `ALTER SESSION SET CURRENT_SCHEMA`) · Output·카드 없음 · 성공 = `RunEvent::DbChanged`.
@@ -144,6 +146,8 @@ pub(crate) enum Cmd {
         /// ★ 일관성 엄격(설정 `grid.refetch_mode=strict` · docs/43 §9): 커서가 없고 최상위 ORDER BY도 없으면 이어 붙이지 않고
         ///   **처음부터 다시 받아 교체**한다(한 번의 실행이 결과를 정의 → 행수·값 완전 일치).
         strict: bool,
+        /// ★ 그 결과 탭이 든 실행 요청(T-582 · 변수를 푼 SQL + 바인드) — 재질의가 탭의 값으로 돈다(`Runner::pin_requery`).
+        pin: Option<std::sync::Arc<nsql_run::RequeryPin>>,
         /// `strict_all`(43 §9-3): ORDER BY가 있어도 커서를 잃으면 교체(동점 정렬 대비).
         strict_all: bool,
         /// ★ 재질의 확인(10-12 사용자 결정 ④ · 설정 `grid.refetch_confirm`): 엄격 교체가 될 참이면 서버에 가지 않고
@@ -154,6 +158,7 @@ pub(crate) enum Cmd {
     Count {
         key: u64,
         sql: String,
+        pin: Option<std::sync::Arc<nsql_run::RequeryPin>>,
     },
     /// 값 목록의 서버 읽기(T-284): 고유 값 질의 `sql`을 그 탭의 세션으로 · 앞 `max`행만(방언 래핑 = 러너) · 열린 커서는 그대로.
     Distinct {
@@ -161,6 +166,7 @@ pub(crate) enum Cmd {
         col: usize,
         sql: String,
         max: usize,
+        pin: Option<std::sync::Arc<nsql_run::RequeryPin>>,
     },
     Quit,
 }
@@ -1380,7 +1386,9 @@ pub(crate) fn spawn(
                         strict,
                         strict_all,
                         confirm,
+                        pin,
                     } => {
+                        runner.pin_requery(pin);
                         let mut stop: Option<FetchStop> = None;
                         let mut replace = false;
                         let mut via_cursor = false;
@@ -1752,7 +1760,8 @@ pub(crate) fn spawn(
                         wake_now();
                         true
                     }
-                    Cmd::Count { key, sql } => {
+                    Cmd::Count { key, sql, pin } => {
+                        runner.pin_requery(pin);
                         let alive = ensure_alive(
                             &mut runner,
                             &active_spec,
@@ -1785,7 +1794,9 @@ pub(crate) fn spawn(
                         col,
                         sql,
                         max,
+                        pin,
                     } => {
+                        runner.pin_requery(pin);
                         let alive = ensure_alive(
                             &mut runner,
                             &active_spec,
@@ -1987,7 +1998,9 @@ pub(crate) fn spawn(
                         format,
                         null,
                         cancel,
+                        pin,
                     } => {
+                        runner.pin_requery(pin);
                         let alive = ensure_alive(
                             &mut runner,
                             &active_spec,
