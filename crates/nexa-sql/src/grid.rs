@@ -2790,18 +2790,6 @@ impl Grid {
             self.can_identify(),
             self.edit_status_text().unwrap_or_default()
         ));
-        // 결과 탭이 든 실행 변수(T-582 · 시나리오 `run-vars`): 요청 유무 · 바인드 수.
-        out.push_str(&format!(
-            "run_vars pin={} binds={}\n",
-            self.run_pin.is_some(),
-            self.run_pin.as_ref().map_or(0, |p| p.req.params.len())
-        ));
-        for r in self.local_var_rows() {
-            out.push_str(&format!(
-                "local_var :{} type={} value={}\n",
-                r.name, r.ty, r.value
-            ));
-        }
         // 페치 상태(T-285 진단 · 협업 bin50 b1): 자동 페치 조건의 재료 전부.
         let (_, my) = self.max_scroll();
         out.push_str(&format!(
@@ -2831,6 +2819,19 @@ impl Grid {
             self.tb_edit.item_enabled("row.cancel"),
             self.sel_cur
         ));
+        // 결과 탭이 든 실행 변수(T-582 · 시나리오 `run-vars`): 요청 유무 · 바인드 수.
+        // ★ 머리 세 줄(rows · fetch · tools) **뒤에** 둔다 — 기존 시나리오(filter-ask · vpick-server)가 첫 두 줄에서 fetch 값을 읽는다(12-25 게이트).
+        out.push_str(&format!(
+            "run_vars pin={} binds={}\n",
+            self.run_pin.is_some(),
+            self.run_pin.as_ref().map_or(0, |p| p.req.params.len())
+        ));
+        for r in self.local_var_rows() {
+            out.push_str(&format!(
+                "local_var :{} type={} value={}\n",
+                r.name, r.ty, r.value
+            ));
+        }
         if let Some(e) = self.edit.as_ref() {
             out.push_str(&format!(
                 "table={} key={:?} kind={:?} ready={} hidden={} inject={} patched={} cols={}\n",
