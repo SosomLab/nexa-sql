@@ -12,6 +12,10 @@ crate::area_msgs! {
             "Values bound when this result was run. Fetch more, count, value lists and export reuse them, even if the variables change later. Running the query again replaces them.",
             "이 결과를 실행할 때 묶인 값입니다. 추가 가져오기 · 건수 · 값 목록 · 내보내기는 이후 변수가 바뀌어도 이 값을 다시 씁니다. 쿼리를 다시 실행하면 새 값으로 바뀝니다."
         ],
+        NoVars => [
+            "This result was run without variables. Bind (:NAME) or substitution (&NAME) variables used by a query are listed here after it runs.",
+            "이 결과는 변수 없이 실행됐습니다. 쿼리가 바인드(:NAME) · 치환(&NAME) 변수를 쓰면 실행한 뒤 여기에 표시됩니다."
+        ],
         SqlSent => ["SQL sent to the server (substitution applied):", "서버로 보낸 SQL(치환 적용):"],
     }
 }

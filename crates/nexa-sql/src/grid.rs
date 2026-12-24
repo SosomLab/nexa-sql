@@ -2788,6 +2788,12 @@ impl Grid {
             self.can_identify(),
             self.edit_status_text().unwrap_or_default()
         ));
+        // 결과 탭이 든 실행 변수(T-582 · 시나리오 `run-vars`): 요청 유무 · 바인드 수.
+        out.push_str(&format!(
+            "run_vars pin={} binds={}\n",
+            self.run_pin.is_some(),
+            self.run_pin.as_ref().map_or(0, |p| p.req.params.len())
+        ));
         // 페치 상태(T-285 진단 · 협업 bin50 b1): 자동 페치 조건의 재료 전부.
         let (_, my) = self.max_scroll();
         out.push_str(&format!(
@@ -6253,6 +6259,9 @@ impl Grid {
             hdr_only,
             adv_item,
             sql_item,
+            // ★ 실행 변수…(T-582 · "SQL로 복사" 바로 아래 · **항상 보인다**): 이 결과를 만든 변수 값(읽기 전용). 처음엔 변수가 있는
+            //   결과에서만 넣었으나 사용자 12-25 "메뉴가 보이지 않아"(변수 없는 쿼리의 결과) → 늘 두고, 없으면 창이 그렇다고 알린다.
+            CtxItem::item("run_vars", t(nsql_i18n::area::RunVarsMsg::MnRunVars.msg())),
             // ★ T-8 GUI 2차(10-31): 결과 전체를 파일로(원본 질의를 배치마다 스트리밍 · 수백만 행도 메모리 일정 · 형식 = 하위 메뉴 D-448).
             export_item,
             CtxItem::Separator,
@@ -6260,19 +6269,6 @@ impl Grid {
                 .with_icon(Some(toolicons::mi_select_all()))
                 .with_shortcut(self.sc_all.clone()),
         ];
-        // ★ 실행 변수…(T-582 · "SQL로 복사" 바로 아래): 이 결과를 만든 변수 값(읽기 전용) — **실행 변수가 있는 결과에서만** 보인다
-        //   (없는 결과에 비활성 줄을 늘 두면 상위 항목이 상한 19를 넘는다 · 61 §2-2 ⑤).
-        if self.run_pin.is_some() {
-            if let Some(at) = items
-                .iter()
-                .position(|it| matches!(it, CtxItem::Item { id, .. } if id == "copy_sql"))
-            {
-                items.insert(
-                    at + 1,
-                    CtxItem::item("run_vars", t(nsql_i18n::area::RunVarsMsg::MnRunVars.msg())),
-                );
-            }
-        }
         // ★ 필터 ▸(T-181 · 77 §2-2): 우클릭한 셀의 열·값 기준 · 술어 AND 목록 · 조회용 SQL 복사.
         if let Some((ci, val)) = self.menu_cell.clone() {
             // 필터 기능을 껐으면(`grid.filter_enabled`) 필터 ▸ 자체가 없다(사용자 10-06).
@@ -6411,12 +6407,14 @@ impl Grid {
     /// 우클릭 메뉴 항목 처리(자체 시험 `grid.copy:<id>:<파일>`도 같은 길 · 10-27).
     pub(crate) fn menu_pick(&mut self, id: &str) {
         if id == "run_vars" {
-            if let Some(text) = self.run_vars_text() {
-                self.edit_reqs.push(EditRequest::Preview {
-                    title: t(nsql_i18n::area::RunVarsMsg::Title.msg()).to_string(),
-                    text,
-                });
-            }
+            // 변수 없이 실행한 결과 = 그렇다고 알린다(빈 창이나 무반응 대신).
+            let text = self
+                .run_vars_text()
+                .unwrap_or_else(|| format!("{}\n", t(nsql_i18n::area::RunVarsMsg::NoVars.msg())));
+            self.edit_reqs.push(EditRequest::Preview {
+                title: t(nsql_i18n::area::RunVarsMsg::Title.msg()).to_string(),
+                text,
+            });
             return;
         }
         if let Some(v) = id.strip_prefix("view:") {
@@ -11651,8 +11649,11 @@ mod tests {
         assert!(g.run_pin().is_none() && g.run_vars_text().is_none());
         g.menu_pick("run_vars");
         assert!(
-            g.take_edit_requests().is_empty(),
-            "요청 없음 = 아무것도 열지 않는다"
+            matches!(
+                g.take_edit_requests().as_slice(),
+                [EditRequest::Preview { text, .. }] if text.contains("without variables")
+            ),
+            "변수 없음 = 그렇다고 알리는 창"
         );
         let bind = |name: &str, value: Value| BindParam {
             name: name.into(),
@@ -12733,33 +12734,26 @@ mod edit_key_path_tests {
         assert!(v.editable && !v.binary && v.bytes.is_none() && v.text.len() == 5000);
     }
 
-    /// T-582: "실행 변수…"는 실행 변수가 있는 결과에서만 · "SQL로 복사" 바로 아래에 나타난다.
+    /// T-582: "실행 변수…"는 **항상** "SQL로 복사" 바로 아래에 있다(변수 없는 결과에서도 · 사용자 12-25 "메뉴가 보이지 않아").
     #[test]
-    fn run_vars_menu_item_follows_copy_sql_only_when_present() {
+    fn run_vars_menu_item_always_follows_copy_sql() {
         let mut g = editable_grid();
         g.select_cell_for_test(0, 0);
-        let ids = |g: &mut Grid| -> Vec<String> {
-            g.open_menu(10, 30, 1.0);
-            g.menu
-                .items_for_test()
-                .iter()
-                .filter_map(|it| match it {
-                    CtxItem::Item { id, .. } => Some(id.clone()),
-                    _ => None,
-                })
-                .collect()
-        };
-        assert!(!ids(&mut g).iter().any(|i| i == "run_vars"));
-        g.set_run_pin(Some(std::sync::Arc::new(nsql_run::RequeryPin {
-            orig: "select 1".into(),
-            req: nsql_core::ExecRequest {
-                sql: "select 1".into(),
-                params: Vec::new(),
-            },
-        })));
-        let list = ids(&mut g);
-        let at = list.iter().position(|i| i == "copy_sql").expect("copy_sql");
-        assert_eq!(list.get(at + 1).map(String::as_str), Some("run_vars"));
+        g.open_menu(10, 30, 1.0);
+        let list: Vec<String> = g
+            .menu
+            .items_for_test()
+            .iter()
+            .filter_map(|it| match it {
+                CtxItem::Item { id, enabled, .. } => Some(format!("{id}:{enabled}")),
+                _ => None,
+            })
+            .collect();
+        let at = list
+            .iter()
+            .position(|i| i.starts_with("copy_sql:"))
+            .expect("copy_sql");
+        assert_eq!(list.get(at + 1).map(String::as_str), Some("run_vars:true"));
     }
 
     /// 88 §3 15(T-233): 그리드 우클릭 메뉴의 서브메뉴는 1단 · 상위 항목 ≤ 16.
@@ -12790,7 +12784,8 @@ mod edit_key_path_tests {
             .count();
         // 10-12·13 = "빈 문자열로" · "지금으로 ▸" 둘이 늘어 16 → 18 · 10-31 T-8 "파일로 내보내기…" 하나 더 → 19(상한은 "한 화면에 스크롤 없이"
         //   기준 · 61 §2-2 ⑤).
-        assert!(n <= 19, "상위 항목 {n}");
+        // 12-25 T-582 "실행 변수…" 하나 더 → 20(사용자가 자리 = "SQL 복사 옆"을 정하고, 숨겼더니 "메뉴가 보이지 않아").
+        assert!(n <= 20, "상위 항목 {n}");
     }
 
     /// 88 §3 2(T-232): 포커스 밖 = 비활성 선택색(알파 절반).
