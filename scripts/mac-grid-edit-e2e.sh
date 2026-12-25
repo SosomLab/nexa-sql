@@ -18,6 +18,13 @@ PROF=""; DBMS="${NSQL_E2E_DBMS:-}"
 while getopts "e:n:H:P:d:" o; do case $o in e) APP=$OPTARG;; n) NSQL=$OPTARG;; H) H=$OPTARG;; P) PROF=$OPTARG;; d) DBMS=$OPTARG;; esac; done
 D="$H/data"; O="$H/out"; rm -rf "$H"; mkdir -p "$D" "$O"
 # -P <실제 설정 폴더>: 프로필·기기 키를 격리 홈으로 **복사**(실제 폴더는 건드리지 않음) → 이름 접속(APPDB · PLANDB · Repository)으로 실서버 스위트.
+# -P 를 뺀 실서버 실행(-d) = 이 PC의 실제 설정 폴더(Windows %APPDATA% · macOS Application Support · 그 밖 ~/.config · T-318). -d 도 없으면 복사하지 않는다.
+if [ -z "$PROF" ] && [ -n "$DBMS" ]; then
+  if [ -n "${APPDATA:-}" ]; then PROF="$(cygpath -m "$APPDATA" 2>/dev/null || printf '%s' "$APPDATA")/nexa-sql"
+  elif [ "$(uname -s 2>/dev/null)" = Darwin ]; then PROF="$HOME/Library/Application Support/nexa-sql"
+  else PROF="${XDG_CONFIG_HOME:-$HOME/.config}/nexa-sql"; fi
+  [ -d "$PROF/profiles" ] || echo "[grid-edit] 프로필 폴더 없음: $PROF/profiles — -P <실제 설정 폴더>로 지정" >&2
+fi
 if [ -n "$PROF" ] && [ -d "$PROF/profiles" ]; then cp -R "$PROF/profiles" "$H/"; cp "$PROF/device.key" "$H/" 2>/dev/null; fi
 fail=0; pass=0
 ok() { echo "PASS  $1"; pass=$((pass+1)); }
