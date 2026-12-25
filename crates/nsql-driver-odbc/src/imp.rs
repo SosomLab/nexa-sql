@@ -82,6 +82,8 @@ pub struct OdbcSession {
     max_rows: usize,
     /// 드라이버가 트랜잭션을 지원하는가(접속 때 자동 커밋 끄기 탐침 성공) — 아니면 commit = no-op · rollback = 안내 오류.
     transactions: bool,
+    /// 정수 매개변수를 32비트로 보낸다 — 64비트 바인드를 드라이버가 거절(HYC00)한 뒤부터(Access · Text · Excel).
+    narrow_int: bool,
     /// ★ 수동 트랜잭션 열림(10-24): 러너의 `BEGIN TRANSACTION`을 받아 `SQL_ATTR_AUTOCOMMIT=OFF` · COMMIT/ROLLBACK(SQLEndTran) 뒤 다시 ON.
     ///   종전엔 접속 때부터 늘 OFF라 **탐색기 메타 세션의 읽기까지 트랜잭션을 열어 둬**(SQLite 공유 잠금) 실행 세션의 커밋이
     ///   `SQLEndTran` → sqlite3odbc busy_handler에서 영원히 기다렸다(맥 GUI 실기 · CLI는 연결 1이라 안 걸림).
@@ -182,16 +184,25 @@ impl Drop for ActiveGuard<'_> {
     }
 }
 
-/// `VarCharArray` → 문자열(UTF-8이 아니면 손실 변환).
-fn vc<const N: usize>(v: &odbc_api::parameter::VarCharArray<N>) -> String {
-    match v.as_str() {
-        Ok(Some(s)) => s.to_string(),
-        Ok(None) => String::new(),
-        Err(_) => v
-            .as_bytes()
-            .map(|b| String::from_utf8_lossy(b).into_owned())
-            .unwrap_or_default(),
+/// 카탈로그 행의 문자 열 하나를 넓은 문자(`SQL_C_WCHAR`)로 — NULL = 빈 문자열 · 길이 제한 없음(`SQLGetData` 이어 받기).
+fn wide_cell(
+    row: &mut odbc_api::CursorRow<'_>,
+    col: u16,
+    buf: &mut Vec<u16>,
+) -> Result<String, DbError> {
+    buf.clear();
+    if row.get_wide_text(col, buf).map_err(err)? {
+        Ok(String::from_utf16_lossy(buf))
+    } else {
+        Ok(String::new())
     }
+}
+
+/// 카탈로그 행의 정수 열 하나(`SQL_C_SLONG` — 옛 드라이버도 받는 폭) · NULL = `None`.
+fn int_cell(row: &mut odbc_api::CursorRow<'_>, col: u16) -> Result<Option<i64>, DbError> {
+    let mut t = Nullable::<i32>::null();
+    row.get_data(col, &mut t).map_err(err)?;
+    Ok(t.into_opt().map(i64::from))
 }
 
 /// ★ 프로세스 `LC_CTYPE`을 UTF-8 로캘로(유닉스 · 1회 · 10-24 Intel 맥 실기): Rust는 `setlocale`을 부르지 않아 C 로캘이고, 그러면
@@ -377,10 +388,14 @@ fn err(e: odbc_api::Error) -> DbError {
     }
 }
 
-fn to_param(v: &Value) -> Box<dyn InputParameter> {
+/// `narrow_int` = 32비트에 들어가는 정수를 `SQL_INTEGER`로(BIGINT 바인드를 모르는 드라이버용 · [`OdbcSession::narrow_int`]).
+fn to_param(v: &Value, narrow_int: bool) -> Box<dyn InputParameter> {
     match v {
         Value::Null | Value::Cursor(_) => Box::new(Option::<String>::None.into_parameter()),
-        Value::Int(i) => Box::new(*i),
+        Value::Int(i) => match i32::try_from(*i) {
+            Ok(n) if narrow_int => Box::new(n),
+            _ => Box::new(*i),
+        },
         Value::Float(f) => Box::new(*f),
         Value::Bool(b) => Box::new(odbc_api::Bit(u8::from(*b))),
         Value::Bytes(b) => Box::new(b.clone().into_parameter()),
@@ -715,6 +730,7 @@ impl OdbcSession {
             conn,
             description: spec.redacted(),
             transactions,
+            narrow_int: false,
             in_tx: false,
             dialect,
             dbms,
@@ -744,8 +760,13 @@ impl OdbcSession {
             }
             return Ok(ExecResult::default());
         }
-        let params: Vec<Box<dyn InputParameter>> =
-            req.params.iter().map(|p| to_param(&p.value)).collect();
+        let bind = |narrow: bool| -> Vec<Box<dyn InputParameter>> {
+            req.params
+                .iter()
+                .map(|p| to_param(&p.value, narrow))
+                .collect()
+        };
+        let mut params = bind(self.narrow_int);
         let mut stmt = self.conn.preallocate().map_err(err)?;
         // ★ 취소 창: 실행 동안 HSTMT를 공개(가드가 끝날 때 null) → 다른 스레드의 `SQLCancel`이 이 문장을 끊는다.
         let handle = stmt.as_stmt_ref().as_sys();
@@ -755,7 +776,28 @@ impl OdbcSession {
             inflight: &self.cancel_inflight,
         };
         let mut result = ExecResult::default();
-        let mut first = stmt.execute(&req.sql, &params[..]).map_err(err)?;
+        // ★ 정수 바인드 = 기본 64비트(`SQL_BIGINT` — 서버 쪽 산술이 넘치지 않게). 드라이버가 그 타입을 거절하면(Access ·
+        //   Text · Excel = HYC00 "Optional feature not implemented") 32비트로 한 번 더 보내고, 통하면 이 세션은 계속
+        //   그렇게 보낸다. 다시 보내는 것은 **바인드 단계(`SQLBindParameter`)의 거절일 때만** — 문장이 서버에 닿기
+        //   전이라 두 번 실행될 수 없다(실행 단계의 HYC00은 그대로 오류 · 데이터 보호 61 §1-7).
+        let refused = !self.narrow_int
+            && req
+                .params
+                .iter()
+                .any(|p| matches!(p.value, Value::Int(i) if i32::try_from(i).is_ok()));
+        let attempt = stmt.execute(&req.sql, &params[..]);
+        let retry = refused
+            && matches!(&attempt, Err(odbc_api::Error::Diagnostics { record, function })
+                if record.state.as_str() == "HYC00" && *function == "SQLBindParameter");
+        let mut first = if retry {
+            drop(attempt);
+            params = bind(true);
+            let again = stmt.execute(&req.sql, &params[..]).map_err(err)?;
+            self.narrow_int = true;
+            again
+        } else {
+            attempt.map_err(err)?
+        };
         if first.is_none() {
             drop(first);
             result.rows_affected = stmt.row_count().map_err(err)?.map(|n| n as u64);
@@ -884,18 +926,23 @@ impl Session for OdbcSession {
         &mut self,
         schema: Option<&str>,
     ) -> Result<Option<Vec<CatalogTable>>, DbError> {
-        let it = self
+        // ★ 넓은 문자로 읽는다(T-383): odbc-api의 `tables()` 행 구조체는 좁은(`SQL_C_CHAR`) 버퍼 고정이라 Windows에서
+        //   드라이버가 ANSI 코드페이지(CP949 등) 바이트를 주면 한글 이름이 깨진다. 열은 순번 오름차순으로만 읽는다
+        //   (`SQLGetData` 순서 제약이 있는 드라이버).
+        let mut cur = self
             .conn
-            .tables("", schema.unwrap_or(""), "", "")
+            .preallocate()
+            .map_err(err)?
+            .into_tables_cursor("", schema.unwrap_or(""), "", "")
             .map_err(err)?;
         let mut v = Vec::new();
-        for row in it {
-            let r = row.map_err(err)?;
+        let mut buf: Vec<u16> = Vec::new();
+        while let Some(mut row) = cur.next_row().map_err(err)? {
             v.push(CatalogTable {
-                catalog: vc(&r.catalog),
-                schema: vc(&r.schema),
-                name: vc(&r.table),
-                kind: vc(&r.table_type),
+                catalog: wide_cell(&mut row, 1, &mut buf)?,
+                schema: wide_cell(&mut row, 2, &mut buf)?,
+                name: wide_cell(&mut row, 3, &mut buf)?,
+                kind: wide_cell(&mut row, 4, &mut buf)?,
             });
         }
         Ok(Some(v))
@@ -907,25 +954,46 @@ impl Session for OdbcSession {
         schema: Option<&str>,
         table: &str,
     ) -> Result<Option<Vec<CatalogColumn>>, DbError> {
-        let it = self
+        // 넓은 문자 · 순번 오름차순(위 `catalog_tables`와 같은 이유 · T-383). `SQLColumns` 표준 순번 = 4 이름 · 6 타입 이름 ·
+        // 7 크기 · 9 소수 자릿수 · 11 nullable · 13 기본값 · 17 위치. 옛(ODBC 2) 드라이버는 12열까지만 주므로 없는 열은
+        // 건너뛰고 위치는 받은 순서로 채운다.
+        let mut cur = self
             .conn
-            .columns("", schema.unwrap_or(""), table, "")
+            .preallocate()
+            .map_err(err)?
+            .into_columns_cursor("", schema.unwrap_or(""), table, "")
             .map_err(err)?;
+        let ncols = odbc_api::ResultSetMetadata::num_result_cols(&mut cur).map_err(err)?;
         let mut v = Vec::new();
-        for row in it {
-            let r = row.map_err(err)?;
+        let mut buf: Vec<u16> = Vec::new();
+        while let Some(mut row) = cur.next_row().map_err(err)? {
+            let name = wide_cell(&mut row, 4, &mut buf)?;
+            let type_name = wide_cell(&mut row, 6, &mut buf)?;
+            let size = int_cell(&mut row, 7)?;
+            let decimal_digits = int_cell(&mut row, 9)?;
+            let nullable = match int_cell(&mut row, 11)? {
+                Some(0) => Some(false),
+                Some(1) => Some(true),
+                _ => None,
+            };
+            let default = if ncols >= 13 {
+                wide_cell(&mut row, 13, &mut buf)?
+            } else {
+                String::new()
+            };
+            let position = if ncols >= 17 {
+                int_cell(&mut row, 17)?
+            } else {
+                None
+            };
             v.push(CatalogColumn {
-                name: vc(&r.column_name),
-                type_name: vc(&r.type_name),
-                size: r.column_size.into_opt().map(i64::from),
-                decimal_digits: r.decimal_digits.into_opt().map(i64::from),
-                nullable: match r.nullable {
-                    0 => Some(false),
-                    1 => Some(true),
-                    _ => None,
-                },
-                position: i64::from(r.ordinal_position),
-                default: vc(&r.column_default),
+                name,
+                type_name,
+                size,
+                decimal_digits,
+                nullable,
+                position: position.unwrap_or(v.len() as i64 + 1),
+                default,
             });
         }
         v.sort_by_key(|c| c.position);
@@ -933,7 +1001,17 @@ impl Session for OdbcSession {
     }
 
     fn is_alive(&self) -> bool {
-        self.conn.is_dead().map(|dead| !dead).unwrap_or(false)
+        match self.conn.is_dead() {
+            Ok(dead) => !dead,
+            // ★ `SQL_ATTR_CONNECTION_DEAD`를 모르는 드라이버(Access · Text · Excel = HY092 "Invalid attribute/option
+            //   identifier")는 "모름"이지 "끊김"이 아니다 — 종전엔 살아 있는 접속을 늘 끊김으로 봤다(12-26 Windows 통합 시험).
+            Err(odbc_api::Error::Diagnostics { record, .. })
+                if matches!(record.state.as_str(), "HY092" | "HYC00" | "IM001") =>
+            {
+                true
+            }
+            Err(_) => false,
+        }
     }
 }
 

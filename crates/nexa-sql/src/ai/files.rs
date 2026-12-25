@@ -96,17 +96,35 @@ pub(crate) fn resolve(base: &Path, raw: &str) -> Result<PathBuf, String> {
         return Err(outside());
     }
     // 심볼릭 링크로 밖을 가리키면 거절(있는 조상까지 정규화해 다시 본다).
-    if !real_path(&path).starts_with(real_path(&base_lex)) {
+    let real = real_path(&path);
+    let real_base = real_path(&base_lex);
+    if !real.starts_with(&real_base) {
         return Err(outside());
     }
+    // `.git` 안 = 글자 그대로의 경로와 **정규화한 실제 경로** 둘 다 본다 — Windows의 8.3 짧은 이름(`GIT~1`) · 링크로
+    // 닿는 경우는 실제 경로에서만 드러난다.
     let rel = path.strip_prefix(&base_lex).unwrap_or(&path);
-    if rel
-        .components()
-        .any(|c| matches!(c, Component::Normal(s) if s.eq_ignore_ascii_case(".git")))
-    {
+    let real_rel = real.strip_prefix(&real_base).unwrap_or(&real);
+    if in_git(rel) || in_git(real_rel) {
         return Err("paths inside .git are not written or read by file tools".into());
     }
     Ok(path)
+}
+
+/// 경로 조각이 `.git` 폴더를 가리키는가 — Win32는 이름 끝의 점 · 공백을 떼고(`.git.` · `.git `) `:` 뒤를 스트림 이름으로
+/// 읽으므로(`.git::$INDEX_ALLOCATION`) 그 꼴도 같은 폴더다. 다른 OS에서는 별개 이름이지만 막는 쪽이 안전하다.
+fn is_git_name(name: &std::ffi::OsStr) -> bool {
+    let s = name.to_string_lossy();
+    s.split(':')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(['.', ' '])
+        .eq_ignore_ascii_case(".git")
+}
+
+fn in_git(rel: &Path) -> bool {
+    rel.components()
+        .any(|c| matches!(c, Component::Normal(s) if is_git_name(s)))
 }
 
 /// 기준 폴더에 대한 상대 표기(`/` 구분) — 화면 · 도구 결과용.
@@ -224,6 +242,16 @@ mod tests {
         assert!(resolve(&base, "  ").is_err());
         assert!(resolve(&base, ".git/config").is_err());
         assert!(resolve(&base, "sub/.GIT/hooks/x").is_err());
+        // Win32가 `.git`과 같은 폴더로 푸는 꼴(끝의 점 · 공백 · 스트림 이름)도 거절 · 비슷한 이름의 파일은 허용.
+        std::fs::create_dir_all(base.join(".git")).unwrap();
+        assert!(resolve(&base, ".git./hooks/x").is_err());
+        assert!(resolve(&base, ".git /hooks/x").is_err());
+        assert!(resolve(&base, ".GIT.. ./config").is_err());
+        assert!(resolve(&base, ".git::$INDEX_ALLOCATION/hooks/x").is_err());
+        assert!(resolve(&base, "sub/.git:x/y").is_err());
+        assert!(resolve(&base, ".gitignore").is_ok());
+        assert!(resolve(&base, ".git.txt").is_ok());
+        assert!(resolve(&base, "docs/.github/a.md").is_ok());
         let other = std::env::temp_dir().join("nsql-aifiles-elsewhere.md");
         assert!(resolve(&base, other.to_str().unwrap()).is_err());
         let _ = std::fs::remove_dir_all(&base);

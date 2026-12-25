@@ -1961,19 +1961,34 @@ fn odbc_text_driver_csv_without_server() {
         "[t.csv]\r\nFormat=CSVDelimited\r\nColNameHeader=True\r\nCharacterSet=65001\r\nCol1=id Integer\r\nCol2=name Text Width 50\r\nCol3=amount Double\r\n",
     )
     .expect("schema.ini");
-    let url = format!(
-        "odbc:Driver={{Microsoft Text Driver (*.txt; *.csv)}};Dbq={};Extensions=csv",
-        dir.display()
-    );
-    let spec = nsql_drivers::parse_target(&url, Dialect::Odbc).expect("접속 문자열");
-    let mut s = match open_session(&spec, Dialect::Odbc) {
-        Ok(s) => s,
-        Err(e) if e.message.contains("IM002") => {
-            eprintln!("[skip] Text ODBC 드라이버 없음: {}", e.message);
-            let _ = std::fs::remove_dir_all(&dir);
-            return;
+    // 비ASCII 표 이름(T-383): 카탈로그 결과를 넓은 문자로 읽는지 본다(파일 이름 = 표 이름 · 내용은 ASCII).
+    std::fs::write(dir.join("한글표.csv"), "id,name\r\n1,a\r\n").expect("csv(한글 이름)");
+    // 드라이버 이름 = 옛 Jet(32비트 Windows 기본) · Access Database Engine(64비트 Office) 순으로 찾는다.
+    let mut opened = None;
+    for driver in [
+        "Microsoft Text Driver (*.txt; *.csv)",
+        "Microsoft Access Text Driver (*.txt, *.csv)",
+    ] {
+        let url = format!(
+            "odbc:Driver={{{driver}}};Dbq={};Extensions=csv",
+            dir.display()
+        );
+        let spec = nsql_drivers::parse_target(&url, Dialect::Odbc).expect("접속 문자열");
+        match open_session(&spec, Dialect::Odbc) {
+            Ok(s) => {
+                opened = Some(s);
+                break;
+            }
+            Err(e) if e.message.contains("IM002") => {
+                eprintln!("[skip] '{driver}' 없음: {}", e.message);
+            }
+            Err(e) => panic!("Text ODBC 접속 실패({driver}): {e:?}"),
         }
-        Err(e) => panic!("Text ODBC 접속 실패: {e:?}"),
+    }
+    let Some(mut s) = opened else {
+        eprintln!("[skip] Text ODBC 드라이버 없음");
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
     };
     assert!(
         s.driver_name().contains("autocommit only"),
@@ -2030,6 +2045,19 @@ fn odbc_text_driver_csv_without_server() {
         .expect("odbc catalog");
     let names: Vec<String> = cols.iter().map(|c| c.name.to_ascii_lowercase()).collect();
     assert_eq!(names, ["id", "name", "amount"]);
+    let positions: Vec<i64> = cols.iter().map(|c| c.position).collect();
+    assert_eq!(positions, [1, 2, 3], "{cols:?}");
+    // 비ASCII 표 이름이 깨지지 않고(T-383), 그 이름으로 열 조회도 된다.
+    assert!(
+        tables.iter().any(|t| t.name == "한글표.csv"),
+        "한글 표 이름: {tables:?}"
+    );
+    let cols = s
+        .catalog_columns(None, "한글표.csv")
+        .expect("columns(한글 이름)")
+        .expect("odbc catalog");
+    let names: Vec<String> = cols.iter().map(|c| c.name.to_ascii_lowercase()).collect();
+    assert_eq!(names, ["id", "name"]);
     // 자동 커밋 전용: commit = no-op · rollback = 안내 오류 · 세션 살아 있음.
     assert!(s.commit().is_ok());
     assert!(s.rollback().is_err());
