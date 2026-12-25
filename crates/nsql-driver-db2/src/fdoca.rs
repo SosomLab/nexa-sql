@@ -1175,6 +1175,23 @@ pub fn encode_sqldta(
 mod tests {
     use super::*;
 
+    /// T-579: 서술자의 길이가 말이 안 되면(정수 0 · 9 이상 · DECFLOAT 8/16 밖) 패닉·틀린 값 대신 오류.
+    #[test]
+    fn read_value_rejects_impossible_lengths() {
+        let data = [0u8; 32];
+        let val = |drda_type: u8, len: [u8; 2]| {
+            let mut r = Reader { b: &data, pos: 0 };
+            read_value(&mut r, ColDesc { drda_type, len }, false)
+        };
+        assert!(matches!(val(0x02, [0, 0]), Err(RowErr::Bad(_))));
+        assert!(matches!(val(0x02, [0, 9]), Err(RowErr::Bad(_))));
+        assert!(matches!(val(0xBA, [0, 0]), Err(RowErr::Bad(_))));
+        assert!(matches!(val(0xBA, [0, 4]), Err(RowErr::Bad(_))));
+        assert!(matches!(val(0xBA, [0, 32]), Err(RowErr::Bad(_))));
+        assert!(matches!(val(0x02, [0, 4]), Ok(Value::Int(0))));
+        assert!(matches!(val(0xBA, [0, 8]), Ok(Value::Decimal(_))));
+    }
+
     /// ★ 11-06: zoned NUMERIC(0x10) 디코드 — EBCDIC/ASCII 니블 · 부호 오버펀치 · 소수 자릿수 · 앞 0 걷기.
     #[test]
     fn zoned_decimal_decodes_sign_and_scale() {
