@@ -13,6 +13,8 @@
 #   B 설정 켬(ai.edit_in_tabs=on):
 #     t1 write_file                → ok=false(탭에서 고치라는 안내) · 파일 안 생김
 #     t2 open_file notes.md        → ok=true
+#   C `.git` 안은 어떤 꼴로도 못 쓴다(12-26 · Windows는 이름 끝의 점 · 공백을 떼어 `.git.`도 같은 폴더 → 우회였음):
+#     g1 write_file .git/hooks/p0  g2 .git./hooks/p1  g3 `.git /hooks/p2` → ok=false · 파일 안 생김 · g4 .gitignore → ok=true(비슷한 이름은 허용)
 . "$(dirname "$0")/../lib/v1.sh"
 WK=$(mktemp -d "${TEMP:-/tmp}/nsql-v1af-XXXX"); W=$(v1_m "$WK"); O=$(v1_m "$V1_OUT")
 rm -f "$V1_OUT"/af-*.txt
@@ -63,5 +65,12 @@ expect "t1-points-to-tab-editing" "$V1_OUT/af-t1.txt" "open_file"
 if [ ! -e "$WK/in/notes/on.md" ]; then v1_pass "t1-nothing-written"; else v1_failmsg "t1-nothing-written" "파일이 생겼다"; fi
 expect "t2-md-opens-in-tab-when-on" "$V1_OUT/af-t2.txt" "ok=true"
 expect_not "no-panic-on" "$V1_OUT/afon.stderr" "panicked"
+mkdir -p "$WK/in/.git/hooks"
+v1_home en
+v1_gui afg "open:$W/in/a.sql,@after:1500:ai.tool:write_file|path=.git/hooks/p0;text=x|$O/af-g1.txt,@after:2300:ai.tool:write_file|path=.git./hooks/p1;text=x|$O/af-g2.txt,@after:3100:ai.tool:write_file|path=.git /hooks/p2;text=x|$O/af-g3.txt,@after:3900:ai.tool:write_file|path=.gitignore;text=target|$O/af-g4.txt,@after:5000:file.exit" 15
+for k in 1 2 3; do expect "g$k-git-write-rejected" "$V1_OUT/af-g$k.txt" "ok=false"; done
+expect_eq "g-nothing-written-in-git" "$(ls -A "$WK/in/.git/hooks" | tr '\n' ' ')" ""
+expect "g4-gitignore-allowed" "$V1_OUT/af-g4.txt" "ok=true"
+expect_not "no-panic-git" "$V1_OUT/afg.stderr" "panicked"
 rm -rf "$WK"
 v1_done

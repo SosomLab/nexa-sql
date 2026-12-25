@@ -9,6 +9,7 @@
 #   4-DBMS 실서버: -P "$HOME/Library/Application Support/nexa-sql" -d APPDB:oracle,Repository:postgres,PLANDB:mssql (사용자 09-26)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/scripts/lib/pyhere.sh"
 APP="$ROOT/target/debug/nexa-sql"; NSQL="$ROOT/target/debug/nsql"
 # 기본 격리 홈 = OS별(10-09 · 협업 원장): Windows Git Bash의 `/tmp`는 Windows exe가 못 연다(`unable to open database file`) → 저장소 `target/` 아래.
 # Windows exe에는 Git Bash 경로(`/d/…`)가 아니라 `D:/…` 꼴을 줘야 한다(협업 10-09 bin111 = `/d/Projects/…/local.sqlite` 못 염) → cygpath -m.
@@ -114,7 +115,7 @@ expect_grep "그리드 = 제자리 갱신 M3" "$d9" "|M3|"
 expect_grep "종료 = 커밋 안 됨(서버 값 그대로 KIM2)" "$v" "KIM2"
 expect_absent "종료 = M3 미커밋" "$v" "M3"
 echo "=== SQLite ⑩ LOB(87 §5): 값 창 이미지 미리보기(PNG) · 파일로 저장 = 원본 동일 · 16진수 · 파일에서 넣기(BMP → 셀 · 5,000자 글 → 셀) → 적용 → 서버 검증"
-python3 - "$D" <<'PYLOB'
+pyhere "$D" <<'PYLOB'
 import sys, os
 d=sys.argv[1]
 png=bytes([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0x0d,0x49,0x48,0x44,0x52,0,0,0,3,0,0,0,2,8,2,0,0,0,0x12,0x16,0xf1,0x4d,0,0,0,0x11,0x49,0x44,0x41,0x54,0x78,0x9c,0x63,0xe4,0x12,0x91,0x83,0,0x26,0x46,0x18,0,0,0x0e,0x0b,0,0xfd,0x03,0x25,0xe5,0x33,0,0,0,0,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82])
@@ -145,7 +146,7 @@ expect_grep "셀 선택 뒤 = dup/del 활성(편집 동작 없이)" "$(cat "$O/t
 echo "=== SQLite ⑫ LOB JPEG(T-237 · §242): 값 창 = 기저 JPEG 16×16 미리보기(nexa-gfx jpeg.rs · 시험 벡터 = nexa-ui tests/quad.hex)"
 JPGHEX="$ROOT/../nexa-ui/crates/nexa-gfx/tests/quad.hex"
 if [ -f "$JPGHEX" ]; then
-  python3 - "$D" "$JPGHEX" <<'PYJPG'
+  pyhere "$D" "$JPGHEX" <<'PYJPG'
 import sys, os
 d, hx = sys.argv[1], open(sys.argv[2]).read().strip()
 open(os.path.join(d,'jpg_setup.sql'),'w').write("DROP TABLE IF EXISTS ge_jpg;\nCREATE TABLE ge_jpg (id INTEGER PRIMARY KEY, data BLOB);\nINSERT INTO ge_jpg VALUES (1, X'%s');\n" % hx)
@@ -248,7 +249,7 @@ SQL
   # ⑬ LOB(T-182 CLOB 커밋 · 10-09): 임시 표 NSQLT_GE3(ID · DOC = CLOB/text/nvarchar(max)) · 40,000자(Oracle VARCHAR2 바인드 32,767 바이트 밖
   #    = 진짜 CLOB 바인드 경로 · 87 §5-1 "4,000자 넘는 글 = VarType::Clob")를 파일에서 셀에 넣어 적용 → 서버 길이 40000.
   echo "=== $tag ⑬ CLOB 40,000자 그리드 적용(진짜 LOB 바인드)"
-  python3 - "$D" "$tag" <<'PYCLOB'
+  pyhere "$D" "$tag" <<'PYCLOB'
 import sys, os
 d, tag = sys.argv[1], sys.argv[2]
 open(os.path.join(d, tag + '_big.txt'), 'w', encoding='utf-8').write(('abcdefghij' * 4000))

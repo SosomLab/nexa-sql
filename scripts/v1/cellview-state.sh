@@ -10,7 +10,7 @@
 mkdir -p "$V1_OUT"; rm -f "$V1_OUT"/cs-*; W=$(v1_m "$V1_OUT")
 v1_home en
 DB="$V1_HOME/d.sqlite"
-python3 - "$DB" "$V1_OUT" <<'PY'
+pyhere "$DB" "$V1_OUT" <<'PY'
 import sqlite3, sys, os
 db, out = sys.argv[1], sys.argv[2]
 v = "hello world value 12345"

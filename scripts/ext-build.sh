@@ -4,6 +4,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SDK="$ROOT/extensions/sdk"
+. "$ROOT/scripts/lib/pyhere.sh"
 ONLY="${1:-}"
 ( cd "$SDK" && cargo build --release )
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
@@ -18,7 +19,7 @@ place() {
   echo "$dir/$file: $(wc -c < "$dir/$file") bytes sha256 $h"
   local meta="$dir/extension.json"
   if [[ -f "$meta" ]]; then
-    python3 - "$meta" "$file" "$h" <<'EOF'
+    pyhere "$meta" "$file" "$h" <<'EOF'
 import io, re, sys
 meta, fname, h = sys.argv[1:4]
 s = io.open(meta, encoding='utf-8').read()

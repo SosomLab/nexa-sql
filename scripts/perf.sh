@@ -33,6 +33,7 @@ if [ "$OS" != macos ]; then
 fi
 . "$ROOT/scripts/mac-common.sh"
 . "$ROOT/scripts/lib/board.sh"
+. "$ROOT/scripts/lib/pyhere.sh"
 [ -z "$RUNS" ] && { [ "$LEVEL" = full ] && RUNS=10 || RUNS=5; }
 STAMP=$(date +%Y%m%d-%H%M%S); OUT="${OUT:-$ROOT/target/perf/$STAMP}"; mkdir -p "$OUT"
 SUM="$OUT/summary.txt"; MET="$OUT/metrics.tsv"; : > "$MET"
@@ -93,7 +94,7 @@ s_drivers() {
 }
 gen_data() {
   [ -f "$DATA/rows100k.sql" ] && [ -f "$DATA/mid2m.sql" ] && { [ "$LEVEL" != full ] || [ -f "$DATA/big65m.sql" ]; } && return 0
-  python3 - "$DATA" "$LEVEL" <<'PY'
+  pyhere "$DATA" "$LEVEL" <<'PY'
 import random, sys; random.seed(7); D=sys.argv[1]; full=sys.argv[2]=="full"
 tables=["orders","customers","products","invoices","shipments","emp","dept"]; cols=["id","name","amount","created_at","status","project_cd","qty","memo"]
 def line(i, ko):
@@ -270,7 +271,7 @@ s_scenario() {
 s_palette() {
   local P="$DATA/goto20k"
   if [ ! -f "$P/p.nsql-project" ]; then
-    python3 - "$P" 20000 <<'PY'
+    pyhere "$P" 20000 <<'PY'
 import os, sys, random
 root, n = sys.argv[1], int(sys.argv[2]); random.seed(7)
 words = ["order","customer","invoice","report","cache","file","index","util","service","model","view","ctrl","batch","daily","month","load","merge","stage","dim","fact"]
@@ -407,7 +408,7 @@ s_build() {
   local ip=crates/nsql-i18n/src/lib.rs ia=() ii is
   cp -p "$ip" "$OUT/edit-backup.rs"; EDIT_RESTORE="$ip"
   for ii in 1 2 3; do
-    if ! python3 - "$ii" "$OUT/edit-backup.rs" "$ip" <<'PY'
+    if ! pyhere "$ii" "$OUT/edit-backup.rs" "$ip" <<'PY'
 import sys
 i, src, dst = sys.argv[1:4]
 s = open(src, encoding="utf-8").read()
@@ -440,7 +441,7 @@ PY
   if [ -f "$ap" ]; then
     cp -p "$ap" "$OUT/edit-backup.rs"; EDIT_RESTORE="$ap"
     for ai in 1 2 3; do
-      if ! python3 - "$ai" "$OUT/edit-backup.rs" "$ap" <<'PY'
+      if ! pyhere "$ai" "$OUT/edit-backup.rs" "$ap" <<'PY'
 import sys
 i, src, dst = sys.argv[1:4]
 s = open(src, encoding="utf-8").read()

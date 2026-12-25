@@ -9,6 +9,8 @@
 NSQL_XVFB_IF_NO_DISPLAY=1; . "$(dirname "${BASH_SOURCE[0]}")/xvfb.sh"; unset NSQL_XVFB_IF_NO_DISPLAY
 # GNU `timeout`이 없는 OS(macOS 기본) = 대역 함수(lib/timeout.sh) — 없으면 v1_gui가 "timeout: command not found"(127)로 앱을 못 띄운다(11-30 맥 첫 실행).
 . "$(dirname "${BASH_SOURCE[0]}")/timeout.sh"
+# 파이썬 본문은 표준 입력이 아니라 파일로 실행한다(`pyhere 인자… <<'PY'`).
+. "$(dirname "${BASH_SOURCE[0]}")/pyhere.sh"
 V1_ROOT="${V1_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 V1_OUT="${V1_OUT:-$V1_ROOT/target/v1-run}"
 case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _EXE_SUF=.exe;; *) _EXE_SUF=;; esac
@@ -51,6 +53,12 @@ v1_cli() { "$V1_NSQL" "$@" </dev/null 2>&1; }
 # 대조 — <검사 이름> <파일> <기대 문자열(grep -F)>  /  없어야 하는 것은 expect_not.
 expect() { if grep -qF -- "$3" "$2" 2>/dev/null; then v1_pass "$1"; else v1_failmsg "$1" "'$3' 없음 · $(head -c 160 "$2" 2>/dev/null | tr '\n' ' ')"; fi; }
 expect_not() { if grep -qF -- "$3" "$2" 2>/dev/null; then v1_failmsg "$1" "'$3' 있음"; else v1_pass "$1"; fi; }
+# 경로가 든 문자열 대조 — Windows는 같은 경로가 `\`(앱이 정규화한 값) · `/`(넣은 값) · `\\`(JSON)로 섞여 나오므로 양쪽을 `/`로 맞춘 뒤 본다.
+#   맥 · Linux는 `\`가 이름에 쓸 수 있는 글자라 바꾸지 않는다(expect · expect_not과 같다).
+v1_slash() { case "$_EXE_SUF" in .exe) sed 's#\\\\*#/#g';; *) cat;; esac; }
+_v1_has_path() { [ -f "$1" ] && v1_slash < "$1" | grep -F -- "$(printf '%s' "$2" | v1_slash)" >/dev/null; }
+expect_path() { if _v1_has_path "$2" "$3"; then v1_pass "$1"; else v1_failmsg "$1" "'$3' 없음 · $(head -c 160 "$2" 2>/dev/null | tr '\n' ' ')"; fi; }
+expect_not_path() { if _v1_has_path "$2" "$3"; then v1_failmsg "$1" "'$3' 있음"; else v1_pass "$1"; fi; }
 expect_eq() { if [ "$2" = "$3" ]; then v1_pass "$1"; else v1_failmsg "$1" "기대 '$3' · 실제 '$2'"; fi; }
 # 화면 좌표(px) 비교 — 글자 폭이 정수가 아닌 글꼴(Linux ≈ 7.4 px)에서는 누적 x가 반올림돼 같은 폭이 1 px 달라진다 → ±$4(기본 1)까지 같다고 본다.
 expect_near() { local d=$(( $2 - $3 )); [ "$d" -lt 0 ] && d=$(( -d )); if [ "$d" -le "${4:-1}" ]; then v1_pass "$1"; else v1_failmsg "$1" "기대 '$3'(±${4:-1}) · 실제 '$2'"; fi; }

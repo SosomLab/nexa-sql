@@ -20,7 +20,7 @@ seq_run() { local tag=$1 win=$2 open=$3 arg=${4:-} p=${5:-} t=4000 c k
   c="$c,${p}@after:$((t + 400)):file.exit,${p}@after:$((t + 900)):toolbar.pick:project.exit_skip"
   v1_gui "wt-$tag" "$c" 40 $arg
   expect_not "$tag-no-panic" "$V1_OUT/wt-$tag.stderr" "panicked"
-  python3 - "$V1_OUT" "$tag" "$6" <<'PY'
+  pyhere "$V1_OUT" "$tag" "$6" <<'PY'
 import sys, re, os
 out, tag, want = sys.argv[1], sys.argv[2], sys.argv[3]
 def rd(n):
@@ -55,6 +55,7 @@ else:
 PY
 }
 # 결과는 파이썬이 PASS/FAIL 줄로 — v1 집계(_v1_fail)에 더한다
+_pyhere_find   # 아래 run은 하위 셸이라 여기서 한 번만 찾는다
 run() { local r; r=$(seq_run "$@"); echo "$r"; _v1_fail=$((_v1_fail + $(printf '%s\n' "$r" | grep -c '^FAIL'))); }
 run findobj findobj "${C}@after:1500:findobj.open" lite "$C" "query,schema,filter,list"
 run imp-new import "${C}@after:1500:import.open:new;$W/wt.csv" lite "$C" "null,table,batch,commit"

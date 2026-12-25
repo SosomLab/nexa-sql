@@ -9,13 +9,14 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/xvfb.sh"
+. "$ROOT/scripts/lib/pyhere.sh"
 EXE="$ROOT/target/debug/nexa-sql"; NSQL="$ROOT/target/debug/nsql"; SIZES="1 8 32"; HANGUL=8; REPS=3; TAG=""
 while [ $# -gt 0 ]; do case $1 in --exe) EXE=$2; shift;; --nsql) NSQL=$2; shift;; --sizes) SIZES=$2; shift;; --hangul) HANGUL=$2; shift;;
   --reps) REPS=$2; shift;; --tag) TAG=$2; shift;; -h|--help) sed -n '2,8p' "$0"; exit 0;; esac; shift; done
 OUT="$ROOT/target/perf-longline/$(date +%Y%m%d-%H%M%S)${TAG:+-$TAG}"; mkdir -p "$OUT"
 WK=$(mktemp -d "${TMPDIR:-/tmp}/nsql-pll-XXXX"); trap 'rm -rf "$WK"' EXIT
 echo "# perf-longline · exe=$EXE($(stat -c '%y' "$EXE" | cut -c1-16)) · sizes=$SIZES · hangul=$HANGUL · reps=$REPS · DISPLAY=${DISPLAY:-} · $(date '+%F %T')" > "$OUT/summary.txt"
-python3 - "$EXE" "$NSQL" "$WK" "$OUT" "$SIZES" "$HANGUL" "$REPS" <<'PY'
+pyhere "$EXE" "$NSQL" "$WK" "$OUT" "$SIZES" "$HANGUL" "$REPS" <<'PY'
 import os, sys, time, signal, sqlite3, subprocess, statistics, shutil
 exe, nsql, wk, out, sizes, hangul, reps = sys.argv[1:8]
 sizes = [int(x) for x in sizes.split()]; hangul = int(hangul) if hangul else 0; reps = int(reps)

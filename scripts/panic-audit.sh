@@ -12,6 +12,7 @@
 #   종료 코드 = 0(감사는 판정하지 않는다 · 건수만 보고)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
+. "$ROOT/scripts/lib/pyhere.sh"
 TARGET=""; OUT=""; ONLY=""
 while [ $# -gt 0 ]; do case "$1" in
   --target) TARGET=$2; shift 2;; --out) OUT=$2; shift 2;; --only) ONLY=$2; shift 2;;
@@ -29,10 +30,11 @@ if [ "$ONLY" != grep ]; then
       > "$OUT/clippy-$name.json" 2> "$OUT/clippy-$name.err") || echo "[panic-audit] clippy $name 실패 — $OUT/clippy-$name.err" >&2
   done
 fi
-python3 - "$ROOT" "$OUT" "$ONLY" <<'PY'
+pyhere "$ROOT" "$OUT" "$ONLY" <<'PY'
 import json, os, re, sys, collections
 root, out, only = sys.argv[1], sys.argv[2], sys.argv[3]
 top = os.path.dirname(root)
+def rel(p): return os.path.relpath(p, top).replace(os.sep, '/')  # Windows도 `/` = 크레이트별 집계 · 출력이 3-OS 같게
 hits = {}  # (kind, path, line) -> text
 def ok_marked(lines, i):  # i = 0-based
     return any('boundary-ok:' in lines[j] for j in (i, i - 1) if 0 <= j < len(lines))
@@ -58,7 +60,7 @@ if only != 'grep':
             if not sp: continue
             p = sp['file_name']; p = p if os.path.isabs(p) else os.path.normpath(os.path.join(ws, p))
             L = src(p); i = sp['line_start'] - 1
-            hits[(code[8:], os.path.relpath(p, top), i + 1)] = L[i].strip() if i < len(L) else ''
+            hits[(code[8:], rel(p), i + 1)] = L[i].strip() if i < len(L) else ''
 if only != 'clippy':
     pats = [('clamp', re.compile(r'\.clamp\(')),
             ('str_boundary_fn', re.compile(r'\.(split_at|truncate|insert_str|replace_range|split_off)\('))]
@@ -76,7 +78,7 @@ if only != 'clippy':
                     for kind, rx in pats:
                         if not rx.search(t): continue
                         if kind == 'clamp' and lit_clamp.search(t): continue  # 두 끝이 모두 상수
-                        hits[(kind, os.path.relpath(p, top), i + 1)] = s
+                        hits[(kind, rel(p), i + 1)] = s
 rows, done = [], 0
 for (kind, p, line), text in sorted(hits.items()):
     L = src(os.path.join(top, p))

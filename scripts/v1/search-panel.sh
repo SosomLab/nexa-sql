@@ -14,15 +14,15 @@ export NSQL_TRACE_SEARCH=1
 WK=$(mktemp -d "${TEMP:-/tmp}/nsql-v1sp-XXXX"); W=$(v1_m "$WK"); O=$(v1_m "$V1_OUT")
 rm -f "$V1_OUT"/sp-*
 mkdir -p "$WK/many" "$WK/line" "$WK/crlf" "$WK/wide/flat"
-# 파일 만들기(awk 하나 = 3-OS 공용): 짝수 번호 = order_ · 홀수 = stock_ · 앞 2,900개에 일치(짝수 1건 · 홀수 2건).
-awk -v d="$WK/many" 'BEGIN { for (i = 0; i < 3000; i++) { f = sprintf("%s/%s_%05d.sql", d, i % 2 ? "stock" : "order", i)
+# 파일 만들기(awk 하나 = 3-OS 공용 · 경로는 $W = Windows의 `\`를 awk -v가 이스케이프로 풀지 않게): 짝수 번호 = order_ · 홀수 = stock_ · 앞 2,900개에 일치(짝수 1건 · 홀수 2건).
+awk -v d="$W/many" 'BEGIN { for (i = 0; i < 3000; i++) { f = sprintf("%s/%s_%05d.sql", d, i % 2 ? "stock" : "order", i)
   if (i < 2900) printf "SELECT 1;\n-- needle %d\n%s", i, (i % 2 ? "-- needle again\n" : "") > f; else printf "SELECT 1;\n" > f
   close(f) } }'
-awk -v f="$WK/line/one.json" 'BEGIN { s = sprintf("%25000s", ""); gsub(/ /, "x", s); for (i = 0; i < 40; i++) printf "needle%s", s > f }'
+awk -v f="$W/line/one.json" 'BEGIN { s = sprintf("%25000s", ""); gsub(/ /, "x", s); for (i = 0; i < 40; i++) printf "needle%s", s > f }'
 printf 'ab cd ef\r\n' > "$WK/crlf/a.txt"
 printf '{"version": 1, "folders": [{"path": "."}]}\n' > "$WK/many/p.nsql-project"
 cp "$WK/many/p.nsql-project" "$WK/wide/"
-awk -v d="$WK/wide/flat" 'BEGIN { for (i = 0; i < 8000; i++) { f = sprintf("%s/%s_%05d.sql", d, i % 2 ? "stock" : "order", i); for (k = 0; k < 10; k++) print "-- needle " k > f; close(f) } }'
+awk -v d="$W/wide/flat" 'BEGIN { for (i = 0; i < 8000; i++) { f = sprintf("%s/%s_%05d.sql", d, i % 2 ? "stock" : "order", i); for (k = 0; k < 10; k++) print "-- needle " k > f; close(f) } }'
 files() { grep -c "$(printf '\t')" "$1" 2>/dev/null; }                                   # 덤프의 파일 줄 수(이름 <탭> 건수)
 hits() { awk -F'\t' 'NF == 2 { n += $2 } END { print n + 0 }' "$1" 2>/dev/null; }        # 일치 합
 last_hits() { sed -n 's/.*\[search\] filter .* hits=\([0-9]*\).*/\1/p' "$1" | tail -1; }  # 마지막 필터 줄의 hits
