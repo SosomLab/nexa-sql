@@ -52,7 +52,11 @@ pub fn statement_at(src: &str, byte_pos: usize) -> Option<Item> {
 /// [`statement_at`]의 방언 지정판 — 분할 규칙은 [`split_script_in`].
 pub fn statement_at_in(src: &str, byte_pos: usize, dialect: Option<Dialect>) -> Option<Item> {
     let items = split_script_in(src, dialect);
-    let pos = byte_pos.min(src.len());
+    // 글자 경계로 내림 — 글자 중간 위치를 받아도 그 글자가 든 문장을 고른다(패닉 없음 · T-579).
+    let mut pos = byte_pos.min(src.len());
+    while !src.is_char_boundary(pos) {
+        pos -= 1;
+    }
     let mut chosen: Option<usize> = None;
     let mut inside = false;
     for (i, it) in items.iter().enumerate() {
@@ -893,6 +897,17 @@ mod dialect_split_tests {
         let v = texts(src, Some(Dialect::Postgres));
         assert_eq!(v.len(), 4, "{v:#?}");
         assert!(v[2].ends_with("END"));
+    }
+
+    /// T-579: 글자 중간 위치를 받아도 패닉 없이 그 글자가 든 문장 · 문맥을 낸다.
+    #[test]
+    fn positions_inside_a_char_are_floored() {
+        let src = "SELECT 1;\nSELECT * FROM 사원";
+        for pos in src.len() - 5..=src.len() + 3 {
+            let it = statement_at_in(src, pos, None).expect("문장");
+            assert!(src[it.span].contains("사원"), "{pos}");
+            let _ = crate::intel::context_at(src, pos, None);
+        }
     }
 
     /// 캐럿 문장도 같은 규칙(`statement_at_in`).

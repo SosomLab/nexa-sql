@@ -242,7 +242,17 @@ pub fn read_value(r: &mut Reader<'_>, c: ColDesc, le: bool) -> Result<Value, Row
         return Ok(Value::Null);
     }
     let n = c.len_u16();
+    // ★ 서술자(QRYDSC)의 길이는 서버가 준 값 그대로다 — 정수 1~8 · DECFLOAT 8/16 밖이면 해석하지 않는다(길이 0 = 뺄셈
+    //   언더플로 · 16 초과 = 시프트 폭 초과 → Debug 패닉 · Release 틀린 값 · T-579).
+    let bad_len = |what: &str| {
+        RowErr::Bad(err(format!(
+            "DRDA: column type 0x{:02X} has an invalid {what} length {n}",
+            c.base()
+        )))
+    };
     Ok(match c.base() {
+        0x02 | 0x04 | 0x16 | 0x06 if !(1..=8).contains(&n) => return Err(bad_len("integer")),
+        0xBA if n != 8 && n != 16 => return Err(bad_len("DECFLOAT")),
         0x02 | 0x04 | 0x16 | 0x06 => Value::Int(int_from(r.take(n)?, le)),
         0x32 | 0x34 | 0x3E | 0x40 => {
             let ln = r.len_be16()?;

@@ -685,7 +685,7 @@ impl App {
         }
     }
 
-    /// 현재 탭의 심볼(팔레트 항목 · `sym:<byte>` · 부적합·큰 파일 = 빈 목록) — Goto Symbol · Goto Anything `@` 공용.
+    /// 현재 탭의 심볼(팔레트 항목 · `wsym:<탭 id>:<byte>` · 부적합·큰 파일 = 빈 목록) — Goto Symbol · Goto Anything `@` 공용.
     pub(crate) fn goto_symbol_items(&mut self) -> Vec<(String, String)> {
         let i = self.editors.active();
         if self.intel_unsuitable(i, false).is_some() {
@@ -713,7 +713,9 @@ impl App {
                     format!("{} · {}", s.kind.label(), s.detail)
                 };
                 (
-                    format!("sym:{}", s.byte),
+                    // ★ 탭 id를 함께(`wsym:` = `#` 모드와 같은 길 · T-579): 목록이 뜬 채 탭을 바꾼 뒤 고르면 종전엔
+                    //   **다른 탭의 본문**에 이 바이트 자리를 썼다 → 목록을 만든 탭으로 돌아가 그 자리로 간다.
+                    format!("wsym:{tab}:{}", s.byte),
                     format!("{indent}{}  -  {detail}  :{}", s.name, s.line),
                 )
             })

@@ -1523,7 +1523,11 @@ fn context_at_raw(
     whole: bool,
     scoped: bool,
 ) -> Context {
-    let caret = caret.min(src.len());
+    // 글자 경계로 내림(글자 중간 위치를 받아도 패닉 없음 · T-579).
+    let mut caret = caret.min(src.len());
+    while !src.is_char_boundary(caret) {
+        caret -= 1;
+    }
     let b = src.as_bytes();
     // 접두 = 캐럿 앞 식별자 글자들(`:`·`&`·`@` 접두 포함).
     let mut s = caret;

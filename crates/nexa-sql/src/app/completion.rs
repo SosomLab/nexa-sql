@@ -79,6 +79,11 @@ impl App {
                     self.intel_signature_help();
                 }
             }
+            // ★ 되돌리기·다시 하기 = 본문이 팝업 밑에서 바뀐다 → 후보의 바꿀 구간이 묵으므로 닫는다(T-579).
+            InputEvent::Undo | InputEvent::Redo if self.intel.is_open() => {
+                self.intel.close();
+                self.redraw();
+            }
             _ => {}
         }
     }
@@ -599,8 +604,16 @@ impl App {
                 }
             } else if let Some(b) = cmd.strip_prefix("outline.run:") {
                 if let Ok(b) = b.parse::<usize>() {
-                    self.goto_byte(b);
-                    self.run_sql(false);
+                    // ★ 실행은 **목록이 지금 본문의 것일 때만**(T-579): 우클릭 메뉴를 연 사이 탭이 바뀌었거나 본문이 고쳐졌으면
+                    //   이 바이트 자리는 다른 문장이다 — 엉뚱한 문장을 실행하지 않고 버린다(이동만 하는 명령은 경계 보정으로 충분).
+                    let now = (
+                        self.editors.tab_id(self.editors.active()),
+                        self.editors.cur().rev(),
+                    );
+                    if self.outline_panel.key() == Some(now) {
+                        self.goto_byte(b);
+                        self.run_sql(false);
+                    }
                 }
             } else if let Some(rest) = cmd.strip_prefix("outline.gridshow:") {
                 // ★ T-423 ② 그리드 컬럼 표시/숨김(DR-33 `col_order` 투영) — 세대가 올라 다음 틱에 목록이 새로 그려진다.
