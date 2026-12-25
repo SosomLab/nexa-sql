@@ -3031,30 +3031,75 @@ fn sigil_words(src: &str) -> Vec<String> {
     out
 }
 
+#[cfg(test)]
+mod boundary_tests {
+    use super::{floor_boundary, line_of_byte, window_of, WINDOW_BYTES};
+
+    /// T-579: 글자 중간 바이트를 받아도 패닉하지 않는다(한글로 끝나는 문장 · 창 경계가 한글 한가운데).
+    #[test]
+    fn byte_positions_inside_a_char_do_not_panic() {
+        let s = "SELECT 1\nFROM 사원";
+        assert_eq!(line_of_byte(s, s.len() - 1), 2);
+        assert_eq!(line_of_byte(s, 0), 1);
+        assert_eq!(line_of_byte(s, 999), 2);
+        assert_eq!(floor_boundary("가나", 4), 3);
+        assert_eq!(floor_boundary("가나", 99), 6);
+        // 줄바꿈 없는 한글만(3바이트 글자) — 캐럿 ± 창 크기가 글자 중간에 떨어지는 모든 나머지에서.
+        let doc = "가".repeat(WINDOW_BYTES);
+        for caret in [
+            WINDOW_BYTES + 1,
+            WINDOW_BYTES + 2,
+            WINDOW_BYTES + 3,
+            doc.len() / 2 + 1,
+        ] {
+            let (a, b) = window_of(&doc, caret);
+            assert!(doc.is_char_boundary(a) && doc.is_char_boundary(b));
+            assert!(a <= caret && caret <= b + 2, "{a} {caret} {b}");
+            let _ = &doc[a..b];
+        }
+    }
+}
+
+/// 바이트 위치 `b`가 있는 줄 번호(1부터) — 바이트로 세므로 `b`가 글자 중간이어도 된다(문장 끝 - 1 같은 값 · T-579).
+pub(crate) fn line_of_byte(text: &str, b: usize) -> usize {
+    let b = b.min(text.len());
+    text.as_bytes()[..b].iter().filter(|c| **c == b'\n').count() + 1
+}
+
+/// 글자 경계로 내림(이미 경계면 그대로).
+pub(crate) fn floor_boundary(s: &str, mut i: usize) -> usize {
+    i = i.min(s.len());
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
 fn window_of(doc: &str, caret: usize) -> (usize, usize) {
-    let caret = caret.min(doc.len());
-    let mut a = caret.saturating_sub(WINDOW_BYTES);
+    // ★ 자르기 **전에** 글자 경계로 맞춘다(T-579): 캐럿 ± 창 크기가 한글 글자 중간에 떨어지면 아래 슬라이스가 패닉했다.
+    let caret = floor_boundary(doc, caret);
+    let mut a = floor_boundary(doc, caret.saturating_sub(WINDOW_BYTES));
+    let ceil = |mut i: usize| {
+        while i < doc.len() && !doc.is_char_boundary(i) {
+            i += 1;
+        }
+        i
+    };
     if a > 0 {
         a = match doc[a..caret].find("\n\n") {
             Some(i) => a + i + 2,
             None => doc[a..caret].find('\n').map_or(a, |i| a + i + 1),
         };
     }
-    let mut b = (caret + WINDOW_BYTES).min(doc.len());
+    let mut b = ceil((caret + WINDOW_BYTES).min(doc.len()));
     if b < doc.len() {
         b = match doc[caret..b].rfind("\n\n") {
             Some(i) => caret + i,
             None => doc[caret..b].rfind('\n').map_or(b, |i| caret + i),
         };
         if b <= caret {
-            b = (caret + WINDOW_BYTES).min(doc.len());
+            b = ceil((caret + WINDOW_BYTES).min(doc.len()));
         }
-    }
-    while a > 0 && !doc.is_char_boundary(a) {
-        a -= 1;
-    }
-    while b < doc.len() && !doc.is_char_boundary(b) {
-        b += 1;
     }
     (a, b)
 }

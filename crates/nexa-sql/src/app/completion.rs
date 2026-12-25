@@ -358,17 +358,24 @@ impl App {
             return;
         };
         let text = self.editors.cur().text();
-        let from = text[..a.replace.start.min(text.len())].chars().count();
-        // ★ 낱말 한가운데에서 확정 = 낱말 전체를 바꾼다(11-14 · 접두가 있을 때만 — 빈 자리에서 연 후보는 뒤 낱말을 건드리지 않는다).
-        let end_b = a.replace.end.min(text.len());
-        // ★ 후보를 만든 뒤 캐럿 앞에 낱말 글자가 더 붙었으면(11-16 — 조합 중 음절이 확정 키 앞에서 본문에 들어간 경우: 빈 접두로 연
-        //   팝업은 바꿀 범위가 비어 있어 `T.품목코드품`처럼 음절이 후보 뒤에 남았다) 그 글자까지가 접두다.
         let caret_b = text
             .char_indices()
             .nth(self.editors.cur().caret())
             .map_or(text.len(), |(i, _)| i);
+        // ★ 묵은 팝업 방어(T-579): 팝업이 뜬 뒤 본문이 바뀌면(되돌리기 · AI 편집) 바꿀 구간이 지금 본문과 맞지 않는다 —
+        //   글자 중간이면 패닉, 아니어도 엉뚱한 자리를 바꾼다. 구간이 글자 경계에 있고 캐럿이 그 시작 뒤 같은 줄에 있을
+        //   때만 확정하고, 아니면 버린다(팝업은 이미 닫혔다).
+        if !stale_accept_ok(&text, &a.replace, caret_b) {
+            self.intel.close();
+            self.redraw();
+            return;
+        }
+        let from = text[..a.replace.start].chars().count();
+        // ★ 낱말 한가운데에서 확정 = 낱말 전체를 바꾼다(11-14 · 접두가 있을 때만 — 빈 자리에서 연 후보는 뒤 낱말을 건드리지 않는다).
+        let end_b = a.replace.end;
+        // ★ 후보를 만든 뒤 캐럿 앞에 낱말 글자가 더 붙었으면(11-16 — 조합 중 음절이 확정 키 앞에서 본문에 들어간 경우: 빈 접두로 연
+        //   팝업은 바꿀 범위가 비어 있어 `T.품목코드품`처럼 음절이 후보 뒤에 남았다) 그 글자까지가 접두다.
         let end_b = if caret_b > end_b
-            && text.is_char_boundary(end_b)
             && text[end_b..caret_b]
                 .chars()
                 .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '#'))
@@ -639,7 +646,10 @@ impl App {
     /// 바이트 오프셋으로 캐럿 이동(심볼 이동).
     pub(crate) fn goto_byte(&mut self, byte: usize) {
         let text = self.editors.cur().text();
-        let idx = text[..byte.min(text.len())].chars().count();
+        // 경계로 내림 — 목록을 만든 본문과 지금 탭의 본문이 다르면 `byte`가 글자 중간일 수 있다(T-579).
+        let idx = text[..crate::intel::floor_boundary(&text, byte)]
+            .chars()
+            .count();
         let mut inv = Invalidations::default();
         self.ed_mut().select_range(idx, idx, &mut inv);
         self.set_focus(Focus::Editor);
@@ -653,6 +663,42 @@ impl App {
         c.grammar = ok;
         c.detail_card = c.detail_card && ok;
         c
+    }
+}
+
+/// 완성 확정의 바꿀 구간(바이트)이 **지금 본문**에 맞는가(순수 · T-579): 구간이 본문 안 · 글자 경계에 있고, 캐럿이 구간
+/// 시작 뒤에 있으며, 시작부터 구간 끝·캐럿까지가 한 줄이다. 팝업이 뜬 뒤 본문이 바뀐 경우(되돌리기 · AI 편집)를 거른다.
+pub(crate) fn stale_accept_ok(
+    text: &str,
+    replace: &std::ops::Range<usize>,
+    caret_b: usize,
+) -> bool {
+    let (a, b) = (replace.start, replace.end);
+    a <= b
+        && b <= text.len()
+        && text.is_char_boundary(a)
+        && text.is_char_boundary(b)
+        && caret_b >= a
+        && caret_b <= text.len()
+        && text.is_char_boundary(caret_b)
+        && !text.as_bytes()[a..b.max(caret_b)].contains(&b'\n')
+}
+
+#[cfg(test)]
+mod stale_accept_tests {
+    use super::stale_accept_ok;
+
+    #[test]
+    fn rejects_ranges_that_no_longer_fit_the_text() {
+        // 평소: 접두 `SEL` 뒤 캐럿 · 빈 접두 · 조합 중 음절이 캐럿 앞에 더 붙은 경우.
+        assert!(stale_accept_ok("SEL", &(0..3), 3));
+        assert!(stale_accept_ok("T.", &(2..2), 2));
+        assert!(stale_accept_ok("T.품", &(2..2), 5));
+        // 되돌리기로 `SEL`이 사라진 뒤: 구간 끝이 한글 글자 중간 · 본문 밖 · 다음 줄에 걸침 · 캐럿이 구간 앞.
+        assert!(!stale_accept_ok("\n한글한글", &(0..3), 0));
+        assert!(!stale_accept_ok("ab", &(0..3), 2));
+        assert!(!stale_accept_ok("a\nbc", &(0..3), 3));
+        assert!(!stale_accept_ok("abc def", &(4..7), 2));
     }
 }
 

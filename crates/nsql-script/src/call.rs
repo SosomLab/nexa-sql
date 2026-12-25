@@ -91,13 +91,13 @@ pub fn call_shape(body: &str) -> Option<CallShape> {
         }
         // 이름 표기: 최상위 `=>`(문자열 밖) — 조각 안에서 다시 찾는다.
         let pc = classify(piece);
+        // 분류는 **바이트마다** 하나 — 글자 순번과 짝지으면 비ASCII(한글) 뒤로 밀린다(12-26) → 바이트 자리로 찾는다.
         let arrow = piece
             .char_indices()
-            .zip(pc.iter())
-            .find(|((i, c), cls)| {
-                **cls == Class::Code && *c == '=' && piece[*i..].starts_with("=>")
+            .find(|(i, c)| {
+                pc.get(*i) == Some(&Class::Code) && *c == '=' && piece[*i..].starts_with("=>")
             })
-            .map(|((i, _), _)| i);
+            .map(|(i, _)| i);
         match arrow {
             Some(i) => args.push(CallArg {
                 named: Some(piece[..i].trim().trim_matches('"').to_ascii_uppercase()),
@@ -111,8 +111,8 @@ pub fn call_shape(body: &str) -> Option<CallShape> {
             }),
         }
     };
-    for ((i, c), cls) in inner.char_indices().zip(classes.iter()) {
-        if *cls != Class::Code {
+    for (i, c) in inner.char_indices() {
+        if classes.get(i) != Some(&Class::Code) {
             continue;
         }
         match c {
@@ -204,8 +204,8 @@ pub fn tsql_call_shape(body: &str) -> Option<CallShape> {
             }),
         }
     };
-    for ((i, c), cls) in inner.char_indices().zip(classes.iter()) {
-        if *cls != Class::Code {
+    for (i, c) in inner.char_indices() {
+        if classes.get(i) != Some(&Class::Code) {
             continue;
         }
         match c {
@@ -336,6 +336,15 @@ mod tests {
         assert_eq!(s.args.len(), 2, "문자열 안 쉼표는 나누지 않는다");
         assert_eq!(s.args[1].bind, None, "식은 바인드 하나가 아니다");
         assert_eq!(call_shape("NSQLT_V_IMPL").unwrap().args.len(), 0);
+        // 비ASCII(한글) 뒤에서도 자리가 밀리지 않는다 — 분류는 바이트마다 · 문자열 안 쉼표/화살표는 그대로 글.
+        let s = call_shape("SP_X('한글, 값', :A, p_n => '가=>나', p_rc => :RC)").unwrap();
+        let binds: Vec<Option<&str>> = s.args.iter().map(|a| a.bind.as_deref()).collect();
+        assert_eq!(binds, [None, Some("A"), None, Some("RC")]);
+        assert_eq!(s.args[2].named.as_deref(), Some("P_N"));
+        assert_eq!(s.args[3].named.as_deref(), Some("P_RC"));
+        let s = tsql_call_shape("dbo.p '한글, 값', :A OUTPUT").unwrap();
+        assert_eq!(s.args.len(), 2);
+        assert_eq!(s.args[1].bind.as_deref(), Some("A"));
     }
 
     #[test]

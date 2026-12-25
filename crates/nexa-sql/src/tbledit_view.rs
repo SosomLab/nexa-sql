@@ -331,7 +331,8 @@ pub(crate) fn parse_fk(d: Dialect, s: &str) -> (String, Vec<String>, String, Str
             return String::new();
         };
         let from = i + " ON DELETE ".len();
-        let to = other.filter(|o| *o > i).unwrap_or(s.len());
+        // 두 낱말이 공백 하나를 나눠 쓰면(`ON DELETE ON UPDATE …`) 끝이 시작보다 앞선다 → 빈 규칙(T-579).
+        let to = other.filter(|o| *o > i).unwrap_or(s.len()).max(from);
         s[from..to].trim().to_ascii_uppercase()
     };
     let (on_delete, on_update) = (rule_at(del, upd), rule_at(upd, del));
@@ -3984,6 +3985,12 @@ mod tests {
 
     #[test]
     fn parse_fk_forms() {
+        // 두 규칙 낱말이 공백 하나를 나눠 쓰는 글 = 패닉 없이 빈 삭제 규칙(T-579).
+        let (t, _, del, upd) = parse_fk(Dialect::Oracle, "t(a) ON DELETE ON UPDATE CASCADE");
+        assert_eq!(
+            (t.as_str(), del.as_str(), upd.as_str()),
+            ("T", "", "CASCADE")
+        );
         assert_eq!(
             parse_fk(Dialect::Oracle, "unit"),
             ("UNIT".to_string(), vec![], String::new(), String::new())

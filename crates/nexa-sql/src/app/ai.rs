@@ -4153,7 +4153,8 @@ impl App {
                         nsql_script::statement_at_in(&full, byte_pos, Some(self.sess.dialect));
                     // ★ 커서 위치(사용자 11-12 "편집기의 커서 위치를 확인하는 함수"): 줄·열(1부터) · 커서 문장의 줄 범위 · 선택 줄 범위.
                     let (line, col) = self.editors.caret_line_col();
-                    let line_of = |b: usize| full[..b.min(full.len())].matches('\n').count() + 1;
+                    // 바이트로 센다 — `b`가 글자 중간일 수 있다(문장 끝 - 1 · 한글로 끝나는 문장 · T-579).
+                    let line_of = |b: usize| crate::intel::line_of_byte(&full, b);
                     let (stmt, range) = match &item {
                         Some(it) => (
                             full[it.span.clone()].to_string(),

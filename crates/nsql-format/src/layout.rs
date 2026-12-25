@@ -2518,8 +2518,11 @@ impl<'a> Walker<'a> {
         let line = self.cur_mut();
         if let Some(Part::Text(t)) = line.parts.last_mut() {
             let trimmed = t.trim_end();
+            // `get` = 끝에서 `w` 길이만큼 물러난 자리가 글자 중간이면(줄 끝이 `w`가 아닌 한글 등) 떼지 않는다(T-579).
             if trimmed.len() >= w.len()
-                && trimmed[trimmed.len() - w.len()..].eq_ignore_ascii_case(w)
+                && trimmed
+                    .get(trimmed.len() - w.len()..)
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case(w))
             {
                 let cut = trimmed.len() - w.len();
                 let head = trimmed[..cut].trim_end().to_string();
@@ -3540,6 +3543,20 @@ FROM
             "{out}"
         );
         assert!(out.contains("\nUNION ALL\nSELECT\n"), "{out}");
+    }
+
+    /// T-579: 줄 끝이 별칭과 같지 않은 비ASCII 글이어도(닫지 않은 따옴표 · 주석) 별칭 떼기가 글자 중간을 자르지 않는다.
+    #[test]
+    fn alias_add_keeps_non_ascii_tails() {
+        let o = Options {
+            column_as: AliasAs::Add,
+            table_as: AliasAs::Add,
+            ..tab_opts()
+        };
+        let out = format_basic("SELECT 이름 \"별칭  \nFROM T", &o);
+        assert!(out.contains("별칭"), "{out}");
+        let out = format_basic("SELECT NVL(X ABC /*한글*/", &o);
+        assert!(out.contains("한글"), "{out}");
     }
 
     #[test]

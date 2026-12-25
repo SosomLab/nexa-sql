@@ -9090,7 +9090,11 @@ impl Explorer {
         }
         for t in &self.filter_tokens {
             if let Some(b) = low.find(t.as_str()) {
-                return Some((b, b + t.len()));
+                // 소문자 사본의 자리를 원문에 쓴다 — 전체 길이가 같아도 글자별 길이는 다를 수 있다(`İẞ` → `i̇ß`) →
+                // 원문의 글자 경계가 아니면 일치만 알리고 띠는 그리지 않는다(T-579).
+                let e = b + t.len();
+                let fits = label.is_char_boundary(b) && label.is_char_boundary(e);
+                return Some(if fits { (b, e) } else { (0, 0) });
             }
         }
         None

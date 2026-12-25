@@ -63,7 +63,7 @@ impl App {
         }
         let from = full[..it.span.start].chars().count();
         let to = from + full[it.span.clone()].chars().count();
-        let line = |b: usize| full[..b.min(full.len())].matches('\n').count() + 1;
+        let line = |b: usize| crate::intel::line_of_byte(full, b);
         Some((
             from,
             to,

@@ -1056,7 +1056,11 @@ impl FindObjWin {
         let mut out = Vec::new();
         let mut from = 0;
         while let Some(i) = hay[from..].find(&nd) {
-            out.push((from + i, from + i + nd.len()));
+            // 소문자 사본의 자리 → 원문의 글자 경계일 때만 강조(전체 길이가 같아도 글자별 길이는 다를 수 있다 · T-579).
+            let (a, b) = (from + i, from + i + nd.len());
+            if text.is_char_boundary(a) && text.is_char_boundary(b) {
+                out.push((a, b));
+            }
             from += i + nd.len();
             if from >= hay.len() {
                 break;
