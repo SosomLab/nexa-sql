@@ -578,6 +578,17 @@ impl ApplicationHandler<Wake> for App {
         if let Some(t) = self.project_panel.flash_deadline() {
             next = next.min(t);
         }
+        // 라이선스 창 플래시도 같은 규칙(유지 = 한 번 · 페이드 = 프레임 ×3 · T-578 C2).
+        if let Some(t) = self
+            .license_win
+            .flash_tick(now, Duration::from_millis((frame_ms / 3).max(4)))
+        {
+            next = next.min(t);
+        }
+        // 헤드리스의 숨은 라이선스 창은 OS 재그리기 사건이 없다 → 창이 청한 그리기를 주 표식으로 옮겨 직접 그린다.
+        if self.license_win.take_redraw_request() && crate::winfocus::headless() {
+            self.headless_dirty.set(true);
+        }
         // IOSurface 유휴 해제가 남아 있으면 그 시각에 한 번 깨운다(위 `trim_if_idle`).
         if let Some(t) = crate::present::next_idle_deadline(trim_idle) {
             next = next.min(t);

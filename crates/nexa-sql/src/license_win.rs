@@ -67,6 +67,13 @@ pub(crate) struct LicenseWin {
     link_rect: Rect,
     link_hover: bool,
     flash: Flash,
+    /// 마지막 그리기에 플래시가 그려졌는가 · 다음 페이드 프레임 시각([`Self::flash_tick`] · T-578 C2).
+    flash_drawn: bool,
+    flash_frame_at: std::time::Instant,
+    /// 끝까지 간 그리기 횟수(자체 시험 덤프 `paints=` — 플래시 유지 구간에 다시 그리지 않는지 센다 · T-578 C2).
+    paints: u64,
+    /// 다시 그리기를 청했다(헤드리스의 숨은 창은 OS 재그리기 사건이 없다 → 호스트가 [`Self::take_redraw_request`]로 받아 직접 그린다).
+    redraw_req: std::cell::Cell<bool>,
 }
 
 impl LicenseWin {
@@ -101,7 +108,35 @@ impl LicenseWin {
             link_rect: Rect::default(),
             link_hover: false,
             flash: Flash::new(),
+            flash_drawn: false,
+            flash_frame_at: std::time::Instant::now(),
+            paints: 0,
+            redraw_req: std::cell::Cell::new(false),
         }
+    }
+
+    /// 플래시가 요구하는 다음 깨움 시각(T-578 C2 · 호스트 `about_to_wait`가 매번 부른다) — 유지 중 = 페이드 시작에 한 번 ·
+    /// 페이드 중과 끝난 뒤 지우는 한 번 = `frame` 간격으로 스스로 다시 그리기를 청한다 · 그려진 플래시가 없으면 `None`.
+    /// (종전에는 그리기 안에서 매번 다시 그리기를 청해 유지 + 페이드 내내 쉬지 않고 그렸다.)
+    pub(crate) fn flash_tick(
+        &mut self,
+        now: std::time::Instant,
+        frame: std::time::Duration,
+    ) -> Option<std::time::Instant> {
+        if !self.is_open() || !self.flash_drawn {
+            return None;
+        }
+        if self.flash.active() && !self.flash.fading(now) {
+            let hold_end = self.flash.fade_start().or_else(|| self.flash.deadline());
+            if let Some(t) = hold_end.filter(|t| *t > now) {
+                return Some(t);
+            }
+        }
+        if now >= self.flash_frame_at {
+            self.flash_frame_at = now + frame;
+            self.redraw();
+        }
+        Some(self.flash_frame_at)
     }
 
     pub(crate) fn open(
@@ -182,6 +217,11 @@ impl LicenseWin {
                 "-"
             }
         ));
+        s.push_str(&format!(
+            "paints={} flash={}\n",
+            self.paints,
+            u8::from(self.flash_drawn)
+        ));
         s
     }
 
@@ -220,7 +260,13 @@ impl LicenseWin {
     pub(crate) fn redraw(&self) {
         if let Some(w) = &self.window {
             w.request_redraw();
+            self.redraw_req.set(true);
         }
+    }
+
+    /// 지난번 물은 뒤로 다시 그리기를 청했는가(읽으면 내린다) — 헤드리스 호스트가 자기 그리기 표식을 세우는 데 쓴다.
+    pub(crate) fn take_redraw_request(&self) -> bool {
+        self.redraw_req.replace(false)
     }
 
     fn focused_box(&mut self) -> Option<&mut TextBox> {
@@ -619,12 +665,11 @@ impl LicenseWin {
             let prefs = FontPrefs::with_base(ui_px);
             let mut dc = RasterCtx::new(&mut gfx, font, s).with_fonts(prefs);
             dc.select_font(FontSlot::Base, false);
-            if self
-                .flash
-                .paint(&mut dc, th, self.link_rect, Rect::new(0, 0, wi, hi))
-            {
-                win.request_redraw();
-            }
+            // 다음 그리기는 호스트가 `flash_tick`으로 정한다(여기서 바로 다시 청하지 않는다 · T-578 C2).
+            self.paints += 1;
+            self.flash_drawn =
+                self.flash
+                    .paint(&mut dc, th, self.link_rect, Rect::new(0, 0, wi, hi));
         }
         let _ = buf.present();
         self.surface = Some(surface);

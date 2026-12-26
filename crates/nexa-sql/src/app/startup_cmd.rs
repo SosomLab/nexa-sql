@@ -858,6 +858,14 @@ cells={n}
             let _ = std::fs::write(path, out);
             return;
         }
+        // 자체 시험(T-578 C2): 라이선스 창 플래시만 띄운다 — 글 복사와 같은 표시이되 **클립보드는 건드리지 않는다**.
+        if let Some(text) = id.strip_prefix("license.flash:") {
+            let hold = self.settings.int("ui.flash_hold_ms").clamp(0, 30_000) as u64;
+            let fade = self.settings.int("ui.flash_ms").clamp(200, 30_000) as u64;
+            self.license_win
+                .set_flash(text.to_string(), false, hold, fade);
+            return;
+        }
         if let Some(path) = id.strip_prefix("license.install:") {
             self.license_install(Path::new(path));
             return;
