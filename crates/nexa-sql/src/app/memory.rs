@@ -68,13 +68,20 @@ impl App {
         } else {
             self.findobj_engine.threads_alive()
         };
+        // 글꼴 캐시(T-578 B7): 화면이 한가한 회수(주기 · 수동)에서만 놓는다 — 탭을 닫은 직후("release")는 곧 다시 그리므로 두고,
+        // 놓은 뒤 첫 그리기는 보이는 글자만 다시 래스터한다.
+        let font_bytes = if why == "release" {
+            0
+        } else {
+            self.font_cache_trim()
+        };
         let us = memtrim::trim();
         let (after, ws) = memtrim::usage();
         dlog!(self, LogLayer::Load, LogLevel::Timing, {
             LogEntry::new(
                 LogKind::Info,
                 format!(
-                    "memory trim ({why}): private {} → {} · working set {} · {released} tab cache(s) released{}{} · {:.1} ms",
+                    "memory trim ({why}): private {} → {} · working set {} · {released} tab cache(s) released{}{}{} · {:.1} ms",
                     nsql_core::fmt_bytes(before),
                     nsql_core::fmt_bytes(after),
                     nsql_core::fmt_bytes(ws),
@@ -85,6 +92,11 @@ impl App {
                     },
                     if fo_threads > 0 {
                         format!(" · findobj {fo_threads} thread(s) still finishing a query")
+                    } else {
+                        String::new()
+                    },
+                    if font_bytes > 0 {
+                        format!(" · font caches released {}", nsql_core::fmt_bytes(font_bytes))
                     } else {
                         String::new()
                     },
@@ -99,10 +111,36 @@ impl App {
         }
     }
 
+    /// 글꼴 캐시 현황 `(글리프 비트맵 바이트, 전진 폭 항목 수)` — UI · 고정폭 · 그리드 · 플래시 글꼴의 합(`mem.dump` 진단 줄 ·
+    /// T-578 B7). 네 글꼴은 따로 로드돼 캐시가 겹치지 않는다.
+    pub(crate) fn font_cache_stat(&self) -> (u64, usize) {
+        let fonts = [
+            Some(&self.ui_font),
+            Some(&self.mono_font),
+            self.grid_font.as_ref(),
+            self.flash_font.as_ref(),
+        ];
+        fonts.into_iter().flatten().fold((0, 0), |(b, n), f| {
+            (b + f.glyph_cache_bytes(), n + f.adv_cache_len())
+        })
+    }
+
+    /// 글꼴 캐시(글리프 비트맵 · 전진 폭)를 놓는다 → 놓은 바이트 어림. 다음 그리기에서 보이는 글자만 다시 채워진다.
+    fn font_cache_trim(&self) -> u64 {
+        let fonts = [
+            Some(&self.ui_font),
+            Some(&self.mono_font),
+            self.grid_font.as_ref(),
+            self.flash_font.as_ref(),
+        ];
+        fonts.into_iter().flatten().map(|f| f.trim_caches()).sum()
+    }
+
     /// [힙 정리] 본체(창 버튼 · 기동 명령 `mem.trim` 공용 · 80 §7): 할당자 빈 조각 → OS · 곧바로 표본을 다시 떠서 전후를 보이고
     /// 바닥 줄 "힙 정리 완료 - N 반환(ms)" + 줄별 ▲/▼(표본이 알아서 · 사용자 10-07) + 상태줄.
     pub(crate) fn mem_trim_now(&mut self) {
         let before = memstat::sys_total();
+        self.font_cache_trim(); // 사용자가 직접 시킨 정리 = 글꼴 캐시도(T-578 B7)
         let us = memtrim::trim();
         self.mem_heap = None; // 정리 전후가 바로 보이게 힙 통계를 이번 표본에서 새로 잰다.
         let s = self.mem_sample();

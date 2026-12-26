@@ -1122,6 +1122,11 @@ cells={n}
             for c in memstat::Cat::ALL {
                 out.push_str(&format!("{c:?}={}\n", smp.data.get(c)));
             }
+            // 글꼴 캐시 진단(T-578 B7 · 위 분류에는 "기타"로 섞여 있다 — 따로 본다).
+            let (glyph_bytes, adv_len) = self.font_cache_stat();
+            out.push_str(&format!(
+                "font.glyph_bytes={glyph_bytes}\nfont.adv_len={adv_len}\n"
+            ));
             let _ = std::fs::write(path, out);
             return;
         }
