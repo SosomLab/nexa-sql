@@ -195,6 +195,8 @@ pub(crate) struct Editors {
     deleted: std::collections::HashSet<u64>,
     /// (탭 index · 머문 시작) — 1초 뒤 카드.
     hover: Option<(usize, Instant)>,
+    /// 툴팁 카드를 띄우려고 다시 그리기를 청한 hover(그 시작 시각) — 같은 hover에는 한 번만 청한다(T-578 C4).
+    tip_shown_for: std::cell::Cell<Option<Instant>>,
     cursor: (i32, i32),
     conn_desc: String,
     /// 탭별 구문(기본 = 제목 확장자 · 사용자 변경 시 그 탭만).
@@ -386,6 +388,7 @@ impl Editors {
             tip_saved_fallback: None,
             deleted: std::collections::HashSet::new(),
             hover: None,
+            tip_shown_for: std::cell::Cell::new(None),
             cursor: (0, 0),
             conn_desc: String::new(),
             syntax: Vec::new(),
@@ -3441,13 +3444,27 @@ impl Editors {
     }
 
     /// 툴팁 타이머 — 카드가 뜰 시각이 되면 true(호스트가 다시 그린다).
+    /// 같은 hover에는 **한 번만** 참(T-578 C4 · 종전의 "뜰 시각 뒤 40 ms 창"은 그 사이에 깨지 못하면 놓쳤고, 그래서 호스트가
+    /// 머무는 내내 프레임 간격으로 깨웠다) — 호스트는 [`Self::tooltip_deadline`]에 한 번 깨면 된다.
     pub(crate) fn tick(&self) -> bool {
-        let tip = self.tuning.tab_tip_ms;
-        matches!(self.hover, Some((_, t)) if t.elapsed().as_millis() >= tip && t.elapsed().as_millis() < tip + 40)
+        match self.hover {
+            Some((_, t))
+                if self.tooltip_on
+                    && self.tip_shown_for.get() != Some(t)
+                    && t.elapsed().as_millis() >= self.tuning.tab_tip_ms =>
+            {
+                self.tip_shown_for.set(Some(t));
+                true
+            }
+            _ => false,
+        }
     }
 
-    pub(crate) fn tooltip_pending(&self) -> bool {
-        self.tooltip_on && self.hover.is_some()
+    /// 툴팁 카드가 뜰 시각 — 아직 띄우지 않은 hover가 있을 때만(띄운 뒤 · 툴팁 끔 = `None` → 호스트는 깨지 않는다).
+    pub(crate) fn tooltip_deadline(&self) -> Option<Instant> {
+        let (_, t) = self.hover?;
+        (self.tooltip_on && self.tip_shown_for.get() != Some(t))
+            .then(|| t + std::time::Duration::from_millis(self.tuning.tab_tip_ms as u64))
     }
 
     pub(crate) fn paint_tabs(&self, dc: &mut dyn DrawCtx, th: &Theme) {

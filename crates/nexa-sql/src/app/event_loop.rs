@@ -539,7 +539,6 @@ impl ApplicationHandler<Wake> for App {
             || self.log_win.tooltip_pending()
             || self.log_win.drag_active()
             || self.conn_win.bars_visible()
-            || self.conn_win.tooltip_pending()
             || self.grid.hover_animating()
             || self.conn_win.hover_animating()
             || self.vars_win.hover_animating()
@@ -561,7 +560,6 @@ impl ApplicationHandler<Wake> for App {
             || self.export_bg.is_some()
             || self.import_inspect.is_some()
             || self.import_ctx.as_ref().is_some_and(|c| c.cols_wait)
-            || self.editors.tooltip_pending()
             || self.zoom_hud.visible()
             || self.goto_walk.is_some()
             || self.palette.animating();
@@ -577,6 +575,17 @@ impl ApplicationHandler<Wake> for App {
             next = next.min(now + Duration::from_millis((frame_ms / 3).max(4)));
         }
         if let Some(t) = self.project_panel.flash_deadline() {
+            next = next.min(t);
+        }
+        // 툴팁 대기(편집기 탭 · 접속 창)는 뜰 시각에 **한 번만** 깬다(T-578 C4 — 종전에는 포인터가 머무는 내내 프레임 간격으로
+        // 깨웠다: 탭 위 3초 = 깨움 190 · 그리기 5~9).
+        for t in [
+            self.editors.tooltip_deadline(),
+            self.conn_win.tooltip_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        {
             next = next.min(t);
         }
         // 라이선스 창 플래시도 같은 규칙(유지 = 한 번 · 페이드 = 프레임 ×3 · T-578 C2).

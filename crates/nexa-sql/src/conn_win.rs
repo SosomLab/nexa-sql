@@ -348,6 +348,8 @@ pub(crate) struct ConnWin {
     veil_pace: crate::pace::Pace,
     /// 툴팁 대상 + 머물기 시작 시각(아이콘 열·행 버튼 위 · 다국어 · 사용자 09-14).
     tip: Option<(TipTarget, Instant)>,
+    /// 툴팁을 띄우려고 다시 그리기를 청한 hover(그 시작 시각) — 같은 hover에는 한 번만(T-578 C4).
+    tip_shown_for: Option<Instant>,
     /// 목록 모드 결과 안내(상세 패널이 닫혀 있을 때 목록 오른쪽 아래 · 사용자 09-16) — (프로필 이름, 상태).
     note: Option<(String, ConnState)>,
     filter: TextBox,
@@ -435,6 +437,7 @@ impl ConnWin {
             veil: None,
             veil_pace: crate::pace::Pace::default(),
             tip: None,
+            tip_shown_for: None,
             note: None,
             filter: TextBox::new(t(Msg::PhFilter)).with_clearable(),
             btn_new: Button::new(t(Msg::BtnNew)),
@@ -1079,7 +1082,11 @@ impl ConnWin {
             return false;
         }
         let tip_ms = self.tuning.tooltip_ms;
-        let tip_due = matches!(self.tip, Some((_, t)) if (tip_ms..tip_ms + 40).contains(&t.elapsed().as_millis()));
+        // 같은 hover에는 한 번만(T-578 C4 · 종전의 40 ms 창은 그 사이에 깨지 못하면 놓쳐서 호스트가 머무는 내내 깨웠다).
+        let tip_due = matches!(self.tip, Some((_, t)) if self.tip_shown_for != Some(t) && t.elapsed().as_millis() >= tip_ms);
+        if tip_due {
+            self.tip_shown_for = self.tip.as_ref().map(|(_, t)| *t);
+        }
         let a = self.bars.tick(now_ms);
         let b = self.hover_fade.tick(now_ms);
         // 버튼 hover 페이드(상단 4개 + 폼 3개) — 지금까지 틱이 없어 즉시 켜졌다(사용자 09-14 500ms 요구).
@@ -1492,9 +1499,12 @@ impl ConnWin {
         }
     }
 
-    /// 툴팁 대상 위에 머무는 중인가(호스트가 ≈30ms 타이머를 돌린다).
-    pub(crate) fn tooltip_pending(&self) -> bool {
-        self.window.is_some() && self.tip.is_some()
+    /// 툴팁이 뜰 시각 — 아직 띄우지 않은 hover가 있을 때만(호스트가 그때 한 번 깬다 · 띄운 뒤에는 `None` · T-578 C4).
+    pub(crate) fn tooltip_deadline(&self) -> Option<Instant> {
+        self.window.as_ref()?;
+        let (_, t) = self.tip.as_ref()?;
+        (self.tip_shown_for != Some(*t))
+            .then(|| *t + Duration::from_millis(self.tuning.tooltip_ms as u64))
     }
 
     /// 행의 프로필에 비밀번호가 있는가(저장됨 또는 세션 입력) — 없으면 Test/Connect 행 버튼 비활성.
