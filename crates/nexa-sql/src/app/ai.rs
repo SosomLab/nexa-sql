@@ -101,6 +101,8 @@ pub(crate) struct AiState {
     pub keyed: Option<(Instant, Vec<String>)>,
     /// 마지막 패널 동기화 시각 — 동작이 없던 사건(마우스 이동·글자 입력)의 동기화는 0.5초에 한 번으로 묶는다.
     pub synced_at: Option<Instant>,
+    /// 미뤄 둔 패널 동기화의 마감(T-578 C5) — 스트림 글 조각만 온 깨움은 프레임 간격으로 묶는다(호스트가 이 시각에 한 번 깬다).
+    pub sync_due: Option<Instant>,
     /// ★ 활동 막대 탭(Claude / Codex · 11-11) — 패널·채팅 탭·세션 목록은 이 제공자 것만.
     pub tab: Provider,
     /// ★ 활동 막대 패널이 보이는 제공자(사용자 11-16 "활동 탭을 바꾸는 행위가 AI 탭의 세션과는 무관하도록"): 패널은 그 제공자의
@@ -2661,9 +2663,17 @@ impl App {
 
     /// 깨어날 때·틱마다 — 호스트 이벤트를 세션에 반영. 바뀌면 true.
     pub(crate) fn ai_poll(&mut self) -> bool {
+        // ★ T-578 C5: 스트림 **글 조각**만 온 깨움은 패널 동기화 · 다시 그리기를 프레임 간격(`ui.max_fps`)으로 묶는다 — 종전에는
+        //   깨움마다 한 번(200조각 = 그리기 ≈ 100회). 글은 곧바로 세션에 덧붙고(아래 `ai_handle`) 화면 반영만 미룬다. 끝 · 승인 ·
+        //   도구 같은 다른 사건이 섞이면 종전대로 즉시.
         let mut changed = false;
+        let mut deltas = false;
         while let Some(ev) = self.ai.host.as_ref().and_then(|h| h.rx.try_recv().ok()) {
-            changed = true;
+            if matches!(ev, AiEvent::TextDelta(_)) {
+                deltas = true;
+            } else {
+                changed = true;
+            }
             self.ai_handle(ev);
         }
         if self.ai_tick_pending() {
@@ -2713,7 +2723,22 @@ impl App {
                 changed = true;
             }
         }
+        if !changed && (deltas || self.ai.sync_due.is_some()) {
+            // 글 조각뿐(또는 앞서 미뤄 둔 것) — 지난 동기화에서 한 프레임이 지났을 때만 내보낸다.
+            let frame = (1000 / self.settings.int("ui.max_fps").clamp(5, 240)).max(4) as u64;
+            let now = Instant::now();
+            let due = self
+                .ai
+                .synced_at
+                .map_or(now, |t| t + std::time::Duration::from_millis(frame));
+            if now < due {
+                self.ai.sync_due = Some(due);
+                return false;
+            }
+            changed = true;
+        }
         if changed {
+            self.ai.sync_due = None;
             self.ai_sync_panel();
         }
         changed

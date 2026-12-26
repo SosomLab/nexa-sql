@@ -589,6 +589,10 @@ impl ApplicationHandler<Wake> for App {
         {
             next = next.min(t);
         }
+        // AI 스트림: 미뤄 둔 패널 동기화가 있으면 그 마감에 깬다(`ai_poll`이 내보낸다 · T-578 C5).
+        if let Some(t) = self.ai.sync_due {
+            next = next.min(t);
+        }
         // 라이선스 창 플래시도 같은 규칙(유지 = 한 번 · 페이드 = 프레임 ×3 · T-578 C2).
         if let Some(t) = self
             .license_win
