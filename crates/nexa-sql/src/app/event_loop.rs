@@ -251,6 +251,7 @@ impl ApplicationHandler<Wake> for App {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let _stall = StallGuard::new("about_to_wait");
+        self.wake_count += 1;
         if self.exit_requested {
             self.finish_exit(el);
             return;

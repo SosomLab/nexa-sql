@@ -680,6 +680,10 @@ struct App {
     frame_trace: Option<FrameTrace>,
     /// ★ 헤드리스(D-436): 숨은 창에는 OS 재그리기 사건이 오지 않는다 → `redraw()`가 표식을 세우고 `about_to_wait`가 직접 그린다.
     headless_dirty: std::cell::Cell<bool>,
+    /// 주 창을 끝까지 그린 횟수 · `about_to_wait` 깨움 횟수(자체 시험 `perf.counts:` — 구간 전후의 차로 유휴 깨움 · 다시 그리기를 잰다 ·
+    /// T-578 C4 · C5 · 헤드리스는 그리기 요청마다 깨움이 한 번 더 붙는다).
+    paint_count: u64,
+    wake_count: u64,
     /// ★ 헤드리스 캡처(기동 명령 `capture:<png>`): 다음 프레임을 그린 뒤 present 전에 PNG로 쓴다(한 번).
     capture_req: Option<std::path::PathBuf>,
     /// ★ 더티 영역 present(T-224 · `app/damage.rs`): 전체 요청 · 사각형 요청(합집합) · 지난 프레임 사각형 이력(최신 먼저) ·
@@ -2326,6 +2330,8 @@ fn main() {
         refetch_warned: std::collections::HashSet::new(),
         frame_trace: std::env::var_os("NSQL_TRACE_FRAMES").map(|_| FrameTrace::new(boot)),
         headless_dirty: std::cell::Cell::new(false),
+        paint_count: 0,
+        wake_count: 0,
         capture_req: None,
         dmg_full: std::cell::Cell::new(true),
         dmg_rect: std::cell::Cell::new(None),

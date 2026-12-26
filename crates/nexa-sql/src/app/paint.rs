@@ -218,6 +218,7 @@ impl App {
             Some(c) => buf.present_damage(&[c]),
             None => buf.present(),
         };
+        self.paint_count += 1;
         self.frame_note(&own, win_rect, content_full);
         mark(&mut t_sec, &mut marks); // 5 = present
         if let (Some(c), true) = (clip, self.frame_trace.is_some()) {

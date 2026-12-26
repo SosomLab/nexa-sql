@@ -1012,6 +1012,12 @@ cells={n}
             let _ = std::fs::remove_file(path);
             return;
         }
+        // 자체 시험(T-578 C4 · C5): 주 창 그리기 · 깨움 누적 횟수 — 구간 전후 두 번 찍어 차를 본다.
+        if let Some(path) = id.strip_prefix("perf.counts:") {
+            let out = format!("paints={} wakes={}\n", self.paint_count, self.wake_count);
+            let _ = std::fs::write(path, out);
+            return;
+        }
         if id == "mem.trim" {
             self.mem_trim_now();
             return;
