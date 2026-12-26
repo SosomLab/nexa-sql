@@ -219,8 +219,8 @@
 
 | 캐시 | 상한 | 키 | 회수 시점 |
 |---|---|---|---|
-| 글리프 비트맵(nexa-gfx) | 8192 | `ui.glyph_cache`(신설 · HIDDEN) | 초과 시 전체 비움 |
-| GDI face(HDC·HFONT·32bpp DIB ≈ em×3 × em×2 px · 스레드 로컬 · nexa-gfx `gdi.rs`) + 전진 폭 캐시 | face × 크기 × 굵게(≤ 수십) · 전진 폭 face×em×문자×굵게 · 글리프 비트맵은 rgb 3바이트/px | `ui.text_gdi`(끄면 0) | 프로세스 종료(44·46차) |
+| 글리프 비트맵(nexa-gfx) | 8192 | `ui.glyph_cache`(신설 · HIDDEN) | 초과 시 전체 비움 · ★ 12-27(T-578 B7 · nexa-ui bfe0a3b · 2f0a884b) = 주기 · 수동 `mem_trim`과 메모리 창 [힙 정리] 버튼(`mem.trim`)이 글꼴 넷의 캐시를 놓는다(`Font::trim_caches` · "release" 회수는 제외) — 다음 그리기에서 보이는 글자만큼 다시 찬다 |
+| GDI face(HDC·HFONT·32bpp DIB ≈ em×3 × em×2 px · 스레드 로컬 · nexa-gfx `gdi.rs`) + 전진 폭 캐시 | face × 크기 × 굵게(≤ 수십) · 전진 폭 face×em×문자×굵게 · 글리프 비트맵은 rgb 3바이트/px · ★ 전진 폭 캐시 상한 = **16,384항목/글꼴 인스턴스**(`ADV_CACHE_MAX` · Windows · macOS 두 자리 · 12-27 T-578 B7) | `ui.text_gdi`(끄면 0) · 전진 폭 상한은 상수(설정 키 없음) | GDI face = 프로세스 종료(44·46차) · 전진 폭 캐시 = 삽입 직전 상한을 넘으면 통째 비움 + 주기 · 수동 `mem_trim` · [힙 정리] 버튼("release" 회수 제외 · 12-27) |
 | DBMS 아이콘(10-04) — 디코드 캐시(스레드 로컬 `HashMap`) + 탐색기 `BrandCache` | 명시 상한 없음 · 자연 상한 = 화면에 나온 DBMS 종류 × 테마 2 × 원본 2 × 표시 크기(보통 수 개 · 1장 ≤ 64×64 RGBA 16 KB) | 없음 — **자연 상한으로 충분**(10-04 개발 세션 판정 · 화면에 나온 DBMS만 · id × 테마 2 × 원본 2 × 표시 크기 · 설정 키 두지 않음) | 프로세스 종료 |
 | OS 아이콘 RGBA(nexa-fs) | 512 | `file.icon_cache`(신설 · HIDDEN) | LRU · 프로세스 종료 |
 | 파일 대화상자 목록·프로브·아이콘 사본 | 폴더 1개 분 | — | 대화상자 닫힘(Drop) |
