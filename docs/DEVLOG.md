@@ -2,6 +2,7 @@
 
 > 시간 역순. 상세는 journal.
 
+- **2026-12-26 (Windows · 릴리스 · 개발 + 협업 세션)** — **v0.15.2 + drivers-v0.1.22 공개 · 게시**(패치 · lite · 드라이버 먼저 · 태그 27331c61 · 2026-12-26T07:47:03Z · Latest): 비영어 글 종료 수정 · 완성 팝업 · AI `.git` 보호 · ODBC 한글 표 이름 · 게이트 실패 0(V1 1,259/0/20) · APT · RPM 0.15.2 ✓ · winget PR #517848 OPEN · choco Submitted · homebrew 0.15.2 ✓(homebrew.yml 51917502238 · attempt 1 · 탭 커밋 6e838c4) · [journal 12-26 §8](journal/2026-12-26.md)
 - **2026-12-26 (Windows · 개발 + 협업 세션)** — **Windows PC 검증 · ODBC 결함 셋**: V1 실패 27건 = 시나리오의 경로 가정(698c5fe8) · AI 파일 도구 `.git` 우회 거절(T-562) · ODBC 한글 표 이름(T-383) · 정수 바인드 · `is_alive`(666be666) · panic-audit 923곳 정독 = 위험 13(원인 8 → 22bbc613 수정 · 근본 조치 e95e5cc1 · 28be95ba · T-579) · 전체 검증 실패 0(e95e5cc1 기준 · V1 66개 1,252/0/20) · Windows 성능 기준선 70 지표(T-545 · a4a05c94) · push · 새 판 릴리스 지시 접수 · [journal 12-26](journal/2026-12-26.md)
 - **2026-12-25 (macOS · 게시 확인 · 개발 세션)** — v0.15.1 **게시 넷 완료**: winget PR #516508 병합(12-24T19:25Z) · choco 0.15.1 승인(12-24T20:11Z) · choco 0.15.0 승인도 확인 · [journal 12-25 §4](journal/2026-12-25.md)
 - **2026-12-25 (macOS · 릴리스 · 개발 세션)** — **v0.15.1 공개 · 게시**(패치 · lite · drivers-v0.1.21 그대로 · 태그 74ab1acf · 2026-12-24T18:21:14Z · Latest): T-581 결함 넷 + T-582 결과 탭 로컬 변수 · 게이트 V1 1217/10 = 덤프 줄 순서(e4d46aeb로 복구 · 재통과 74/0) · perf REGRESS 0 · release.yml 51637070024 ✓(attempt 2) · APT/RPM 0.15.1 ✓ · winget PR #516508 OPEN · choco 제출 · homebrew ✓ · [journal 12-25 §4](journal/2026-12-25.md)

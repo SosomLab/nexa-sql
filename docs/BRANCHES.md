@@ -4,7 +4,8 @@
 
 | 브랜치 | 생성 | 병합 | 커밋 | 요약 |
 |---|---|---|---|---|
-| (main 직접) | 2026-12-26(Windows) | 2026-12-26 → main 직접 커밋 · push = 이 기록 뒤(사용자 요청 · 개발 세션) | 20 | d24e71cc ~ a4a05c94 + 기록 = Windows PC 검증 · AI 파일 도구 `.git` 우회 거절 · ODBC 결함 셋(666be666) · 패닉 원인 8개(22bbc613) · 근본 조치(e95e5cc1 · 28be95ba) · Windows 성능 기준선(a4a05c94) · [journal 12-26](journal/2026-12-26.md) |
+| release-0.15.2 | 2026-12-26(Windows) | 2026-12-26 → main 병합됨(03876103 · ff · 삭제) · push ✓(32557364..03876103 · CI = ci 51909186494 ✓ · integration 51909186411 ✓) · 태그 drivers-v0.1.22 = 03876103 · v0.15.2 = 27331c61(봇 색인) | 2 | d88418d5 DRIVER_VERSION 0.1.22 · 03876103 chore(release): 0.15.2 · [journal 12-26 §8](journal/2026-12-26.md) |
+| (main 직접) | 2026-12-26(Windows) | 2026-12-26 → main 직접 커밋 · push ✓(e027bd58..32557364 · CI = ci 51903832903 ✓ · integration 51903832910 ✓) | 20 | d24e71cc ~ a4a05c94 + 기록 = Windows PC 검증 · AI 파일 도구 `.git` 우회 거절 · ODBC 결함 셋(666be666) · 패닉 원인 8개(22bbc613) · 근본 조치(e95e5cc1 · 28be95ba) · Windows 성능 기준선(a4a05c94) · [journal 12-26](journal/2026-12-26.md) |
 | docs/1223-release | 2026-12-23 | 2026-12-23 → main 병합됨(ff · 삭제) · push ✓(문서만 · CI 미실행) | 1 | 12-22 §3 v0.14.2 릴리스 진행 기록 |
 | release-0.14.2 | 2026-12-23 | 2026-12-23 → main 병합됨(7d66af28 · ff · 삭제) · push ✓(6e0c7757..7d66af28 · CI = integration 51100909242 ✓ · ci 51100909209 ✓ attempt 2 = macOS 러너 미배정 취소 재실행) · 태그 v0.14.2 | 1 | 7d66af28 chore(release): 0.14.2 |
 | docs/1222-push | 2026-12-22 | 2026-12-22 → main 병합됨(ff · 삭제) · push ✓(문서만 · CI 미실행) | 1 | 12-22 §2 push · Debug 재시작 · 진행사항 최신화 |
