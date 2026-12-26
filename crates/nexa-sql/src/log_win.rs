@@ -842,9 +842,15 @@ impl LogWin {
                 .is_some_and(|(_, since)| since.elapsed().as_millis() >= self.tuning.tip_ms)
     }
 
-    /// 호스트의 타이머 유지 조건 — 툴팁을 기다리는 중.
-    pub(crate) fn tooltip_pending(&self) -> bool {
-        self.sw_hover.is_some() && !self.tip_shown
+    /// 툴팁이 뜰 시각 — 아직 안 그렸고 그 시각이 앞에 있을 때만(T-578 C4 · 호스트는 그때 **한 번만** 깬다 · 지난 뒤에는
+    /// `tick`의 `tooltip_due`가 다시 그리기를 청하므로 `None` = 지난 시각을 돌려줘 호스트가 쉬지 않고 도는 일이 없게).
+    pub(crate) fn tooltip_deadline(&self) -> Option<Instant> {
+        if self.tip_shown {
+            return None;
+        }
+        let (_, since) = self.sw_hover?;
+        let at = since + std::time::Duration::from_millis(self.tuning.tip_ms as u64);
+        (at > Instant::now()).then_some(at)
     }
 
     fn switch_at(&self, p: Point) -> Option<usize> {

@@ -536,7 +536,6 @@ impl ApplicationHandler<Wake> for App {
             || self.sleeping_grids().any(|g| g.text_pending())
             || self.panel.menu_open()
             || self.log_win.bars_visible()
-            || self.log_win.tooltip_pending()
             || self.log_win.drag_active()
             || self.conn_win.bars_visible()
             || self.grid.hover_animating()
@@ -582,6 +581,8 @@ impl ApplicationHandler<Wake> for App {
         for t in [
             self.editors.tooltip_deadline(),
             self.conn_win.tooltip_deadline(),
+            self.log_win.tooltip_deadline(),
+            self.find.tooltip_deadline(),
         ]
         .into_iter()
         .flatten()

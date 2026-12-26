@@ -355,6 +355,8 @@ pub(crate) struct FindBar {
     shift: bool,
     /// 툴팁 지연(ms · 설정 `ui.tooltip_delay_ms`).
     tooltip_ms: u128,
+    /// 툴팁을 띄우려고 다시 그리기를 청한 hover(그 시작 시각) — 같은 hover에 한 번만(T-578 C4).
+    tip_shown_for: Option<Instant>,
     /// 창 클라이언트 폭(툴팁 클램프).
     clamp_w: i32,
     /// 검색어 이력(전역 · `find.query`/`find.replace` · ↑/↓ 되부르기 · Enter·Replace = 기록 · 사용자 09-23).
@@ -415,6 +417,7 @@ impl FindBar {
             shift: false,
             drag_out: false,
             tooltip_ms: 600,
+            tip_shown_for: None,
             clamp_w: i32::MAX / 2,
             history: None,
             rq: Recall::new("find.query"),
@@ -709,6 +712,15 @@ impl FindBar {
         for b in &mut self.btns {
             any |= b.hover.tick(now_ms);
         }
+        // 툴팁이 뜰 시각이 됐다 → 같은 hover에 한 번만 다시 그리기를 청한다(T-578 C4 · 그리기 = `paint_tooltip`).
+        let due = self.btns.iter().find_map(|b| {
+            b.hover_since
+                .filter(|t0| t0.elapsed().as_millis() >= self.tooltip_ms)
+        });
+        if due.is_some() && due != self.tip_shown_for {
+            self.tip_shown_for = due;
+            any = true;
+        }
         any
     }
 
@@ -716,16 +728,17 @@ impl FindBar {
         self.visible
             && (self.query.is_animating()
                 || self.repl.is_animating()
-                || self.btns.iter().any(|b| b.hover.is_animating())
-                || self.tooltip_pending())
+                || self.btns.iter().any(|b| b.hover.is_animating()))
     }
 
-    /// 툴팁 지연 중(호스트가 프레임 예약).
-    pub(crate) fn tooltip_pending(&self) -> bool {
-        self.btns.iter().any(|b| {
-            b.hover_since
-                .is_some_and(|t0| t0.elapsed().as_millis() < self.tooltip_ms + 50)
-        })
+    /// 툴팁이 뜰 시각 — 아직 띄우지 않은 hover가 있을 때만(T-578 C4 · 호스트는 그때 한 번만 깬다 · 종전 = 지연 내내 프레임 간격).
+    pub(crate) fn tooltip_deadline(&self) -> Option<Instant> {
+        if !self.visible {
+            return None;
+        }
+        let t0 = self.btns.iter().find_map(|b| b.hover_since)?;
+        (self.tip_shown_for != Some(t0))
+            .then(|| t0 + std::time::Duration::from_millis(self.tooltip_ms as u64))
     }
 
     /// 단축키(호스트 키맵 `find.*` · 패널에 포커스일 때만 호스트가 부른다).
