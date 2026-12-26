@@ -2,7 +2,7 @@
 # mac-leak.sh — `linux-leak.sh`의 맥 이식: 같은 동작 묶음을 N번 되풀이(기동 명령 `@after`) · 주기마다 쉬는 상태에서 footprint·RSS·스레드.
 # 사용: scripts/mac-leak.sh -H <home> -n 8 -p 5000 -C "open:<f>;file.close_tab" [-F "<첫 명령>"] [-a Local] [-t tag]
 set -u
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"; . "$ROOT/scripts/mac-common.sh"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) . "$ROOT/scripts/win-common.sh";; *) . "$ROOT/scripts/mac-common.sh";; esac
 EXE="$ROOT/target/release/nexa-sql"; HOME_DIR=""; FIRST=""; CYC=""; N=10; PER=4000; START=4000; ARGS=""; TAG=leak
 while getopts "e:H:F:C:n:p:S:a:t:" o; do case $o in e) EXE=$OPTARG;; H) HOME_DIR=$OPTARG;; F) FIRST=$OPTARG;; C) CYC=$OPTARG;; n) N=$OPTARG;; p) PER=$OPTARG;; S) START=$OPTARG;; a) ARGS=$OPTARG;; t) TAG=$OPTARG;; esac; done
 [ -d "$HOME_DIR" ] || { echo "home dir missing: '$HOME_DIR'"; exit 2; }

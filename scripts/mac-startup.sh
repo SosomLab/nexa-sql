@@ -3,7 +3,7 @@
 #   ② settle초까지 CPU(ms) ③ footprint · RSS · 스레드 를 재고 중앙값. 빌드 직후 첫 실행은 버린다(26 §7-5).
 # 사용: scripts/mac-startup.sh -H <home> -n 5 -s 3 [-a Local] [-e <exe>] [-t tag]
 set -u
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"; . "$ROOT/scripts/mac-common.sh"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) . "$ROOT/scripts/win-common.sh";; *) . "$ROOT/scripts/mac-common.sh";; esac
 EXE="$ROOT/target/release/nexa-sql"; HOME_DIR=""; RUNS=5; SETTLE=3; ARGS=""; TAG=startup
 while getopts "e:H:n:s:a:t:" o; do case $o in e) EXE=$OPTARG;; H) HOME_DIR=$OPTARG;; n) RUNS=$OPTARG;; s) SETTLE=$OPTARG;; a) ARGS=$OPTARG;; t) TAG=$OPTARG;; esac; done
 [ -d "$HOME_DIR" ] || { echo "home dir missing: '$HOME_DIR'"; exit 2; }

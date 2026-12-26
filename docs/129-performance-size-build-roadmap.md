@@ -179,7 +179,7 @@ scripts/perf.sh --level full      # quick + 큰 파일(6 · 20 · 65 MB) · 누�
 | CLI | `cli.sqlite.{100k,200}_wall_min_ms` · `cli.version_wall_min_ms` | ms · lower |
 | 누수 | `mem.leak.open6m_mb_per_cycle` | MB/cycle · lower |
 | 빌드(full) | `build.incr.{bin_leaf,i18n,settings,core,nexa_ctl}_s` · `build.edit.{bin_leaf,i18n,i18n_add,i18n_area_add}_s` · `build.{test_norun,clippy_tests}_s` | s · lower · `i18n_add` = b74b799f 추가 · 기준선 없음(NOBASE · 갱신 = 사용자 확인 뒤) |
-| 환경 | `env.display_retina` · `env.load1_x100` · `env.calib_cpu_us` | info |
+| 환경 | `env.display_retina` · `env.load1_x100`(macOS) · `env.cpu_busy_pct`(Windows) · `env.calib_cpu_us` | info |
 
 ### 3-5. 언제 다시 재는가
 
@@ -195,6 +195,40 @@ scripts/perf.sh --level full      # quick + 큰 파일(6 · 20 · 65 MB) · 누�
 - 수치는 **값 · 단위 · 판 · OS · 커밋 · 날짜**를 한 줄에.
 - 기준선 날짜가 90일 넘거나 그 영역에 큰 변경(위 full 조건)이 있었으면 `묵음` → 다음 full에서 갱신 후보.
 - 문서 본문의 옛 수치는 지우지 않고 `(종전 · <날짜>)`로 내려 두고 새 값을 위에.
+
+### 3-7. Windows 부품(12-26 · T-545 ③)
+
+`scripts/perf.sh`가 Windows(Git Bash)에서도 같은 명령 · 같은 지표 키로 돈다. OS마다 다른 조각은 이름이 같은 함수로 나눴다 = `scripts/mac-common.sh` ↔ `scripts/win-common.sh`(+ 조회기 `scripts/lib/win-proc.py`). 기동 · 누수 스크립트(`mac-startup.sh` · `mac-leak.sh`)는 이름만 mac이고 두 OS가 함께 쓴다.
+
+| 지표 | Windows에서 무엇을 재는가 | macOS와 다른 점 |
+|---|---|---|
+| `mem.*_foot_mb` · `mem.rows100k.*_mb` | **Private Bytes** — 앱의 `mem.dump` footprint와 같은 정의(`memstat.rs`) | 작업 관리자의 "메모리"(개인 작업 집합)보다 조금 크다(10만 행 안정 때 40.7 대 38.6 MB) |
+| `*_rss_mb` | 워킹 셋 | 같은 뜻 |
+| `start.*.cpu3s_*` | 커널 + 사용자 시간 | OS 눈금 15.6 ms = 한 눈금이 10 %를 넘는다 |
+| `size.*.{text,const,unwind}_bytes` | PE 섹션 `.text` · `.rdata` · `.pdata` | 되감기 자료 일부(`.xdata`)가 `.rdata`에 합쳐져 `const`에 든다 |
+| `env.cpu_busy_pct` | 재기 직전 2초의 전체 CPU 사용률 | macOS의 `env.load1_x100` 자리(Windows에는 부하 평균이 없다) |
+
+- **안 나오는 지표** = `env.display_retina` · `env.load1_x100`(대응하는 값이 없음) · `start.phase.{app,event_loop,theme}_ms`(10 ms 미만 구간은 싣지 않는 기존 규칙).
+- **OS끼리 값을 견주지 않는다**: 화면 배율(여기 1 · macOS 기준선 2) · 메모리 정의 · CPU가 모두 다르다. 후퇴 판정은 같은 OS의 기준선으로만.
+- **반복 수(Windows)** = 기동 15회 · 7~15 ms짜리 CLI 60회 · 눈금 25회 × 2. 성능 · 효율 코어가 섞인 CPU라 macOS 횟수로는 최솟값이 모이지 않았다(기동 첫 프레임 5회 = 75 ↔ 92 ms · 15회 = 89 ↔ 94 ms · `nsql --version` 10회 = 7.2 ↔ 9.8 ms).
+- **허용 폭(Windows · 제안값 · 사용자 확인 대기)** = 기동 시간 ±25 % · CPU 시간 ±40 % · 팔레트와 `query.100k.frame_max_ms` ±50 % · `open.2m.fill_ms` ±100 % · `cli.sqlite.200` ±30 % · 나머지는 공통값. 같은 판을 되풀이해 잰 폭에서 정했다. **폭 안의 후퇴(예: 팔레트 1.4배)는 잡지 못한다** — 좁히려면 한 번만 재는 단계를 되풀이하게 고쳐야 한다.
+
+**첫 기준선** `perf/baseline-windows.tsv` = 70 지표 · quick · 헤드리스 · Windows 10 22H2(19045) · i5-1235U(12 스레드) · 화면 1대 배율 1 · Release lite 1dd49eb6 · 2026-12-26.
+
+| 지표 | 기준선 | 대조 1 | 대조 2 |
+|---|---|---|---|
+| `size.gui_bytes` / `size.cli_bytes` | 30,239,232 / 12,487,168 | 같음 | 같음 |
+| `start.login.paint_min_ms` / `start.conn.paint_min_ms` | 79 / 80 | 88 / 80 | 80 / 75 |
+| `start.floor.paint_min_ms`(빈 창) / `over_floor` | 14 / 65 | 17 / 71 | 16 / 64 |
+| `mem.login.idle_foot_mb` / `mem.conn.idle_foot_mb` | 13.0 / 11.4 | 13.0 / 11.4 | 13.0 / 11.4 |
+| `mem.open2m_foot_mb` | 21.8 | 21.7 | 21.8 |
+| `mem.rows100k` 전 / 안정 / 줄인 뒤 | 11.6 / 40.8 / 12.5 | 11.6 / 40.8 / 12.6 | 11.5 / 40.7 / 12.4 |
+| `query.100k.fetch_ms`(참고) | 47.1 | 51.6 | 53.4 |
+| `cli.sqlite.100k_wall_min_ms` / `cli.version_wall_min_ms` | 314.3 / 8.2 | 286.3 / 7.1 | 286.2 / 6.7 |
+| 눈금 `env.calib_cpu_us` | 35,846 | ×0.95 | ×0.93 |
+
+- 대조 두 번 = REGRESS 0 · NOISY 0(`target/perf/win-b0` · `win-b1` · `win-b2`). `palette.*`만 다시 쟀다(`win-pal`): 첫 값 `open_build` 36.7 ms가 다른 실행(11~22 ms)과 동떨어져 느려져도 못 잡게 되므로 11.25 ms로 바꿨다 · 대조 `win-pal2` PASS.
+- **아직 안 잰 것** = `--level full`(큰 파일 · 누수 · 빌드 시간) · 실제 창(`--visible`) · 배율이 1보다 큰 화면 · 고친 뒤의 macOS 실행(`bash -n`과 분기 읽기로만 확인).
 
 ## 4. 실행 파일 크기와 분리
 
@@ -388,7 +422,7 @@ mid-s 정의 = 전역 `opt-level="s"` + 다음 14개만 3: nexa-sql · nsql-cli 
 
 | 순서 | T | 조각 | 지표 키 → 목표 | 크기 | 선행 · 결정 |
 |---|---|---|---|---|---|
-| R0 | T-545 | `scripts/perf.sh` + 기준선(mac) + 이 문서 · 허용 편차 조정(기준선 3회 뒤) · Linux · Windows 부품 연결 · CI size 대조 · ✓ 12-20 `--only` 갱신이 `env.*` 줄을 덮어쓰지 않게(3ebc1bf2) | 흐름이 3-OS에서 돈다 | 중 | 진행 중(✓ 12-20 시간 재측 = 후퇴 없음 · 남음 = Linux · Windows · CI size · 조회 전 덤프 시각 · 기준선 갱신 = 사용자) |
+| R0 | T-545 | `scripts/perf.sh` + 기준선(mac) + 이 문서 · 허용 편차 조정(기준선 3회 뒤) · Linux · Windows 부품 연결 · CI size 대조 · ✓ 12-20 `--only` 갱신이 `env.*` 줄을 덮어쓰지 않게(3ebc1bf2) · ✓ 12-26 Windows 부품 + 첫 기준선(§3-7) | 흐름이 3-OS에서 돈다 | 중 | 진행 중(✓ 12-20 시간 재측 = 후퇴 없음 · 남음 = Linux · Windows full · CI size · 조회 전 덤프 시각 · 기준선 갱신 = 사용자) |
 | R1 ✅ | T-546 | 기동 `resumed` 구간 계측 + 빈 창 바닥 측정 — **끝(f6545bd7 · §1-1-a)** = 바닥 293 ms(실제 창) · 207 ms(헤드리스) | `start.floor.*` · `start.login.over_floor_ms` ≤ 150(D-580 · 실제 창 +112~130 = OK) · 남음 = Windows · Linux 바닥 | 소 | ✓ D-580 |
 | R2 ✅ | T-547 | **적용됨(5b29d1a2 · D-579 ①)** · `wat` 끄기(S1) | 실제 GUI 24,364,936 → 23,891,760 B(−473,176 · −1.9 %) · CLI 불변(변형 실측 −605 KB보다 작은 까닭 = 새 프로필에서 `wast`가 이미 s) · 변형 값 `size.gui_bytes` −605 KB [실측 변형] · .wat 로드 불가 확인 | 소 | D-336a |
 | R3 ✅ | T-548 | **적용됨(c6caf36e · D-578 · §4-2-c)** — GUI −13.8 % · CLI −22.7 % · 시간 REGRESS 0 · **끝(12-06)** = 71 A~G ✓(12-04) · Windows · Linux 크기 ✓(v0.12.0 3-OS 설치본 −10.6~−14.5 %) · 남은 선택지 = 드라이버 디코드 · 중간안 mid-s(새 조각이 필요하면 새 T-번호) | `size.gui_bytes` −3.95 MB · `size.cli_bytes` −3.10 MB [실측 변형 · strip 뒤] · full 속도 REGRESS 0 · 71 A~G | 소 | D-332 · 사용자 |

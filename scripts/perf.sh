@@ -7,7 +7,7 @@
 #   scripts/perf.sh --level quick          # 크기 · 기동 · 2 MB 열기 · 10만 행(조회 구간 + 메모리 4시점) · CLI wall  (≈ 10분 + 첫 Release 빌드)
 #   scripts/perf.sh --level full           # quick + 큰 파일(6 · 20 · 65 MB) · 누수 주기 · 빌드 시간(증분 · 전체 --timings)
 #   옵션: --no-build(있는 Release lite를 그대로 쓴다) · --only <단계,…>(size,startup,scenario,palette,memory,cli,build) ·
-#         --update-baseline(이번 값으로 기준선을 쓴다) · --runs <N>(기동 반복 · 기본 quick 5 / full 10) · --out <폴더> ·
+#         --update-baseline(이번 값으로 기준선을 쓴다) · --runs <N>(기동 반복 · 기본 quick 5 / full 10 · Windows 15) · --out <폴더> ·
 #         --lite-dir <폴더>(그 폴더의 nexa-sql · nsql · SQLite 확장을 잰다 = 프로필 변형 비교 · 빌드 안 함)
 # 원칙:
 #   · 측정 대상 = **Release lite**(배포하는 판 · D-363) — 전용 폴더 target/lite에 빌드하고 거기 exe를 그대로 쓴다(target/release를 건드리지 않는다).
@@ -27,15 +27,21 @@ while [ $# -gt 0 ]; do case "$1" in
 case "$LEVEL" in quick|full) ;; *) echo "--level quick|full"; exit 2;; esac
 case "$(uname -s 2>/dev/null)" in
   Darwin) OS=macos;; Linux) OS=linux;; MINGW*|MSYS*|CYGWIN*) OS=windows;; *) OS=other;; esac
-if [ "$OS" != macos ]; then
-  # 지금은 macOS 판만 있다(12-03 첫 판) — Linux · Windows는 같은 지표 키로 `linux-*.sh` · `win-*.ps1` 부품을 이어 붙이는 것이 남은 일(docs/129 §6).
+EXE=""
+if [ "$OS" = windows ]; then
+  # Git Bash의 `/d/…` 꼴은 앱이 읽지 못한다(기동 명령 · 설정 폴더) → 저장소 경로를 `D:/…`로.
+  EXE=.exe; ROOT="$(cygpath -m "$ROOT")"
+elif [ "$OS" != macos ]; then
+  # macOS(12-03) · Windows(12-26) 판이 있다 — Linux는 같은 함수 이름의 공용 조각(mac-common.sh · win-common.sh의 짝)을 이어 붙이는 것이 남은 일(docs/129 §6).
   echo "perf.sh: 이 OS($OS)의 측정 부품 연결은 아직 없다 — macOS에서 돌리거나 기존 ${OS}-perf-all 스크립트를 쓴다(docs/129 §6)"; exit 2
 fi
-. "$ROOT/scripts/mac-common.sh"
+case "$OS" in windows) . "$ROOT/scripts/win-common.sh";; *) . "$ROOT/scripts/mac-common.sh";; esac
 . "$ROOT/scripts/lib/board.sh"
 . "$ROOT/scripts/lib/pyhere.sh"
-[ -z "$RUNS" ] && { [ "$LEVEL" = full ] && RUNS=10 || RUNS=5; }
+# Windows = 15회(12-26 실측: 5회의 최솟값은 같은 판에서 75 ↔ 92 ms로 갈렸고 15회는 89 ↔ 94 ms · 한 번이 3초라 +1분 남짓).
+[ -z "$RUNS" ] && { if [ "$OS" = windows ]; then RUNS=15; elif [ "$LEVEL" = full ]; then RUNS=10; else RUNS=5; fi; }
 STAMP=$(date +%Y%m%d-%H%M%S); OUT="${OUT:-$ROOT/target/perf/$STAMP}"; mkdir -p "$OUT"
+[ "$OS" = windows ] && OUT="$(cygpath -m "$(cd "$OUT" && pwd)")"
 SUM="$OUT/summary.txt"; MET="$OUT/metrics.tsv"; : > "$MET"
 # ★ 기본 = 헤드리스(사용자 12-04 "자꾸 포커스가 이동해서 다른 작업을 할 수가 없어"): 앱 자체 헤드리스(`NSQL_HEADLESS=1` · D-436 —
 #   창이 화면에 뜨지 않고 Dock · 활성화 · 포커스 · 입력과 분리 · 첫 프레임은 앱이 스스로 그린다)로 띄운다. 실제 창으로 재려면
@@ -44,10 +50,10 @@ SUM="$OUT/summary.txt"; MET="$OUT/metrics.tsv"; : > "$MET"
 if [ "$VISIBLE" = 1 ]; then MODE=visible; BASE="$ROOT/perf/baseline-$OS-visible.tsv"; unset NSQL_HEADLESS NSQL_NO_ACTIVATE
 else MODE=headless; BASE="$ROOT/perf/baseline-$OS.tsv"; export NSQL_HEADLESS=1 NSQL_NO_ACTIVATE=1; fi
 # `--lite-dir <폴더>` = 다른 폴더의 Release 판을 잰다(프로필 변형 비교용 · 빌드하지 않는다 · 기준선은 고치지 않는 것이 보통).
-LITE="${LITE_DIR:-$ROOT/target/lite/release}"; case "$LITE" in /*) ;; *) LITE="$ROOT/$LITE";; esac
-APP="$LITE/nexa-sql"; NSQL="$LITE/nsql"
+LITE="${LITE_DIR:-$ROOT/target/lite/release}"; case "$LITE" in /*|[A-Za-z]:*) ;; *) LITE="$ROOT/$LITE";; esac
+APP="$LITE/nexa-sql$EXE"; NSQL="$LITE/nsql$EXE"
 DATA="$ROOT/target/perf/data"; mkdir -p "$DATA"
-HOME_DIR=$(mktemp -d "${TMPDIR:-/tmp}/nsql-perf-XXXXXX")
+HOME_DIR=$(mktemp -d "${TMPDIR:-/tmp}/nsql-perf-XXXXXX"); [ "$OS" = windows ] && HOME_DIR="$(cygpath -m "$HOME_DIR")"
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null); DIRTY=$(git status --porcelain 2>/dev/null | grep -c .)
 BID="perf-$STAMP"; SES="${BOARD_SESSION:-협업}"
 FAILN=0; NOTE=""
@@ -65,12 +71,12 @@ cleanup() {
 trap cleanup EXIT
 
 # ── 0. 조용한 기계인가 ───────────────────────────────────────────────────────────────────────────
-BUSY=$(pgrep -fl 'cargo (build|test|clippy|check)|rustc ' 2>/dev/null | grep -vc "perf.sh")
+BUSY=$(busy_builds)
 if [ "${BUSY:-0}" -gt 0 ] && [ "$FORCE" = 0 ]; then
   echo "perf.sh: 다른 빌드가 돌고 있다(cargo/rustc ${BUSY}개) — 측정이 흔들린다. 끝난 뒤 다시 돌리거나 --force"; exit 3
 fi
 [ "${BUSY:-0}" -gt 0 ] && NOTE="$NOTE busy=$BUSY"
-RUNNING=$(pgrep -f "$ROOT/target/(debug|release|lite/release)/nexa-sql" 2>/dev/null | wc -l | tr -d ' ')
+RUNNING=$(running_apps "$ROOT")
 [ "${RUNNING:-0}" -gt 0 ] && NOTE="$NOTE app-running=$RUNNING"
 board start "$BID" "$SES" "perf --level $LEVEL${ONLY:+ --only $ONLY}" "$([ "$LEVEL" = full ] && echo 60 || echo 15)" >/dev/null 2>&1
 
@@ -119,10 +125,7 @@ prep_home() {
   # 창 크기를 고정한다 — 창 표면이 메모리의 가장 큰 몫이라(12-03 실측: 유휴 19.8 MB · 결과를 띄우면 79.3 MB) 창 크기 · 디스플레이 배율이
   #   다르면 값이 비교되지 않는다. 배율은 고칠 수 없으므로 지표로 함께 적는다(env.display_scale · 기준선과 다르면 메모리 판정은 참고).
   printf 'ui.lang=en\ndemo.prompted=on\nproject.autosave=off\nwindow.main_size=1400,900\n' > "$HOME_DIR/settings.conf"
-  local scale; scale=$(system_profiler SPDisplaysDataType 2>/dev/null | grep -c 'Retina')
-  m env.display_retina "$([ "${scale:-0}" -gt 0 ] && echo 1 || echo 0)" flag
-  # 기계 부하(1분 평균 × 100) — 판정하지 않는다. 시간 지표가 흔들렸을 때 원인을 가르는 데 쓴다.
-  m env.load1_x100 "$(sysctl -n vm.loadavg 2>/dev/null | awk '{printf "%d", $2 * 100}')" count
+  env_metrics   # 화면 · 기계 부하(OS별 · 판정하지 않는 참고 지표)
   "$NSQL" conn add Local "sqlite:$HOME_DIR/local.sqlite" -d sqlite --no-prompt >/dev/null 2>&1 || { echo "프로필 Local 만들기 실패"; return 1; }
   # 빌드 직후 첫 실행은 버린다(디스크 캐시 · 서명 검사 · 26 §7-5).
   #   ★ 이 실행으로 **모니터 목록도 읽어 창을 한 모니터에 고정한다**(12-04 실측): 모니터가 둘(배율 2 · 1)이면 새 창이 "그때 쓰고 있던"
@@ -146,8 +149,9 @@ prep_home() {
 #   → 고정된 연산(perl 정수 합 300만 번)의 가장 빠른 소요를 **눈금**으로 함께 잰다. 기준선의 눈금과 10 % 넘게 다르면 시간 지표의
 #     REGRESS · BETTER는 믿지 않는다(`NOISY`로 내린다 · 크기 · 메모리 판정은 그대로). 시작과 끝에 재어 작은 쪽.
 calib() {
-  local best=999999 v i
-  for i in 1 2 3 4 5 6 7; do
+  local best=999999 v i n=7
+  [ "$OS" = windows ] && n=25   # 성능 · 효율 코어가 섞인 CPU에서 7회의 최솟값은 33 ↔ 39 ms로 흔들렸다(12-26)
+  for i in $(seq 1 $n); do
     v=$(perl -MTime::HiRes=time -e '$t=time; $s=0; $s+=$_ for 1..3000000; printf "%d", (time-$t)*1000000')
     [ "$v" -lt "$best" ] && best=$v
   done
@@ -159,14 +163,11 @@ CAL1=$(calib)
 s_size() {
   local b
   for b in nexa-sql:gui nsql:cli; do
-    local f="$LITE/${b%%:*}" k=${b##*:}
+    local f="$LITE/${b%%:*}$EXE" k=${b##*:}
     [ -f "$f" ] || { echo "없음: $f"; return 1; }
-    m "size.${k}_bytes" "$(stat -f %z "$f")" bytes
-    # 섹션(구간): 코드 · 상수 · 되감기 표(unwind 비용) — `size -m`의 Mach-O 섹션 바이트.
-    size -m "$f" 2>/dev/null | awk -v k="$k" '
-      /Section __text:/ {t+=$3} /Section __const:/ {c+=$3} /Section __cstring:/ {c+=$3}
-      /Section __eh_frame:/ {e+=$3} /Section __gcc_except_tab:/ {e+=$3} /Section __unwind_info:/ {e+=$3}
-      END { printf "size.%s.text_bytes\t%d\tbytes\t1\t\nsize.%s.const_bytes\t%d\tbytes\t1\t\nsize.%s.unwind_bytes\t%d\tbytes\t1\t\n", k, t, k, c, k, e }' >> "$MET"
+    m "size.${k}_bytes" "$(fsize "$f")" bytes
+    # 섹션(구간): 코드 · 상수 · 되감기 표(unwind 비용) 바이트 — 무엇을 세는지는 OS별(docs/129 §3-7).
+    bin_sections "$f" | awk -v k="$k" 'NF==3 { printf "size.%s.text_bytes\t%d\tbytes\t1\t\nsize.%s.const_bytes\t%d\tbytes\t1\t\nsize.%s.unwind_bytes\t%d\tbytes\t1\t\n", k, $1, k, $2, k, $3 }' >> "$MET"
   done
   echo "크기 기록"
 }
@@ -213,7 +214,7 @@ s_startup() {
   done
   # ★ 빈 창 바닥(T-546 · 12-04): 같은 판의 winit · softbuffer로 아무것도 없는 창을 띄워 첫 프레임까지 — 이 OS가 요구하는 최소 비용.
   #   앱 값(start.login.*_min_ms)에서 이것을 뺀 것이 우리가 줄일 수 있는 몫이다. 판정하지 않는 참고 지표(가장 빠른 실행).
-  local fl="$LITE/examples/bare_window"
+  local fl="$LITE/examples/bare_window$EXE"
   if [ -x "$fl" ]; then
     local i k v; : > "$OUT/floor.txt"
     for i in $(seq 1 "$RUNS"); do NSQL_FLOOR_SIZE=1400,900 "$fl" 2>&1 | grep '^\[floor\]' >> "$OUT/floor.txt"; sleep 0.3; done
@@ -349,17 +350,19 @@ s_memory() {
 
 # ── 5. CLI(프로세스 wall · 하네스 오버헤드 없는 cli-wall.py) ───────────────────────────────────────
 s_cli() {
-  local f k out
+  local f k out n=12 sn=12
+  [ "$OS" = windows ] && sn=62   # 7~15 ms짜리 짧은 실행은 10회의 최솟값이 7.2 ↔ 9.8 ms로 갈렸다(12-26) → 60회(1초 남짓)
+  _pyhere_find   # 실제 실행 파일(Windows의 python3는 .bat 래퍼라 그 비용이 값에 섞인다)
   for f in rows100k:100k rows200:200; do
-    k=${f##*:}
-    out=$(python3 "$ROOT/scripts/cli-wall.py" -n 12 -w 2 -- "$NSQL" run -c Local "$DATA/${f%%:*}.sql"); echo "cli.$k $out"
-    m "cli.sqlite.${k}_wall_ms" "$(echo "$out" | sed -n 's/.*med=\([0-9.]*\).*/\1/p')" ms 10 "$(echo "$out" | sed -n 's/.*min=\([0-9.]*\) .*max=\([0-9.]*\) .*/\1~\2/p')"
-    m "cli.sqlite.${k}_wall_min_ms" "$(echo "$out" | sed -n 's/.*min=\([0-9.]*\).*/\1/p')" ms 10
+    k=${f##*:}; [ "$k" = 200 ] && n=$sn
+    out=$("$NSQL_PYTHON" "$ROOT/scripts/cli-wall.py" -n $n -w 2 -- "$NSQL" run -c Local "$DATA/${f%%:*}.sql"); echo "cli.$k $out"
+    m "cli.sqlite.${k}_wall_ms" "$(echo "$out" | sed -n 's/.*med=\([0-9.]*\).*/\1/p')" ms $((n - 2)) "$(echo "$out" | sed -n 's/.*min=\([0-9.]*\) .*max=\([0-9.]*\) .*/\1~\2/p')"
+    m "cli.sqlite.${k}_wall_min_ms" "$(echo "$out" | sed -n 's/.*min=\([0-9.]*\).*/\1/p')" ms $((n - 2))
   done
   # 버전 한 줄(가장 짧은 실행 = 프로세스 시작 비용).
-  out=$(python3 "$ROOT/scripts/cli-wall.py" -n 12 -w 2 -- "$NSQL" --version)
-  m cli.version_wall_ms "$(echo "$out" | sed -n 's/.*med=\([0-9.]*\).*/\1/p')" ms 10
-  m cli.version_wall_min_ms "$(echo "$out" | sed -n 's/.*min=\([0-9.]*\).*/\1/p')" ms 10
+  out=$("$NSQL_PYTHON" "$ROOT/scripts/cli-wall.py" -n $sn -w 2 -- "$NSQL" --version)
+  m cli.version_wall_ms "$(echo "$out" | sed -n 's/.*med=\([0-9.]*\).*/\1/p')" ms $((sn - 2))
+  m cli.version_wall_min_ms "$(echo "$out" | sed -n 's/.*min=\([0-9.]*\).*/\1/p')" ms $((sn - 2))
 }
 
 # ── 6. 빌드 시간(full만) — 개발 주기의 실제 비용: 허리 파일을 건드린 뒤 Debug 증분 빌드 ─────────────
@@ -494,7 +497,7 @@ step() {
 s_prep() { gen_data && prep_home; }
 for s in "${PLAN[@]}"; do step "$s" "s_$s"; done
 
-CAL2=$(calib); CAL=$([ "$CAL2" -lt "$CAL1" ] && echo "$CAL2" || echo "$CAL1"); m env.calib_cpu_us "$CAL" us 14 "$CAL1~$CAL2"
+CAL2=$(calib); CAL=$([ "$CAL2" -lt "$CAL1" ] && echo "$CAL2" || echo "$CAL1"); m env.calib_cpu_us "$CAL" us "$([ "$OS" = windows ] && echo 50 || echo 14)" "$CAL1~$CAL2"
 
 # ── 판정: 기준선 대조 ───────────────────────────────────────────────────────────────────────────
 #   기준선 칸 = 키 · 값 · 단위 · 허용(%) · 방향(lower|higher|info) · 판 · 커밋 · 날짜. `info` = 판정하지 않는 참고 지표.
@@ -502,6 +505,12 @@ CAL2=$(calib); CAL=$([ "$CAL2" -lt "$CAL1" ] && echo "$CAL2" || echo "$CAL1"); m
 # 키별 예외가 먼저다 — `nsql --version`은 10 ms 아래라 1 ms 흔들림이 15 %를 넘는다(사용자 12-05 = 30 %).
 tol_of() {
   case "${2:-}" in cli.version_wall_min_ms) echo 30; return;; esac
+  # Windows(12-26 · 같은 판 네 번의 폭에서 정함 · docs/129 §3-7): CPU 시간은 OS 눈금이 15.6 ms라 한 눈금 = 10 %를 넘고,
+  #   열기 · 팔레트 · 프레임 최댓값은 한 번만 재는 2~40 ms짜리라 폭이 크다.
+  if [ "$OS" = windows ]; then
+    case "${2:-}" in start.*.cpu3s_min_ms) echo 40; return;; start.*_min_ms) echo 25; return;;
+      open.2m.fill_ms) echo 100; return;; palette.*_ms|query.100k.frame_max_ms) echo 50; return;; cli.sqlite.200_wall_min_ms) echo 30; return;; esac
+  fi
   case "$1" in bytes) echo 2;; MB) echo 10;; MB/cycle) echo 200;; s) echo 25;; count) echo 0;; *) echo 15;; esac
 }
 if [ "$UPDATE" = 1 ]; then
@@ -551,7 +560,7 @@ fi
   # 기준선에는 있는데 이번에 재지 못한 지표(같은 수준에서 기대되는 것만 알 수 없으므로 전부 적는다).
   #   ★ `--only`로 일부 단계만 돌려도 **그 단계에 속한 지표**는 본다(12-05 — 종전에는 `--only`면 이 검사가 통째로 꺼져,
   #   `--only build`에서 탐침이 깨진 `build.edit.i18n_add_s`가 조용히 빠졌다). 지표 → 단계 = 열쇠의 머리(`stage_of_key`).
-  stage_of_key() { case "$1" in size.*) echo size;; start.*) echo startup;; palette.*) echo palette;; open.*|mem.open*) echo scenario;;
+  stage_of_key() { case "$1" in size.*) echo size;; start.*|mem.login.*|mem.conn.*) echo startup;; palette.*) echo palette;; open.*|mem.open*) echo scenario;;
     mem.*|query.*) echo memory;; cli.*) echo cli;; build.*) echo build;; *) echo "";; esac; }
   if [ -f "$BASE" ]; then
     awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen) {print $1}' "$MET" "$BASE" | while read -r k; do
