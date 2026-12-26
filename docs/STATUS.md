@@ -8,6 +8,7 @@
 > - **게시** = APT · RPM 0.15.2 ✓ · homebrew 0.15.2 ✓(homebrew.yml 51917502238 · attempt 1 · 탭 커밋 6e838c4) · winget PR #517848 **OPEN**(자동 검증 통과 · 병합 대기 · 12-26 18:37 확인) · choco 0.15.2 **Approved**(12-26T08:29Z)
 > - **다음 첫 일** = ① winget 병합 확인 ② 사용자 실기 10항목([journal §6](journal/2026-12-26.md) · 설치본으로 가능)
 > - **사용자 결정 대기** = [journal §5](journal/2026-12-26.md)의 여섯(홈 폴더 뜻 통일 · 경로 구분자 표시 · `boundary-ok` 방침 · grid-edit 프로필 사본 삭제 · Windows 성능 허용 폭 · 팔레트 첫 열기 시간의 판정)
+> - **릴리스 뒤 개발분** = T-345 ⏳ bc4dfbc3(CLI 접속 전 빠른 판정 · SSH 터널 접속이 "서버에 닿지 않음"으로 막히던 결함 수정 · 노트 재료 = [journal §10](journal/2026-12-26.md))
 > - **남은 확인** = 고친 perf.sh의 macOS 실행 · 실서버 ODBC 한글 표 이름 · Db2 실서버 · 12-25 블록의 사용자 실기
 
 > ★ **12-25 · v0.15.1 공개 · 게시 · 다음 세션 시작점**([journal 12-25 §4](journal/2026-12-25.md)) = 공개 판 = **v0.15.1**(패치 · lite · drivers-v0.1.21 그대로 · 2026-12-24T18:21:14Z · Latest · 태그 74ab1acf) · 내용 = T-581 결함 넷 + T-582 결과 탭 로컬 변수("로컬 변수 보기" 목록 창) · 게이트 = 시험 811/0/6 · V1 1217/10 → 덤프 줄 순서 복구(e4d46aeb) 뒤 실패 시나리오 재통과 74/0 · perf REGRESS 0 · check-3os 전체 ✓ · ci 51632698333 ✓ · integration 51632698311 ✓ · release.yml 51637070024 ✓(attempt 2) · 게시 = APT · RPM 0.15.1 ✓ · winget **PR #516508 MERGED**(12-24T19:25Z) · choco **0.15.1 Approved**(12-24T20:11Z · 0.15.0도 승인 확인) · homebrew ✓ = **게시 넷 완료** · 실제 설정 Debug PID 64037 · **다음** = 사용자 실기(로컬 변수 창 · Oracle 내보내기 · Windows 클립보드 이미지 · 그리드 드래그)

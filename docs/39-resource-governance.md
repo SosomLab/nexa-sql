@@ -80,6 +80,7 @@
 | CLI `nsql run --live` 두 번째 접속(Oracle · 11-04) | 로그인 1 + 위와 같은 폴링 | `--live` 플래그를 준 실행만 · 스크립트 끝 = 마지막 1회 뒤 닫음 | — | — | — | `nsql-cli cmd_run` |
 | 탐색기 메타 세션(접속마다 세션 1) | 1 | `explorer.visible`(숨김 = 세션 안 엶 · 신설 규칙) | 켬 | 켬 | 숨김 | `Explorer::connect` |
 | 탐색기 메타 세션 **서버당 1**(DR-34 · 52 §2-2 · 그 서버에 붙은 세션 ≥1이면 유지 · 0이면 접속만 닫고 트리 유지) | 서버 수 · 유휴 회수 | `session.idle_secs`(메타 세션 유휴 닫기 · 다음 요청 때 재개) · `explorer.visible` | — | — | — | `ExplorerSet::sync_refs` · `suspend_if_idle` |
+| CLI 접속 전 빠른 판정(SYN 1 · 12-26 T-345) | 접속 시도당 1(사용자 명령 안) · 해석용 짧은 스레드 1 | `probe.timeout_ms`(상한 · 끄는 키 없음) | — | — | — | `nsql-cli precheck_reachable` |
 | 동작 직전 생존 판정(SYN 1 · 53) | 마지막 성공 뒤 60s | `probe.stale_secs`(0 = 신호등 조건만) · `probe.timeout_ms` | — | — | — | `worker::ensure_alive` |
 | 탐색기 메타 가드 SYN(T-313 ① · 10-08 · 107 §6) | 카탈로그 요청당 최대 1(직전 오류·드라이버 힌트·`probe.stale_secs` 뒤에만 · 정상 운용 0회) | `probe.stale_secs` · `probe.timeout_ms` · 호출 상한 HIDDEN `meta.call_timeout_secs`(0 = `explorer.timeout` 15 s · 전경 요청만 · 배경 스레드 제외) | — | — | — | — |
 | OS 네트워크 변경 감시 `netwatch`(T-313 ⑤ · 10-09 Windows · 10-10 macOS · **10-11 Linux** T-321) | Windows iphlpapi(스레드 0 · OS 콜백) · macOS SystemConfiguration · **Linux rtnetlink**(`RTMGRP_LINK`·IFADDR·ROUTE · 전용 스레드 `nexa-netwatch` 1 · `poll` 대기 · 유휴 CPU 0) → 깃발 + 깨우기 · 1초 합치기 · 평소 비용 0(사건 없으면 아무것도 안 함) | `net.watch`(켬 · 다음 시작부터) · 끝점마다 다음 동작 전 SYN 1회까지 | — | — | — | — |
