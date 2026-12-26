@@ -254,6 +254,17 @@ impl ConnectSpec {
         None
     }
 
+    /// **직접 찔러 볼 수 있는** 끝점 — [`Self::endpoint`]와 같되 `?ssh=` 터널이 있으면 `None`.
+    /// 터널 접속의 서버는 배스천 뒤에 있어 이 PC에서 직접 닿지 않는 것이 보통이다 — 접속 전 빠른 판정(SYN)·신호등·생존 판정이
+    /// 원래 호스트를 찌르면 멀쩡한 접속을 "도달 불가"로 막는다(T-345 조사에서 발견).
+    #[must_use]
+    pub fn direct_endpoint(&self) -> Option<(String, u16)> {
+        if self.ssh.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            return None;
+        }
+        self.endpoint()
+    }
+
     pub fn parse(arg: &str) -> Result<ConnectSpec, String> {
         let mut s = strip_quotes(arg.trim()).trim().to_string();
         if s.is_empty() {
@@ -1375,6 +1386,14 @@ mod tests {
         );
         let pg = ConnectSpec::parse("postgres://u:p@h:5432/d").expect("pg");
         assert_eq!(pg.endpoint(), Some(("h".into(), 5432)));
+        assert_eq!(pg.direct_endpoint(), Some(("h".into(), 5432)));
+        // SSH 터널 = 직접 찌르지 않는다(끝점 자체는 그대로 · 빈 ssh 값은 터널 없음).
+        let mut tun = pg;
+        tun.ssh = Some("me@bastion".into());
+        assert_eq!(tun.endpoint(), Some(("h".into(), 5432)));
+        assert_eq!(tun.direct_endpoint(), None);
+        tun.ssh = Some("  ".into());
+        assert_eq!(tun.direct_endpoint(), Some(("h".into(), 5432)));
         assert_eq!(
             ConnectSpec::parse("sqlite:a.db")
                 .expect("sqlite")

@@ -63,7 +63,8 @@ impl Target {
         ) {
             return Some(Target::File(spec.database.clone().unwrap_or_default()));
         }
-        spec.endpoint()
+        // SSH 터널 접속 = 직접 찌를 끝점 없음(신호등이 거짓 빨강이 되지 않게 · T-345).
+        spec.direct_endpoint()
             .map(|(host, port)| Target::Tcp { host, port })
     }
 }

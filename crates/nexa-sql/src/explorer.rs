@@ -1507,6 +1507,8 @@ fn meta_liveness() -> (Duration, Duration, bool, u64) {
 /// 스펙의 끝점 `host:port`(파일 방언 = None).
 fn ep_of(spec: Option<&ConnectSpec>) -> Option<(String, u16)> {
     let s = spec?;
+    // SSH 터널 접속은 직접 찌르지 않는다(T-345 · `ConnectSpec::direct_endpoint`와 같은 이유).
+    s.direct_endpoint()?;
     Some((s.host.clone()?, s.port?))
 }
 
@@ -2395,6 +2397,10 @@ fn meta_thread(
 
 /// 접속 전 빠른 판정(호스트:포트 TCP · 상한 = `probe.timeout_ms` — 종전 고정 2 s · docs/107 P1 "≤ probe.timeout_ms" · 파일 방언은 해당 없음).
 fn reachable(spec: &ConnectSpec, timeout: Duration) -> bool {
+    // SSH 터널 접속 = 원래 호스트는 직접 닿지 않는 것이 정상 → 판정 없이 통과(T-345).
+    if spec.direct_endpoint().is_none() {
+        return true;
+    }
     match (&spec.host, spec.port) {
         (Some(h), Some(p)) => {
             crate::probe::probe_once(h, p, timeout, false, Duration::ZERO)

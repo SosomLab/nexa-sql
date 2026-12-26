@@ -50,6 +50,8 @@ nsql-bookmarks.workspace = true
 nsql-license.workspace = true
 # ★ T-166 E8(11-05): `nsql ext check/pack/verify/list`.
 nsql-ext.workspace = true
+# ★ T-345: 접속 전 빠른 판정(`nsql_net::probe_host` · nsql-drivers가 이미 끌어오는 크레이트).
+nsql-net.workspace = true
 
 [dev-dependencies]
 # T-47 `--timing=json` 시험이 출력 JSON을 되읽는다.

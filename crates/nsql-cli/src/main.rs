@@ -443,6 +443,7 @@ fn opener(default_dialect: Dialect, no_prompt: bool) -> Opener {
     apply_driver_switches();
     Box::new(
         move |spec: &ConnectSpec| -> Result<Box<dyn Session>, DbError> {
+            precheck_reachable(spec)?;
             if !password_missing(spec, default_dialect) {
                 return nsql_drivers::open_auto(spec, default_dialect, &mut driver_progress);
             }
@@ -461,6 +462,32 @@ fn opener(default_dialect: Dialect, no_prompt: bool) -> Opener {
             r
         },
     )
+}
+
+/// ★ 접속 전 빠른 판정(T-345 · GUI `worker`와 같은 규칙 · 26 §8): 끝점(host:port)에 TCP 접속 한 번(SYN 1 · 데이터 0 ·
+///   DNS 포함 상한 = `probe.timeout_ms`) — 닿지 않는 서버에 드라이버의 긴 접속 타임아웃(Oracle Thin 76 s 실측)을 기다리지 않는다.
+///   끝점이 없는 대상(파일 방언 · DSN만 · 포트 생략)과 SSH 터널 접속은 건너뛴다(`ConnectSpec::direct_endpoint`).
+///   비밀번호 프롬프트 · 드라이버 자동 설치보다 먼저 실패한다.
+fn precheck_reachable(spec: &ConnectSpec) -> Result<(), DbError> {
+    let Some((host, port)) = spec.direct_endpoint() else {
+        return Ok(());
+    };
+    let ms = settings_cached()
+        .ok()
+        .map_or(2000, |s| s.int("probe.timeout_ms"))
+        .clamp(100, 60_000) as u64;
+    let t = std::time::Instant::now();
+    nsql_net::probe_host(&host, port, std::time::Duration::from_millis(ms)).map_err(|_| DbError {
+        code: None,
+        message: nsql_i18n::tf(
+            Msg::ErrServerUnreachable,
+            &[
+                &format!("{host}:{port}"),
+                &t.elapsed().as_millis().to_string(),
+            ],
+        ),
+        position: None,
+    })
 }
 
 /// ★ D-350 접속 중 드라이버 자동 설치 진행 → stderr 한 줄(단계가 바뀔 때 · 내려받기는 10%마다).

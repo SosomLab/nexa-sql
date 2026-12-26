@@ -295,7 +295,6 @@ fn tcp_connect(
 ///   스레드에서 돌리고 남은 예산만 기다린다(막히면 그 스레드는 해석이 끝날 때 조용히 사라진다). 주소가 여럿이면 남은 예산 안에서 차례로.
 ///   `proxy` = [`Options::proxy`]와 같은 뜻(`None` = 환경 변수 · 빈 문자열 = 없음).
 pub fn probe_reachable(url: &str, budget: Duration, proxy: Option<&str>) -> Result<(), NetError> {
-    let start = std::time::Instant::now();
     let o = Options {
         proxy: proxy.map(str::to_string),
         ..Options::default()
@@ -310,8 +309,15 @@ pub fn probe_reachable(url: &str, budget: Duration, proxy: Option<&str>) -> Resu
             (u.host, u.port)
         }
     };
+    probe_host(&host, port, budget)
+}
+
+/// [`probe_reachable`]의 호스트·포트 판 — DB 서버 접속 전 빠른 판정(CLI · T-345)처럼 URL이 아닌 끝점에 쓴다.
+///   프록시는 보지 않는다(끝점에 직접 SYN 1회 · 데이터 0 · DNS 포함 `budget` 상한).
+pub fn probe_host(host: &str, port: u16, budget: Duration) -> Result<(), NetError> {
+    let start = std::time::Instant::now();
     let (tx, rx) = std::sync::mpsc::channel();
-    let h = host.clone();
+    let h = host.to_string();
     std::thread::Builder::new()
         .name("net-probe-dns".into())
         .spawn(move || {
