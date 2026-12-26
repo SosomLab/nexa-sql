@@ -1031,8 +1031,19 @@ impl Host {
                     cli_session: Some("mock".into()),
                     note: "mock host".into(),
                 });
-                for w in ["Mock ", "reply ", "to: ", &text] {
-                    send(AiEvent::TextDelta(w.to_string()));
+                // 글 조각 수(시험 전용 · `NSQL_AI_MOCK_CHUNKS=<N>` · 1~5000 · T-578 C5 측정) — 없으면 종전 4조각 그대로.
+                let chunks: Vec<String> = match std::env::var("NSQL_AI_MOCK_CHUNKS")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                {
+                    Some(n) => (0..n.clamp(1, 5000)).map(|i| format!("w{i} ")).collect(),
+                    None => ["Mock ", "reply ", "to: ", &text]
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect(),
+                };
+                for w in chunks {
+                    send(AiEvent::TextDelta(w));
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
                 // ★ 모의 도구 호출 목록(헤드리스 V1 · 협업 제안 11-12): `NSQL_AI_MOCK_TOOL="name:{json};name2:{json}"` — 없으면 종전
