@@ -1915,6 +1915,10 @@ impl App {
     pub(crate) fn clip_action(&mut self, act: EditCtxAction) {
         let mut inv = Invalidations::default();
         let mut failed = false;
+        // ★ 잘라내기·붙여넣기 = 본문이 완성 팝업 밑에서 바뀐다 → 후보의 바꿀 구간이 묵으므로 닫는다(T-579 · 되돌리기와 같은 이유).
+        if matches!(act, EditCtxAction::Cut | EditCtxAction::Paste) && self.intel.is_open() {
+            self.intel.close();
+        }
         match act {
             // ★ 값 목록 팝업(T-181 후속)의 검색 상자가 떠 있으면 클립보드 동작은 그 상자에(그리드 셀 복사/붙여넣기보다 먼저 ·
             //   사용자 10-06 "필터 입력란 Ctrl+V 미동작") · 글이 바뀌면 바로 다시 거른다.

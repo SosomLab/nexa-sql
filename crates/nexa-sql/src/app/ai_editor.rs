@@ -216,6 +216,8 @@ impl App {
                 let mut inv = Invalidations::default();
                 let text = code.trim_end_matches('\n');
                 self.ed_mut().replace_range(from, to, text, &mut inv);
+                // 본문이 바뀌었다 — 떠 있던 완성 팝업의 바꿀 구간은 묵었다(T-579).
+                self.intel.close();
                 self.sess.status = tf(Msg::AiReplaced, &[&a.to_string(), &b.to_string()]);
                 self.ai.side_focus = false;
                 self.ai_view.set_focused(false);
@@ -453,6 +455,8 @@ impl App {
         if joined != text {
             let mut inv = nexa_ctl::Invalidations::default();
             self.ed_mut().replace_range(start, end, &joined, &mut inv);
+            // 본문이 바뀌었다 — 떠 있던 완성 팝업의 바꿀 구간은 묵었다(T-579).
+            self.intel.close();
             self.sess.status = tf(
                 Msg::StLinesOp,
                 &[&lines.len().to_string(), &new.len().to_string()],
