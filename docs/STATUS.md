@@ -5,8 +5,8 @@
 > ★ **12-26 · v0.15.2 + drivers-v0.1.22 공개 · 게시 · 다음 세션 시작점**([journal 12-26 §8](journal/2026-12-26.md)) = 공개 판 = **v0.15.2**(패치 · lite · 2026-12-26T07:47:03Z · Latest · 태그 27331c61) · 드라이버 = **drivers-v0.1.22**(태그 03876103 · 자산 125)
 > - **내용** = 비영어 글에서의 종료 수정(T-579) · 묵은 완성 팝업 닫기 · AI 파일 도구의 Windows `.git` 보호(T-562) · ODBC 한글 표 이름 · 정수 바인드 · `is_alive`(T-383) · Db2 · SQL Server 방어 수정
 > - **게이트** = 실패 0(단위 1,804/0/9 · V1 1,259/0/20) · 성능 첫 판 REGRESS 2 = 같은 실행 파일의 흔들림(journal §8) · ci · integration · release.yml ✓
-> - **게시** = APT · RPM 0.15.2 ✓ · homebrew 0.15.2 ✓(homebrew.yml 51917502238 · attempt 1 · 탭 커밋 6e838c4) · winget PR #517848 **OPEN** · choco 0.15.2 **Submitted**
-> - **다음 첫 일** = ① winget 병합 · choco 승인 확인 ② 사용자 실기 10항목([journal §6](journal/2026-12-26.md) · 설치본으로 가능)
+> - **게시** = APT · RPM 0.15.2 ✓ · homebrew 0.15.2 ✓(homebrew.yml 51917502238 · attempt 1 · 탭 커밋 6e838c4) · winget PR #517848 **OPEN**(자동 검증 통과 · 병합 대기 · 12-26 18:37 확인) · choco 0.15.2 **Approved**(12-26T08:29Z)
+> - **다음 첫 일** = ① winget 병합 확인 ② 사용자 실기 10항목([journal §6](journal/2026-12-26.md) · 설치본으로 가능)
 > - **사용자 결정 대기** = [journal §5](journal/2026-12-26.md)의 여섯(홈 폴더 뜻 통일 · 경로 구분자 표시 · `boundary-ok` 방침 · grid-edit 프로필 사본 삭제 · Windows 성능 허용 폭 · 팔레트 첫 열기 시간의 판정)
 > - **남은 확인** = 고친 perf.sh의 macOS 실행 · 실서버 ODBC 한글 표 이름 · Db2 실서버 · 12-25 블록의 사용자 실기
 
