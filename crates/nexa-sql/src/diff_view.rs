@@ -221,6 +221,9 @@ impl DiffView {
     pub(crate) fn set_bounds(&mut self, b: Rect, scale: f32) {
         self.bounds = b;
         self.scale = scale;
+        // 안쪽 두 칸에도 같은 배율을(T-578 A2 — 빠져 있어 고배율에서 칸 안쪽 치수가 배율 1로 남았다).
+        self.left.set_scale(scale);
+        self.right.set_scale(scale);
     }
 
     pub(crate) fn set_focused(&mut self, on: bool) {
