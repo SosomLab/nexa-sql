@@ -1074,6 +1074,10 @@ cells={n}
                     self.editors.tab_kind(i)
                 ));
             }
+            // 포인터가 탭 위에 머물 때만 한 줄 더(없으면 줄 자체가 없다 — 기존 시나리오의 줄 수 판정을 건드리지 않는다 · T-578).
+            if let Some((i, shown)) = self.editors.tooltip_state() {
+                out.push_str(&format!("tab.tooltip={} idx={i}\n", u8::from(shown)));
+            }
             let _ = std::fs::write(path, out);
             return;
         }

@@ -3471,6 +3471,16 @@ impl Editors {
         self.tabs.paint(dc, th);
     }
 
+    /// 자체 시험(`tabs.dump`)용: 포인터가 머무는 탭과 그 툴팁을 띄웠는가 — 띄움 = 뜰 시각이 지났고 이 hover에 다시 그리기를
+    /// 청했다(`tip_shown_for` · T-578 C4). 포인터가 탭 위에 없으면 `None`.
+    pub(crate) fn tooltip_state(&self) -> Option<(usize, bool)> {
+        let (i, since) = self.hover?;
+        let shown = self.tooltip_on
+            && self.tip_shown_for.get() == Some(since)
+            && since.elapsed().as_millis() >= self.tuning.tab_tip_ms;
+        Some((i, shown))
+    }
+
     /// 툴팁 카드(최상위 — 호스트가 맨 마지막에 부른다).
     pub(crate) fn paint_tooltip(&self, dc: &mut dyn DrawCtx, th: &Theme, clamp_w: i32) {
         let Some((i, since)) = self.hover else { return };
