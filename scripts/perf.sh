@@ -296,7 +296,16 @@ PY
   local n; n=$(printf '%s\n' "$opens" | grep -c .)
   if [ "$n" -ge 4 ]; then
     ms() { awk -v u="$1" 'BEGIN{printf "%.2f", u/1000}'; }
-    m palette.open_build_ms "$(ms "$(printf '%s\n' "$opens" | sed -n 2p)")" ms
+    # 목록을 처음 만드는 열기는 실행마다 한 번뿐이라 한 번 값은 흔들린다 → 앱을 여러 번 띄워 가장 빠른 값으로 판정한다(사용자 12-28 · T-545 ②).
+    #   더 띄우는 실행은 열기 둘(열거 시작 · 열거 뒤)만 한다. 횟수 = PERF_PALETTE_RUNS(첫 실행 포함). 실행별 값은 palette.open_build_runs 에 적는다.
+    local runs=${PERF_PALETTE_RUNS:-5} i ob all; ob=$(printf '%s\n' "$opens" | sed -n 2p); all=$ob
+    for ((i = 2; i <= runs; i++)); do
+      NSQL_TRACE_PALETTE=1 run_app "palette-b$i" 12 "@after:2500:view.goto_anything,@after:9000:view.goto_anything" "$P/p.nsql-project $DATA/mid2m.sql"
+      v=$(sed -n 's/^\[palette\] open .* open \([0-9]*\) (us cumulative).*/\1/p' "$OUT/palette-b$i.stderr" | sed -n 2p)
+      num "${v:-}" && all="$all $v"
+    done
+    echo "palette.open_build 실행별(us): $all"
+    m palette.open_build_ms "$(ms "$(printf '%s\n' $all | sort -n | head -1)")" ms "$(printf '%s\n' $all | grep -c .)"
     m palette.reopen_ms "$(ms "$(printf '%s\n' "$opens" | sed -n '3,4p' | sort -n | head -1)")" ms 2
   else
     echo "palette: 열기 계측 줄이 $n개(4 이상이어야 한다)"; return 1
