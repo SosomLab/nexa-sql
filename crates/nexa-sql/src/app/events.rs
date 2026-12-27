@@ -249,185 +249,36 @@ impl App {
     }
 
     fn drain_conn(&mut self) -> bool {
-        let mut changed = false;
-        // 접속 테스트 결과(스레드별) — 이름이 함께 오므로 여러 테스트가 섞여도 각자 자리에.
-        while let Ok(r) = self.tests_rx.try_recv() {
-            changed = true;
-            // 진행 틱(드라이버 설치 단계) = 상태줄·접속 창 베일 글만 바꾸고 테스트는 계속(사용자 10-23).
-            if let Some(text) = r.stage {
-                self.sess.status = text.clone();
-                self.conn_win.veil_phase(&r.name, &text);
-                continue;
-            }
-            self.attempt_done();
-            let name = r.name;
-            match r.outcome {
-                Ok((description, elapsed_s)) => {
-                    self.log_win.push(LogEntry::new(
-                        LogKind::Info,
-                        tf(Msg::LogTestOk, &[&description, &elapsed_s]),
-                    ));
-                    // 상태줄·패널은 프로필 이름으로 간략하게(사용자 09-16) · 접속 문자열 상세는 위 로그 창에.
-                    let label = if name.is_empty() { &description } else { &name };
-                    let msg = tf(Msg::StTestOk, &[label, &elapsed_s]);
-                    self.sess.status = msg.clone();
-                    self.conn_win.set_test_mark(&name, TestMark::Ok);
-                    self.set_panel_result(&name, ConnState::TestOk(msg));
-                }
-                Err(e) => {
-                    self.log_win
-                        .push(LogEntry::new(LogKind::Error, format!("test: {e}")));
-                    self.sess.status = tf(Msg::StTestFailed, &[&e]);
-                    self.conn_win.set_test_mark(&name, TestMark::Failed);
-                    self.set_panel_result(&name, ConnState::Failed(e));
-                    self.conn_win.note_failure(&name);
-                }
-            }
-        }
+        let mut changed = self.drain_conn_tests();
         while let Ok(o) = self.sess.worker.conn.try_recv() {
             changed = true;
             match o {
                 ConnOutcome::Connected(d) if !std::mem::take(&mut self.sess.attempt_inflight) => {
-                    // 접속 창을 거치지 않은 접속(개별 모드 자동 접속 · 유휴 뒤 재접속 · [다시 연결]) — 시도 큐·접속 창 표시는 그대로.
-                    self.sess.key_cache.clear();
-                    self.sess.connected = true;
-                    self.sess.desc = d;
-                    self.sess.broken = false;
-                    // 131차: 레지스트리가 멀쩡해도 늘 흘린다(탐색기 헤더 "끊김"만 남은 경우를 `health_event`가 걷는다).
-                    if let Some(ep) = app::health::ep_text(self.sess.spec.as_ref()) {
-                        self.health_event(&ep, app::health::HealthEvent::Up);
-                    }
-                    self.sync_sess_ui();
+                    self.on_conn_connected_quiet(d)
                 }
                 ConnOutcome::ConnectFailed(e)
                     if !std::mem::take(&mut self.sess.attempt_inflight) =>
                 {
-                    self.sess.connected = false;
-                    self.log_win
-                        .push(LogEntry::new(LogKind::Error, format!("connect: {e}")));
-                    self.sess.status = tf(Msg::StConnectFailed, &[&e]);
+                    self.on_conn_failed_quiet(e)
                 }
-                ConnOutcome::Connected(d) => {
-                    self.attempt_done();
-                    self.sess.key_cache.clear();
-                    self.sess.connected = true;
-                    self.sess.broken = false;
-                    self.sess.desc = d.clone();
-                    // 접속 창으로 붙은 세션 = 탐색기·접속 창 표시가 따라가는 세션 · 개별 모드의 새 탭이 쓸 기본 접속 정보.
-                    //   공유 모드면 이 연결이 **활성 공유 연결**이 된다(묶이지 않은 탭이 따른다 · 기존 연결은 그대로 유지).
-                    let relinked = self.primary_sess != self.sess.id;
-                    self.primary_sess = self.sess.id;
-                    if !self.sess.is_private() {
-                        self.default_shared = self.sess.id;
-                        // ★ 접속 창으로 붙인 연결은 **지금 탭**에 바로(사용자 09-28) — 다른 탭은 묶인 대로(모든 탭은 만들어질 때 묶인다).
-                        let sid = self.sess.id;
-                        self.bind_active_tab_to(sid);
-                    }
-                    self.default_spec = self.sess.last_spec.clone();
-                    self.sess.spec = self.sess.last_spec.clone();
-                    // 이미 붙어 있던 연결을 다시 고른 경우(워커가 세션을 유지 = Connected 이벤트 없음) 탐색기를 이쪽으로 돌린다.
-                    // ★ 또한 `RunEvent::Connected`가 이 결과보다 **먼저** 처리되면(두 채널의 경주 · 시작 인자
-                    //   접속에서 재현 · 사용자 09-19 "sqlite는 접속이 안 되었다" = 탐색기에 Demo 루트가 없음) 그때는 `spec`이
-                    //   비어 있어 탐색기를 못 붙였다 → 지금 spec이 채워졌으니 이 서버의 탐색기가 없으면 여기서 붙인다.
-                    let missing = !self.explorer.has_server(self.sess.spec.as_ref());
-                    if relinked || missing {
-                        self.explorer_attach();
-                    }
-                    // ★ 프로필 층 변수(T-153): 프로필로 붙었으면 `var.*`를 읽어 러너와 변수 창에 준다(인라인 접속 = 비움).
-                    self.load_profile_vars();
-                    let name = self.panel_op_name();
-                    self.conn_win.mark_connected(&name);
-                    // 접속 버튼 초록 = 접속 중인 프로필 전부(★ T-121 (d) 10-30 · 종전 09-14 = 방금 것 하나) → 잠시 보여 준 뒤 창 닫힘.
-                    self.conn_win_sync_live();
-                    self.conn_win
-                        .set_connect_mark(&name, Some(ConnectMark::Connected));
-                    // ★ T-121 (e): 프로젝트 복원 때 이 프로필을 기다리던 탭들을 묶는다.
-                    self.apply_pending_binds(&name);
-                    self.conn_win.veil_phase(&name, t(Msg::VeilConnected));
-                    self.conn_win.close_after_connect();
-                    // 활성 탭에 접속 정보 적용 — 탭이 없으면 새 탭(사용자 09-14).
-                    self.editors.ensure_tab();
-                    self.editors.set_conn_desc(d.clone());
-                    self.set_panel_result(&name, ConnState::Connected(d));
-                }
-                ConnOutcome::ConnectFailed(e) => {
-                    self.attempt_done();
-                    self.log_win
-                        .push(LogEntry::new(LogKind::Error, format!("connect: {e}")));
-                    self.sess.status = tf(Msg::StConnectFailed, &[&e]);
-                    let name = self.panel_op_name();
-                    self.conn_win.set_connect_mark(&name, None);
-                    self.conn_win.veil_end(&name);
-                    self.set_panel_result(&name, ConnState::Failed(e));
-                    // 접속 실패 확인 → 그 서버 신호등 즉시 갱신(사용자 09-14).
-                    self.conn_win.note_failure(&name);
-                }
+                ConnOutcome::Connected(d) => self.on_conn_connected(d),
+                ConnOutcome::ConnectFailed(e) => self.on_conn_failed(e),
                 // 접속 문자열에 비밀번호 자리가 없다 → 한 번 묻는다(입력 창은 `about_to_wait`에서 · 워커는 답을 기다린다).
                 ConnOutcome::PasswordNeeded { target, rejected } => {
-                    self.sess.status = t(Msg::StPasswordPrompt).into();
-                    if rejected {
-                        // 들고 있던 비밀번호가 거부돼 폐기했다 — 로그에 한 줄(값은 없다 · 대상은 가린 표시).
-                        self.log_win.push(LogEntry::new(
-                            LogKind::Info,
-                            tf(Msg::PasswordHintRejected, &[&target]),
-                        ));
-                    }
-                    self.pw_pending = Some((self.sess.id, target, rejected));
+                    self.on_conn_password_needed(target, rejected)
                 }
                 ConnOutcome::DriverInstall {
                     id,
                     stage,
                     done,
                     total,
-                } => {
-                    let pct = match total {
-                        Some(t) if t > 0 => format!("{}%", (done * 100 / t).min(100)),
-                        _ => nsql_core::fmt_bytes(done),
-                    };
-                    let text = tf(
-                        Msg::StDriverInstall,
-                        &[&id, &nsql_i18n::driver_stage_text(&stage), &pct],
-                    );
-                    self.sess.status = text.clone();
-                    let name = self.panel_op_name();
-                    self.conn_win.veil_phase(&name, &text);
-                    if stage == "installed" {
-                        self.drivers_info_changed();
-                        self.log_win.push(LogEntry::new(
-                            LogKind::Info,
-                            format!("driver installed: {id}"),
-                        ));
-                    }
-                }
+                } => self.on_conn_driver_install(id, stage, done, total),
                 ConnOutcome::SessionId(sid) => {
                     // Oracle = `SID|AUDSID|인스턴스`(실행 감시용) · 그 밖 = 식별자 하나.
                     self.sess.watch.set_key(&sid);
                     self.sess.live_sid = sid.split('|').next().map(str::to_string);
                 }
-                ConnOutcome::Keys(table, info) => {
-                    self.sess.aux_done();
-                    // ★ Import 창이 기다리는 기존 표의 키(D-455 · PK/UQ 표시 · 표본 중복 경고).
-                    if self
-                        .import_ctx
-                        .as_ref()
-                        .is_some_and(|c| c.existing.as_deref() == Some(table.as_str()))
-                    {
-                        self.import_win.set_table_keys(info.as_ref());
-                    }
-                    self.sess.key_cache.insert(table, info.clone());
-                    if let Some(tab) = self.sess.edit_wait.take() {
-                        if let Some(g) = self.grid_for(tab) {
-                            g.set_keys(info.as_ref());
-                        }
-                        self.redraw();
-                    }
-                    if let Some(kind) = self.sess.sql_wait.take() {
-                        self.finish_sql_copy(kind, info.as_ref());
-                    }
-                    if let Some(kind) = self.sess.view_wait.take() {
-                        self.finish_view_sql(kind, info.as_ref());
-                    }
-                }
+                ConnOutcome::Keys(table, info) => self.on_conn_keys(table, info),
                 ConnOutcome::ImportProgress { key, rows, secs } => {
                     if key == self.import_key {
                         self.import_win.set_progress(rows, secs);
@@ -468,19 +319,7 @@ impl App {
                     self.tbledit_rebuild_done(sid, &rep);
                 }
                 ConnOutcome::Requery { key, offset, limit } => {
-                    // 커서가 없어 서버에 새 SQL(OFFSET 재질의/재실행)이 간다 — 직접 실행처럼 카드(이미 켜져 있으면 로그만).
-                    let line = tf(Msg::StRequery, &[&offset.to_string(), &limit.to_string()]);
-                    self.log_win
-                        .push(LogEntry::new(LogKind::Info, line.clone()));
-                    if !self.sess.fetch_card.is_some_and(|(k, _)| k == key) {
-                        let sql = self
-                            .grid_for(key)
-                            .map(|g| g.source_sql().to_string())
-                            .unwrap_or_default();
-                        self.fetch_card_start(key, Msg::CardRequery, &sql);
-                    }
-                    self.sess.status = line;
-                    self.redraw();
+                    self.on_conn_requery(key, offset, limit)
                 }
                 // ★ 증분 표시(사용자 10-09): 배치를 바로 이어 붙인다(진행·■ 상태는 유지 · 열 너비는 첫 세그먼트 기준 · 정렬·필터는 재투영).
                 ConnOutcome::Batch {
@@ -488,38 +327,9 @@ impl App {
                     rs,
                     rows,
                     bytes,
-                } => {
-                    let n = rs.rows.len();
-                    if let Some(g) = self.grid_for(key) {
-                        g.append_live(rs);
-                        g.set_fetch_progress(rows, bytes);
-                    }
-                    if n > 0 {
-                        self.run_toast.progress(self.sess.run_card, rows, bytes);
-                        self.sess.status = tf(
-                            Msg::StFetchLive,
-                            &[&rows.to_string(), &nsql_core::fmt_bytes(bytes)],
-                        );
-                    }
-                    self.redraw();
-                }
+                } => self.on_conn_batch(key, rs, rows, bytes),
                 ConnOutcome::FetchProgress { key, rows, bytes } => {
-                    if let Some(g) = self.grid_for(key) {
-                        g.set_fetch_progress(rows, bytes);
-                    }
-                    self.run_toast.progress(self.sess.run_card, rows, bytes);
-                    dlog!(self, LogLayer::Fetch, LogLevel::Progress, {
-                        LogEntry::new(
-                            LogKind::Fetch,
-                            tf(Msg::LogDetProgress, &[&nsql_core::fmt_bytes(bytes)]),
-                        )
-                        .rows(rows)
-                    });
-                    self.sess.status = tf(
-                        Msg::StFetchingProgress,
-                        &[&rows.to_string(), &nsql_core::fmt_bytes(bytes)],
-                    );
-                    self.redraw();
+                    self.on_conn_fetch_progress(key, rows, bytes)
                 }
                 ConnOutcome::Page {
                     key,
@@ -530,63 +340,10 @@ impl App {
                     replace,
                     via_cursor,
                 } => self.on_conn_page(key, offset, all, result, stop, replace, via_cursor),
-                ConnOutcome::Count { key, result } => {
-                    self.sess.aux_done();
-                    if let Some((k, t0)) = self.sess.fetch_card {
-                        if k == key {
-                            self.sess.fetch_card = None;
-                            let phase = match &result {
-                                Ok(n) => runtoast::Phase::Done {
-                                    rows: Some(*n),
-                                    secs: t0.elapsed().as_secs_f64(),
-                                    stages: String::new(),
-                                },
-                                Err(e) => runtoast::Phase::Error(e.clone()),
-                            };
-                            self.run_toast.finish(self.sess.run_card, phase);
-                        }
-                    }
-                    match result {
-                        Ok(n) => {
-                            if let Some(g) = self.grid_for(key) {
-                                g.set_total(n);
-                            }
-                            self.sess.status = tf(Msg::StCountResult, &[&n.to_string()]);
-                            self.log_win
-                                .push(LogEntry::new(LogKind::Info, self.sess.status.clone()));
-                        }
-                        Err(e) => {
-                            if let Some(g) = self.grid_for(key) {
-                                g.fetch_failed();
-                            }
-                            self.sess.status = tf(Msg::StFetchFailed, &[&e]);
-                        }
-                    }
-                    self.redraw();
-                }
+                ConnOutcome::Count { key, result } => self.on_conn_count(key, result),
                 // ★ 값 목록의 서버 읽기 결과(T-284): 곁가지 수를 먼저 푼다(빠지면 세션이 막힌 채 남는다) → 카드 끝 → 그 탭의 그리드로.
                 ConnOutcome::Distinct { key, col, result } => {
-                    self.sess.aux_done();
-                    if let Some((k, t0)) = self.sess.fetch_card {
-                        if k == key {
-                            self.sess.fetch_card = None;
-                            let phase = match &result {
-                                Ok((rs, _)) => runtoast::Phase::Done {
-                                    rows: Some(rs.rows.len() as u64),
-                                    secs: t0.elapsed().as_secs_f64(),
-                                    stages: String::new(),
-                                },
-                                Err(e) => runtoast::Phase::Error(e.clone()),
-                            };
-                            self.run_toast.finish(self.sess.run_card, phase);
-                        }
-                    }
-                    if let Some(g) = self.grid_for(key) {
-                        g.distinct_done(col, result);
-                    }
-                    self.after_grid_event();
-                    self.sync_gate();
-                    self.redraw();
+                    self.on_conn_distinct(key, col, result)
                 }
                 ConnOutcome::Disconnected => self.on_conn_disconnected(),
                 // ★ 끊김 확인(docs/53 §3): 세션은 남기고 상태만 — 표식·플러그·목록이 "끊김"을 보인다.
@@ -595,24 +352,329 @@ impl App {
                     reason: m,
                     endpoint,
                 } => self.conn_broken(m, endpoint),
-                ConnOutcome::Alive => {
-                    if self.sess.broken {
-                        self.sess.broken = false;
-                        self.log_win.push(LogEntry::new(
-                            LogKind::Info,
-                            tf(Msg::StSessAlive, &[&self.sess.desc]),
-                        ));
-                        self.sync_sess_ui();
-                    }
-                    // 한 세션이 닿았으면 끝점도 산 것(107 §9-2) — 끊겼던 끝점이면 복귀 전파 · 의심(L0)이었으면 조용히 해소 ·
-                    // 131차: 레지스트리가 멀쩡해도 흘린다(헤더 "끊김"만 남은 경우).
-                    if let Some(ep) = app::health::ep_text(self.sess.spec.as_ref()) {
-                        self.health_event(&ep, app::health::HealthEvent::Up);
-                    }
+                ConnOutcome::Alive => self.on_conn_alive(),
+            }
+        }
+        changed
+    }
+
+    /// 접속 테스트 결과(스레드별) 소화 — `drain_conn`에서 분리(T-583 · 행동 보존). 참 = 하나라도 받았다.
+    fn drain_conn_tests(&mut self) -> bool {
+        let mut changed = false;
+        // 접속 테스트 결과(스레드별) — 이름이 함께 오므로 여러 테스트가 섞여도 각자 자리에.
+        while let Ok(r) = self.tests_rx.try_recv() {
+            changed = true;
+            // 진행 틱(드라이버 설치 단계) = 상태줄·접속 창 베일 글만 바꾸고 테스트는 계속(사용자 10-23).
+            if let Some(text) = r.stage {
+                self.sess.status = text.clone();
+                self.conn_win.veil_phase(&r.name, &text);
+                continue;
+            }
+            self.attempt_done();
+            let name = r.name;
+            match r.outcome {
+                Ok((description, elapsed_s)) => {
+                    self.log_win.push(LogEntry::new(
+                        LogKind::Info,
+                        tf(Msg::LogTestOk, &[&description, &elapsed_s]),
+                    ));
+                    // 상태줄·패널은 프로필 이름으로 간략하게(사용자 09-16) · 접속 문자열 상세는 위 로그 창에.
+                    let label = if name.is_empty() { &description } else { &name };
+                    let msg = tf(Msg::StTestOk, &[label, &elapsed_s]);
+                    self.sess.status = msg.clone();
+                    self.conn_win.set_test_mark(&name, TestMark::Ok);
+                    self.set_panel_result(&name, ConnState::TestOk(msg));
+                }
+                Err(e) => {
+                    self.log_win
+                        .push(LogEntry::new(LogKind::Error, format!("test: {e}")));
+                    self.sess.status = tf(Msg::StTestFailed, &[&e]);
+                    self.conn_win.set_test_mark(&name, TestMark::Failed);
+                    self.set_panel_result(&name, ConnState::Failed(e));
+                    self.conn_win.note_failure(&name);
                 }
             }
         }
         changed
+    }
+
+    /// `ConnOutcome::Connected`(접속 창을 거치지 않은 접속) — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_connected_quiet(&mut self, d: String) {
+        // 접속 창을 거치지 않은 접속(개별 모드 자동 접속 · 유휴 뒤 재접속 · [다시 연결]) — 시도 큐·접속 창 표시는 그대로.
+        self.sess.key_cache.clear();
+        self.sess.connected = true;
+        self.sess.desc = d;
+        self.sess.broken = false;
+        // 131차: 레지스트리가 멀쩡해도 늘 흘린다(탐색기 헤더 "끊김"만 남은 경우를 `health_event`가 걷는다).
+        if let Some(ep) = app::health::ep_text(self.sess.spec.as_ref()) {
+            self.health_event(&ep, app::health::HealthEvent::Up);
+        }
+        self.sync_sess_ui();
+    }
+
+    /// `ConnOutcome::ConnectFailed`(접속 창을 거치지 않은 접속) — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_failed_quiet(&mut self, e: String) {
+        self.sess.connected = false;
+        self.log_win
+            .push(LogEntry::new(LogKind::Error, format!("connect: {e}")));
+        self.sess.status = tf(Msg::StConnectFailed, &[&e]);
+    }
+
+    /// `ConnOutcome::Connected`(접속 창 경유) — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_connected(&mut self, d: String) {
+        self.attempt_done();
+        self.sess.key_cache.clear();
+        self.sess.connected = true;
+        self.sess.broken = false;
+        self.sess.desc = d.clone();
+        // 접속 창으로 붙은 세션 = 탐색기·접속 창 표시가 따라가는 세션 · 개별 모드의 새 탭이 쓸 기본 접속 정보.
+        //   공유 모드면 이 연결이 **활성 공유 연결**이 된다(묶이지 않은 탭이 따른다 · 기존 연결은 그대로 유지).
+        let relinked = self.primary_sess != self.sess.id;
+        self.primary_sess = self.sess.id;
+        if !self.sess.is_private() {
+            self.default_shared = self.sess.id;
+            // ★ 접속 창으로 붙인 연결은 **지금 탭**에 바로(사용자 09-28) — 다른 탭은 묶인 대로(모든 탭은 만들어질 때 묶인다).
+            let sid = self.sess.id;
+            self.bind_active_tab_to(sid);
+        }
+        self.default_spec = self.sess.last_spec.clone();
+        self.sess.spec = self.sess.last_spec.clone();
+        // 이미 붙어 있던 연결을 다시 고른 경우(워커가 세션을 유지 = Connected 이벤트 없음) 탐색기를 이쪽으로 돌린다.
+        // ★ 또한 `RunEvent::Connected`가 이 결과보다 **먼저** 처리되면(두 채널의 경주 · 시작 인자
+        //   접속에서 재현 · 사용자 09-19 "sqlite는 접속이 안 되었다" = 탐색기에 Demo 루트가 없음) 그때는 `spec`이
+        //   비어 있어 탐색기를 못 붙였다 → 지금 spec이 채워졌으니 이 서버의 탐색기가 없으면 여기서 붙인다.
+        let missing = !self.explorer.has_server(self.sess.spec.as_ref());
+        if relinked || missing {
+            self.explorer_attach();
+        }
+        // ★ 프로필 층 변수(T-153): 프로필로 붙었으면 `var.*`를 읽어 러너와 변수 창에 준다(인라인 접속 = 비움).
+        self.load_profile_vars();
+        let name = self.panel_op_name();
+        self.conn_win.mark_connected(&name);
+        // 접속 버튼 초록 = 접속 중인 프로필 전부(★ T-121 (d) 10-30 · 종전 09-14 = 방금 것 하나) → 잠시 보여 준 뒤 창 닫힘.
+        self.conn_win_sync_live();
+        self.conn_win
+            .set_connect_mark(&name, Some(ConnectMark::Connected));
+        // ★ T-121 (e): 프로젝트 복원 때 이 프로필을 기다리던 탭들을 묶는다.
+        self.apply_pending_binds(&name);
+        self.conn_win.veil_phase(&name, t(Msg::VeilConnected));
+        self.conn_win.close_after_connect();
+        // 활성 탭에 접속 정보 적용 — 탭이 없으면 새 탭(사용자 09-14).
+        self.editors.ensure_tab();
+        self.editors.set_conn_desc(d.clone());
+        self.set_panel_result(&name, ConnState::Connected(d));
+    }
+
+    /// `ConnOutcome::ConnectFailed`(접속 창 경유) — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_failed(&mut self, e: String) {
+        self.attempt_done();
+        self.log_win
+            .push(LogEntry::new(LogKind::Error, format!("connect: {e}")));
+        self.sess.status = tf(Msg::StConnectFailed, &[&e]);
+        let name = self.panel_op_name();
+        self.conn_win.set_connect_mark(&name, None);
+        self.conn_win.veil_end(&name);
+        self.set_panel_result(&name, ConnState::Failed(e));
+        // 접속 실패 확인 → 그 서버 신호등 즉시 갱신(사용자 09-14).
+        self.conn_win.note_failure(&name);
+    }
+
+    /// `ConnOutcome::PasswordNeeded` — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_password_needed(&mut self, target: String, rejected: bool) {
+        self.sess.status = t(Msg::StPasswordPrompt).into();
+        if rejected {
+            // 들고 있던 비밀번호가 거부돼 폐기했다 — 로그에 한 줄(값은 없다 · 대상은 가린 표시).
+            self.log_win.push(LogEntry::new(
+                LogKind::Info,
+                tf(Msg::PasswordHintRejected, &[&target]),
+            ));
+        }
+        self.pw_pending = Some((self.sess.id, target, rejected));
+    }
+
+    /// `ConnOutcome::DriverInstall` — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_driver_install(&mut self, id: String, stage: String, done: u64, total: Option<u64>) {
+        let pct = match total {
+            Some(t) if t > 0 => format!("{}%", (done * 100 / t).min(100)),
+            _ => nsql_core::fmt_bytes(done),
+        };
+        let text = tf(
+            Msg::StDriverInstall,
+            &[&id, &nsql_i18n::driver_stage_text(&stage), &pct],
+        );
+        self.sess.status = text.clone();
+        let name = self.panel_op_name();
+        self.conn_win.veil_phase(&name, &text);
+        if stage == "installed" {
+            self.drivers_info_changed();
+            self.log_win.push(LogEntry::new(
+                LogKind::Info,
+                format!("driver installed: {id}"),
+            ));
+        }
+    }
+
+    /// `ConnOutcome::Keys` — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_keys(&mut self, table: String, info: Option<nsql_core::KeyInfo>) {
+        self.sess.aux_done();
+        // ★ Import 창이 기다리는 기존 표의 키(D-455 · PK/UQ 표시 · 표본 중복 경고).
+        if self
+            .import_ctx
+            .as_ref()
+            .is_some_and(|c| c.existing.as_deref() == Some(table.as_str()))
+        {
+            self.import_win.set_table_keys(info.as_ref());
+        }
+        self.sess.key_cache.insert(table, info.clone());
+        if let Some(tab) = self.sess.edit_wait.take() {
+            if let Some(g) = self.grid_for(tab) {
+                g.set_keys(info.as_ref());
+            }
+            self.redraw();
+        }
+        if let Some(kind) = self.sess.sql_wait.take() {
+            self.finish_sql_copy(kind, info.as_ref());
+        }
+        if let Some(kind) = self.sess.view_wait.take() {
+            self.finish_view_sql(kind, info.as_ref());
+        }
+    }
+
+    /// `ConnOutcome::Requery` — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_requery(&mut self, key: u64, offset: usize, limit: usize) {
+        // 커서가 없어 서버에 새 SQL(OFFSET 재질의/재실행)이 간다 — 직접 실행처럼 카드(이미 켜져 있으면 로그만).
+        let line = tf(Msg::StRequery, &[&offset.to_string(), &limit.to_string()]);
+        self.log_win
+            .push(LogEntry::new(LogKind::Info, line.clone()));
+        if !self.sess.fetch_card.is_some_and(|(k, _)| k == key) {
+            let sql = self
+                .grid_for(key)
+                .map(|g| g.source_sql().to_string())
+                .unwrap_or_default();
+            self.fetch_card_start(key, Msg::CardRequery, &sql);
+        }
+        self.sess.status = line;
+        self.redraw();
+    }
+
+    /// `ConnOutcome::Batch` — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_batch(&mut self, key: u64, rs: nsql_core::ResultSet, rows: u64, bytes: u64) {
+        let n = rs.rows.len();
+        if let Some(g) = self.grid_for(key) {
+            g.append_live(rs);
+            g.set_fetch_progress(rows, bytes);
+        }
+        if n > 0 {
+            self.run_toast.progress(self.sess.run_card, rows, bytes);
+            self.sess.status = tf(
+                Msg::StFetchLive,
+                &[&rows.to_string(), &nsql_core::fmt_bytes(bytes)],
+            );
+        }
+        self.redraw();
+    }
+
+    /// `ConnOutcome::FetchProgress` — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_fetch_progress(&mut self, key: u64, rows: u64, bytes: u64) {
+        if let Some(g) = self.grid_for(key) {
+            g.set_fetch_progress(rows, bytes);
+        }
+        self.run_toast.progress(self.sess.run_card, rows, bytes);
+        dlog!(self, LogLayer::Fetch, LogLevel::Progress, {
+            LogEntry::new(
+                LogKind::Fetch,
+                tf(Msg::LogDetProgress, &[&nsql_core::fmt_bytes(bytes)]),
+            )
+            .rows(rows)
+        });
+        self.sess.status = tf(
+            Msg::StFetchingProgress,
+            &[&rows.to_string(), &nsql_core::fmt_bytes(bytes)],
+        );
+        self.redraw();
+    }
+
+    /// `ConnOutcome::Count` — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_count(&mut self, key: u64, result: Result<u64, String>) {
+        self.sess.aux_done();
+        if let Some((k, t0)) = self.sess.fetch_card {
+            if k == key {
+                self.sess.fetch_card = None;
+                let phase = match &result {
+                    Ok(n) => runtoast::Phase::Done {
+                        rows: Some(*n),
+                        secs: t0.elapsed().as_secs_f64(),
+                        stages: String::new(),
+                    },
+                    Err(e) => runtoast::Phase::Error(e.clone()),
+                };
+                self.run_toast.finish(self.sess.run_card, phase);
+            }
+        }
+        match result {
+            Ok(n) => {
+                if let Some(g) = self.grid_for(key) {
+                    g.set_total(n);
+                }
+                self.sess.status = tf(Msg::StCountResult, &[&n.to_string()]);
+                self.log_win
+                    .push(LogEntry::new(LogKind::Info, self.sess.status.clone()));
+            }
+            Err(e) => {
+                if let Some(g) = self.grid_for(key) {
+                    g.fetch_failed();
+                }
+                self.sess.status = tf(Msg::StFetchFailed, &[&e]);
+            }
+        }
+        self.redraw();
+    }
+
+    /// `ConnOutcome::Distinct` — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_distinct(
+        &mut self,
+        key: u64,
+        col: usize,
+        result: Result<(nsql_core::ResultSet, bool), String>,
+    ) {
+        self.sess.aux_done();
+        if let Some((k, t0)) = self.sess.fetch_card {
+            if k == key {
+                self.sess.fetch_card = None;
+                let phase = match &result {
+                    Ok((rs, _)) => runtoast::Phase::Done {
+                        rows: Some(rs.rows.len() as u64),
+                        secs: t0.elapsed().as_secs_f64(),
+                        stages: String::new(),
+                    },
+                    Err(e) => runtoast::Phase::Error(e.clone()),
+                };
+                self.run_toast.finish(self.sess.run_card, phase);
+            }
+        }
+        if let Some(g) = self.grid_for(key) {
+            g.distinct_done(col, result);
+        }
+        self.after_grid_event();
+        self.sync_gate();
+        self.redraw();
+    }
+
+    /// `ConnOutcome::Alive` — `drain_conn`에서 분리(T-583 · 행동 보존).
+    fn on_conn_alive(&mut self) {
+        if self.sess.broken {
+            self.sess.broken = false;
+            self.log_win.push(LogEntry::new(
+                LogKind::Info,
+                tf(Msg::StSessAlive, &[&self.sess.desc]),
+            ));
+            self.sync_sess_ui();
+        }
+        // 한 세션이 닿았으면 끝점도 산 것(107 §9-2) — 끊겼던 끝점이면 복귀 전파 · 의심(L0)이었으면 조용히 해소 ·
+        // 131차: 레지스트리가 멀쩡해도 흘린다(헤더 "끊김"만 남은 경우).
+        if let Some(ep) = app::health::ep_text(self.sess.spec.as_ref()) {
+            self.health_event(&ep, app::health::HealthEvent::Up);
+        }
     }
 
     /// `Cmd::Apply` 결과(그리드 편집 적용 · 87 §12·§14): 행 단위 재조회/제자리 교체 · 상태·로그·토스트 · 트랜잭션 로그 한 줄씩 ·
