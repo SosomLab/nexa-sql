@@ -59,9 +59,12 @@ impl App {
         // (프로젝트 명령 `project.*`는 `menu_action` 앞머리에서 `project_cmd`로 — 메뉴바·팔레트와 같은 길.)
         // 자체 시험: 상태 팝업의 선택(`multi.open`/`multi.cancel` · `tx.*` · `disc.*` · `close.*`)은 팝업 픽 경로로(메뉴 동작이 아니다 ·
         //   09-22 기능 점검 S03 — `multi.open`이 `menu_action`으로 떨어져 아무 일도 안 했다).
-        if ["multi.", "tx.", "disc.", "close.", "rclose."]
-            .iter()
-            .any(|p| id.starts_with(p))
+        // `tx.log`는 팝업 항목이 아니라 트랜잭션 로그 창을 여는 메뉴 명령(툴바 · 키맵과 같은 id) — 묶음에서 빼 끝의 `menu_action`으로 흘린다
+        //   (12-27 · 종전엔 `tx.` 접두에 걸려 `tx_pick`이 모르는 id로 조용히 버렸다).
+        if id != "tx.log"
+            && ["multi.", "tx.", "disc.", "close.", "rclose."]
+                .iter()
+                .any(|p| id.starts_with(p))
         {
             self.indent_pick(id);
             self.redraw();
