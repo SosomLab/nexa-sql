@@ -6,7 +6,7 @@
 # 사용:
 #   scripts/perf.sh --level quick          # 크기 · 기동 · 2 MB 열기 · 10만 행(조회 구간 + 메모리 4시점) · CLI wall  (≈ 10분 + 첫 Release 빌드)
 #   scripts/perf.sh --level full           # quick + 큰 파일(6 · 20 · 65 MB) · 누수 주기 · 빌드 시간(증분 · 전체 --timings)
-#   옵션: --no-build(있는 Release lite를 그대로 쓴다) · --only <단계,…>(size,startup,scenario,palette,deco,memory,cli,build) ·
+#   옵션: --no-build(있는 Release lite를 그대로 쓴다) · --only <단계,…>(size,startup,scenario,palette,deco,type,memory,cli,build) ·
 #         --update-baseline(이번 값으로 기준선을 쓴다) · --runs <N>(기동 반복 · 기본 quick 5 / full 10 · Windows 15) · --out <폴더> ·
 #         --lite-dir <폴더>(그 폴더의 nexa-sql · nsql · SQLite 확장을 잰다 = 프로필 변형 비교 · 빌드 안 함)
 # 원칙:
@@ -500,9 +500,28 @@ s_deco() {
   echo "deco.sync_5k_us = $a · 세기만 = ${c:-?} · $(head -1 "$R") / $(head -1 "$R.2" 2>/dev/null)"
 }
 
+# ── 2 MB 문서 타이핑 프레임(T-552 판단 재료 · D-609 ② · 12-28): 2 MB 문서 가운데에 캐럿을 두고 한 글자씩 240번 넣는다(50 ms 간격 ·
+#    자체 시험 기동 명령 `editor.paste` = 한 글자 파일 · 키 주입 0). 계측 = `NSQL_TRACE_FRAMES`의 60프레임 묶음 줄
+#    `[frames] n=60 avg … · chrome … editor …` 가운데 **마지막 둘**(= 타이핑만 든 묶음) — 평균이 작은 쪽의 프레임 평균과 편집기 몫.
+#    헤드리스 값이라 실제 창(Retina · 표시 포함)의 12-03 맥 값(16.8~17.9 ms)과는 직접 견주지 않는다.
+s_type() {
+  local X="$OUT/type-x.txt" i T=4000 CMD
+  printf 'x' > "$X"
+  CMD="open:$DATA/mid2m.sql,@after:3000:editor.caret:1000000"
+  for i in $(seq 1 240); do CMD="$CMD,@after:$T:editor.paste:$X"; T=$((T + 50)); done
+  run_app type $((T / 1000 + 3)) "$CMD" Local
+  local L; L=$(grep '^\[frames\] n=' "$OUT/type.stderr" | tail -2)
+  [ "$(printf '%s\n' "$L" | grep -c .)" -eq 2 ] || { echo "type: 프레임 묶음 줄이 모자란다($(grep -c '^\[frames\] n=' "$OUT/type.stderr")개)"; return 1; }
+  local best; best=$(printf '%s\n' "$L" | sed -n 's/.* avg \([0-9.]*\)ms max \([0-9.]*\)ms .* editor \([0-9.]*\) .*/\1 \2 \3/p' | sort -n | head -1)
+  set -- $best
+  num "${1:-}" || { echo "type: 프레임 줄을 읽지 못했다 — $L"; return 1; }
+  m type.2m.frame_avg_ms "$1" ms 2; m type.2m.frame_max_ms "$2" ms 2; m type.2m.editor_ms "$3" ms 2
+  echo "type.2m.frame_avg_ms = $1 · max = $2 · editor = $3 · 묶음 $(grep -c '^\[frames\] n=' "$OUT/type.stderr")개"
+}
+
 # ── 단계 실행기(verify.sh와 같은 꼴: 실패해도 끝까지 · 단계 로그 · 작업판) ───────────────────────────
 PLAN=(release drivers prep); want size && PLAN+=(size); want startup && PLAN+=(startup); want scenario && PLAN+=(scenario)
-want palette && PLAN+=(palette); want deco && PLAN+=(deco); want memory && PLAN+=(memory); want cli && PLAN+=(cli); { [ "$LEVEL" = full ] && want build; } && PLAN+=(build)
+want palette && PLAN+=(palette); want deco && PLAN+=(deco); want type && PLAN+=(type); want memory && PLAN+=(memory); want cli && PLAN+=(cli); { [ "$LEVEL" = full ] && want build; } && PLAN+=(build)
 printf '# perf %s · level=%s · os=%s · %s · %s%s ·%s\n\n| 단계 | 결과 | 초 |\n|---|---|---|\n' "$STAMP" "$LEVEL" "$OS" "$MODE" "$COMMIT" "$([ "$DIRTY" -gt 0 ] && echo "+dirty")" "${NOTE:- quiet}" > "$SUM"
 STEPN=0; READY=1
 step() {
@@ -530,7 +549,7 @@ tol_of() {
   #   열기 · 팔레트 · 프레임 최댓값은 한 번만 재는 2~40 ms짜리라 폭이 크다.
   if [ "$OS" = windows ]; then
     case "${2:-}" in start.*.cpu3s_min_ms) echo 40; return;; start.*_min_ms) echo 25; return;;
-      open.2m.fill_ms) echo 100; return;; palette.*_ms|query.100k.frame_max_ms) echo 50; return;; cli.sqlite.200_wall_min_ms) echo 30; return;; esac
+      open.2m.fill_ms) echo 100; return;; palette.*_ms|query.100k.frame_max_ms|type.2m.frame_avg_ms) echo 50; return;; cli.sqlite.200_wall_min_ms) echo 30; return;; esac
   fi
   case "$1" in bytes) echo 2;; MB) echo 10;; MB/cycle) echo 200;; s) echo 25;; count) echo 0;; *) echo 15;; esac
 }
@@ -547,7 +566,7 @@ if [ "$UPDATE" = 1 ]; then
     # 이번에 재지 않은 키(--only · quick)는 종전 기준선 줄을 그대로 둔다.
     if [ -f "$BASE" ]; then awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen)' "$UPD" "$BASE"; fi
     while IFS=$'\t' read -r k v u n sp; do
-      dir=lower; case "$k" in palette.candidates|deco.spans|deco.count_only_us|start.phase.*|start.floor.*|start.login.over_floor_ms|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
+      dir=lower; case "$k" in palette.candidates|deco.spans|deco.count_only_us|type.2m.frame_max_ms|type.2m.editor_ms|start.phase.*|start.floor.*|start.login.over_floor_ms|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
       case "$k" in query.100k.frame_max_ms) dir=lower;; esac
       printf '%s\t%s\t%s\t%s\t%s\tlite\t%s\t%s\n' "$k" "$v" "$u" "$(tol_of "$u" "$k")" "$dir" "$COMMIT" "$(date +%F)"
     done < "$UPD"; } | sort -t$'\t' -k1,1 -s | awk '/^#/ {print; next} {body[++n]=$0} END {for (i=1;i<=n;i++) print body[i]}' > "$BASE.new"
@@ -581,7 +600,7 @@ fi
   # 기준선에는 있는데 이번에 재지 못한 지표(같은 수준에서 기대되는 것만 알 수 없으므로 전부 적는다).
   #   ★ `--only`로 일부 단계만 돌려도 **그 단계에 속한 지표**는 본다(12-05 — 종전에는 `--only`면 이 검사가 통째로 꺼져,
   #   `--only build`에서 탐침이 깨진 `build.edit.i18n_add_s`가 조용히 빠졌다). 지표 → 단계 = 열쇠의 머리(`stage_of_key`).
-  stage_of_key() { case "$1" in size.*) echo size;; start.*|mem.login.*|mem.conn.*) echo startup;; palette.*) echo palette;; deco.*) echo deco;; open.*|mem.open*) echo scenario;;
+  stage_of_key() { case "$1" in size.*) echo size;; start.*|mem.login.*|mem.conn.*) echo startup;; palette.*) echo palette;; deco.*) echo deco;; type.*) echo type;; open.*|mem.open*) echo scenario;;
     mem.*|query.*) echo memory;; cli.*) echo cli;; build.*) echo build;; *) echo "";; esac; }
   if [ -f "$BASE" ]; then
     awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen) {print $1}' "$MET" "$BASE" | while read -r k; do
