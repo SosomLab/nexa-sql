@@ -48,6 +48,16 @@ pub(crate) const BAR_W: f32 = 48.0;
 const ICON_PX: f32 = 24.0;
 const SLOT_H: f32 = 48.0;
 
+/// 위 묶음에서 **온전히** 들어가는 칸 수 — 막대 높이에서 아래 묶음(`bottoms`칸)을 뺀 자리에 칸 높이가 몇 번 드는가(창이 낮으면 0 ·
+///   음수 · 칸 높이 0에도 안전). 그리기 · 클릭 · 툴팁이 모두 `slot_rect`를 거치므로 여기 한 곳이 기준이다(12-27 · 창 높이 300에서
+///   톱니가 책갈피 위에 겹쳐 그려지고 클릭은 위 묶음이 받던 것).
+fn top_fit(bar_h: i32, slot_h: i32, bottoms: i32) -> i32 {
+    if slot_h <= 0 {
+        return 0;
+    }
+    ((bar_h - slot_h * bottoms) / slot_h).max(0)
+}
+
 pub(crate) struct ActItem {
     pub id: &'static str,
     icon: MenuIcon,
@@ -206,6 +216,11 @@ impl ActivityBar {
                 .iter()
                 .filter(|x| !x.bottom && !x.hidden)
                 .count() as i32;
+            // 아래 묶음은 제자리 · 그와 겹쳐 온전히 못 드는 위 묶음 칸은 없는 칸(빈 rect = 그리지도 클릭도 받지 않는다).
+            let bottoms = self.items.iter().filter(|x| x.bottom && !x.hidden).count() as i32;
+            if idx >= top_fit(b.h, h, bottoms) {
+                return Rect::default();
+            }
             Rect::new(b.x, b.y + h * idx, b.w, h)
         }
     }
@@ -263,6 +278,9 @@ impl ActivityBar {
             return;
         }
         let slot = self.slot_rect(i);
+        if slot.is_empty() {
+            return; // hover 중에 창이 줄어 칸이 사라졌다
+        }
         dc.select_font(nexa_ctl::draw::FontSlot::Status, false);
         let tw = dc.text_width(label);
         let lh = dc.text_height();
@@ -293,6 +311,9 @@ impl ActivityBar {
                 continue;
             }
             let slot = self.slot_rect(i);
+            if slot.is_empty() {
+                continue; // 자리가 없어 빠진 칸(강조 띠도 그리지 않는다)
+            }
             let active = it.panel && self.active == Some(it.id);
             let hot = self.hover == Some(i) || self.pressed == Some(i);
             let color = if active || hot { th.text } else { th.text_dim };
@@ -324,5 +345,93 @@ impl ActivityBar {
             );
             dc.image_scaled(dst, &img, slot);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar(h: i32) -> ActivityBar {
+        let mut a = ActivityBar::new();
+        a.set_bounds(Rect::new(0, 0, 48, h), 1.0);
+        a
+    }
+
+    fn visible(a: &ActivityBar) -> Vec<&'static str> {
+        (0..a.items.len())
+            .filter(|&i| !a.slot_rect(i).is_empty())
+            .map(|i| a.items[i].id)
+            .collect()
+    }
+
+    fn click(a: &mut ActivityBar, x: i32, y: i32) -> Option<&'static str> {
+        a.on_event(&InputEvent::MouseDown {
+            x,
+            y,
+            shift: false,
+            primary: false,
+        });
+        a.on_event(&InputEvent::MouseUp { x, y });
+        a.take_picked()
+    }
+
+    /// 넉넉한 높이 = 기본 구성(위 다섯 + 톱니)이 전부 보인다.
+    #[test]
+    fn tall_bar_shows_every_item() {
+        let a = bar(600);
+        assert_eq!(
+            visible(&a),
+            [
+                "view.explorer",
+                "view.search",
+                "view.project",
+                "view.bookmarks",
+                "view.outline",
+                "edit.prefs"
+            ]
+        );
+    }
+
+    /// 창 높이 300(막대 210): 아래 묶음(톱니)은 제자리 · 톱니와 겹치는 위 묶음(책갈피 · 아웃라인)은 빠진다 — 그리기 · 클릭이 같은 칸을 쓴다.
+    #[test]
+    fn short_bar_drops_top_items_that_overlap_the_bottom_group() {
+        let mut a = bar(210);
+        assert_eq!(
+            visible(&a),
+            ["view.explorer", "view.search", "view.project", "edit.prefs"]
+        );
+        // 톱니 칸(162..210) 어디를 눌러도 톱니 — 종전엔 위 묶음(책갈피 · 아웃라인)이 받았다.
+        assert_eq!(click(&mut a, 24, 186), Some("edit.prefs"));
+        assert_eq!(click(&mut a, 24, 168), Some("edit.prefs"));
+        assert_eq!(click(&mut a, 24, 100), Some("view.project"));
+    }
+
+    /// 어떤 높이에서도(0 · 음수 포함) 패닉 없이, 보이는 위 묶음 칸은 막대 안에 온전히 들고 아래 묶음과 겹치지 않는다.
+    #[test]
+    fn no_overlap_and_no_panic_at_any_height() {
+        for h in -10..=700 {
+            let mut a = bar(h);
+            let gear = a.slot_rect(a.items.len() - 1);
+            for i in 0..a.items.len() - 1 {
+                let r = a.slot_rect(i);
+                if r.is_empty() {
+                    continue;
+                }
+                assert!(r.y >= 0 && r.bottom() <= gear.y, "h={h} i={i} {r:?}");
+            }
+            let _ = click(&mut a, 24, h / 2);
+        }
+    }
+
+    #[test]
+    fn top_fit_counts_whole_slots_above_the_bottom_group() {
+        assert_eq!(top_fit(600, 48, 1), 11);
+        assert_eq!(top_fit(210, 48, 1), 3);
+        assert_eq!(top_fit(48 * 6, 48, 1), 5);
+        assert_eq!(top_fit(48 * 6 - 1, 48, 1), 4);
+        assert_eq!(top_fit(30, 48, 1), 0);
+        assert_eq!(top_fit(-5, 48, 1), 0);
+        assert_eq!(top_fit(300, 0, 1), 0);
     }
 }
