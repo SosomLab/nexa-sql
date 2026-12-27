@@ -98,7 +98,8 @@ step() {
 s_fmt_ui() { [ -d ../nexa-ui ] || { echo "nexa-ui 없음"; return 99; }; (cd ../nexa-ui && cargo fmt --all -- --check); }
 s_check3os() { CHECK3OS_PKGS="${LOCAL_PKGS[*]}" bash scripts/check-3os.sh "$@"; }
 # 단위 시험 단계는 통합 시험용 프로필 env를 지운다(11-21 첫 실행: env가 남아 통합 시험이 병렬 · thin 지정 없이 실서버에 붙어 Oracle 7건 FAIL — 통합은 it 단계에서만).
-s_test() { env -u NSQL_ORACLE_PROFILE -u NSQL_MSSQL_PROFILE -u NSQL_PG_PROFILE -u NSQL_MYSQL_PROFILE -u NSQL_ODBC_PROFILE -u NSQL_SSH_PROFILE cargo test -q "${LOCAL_PKGS[@]}" 2>&1 | grep -vE '^\s*$|running [0-9]+ tests|^test .* ok$'; return "${PIPESTATUS[0]}"; }
+s_test() { if [ "$(debug_running)" -gt 0 ] 2>/dev/null; then if [ "$RESTART" = 1 ] && { [ "$LEVEL" = v2 ] || [ "$LEVEL" = full ]; }; then stop_debug; else echo "주의: 실기 Debug가 떠 있다 — Windows에서는 exe 잠금으로 시험 링크가 실패할 수 있다(--restart)"; fi; fi
+  env -u NSQL_ORACLE_PROFILE -u NSQL_MSSQL_PROFILE -u NSQL_PG_PROFILE -u NSQL_MYSQL_PROFILE -u NSQL_ODBC_PROFILE -u NSQL_SSH_PROFILE cargo test -q "${LOCAL_PKGS[@]}" 2>&1 | grep -vE '^\s*$|running [0-9]+ tests|^test .* ok$'; return "${PIPESTATUS[0]}"; }
 s_newer_clippy() { CHECK3OS_NEWER_ONLY=1 CHECK3OS_PKGS="${LOCAL_PKGS[*]}" bash scripts/check-3os.sh --quick; }
 s_it() {
   [ "$NOIT" = 1 ] && { echo "SKIP --no-it"; return 99; }
@@ -111,12 +112,17 @@ s_it() {
   CARGO_TARGET_DIR=target/it NSQL_ORACLE_DRIVERS="${NSQL_ORACLE_DRIVERS:-thin}" cargo test -p nsql-drivers --test integration -- --test-threads=1 2>&1 | grep -E "test result|FAILED|panicked|^---- "; return "${PIPESTATUS[0]}"
 }
 debug_running() { if [ "$WIN" = 1 ]; then pwsh -NoProfile -Command "@(Get-Process nexa-sql -ErrorAction SilentlyContinue | Where-Object { \$_.Path -like '*\\target\\debug\\nexa-sql.exe' }).Count" </dev/null 2>/dev/null | tr -d '\r'; else pgrep -f "$ROOT/target/debug/nexa-sql" | wc -l; fi; }
+# 실기 Debug를 닫는다(`--restart` · 이 저장소 target/debug 아래 exe만) — 단위 시험 단계와 빌드 단계가 함께 쓴다(12-28: 종전에는 빌드
+#   단계에서만 닫아, Windows에서 그 앞의 단위 시험이 실행 중인 exe 잠금으로 실패했다 → 시험 전에 닫는다).
+stop_debug() {
+  echo "실기 Debug 종료(--restart)"
+  if [ "$WIN" = 1 ]; then pwsh -NoProfile -Command "Get-Process nexa-sql -ErrorAction SilentlyContinue | Where-Object { \$_.Path -like '*\\target\\debug\\nexa-sql.exe' } | Stop-Process -Force" </dev/null; else pkill -f "$ROOT/target/debug/nexa-sql"; fi
+}
 s_build() {
   local n; n=$(debug_running)
   if [ "${n:-0}" -gt 0 ]; then
     [ "$RESTART" = 1 ] || { echo "SKIP 실기 Debug가 떠 있음(--restart로 닫고 빌드)"; return 99; }
-    echo "실기 Debug 종료(--restart)"
-    if [ "$WIN" = 1 ]; then pwsh -NoProfile -Command "Get-Process nexa-sql -ErrorAction SilentlyContinue | Where-Object { \$_.Path -like '*\\target\\debug\\nexa-sql.exe' } | Stop-Process -Force" </dev/null; else pkill -f "$ROOT/target/debug/nexa-sql"; fi
+    stop_debug
   fi
   cargo build -q -p nexa-sql -p nsql-cli
 }

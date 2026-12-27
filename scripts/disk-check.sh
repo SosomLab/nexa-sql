@@ -12,12 +12,19 @@
 #     ③ 세션 스크래치패드 캡처(PNG·BMP · /tmp/claude-*/…/scratchpad/cap)
 #   남기는 것: `target/debug`(실기 Debug exe) · `target/release`·`target/lite`(Release lite 판) · `target/it`(통합 시험 전용 캐시 · 11-13) · `duckdb-download`(build.rs 다운로드 캐시) ·
 #     `packaging`·`v130-bundle`·`rel0*`(릴리스 자산 작업본 · 릴리스 규칙) · `cargo clean`은 사용자 지시 때만(재빌드 10분+).
+#   크기 집계에는 폴더마다 시간 상한이 있다(`DISK_CHECK_DU_SECS` · 기본 60초 · 12-27 Windows: target 집계 du가 25분 넘게 끝나지 않아 흐름이
+#     멈췄다) — 넘으면 그 폴더는 `TIMEOUT`으로 적고 다음으로 간다(합계에는 0으로 · 줄 끝에 몇 개가 빠졌는지 적는다).
 #   기준: 여유 < 20 GB = 경고 + 정리 권고 · 풀 테스트·릴리스 빌드·check-3os 전체 모드 전에는 여유 ≥ 30 GB 확인.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PRUNE=0; CROSS=0
 for a in "$@"; do case $a in --prune) PRUNE=1;; --cross) CROSS=1;; -h|--help) sed -n '2,16p' "$0"; exit 0;; esac; done
 hr() { echo "── $1"; }
+. "$ROOT/scripts/lib/timeout.sh" 2>/dev/null || true   # GNU timeout이 없는 OS(macOS 기본)의 대역 함수
+DU_SECS=${DISK_CHECK_DU_SECS:-60}; SKIPPED=0
+# 폴더 하나의 크기(KB) — 시간 상한을 넘으면 빈 값.
+dsz_kb() { timeout -s KILL "$DU_SECS" du -sk "$1" 2>/dev/null | cut -f1; }
+human() { awk -v k="$1" 'BEGIN{ if (k >= 1048576) printf "%.1fG", k/1048576; else if (k >= 1024) printf "%.0fM", k/1024; else printf "%dK", k }'; }
 free_gb() { df -Pk "$1" | awk 'NR==2{printf "%d", $4/1024/1024}'; }
 hr "볼륨 여유"
 df -h "$ROOT" | tail -1
@@ -26,9 +33,12 @@ FREE=$(free_gb "$ROOT")
 T="$ROOT/target"
 [ -d "$T" ] || { echo "target/ 없음"; exit 0; }
 hr "target/ 큰 폴더(상위 12)"
-du -sh "$T"/* 2>/dev/null | sort -rh | head -12
+for d in "$T"/*; do
+  kb=$(dsz_kb "$d")
+  if [ -n "$kb" ]; then printf '%s\t%s\t%s\n' "$kb" "$(human "$kb")" "${d#"$ROOT"/}"; else SKIPPED=$((SKIPPED + 1)); printf '%s\t%s\t%s\n' 999999999999 TIMEOUT "${d#"$ROOT"/}"; fi
+done | sort -rn | head -12 | cut -f2-
 for sib in nexa-ui nexa-license; do
-  [ -d "$ROOT/../$sib/target" ] && printf '%s\t../%s/target\n' "$(du -sh "$ROOT/../$sib/target" 2>/dev/null | cut -f1)" "$sib"
+  [ -d "$ROOT/../$sib/target" ] && { kb=$(dsz_kb "$ROOT/../$sib/target"); printf '%s\t../%s/target\n' "$([ -n "$kb" ] && human "$kb" || echo TIMEOUT)" "$sib"; }
 done
 # 지울 후보 모으기
 cands=()
@@ -46,10 +56,11 @@ shopt -u nullglob
 hr "지울 수 있는 것($([ "$PRUNE" = 1 ] && echo '삭제' || echo 'dry-run · --prune으로 삭제'))"
 total=0
 for c in "${cands[@]}"; do
-  kb=$(du -sk "$c" 2>/dev/null | cut -f1); total=$((total + kb))
-  printf '%7s  %s\n' "$(du -sh "$c" 2>/dev/null | cut -f1)" "${c#"$ROOT"/}"
+  [ -e "$c" ] || continue   # 글롭이 아닌 후보(uicheck · textref …)는 없어도 목록에 들어온다
+  kb=$(dsz_kb "$c")
+  if [ -n "$kb" ]; then total=$((total + kb)); printf '%7s  %s\n' "$(human "$kb")" "${c#"$ROOT"/}"; else SKIPPED=$((SKIPPED + 1)); printf '%7s  %s\n' TIMEOUT "${c#"$ROOT"/}"; fi
   [ "$PRUNE" = 1 ] && rm -rf "$c"
 done
-echo "합계 ≈ $((total / 1024 / 1024)) GB ($((total / 1024)) MB)"
+echo "합계 ≈ $((total / 1024 / 1024)) GB ($((total / 1024)) MB)$([ "$SKIPPED" -gt 0 ] && echo " · 시간 상한(${DU_SECS}초)으로 못 잰 후보 $SKIPPED개는 빠짐")"
 [ "$PRUNE" = 1 ] && { hr "정리 뒤"; df -h "$ROOT" | tail -1; }
 exit 0
