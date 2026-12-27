@@ -44,6 +44,23 @@ const BREAKER_LIMIT: u32 = 3;
 const STORAGE_CAP: usize = 64 * 1024;
 /// ★ 사건 배달(154차-b): 처리기 한 번의 연료·시간 — 키 입력 경로에 얹히므로 짧게.
 const EVENT_FUEL: u64 = 20_000_000;
+
+/// 호출 오류가 연료 소진인가(wasmi `all fuel consumed by WebAssembly` · 호스트 과금 `out of fuel (host charge)`) · 순수.
+fn fuel_ran_out(err: &str) -> bool {
+    err.contains("fuel consumed") || err.contains("out of fuel")
+}
+
+/// 문서 닫힘 사건인가(`{"kind":"doc","what":"close",…}`) · 순수.
+fn event_closes_doc(json: &str) -> bool {
+    json.contains("\"kind\":\"doc\"") && json.contains("\"what\":\"close\"")
+}
+
+/// 사건 JSON의 문서 id(`"doc":"<id>"`) — 없으면 빈 글(문서 없는 사건은 한 덩어리로 센다) · 순수.
+fn event_doc(json: &str) -> &str {
+    json.split_once("\"doc\":\"")
+        .and_then(|(_, r)| r.split_once('"'))
+        .map_or("", |(id, _)| id)
+}
 const EVENT_TIMEOUT_MS: u64 = 50;
 const EDIT_OPS_CAP: usize = 256;
 const EDIT_BYTES_CAP: usize = 1 << 20;
@@ -519,6 +536,10 @@ pub(crate) struct WasmExtension {
     /// ★ 마지막 호출이 남긴 장식 요청(docs/131).
     decos: std::cell::RefCell<Vec<DecoReq>>,
     status: std::cell::RefCell<Option<String>>,
+    /// ★ 사건 처리기가 연료 소진으로 끝난 문서(사건 JSON의 `doc` · T-587) — 문서마다 한 번만 상태줄에 알리고, 그 문서에는
+    ///   이 확장의 사건을 더 보내지 않는다(글자 입력마다 연료 상한까지 태우지 않게 · 39 §3). 풀리는 때 = 그 문서의 닫힘 사건 ·
+    ///   확장을 다시 불러올 때(새 인스턴스). 문서가 줄어들어도 저절로 되살리지 않는다.
+    fuel_told: std::cell::RefCell<std::collections::HashSet<String>>,
     storage: std::cell::RefCell<Option<Option<String>>>,
     /// 전용 상태 파일의 뿌리(호스트가 `set_storage_root`로 넣는다 · None = storage 없음 = 시험·개발 폴더 로드).
     storage_root: std::cell::RefCell<Option<std::path::PathBuf>>,
@@ -758,6 +779,7 @@ impl WasmExtension {
             decos: std::cell::RefCell::new(Vec::new()),
             edit_ops: std::cell::RefCell::new(Vec::new()),
             status: std::cell::RefCell::new(None),
+            fuel_told: std::cell::RefCell::new(std::collections::HashSet::new()),
             storage: std::cell::RefCell::new(None),
             storage_root: std::cell::RefCell::new(None),
             call_settings: std::cell::RefCell::new(Vec::new()),
@@ -1065,20 +1087,39 @@ impl WasmExtension {
     /// ★ 사건 배달(154차-b): `nx_ext_event(JSON)` → 처리 여부. 사건 처리기가 낸 편집·파일·설정 요청은 **버린다**(관찰 전용 · 로그 한 줄).
     ///   예외 = **장식 요청**(docs/131 · 본문을 바꾸지 않는다)은 큐에 남는다 · `doc` = 그 사건 동안 읽을 본문 스냅샷(호스트가 정한 때만).
     pub(crate) fn dispatch_event(&self, json: &str, doc: Option<Snapshot>) -> bool {
+        // ★ 연료 소진으로 건너뛰는 문서(T-587): 닫힘 사건이면 표식을 풀고 보낸다 · 그 밖의 사건은 보내지 않는다(호출 0).
+        let doc_id = event_doc(json);
+        if event_closes_doc(json) {
+            self.fuel_told.borrow_mut().remove(doc_id);
+        } else if self.fuel_told.borrow().contains(doc_id) {
+            return false;
+        }
         let given = doc.is_some();
         if let Some(d) = doc {
             *self.doc_snapshot.borrow_mut() = d;
         }
-        let handled = self
-            .call_limited(
-                "nx_ext_event",
-                Some(json),
-                false,
-                EVENT_FUEL,
-                EVENT_TIMEOUT_MS,
-            )
-            .map(|(r, _)| r != "0")
-            .unwrap_or(false);
+        let called = self.call_limited(
+            "nx_ext_event",
+            Some(json),
+            false,
+            EVENT_FUEL,
+            EVENT_TIMEOUT_MS,
+        );
+        // ★ 연료 소진(T-587): 조용히 끝내지 않는다 — 그 문서에서 처음이면 상태줄 요청 칸에 안내를 넣는다(로그 줄은 call_limited가 남긴다).
+        //   차단기에는 세지 않는다 — 확장 결함이 아니라 문서 크기 탓이고, 한 문서 때문에 모든 문서에서 꺼지면 안 된다(명령 쪽 소진 ·
+        //   그 밖의 오류는 종전대로 센다).
+        if let Err(e) = &called {
+            if fuel_ran_out(e) {
+                self.failures.set(self.failures.get().saturating_sub(1));
+                if self.fuel_told.borrow_mut().insert(doc_id.to_string()) {
+                    *self.status.borrow_mut() = Some(
+                        nsql_i18n::t(nsql_i18n::area::SetExtMsg::StExtEventTooLarge.into())
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        let handled = called.map(|(r, _)| r != "0").unwrap_or(false);
         if given {
             *self.doc_snapshot.borrow_mut() = (Arc::new(Vec::new()), Vec::new());
         }
@@ -1635,6 +1676,55 @@ mod tests {
             d.len() == 2 && d.iter().all(|r| r.spans.is_empty()),
             "{d:?}"
         );
+    }
+
+    /// ★ T-587: 사건 처리기의 연료 소진 = 그 문서에서 한 번 안내 · 그 문서에는 사건을 더 보내지 않음 · 차단기에 세지 않음(다른
+    ///   문서에서는 계속 동작) · 닫힘 사건이 표식을 푼다.
+    #[test]
+    fn event_fuel_exhaustion_skips_that_document_only() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../extensions/highlight-todo/highlight_todo.wasm");
+        if !path.is_file() {
+            return;
+        }
+        let ext = WasmExtension::load_file(&path).expect("load");
+        let snap_of = |text: &str| {
+            let mut tb = nexa_ctl::TextBox::new("").with_multiline();
+            tb.set_text(text);
+            EditorOps::snapshot(&tb)
+        };
+        let big = "select col_a, col_b from some_table where x = 1; -- TODO big\n".repeat(6_000);
+        let ev = |doc: u32| format!("{{\"kind\":\"edit\",\"doc\":\"{doc}\",\"version\":2}}");
+        // 큰 문서 셋(문서 7 · 8 · 9)에서 소진 세 번 — 차단기 한도(3)와 같은 횟수.
+        for doc in [7, 8, 9] {
+            assert!(!ext.dispatch_event(&ev(doc), Some(snap_of(&big))));
+            assert!(ext.take_decos().is_empty());
+            let st = ext.take_status().expect("첫 소진 = 안내 한 번");
+            assert!(st.contains("too large"), "{st}");
+        }
+        assert!(!ext.tripped(), "연료 소진은 차단기에 세지 않는다");
+        // 같은 문서의 두 번째 사건 = 보내지 않는다(호출 0 → 로그 줄이 늘지 않음 · 안내도 없음).
+        let notes = ext.notes.borrow().len();
+        assert!(!ext.dispatch_event(&ev(7), Some(snap_of(&big))));
+        assert_eq!(ext.notes.borrow().len(), notes);
+        assert!(ext.take_status().is_none());
+        // 다른 문서에서는 그대로 동작한다.
+        assert!(ext.dispatch_event(&ev(1), Some(snap_of("-- TODO a\n"))));
+        assert_eq!(ext.take_decos().len(), 2);
+        // 닫힘 사건이 표식을 푼다 → 같은 id의 작은 문서는 다시 받는다.
+        ext.dispatch_event(
+            "{\"kind\":\"doc\",\"what\":\"close\",\"doc\":\"7\",\"path\":\"\"}",
+            None,
+        );
+        assert!(ext.dispatch_event(&ev(7), Some(snap_of("-- TODO a\n"))));
+        // 순수 함수.
+        assert!(fuel_ran_out(
+            "nx_ext_event: all fuel consumed by WebAssembly"
+        ));
+        assert!(fuel_ran_out("out of fuel (host charge)") && !fuel_ran_out("unreachable"));
+        assert_eq!(event_doc(&ev(42)), "42");
+        assert_eq!(event_doc("{\"kind\":\"caret\"}"), "");
+        assert!(!event_closes_doc(&ev(7)));
     }
 
     /// 장식 요청 JSON의 검증(docs/131 §4-2) — 열쇠 · 모양 · 색 · 좌표.

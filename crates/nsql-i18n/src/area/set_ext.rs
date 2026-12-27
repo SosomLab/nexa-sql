@@ -8,6 +8,10 @@ crate::area_msgs! {
             "Let extensions mark ranges of the text (fill · underline · squiggly line · outline) · off = existing marks are removed and new requests are ignored",
             "확장이 본문의 범위에 표시(채움 · 밑줄 · 물결 · 외곽선)를 얹게 한다 · 끔 = 있던 표시를 지우고 새 요청을 받지 않는다"
         ],
+        StExtEventTooLarge => [
+            "Skipped in this document: it is too large for the extension's event handler (execution budget used up) · close and reopen the document to try again",
+            "이 문서에서는 건너뜁니다: 확장의 사건 처리기가 다루기에 너무 큽니다(실행 한도를 다 씀) · 문서를 닫았다 다시 열면 다시 시도합니다"
+        ],
         LblExtDecorationMax => ["Decorations per extension (ranges)", "확장당 장식 수(범위)"],
         DescExtDecorationMax => [
             "The most ranges one extension may mark in one document, all of its layers together · requests beyond it keep only the first ranges",

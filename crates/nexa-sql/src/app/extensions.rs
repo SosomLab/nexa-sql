@@ -627,6 +627,11 @@ impl App {
                 self.log_win.push(LogEntry::new(LogKind::Info, note));
             }
             self.ext_apply_decos(deco_on);
+            // 사건 처리기가 남긴 상태줄 요청(연료 소진 안내 포함 · T-587)을 바로 올린다.
+            for (ext, text) in self.extensions.drain_status() {
+                self.sess.status = format!("[{ext}] {text}");
+                self.redraw();
+            }
         }
     }
 

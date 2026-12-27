@@ -57,5 +57,17 @@ v1_gui xd-4 "@after:1500:open:$W/xd-doc.sql,@after:3000:editor.deco.dump:$W/xd-g
 @after:3300:file.exit,@after:3800:toolbar.pick:project.exit_skip" 25
 expect "g-extension-off" "$V1_OUT/xd-g.txt" "layers=0 spans=0"
 expect_not "4-no-panic" "$V1_OUT/xd-4.stderr" "panicked"
+# ── h(T-587): 큰 문서(5,000줄)에서 사건 처리기가 연료를 다 쓰면 — 조용히 사라지지 않고 상태줄에 한 번 알린다 · 그 문서에는 사건을
+#   더 보내지 않는다(로그의 소진 줄 = 1 · 편집 사건 뒤에도 늘지 않음) · 차단기에 세지 않는다("disabled after" 없음).
+awk 'BEGIN{for(i=0;i<5000;i++) printf "select col_a, col_b from some_table where x = %d; -- TODO big\n", i}' > "$V1_OUT/xd-big.sql"
+home "extensions.event_debounce_ms=200"
+v1_gui xd-5 "@after:1500:open:$W/xd-big.sql,@after:3500:status.dump:$W/xd-h-status.txt,@after:3700:editor.deco.dump:$W/xd-h.txt,\
+@after:3900:editor.caret:0,@after:4100:editor.paste:$W/xd-ins.txt,@after:5200:editor.caret:3,@after:5400:editor.paste:$W/xd-ins.txt,\
+@after:6500:log.dump:$W/xd-log5.txt,@after:6800:file.exit,@after:7300:toolbar.pick:project.exit_skip" 30
+expect "h-status-notice" "$V1_OUT/xd-h-status.txt" "[highlight-todo] Skipped in this document"
+expect "h-no-layers" "$V1_OUT/xd-h.txt" "layers=0 spans=0"
+expect_eq "h-fuel-line-once" "$(grep -c 'fuel consumed' "$V1_OUT/xd-log5.txt" 2>/dev/null)" "1"
+expect_not "h-breaker-not-tripped" "$V1_OUT/xd-log5.txt" "disabled after"
+expect_not "5-no-panic" "$V1_OUT/xd-5.stderr" "panicked"
 rm -rf "$DEV"
 v1_done
