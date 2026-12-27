@@ -1184,46 +1184,20 @@ impl App {
     pub(crate) fn drain_events(&mut self) {
         let mut changed = self.drain_conn();
         self.conn_win.drain_probes();
+        changed |= self.drain_run_events();
+        changed |= self.drain_run_done();
+        changed |= self.drain_explorer_tail();
+        if changed {
+            self.redraw();
+        }
+    }
+
+    /// 실행 사건(`sess.events`) 루프 — 매 바퀴 `self.sess`를 다시 읽는다 — `drain_events`에서 분리(T-583 · 행동 보존). 참 = 다시 그릴 일이 생겼다.
+    fn drain_run_events(&mut self) -> bool {
+        let mut changed = false;
         while let Ok(ev) = self.sess.events.try_recv() {
             changed = true;
-            // 다시 접속하려다 기존 접속을 잃었다(`ConnectionClosed`) — 해제는 같지만 **세션은 거두지 않는다**(아래).
-            let lost_by_connect = matches!(ev, RunEvent::ConnectionClosed);
-            if matches!(ev, RunEvent::Disconnected | RunEvent::ConnectionClosed) {
-                // 호스트가 시작한 해제는 이미 경로와 함께 남겼다(disc_path) · 스크립트/서버 쪽 해제만 여기서 남긴다.
-                if self.sess.disc_path.is_none() {
-                    self.log_disconnect(if lost_by_connect {
-                        sessions::DiscPath::Reconnect
-                    } else {
-                        sessions::DiscPath::Script
-                    });
-                }
-            } else {
-                // 줄 번호 = 문서 기준(실행한 조각의 시작 줄을 더한다 · T-492 ② · Output·상태줄과 같게).
-                for e in nsql_run::log_entries_at(&ev, self.sess.run_line_base) {
-                    if let Some(h) = &self.log_hub {
-                        h.push(e.clone());
-                    }
-                    self.log_win.push(e);
-                }
-            }
-            // ★ Output 탭(09-30): 사람이 읽는 메시지(PRINT · 서버 출력 · 컴파일 · 경고 · 오류 · 문장 완료)는 실행한 탭의 Output으로.
-            self.output_on_event(&ev);
-            self.sess.watch.event(
-                match &ev {
-                    RunEvent::Begin { server, .. } => Some(*server),
-                    RunEvent::Done { .. } | RunEvent::Error { .. } => Some(false),
-                    _ => None,
-                },
-                Instant::now(),
-            );
-            if let RunEvent::Begin {
-                index,
-                server: true,
-                ..
-            } = &ev
-            {
-                self.sess.watch.begin(self.sess.last_run_items.get(*index));
-            }
+            let lost_by_connect = self.on_ev_prelude(&ev);
             match ev {
                 RunEvent::Begin {
                     index,
@@ -1248,76 +1222,11 @@ impl App {
                     rows_affected,
                     elapsed,
                     delivery,
-                } => {
-                    let secs = format!("{:.3}", elapsed.as_secs_f64());
-                    self.sess.status = match rows_affected {
-                        Some(n) => tf(Msg::StRowsAffected, &[&n.to_string(), &secs]),
-                        None => tf(Msg::StOk, &[&secs]),
-                    };
-                    let stmt = self
-                        .sess
-                        .last_run_items
-                        .get(index)
-                        .cloned()
-                        .unwrap_or_default();
-                    self.txlog.select_session(self.sess.id).done(
-                        index,
-                        rows_affected,
-                        elapsed,
-                        &delivery,
-                    );
-                    self.run_toast.set_phase(
-                        self.sess.run_card,
-                        runtoast::Phase::Done {
-                            rows: rows_affected,
-                            secs: elapsed.as_secs_f64(),
-                            stages: String::new(),
-                        },
-                    );
-                    self.tx_on_done(index, &stmt, rows_affected);
-                    self.meta_on_done(&stmt);
-                    self.meta_on_ok(&stmt);
-                }
+                } => self.on_ev_done(index, rows_affected, elapsed, delivery),
                 // PRINT · VARIABLE 목록 · 서버 메시지는 로그 창으로만(`log_entries`) — 결과 영역은 조회 결과만(사용자 09-17).
                 RunEvent::Print { .. } | RunEvent::VarList { .. } => {}
                 // 실행 전에 값이 필요하다(D-137) — 입력 창은 이벤트 루프에서 연다(`about_to_wait`). 워커는 답을 기다린다.
-                RunEvent::InputNeeded { needs } => {
-                    // ★ AI 도구의 숨김 실행(11-12 협업 V1): 값 입력 창을 띄우면 사용자는 영문을 모르고 도구는 답 없이 멈춘다 →
-                    //   실행을 취소하고 **없는 변수 이름**을 오류로 돌려준다(어시스턴트가 set_var로 먼저 만들거나 사용자에게 묻는다).
-                    if self.ai.pending.as_ref().is_some_and(|p| p.silent) {
-                        let names: Vec<String> = needs.iter().map(|n| n.name.clone()).collect();
-                        self.sess.worker.input(worker::InputReply::Cancel);
-                        self.ai.impact_wait = None;
-                        if let Some(mut p) = self.ai.pending.take() {
-                            if let Some(r) = p.reply.take() {
-                                let _ = r.send(crate::ai::ToolReply {
-                                    output: format!(
-                                        "not executed: these variables have no value yet: {} - set them first with set_var, or ask the user for the values",
-                                        names.join(", ")
-                                    ),
-                                    ok: false,
-                                });
-                            }
-                        }
-                    } else if self.ai.auto_run.is_some() {
-                        // ★ 턴 끝 자동 표시(어시스턴트의 마지막 조회문 · 사용자 12-24): 사용자가 누른 실행이 아니므로 값 입력 창을
-                        //   띄우지 않는다 — 실행을 거두고 대화에 없는 변수 이름을 알린다(블록 ▦로 직접 실행하면 창이 뜬다).
-                        let names: Vec<String> = needs.iter().map(|n| n.name.clone()).collect();
-                        self.sess.worker.input(worker::InputReply::Cancel);
-                        self.ai.auto_run = None;
-                        self.ai.fmt_orig = None;
-                        self.ai_push(crate::ai::ChatMsg::new(
-                            crate::ai::Kind::Note,
-                            tf(
-                                nsql_i18n::area::AiApprovalMsg::AutoShowVarsMissing.msg(),
-                                &[&names.join(", ")],
-                            ),
-                        ));
-                    } else {
-                        self.sess.status = t(Msg::WinInputs).into();
-                        self.input_pending = Some((self.sess.id, needs));
-                    }
-                }
+                RunEvent::InputNeeded { needs } => self.on_ev_input_needed(needs),
                 // ★ 변수 표가 바뀌었다(실행당 한 번 · D-135): 탭 층 = 실행한 탭의 표 · 공유 층 = 이 세션의 표 · 로그에 바뀐 값(비밀은 가림).
                 RunEvent::Vars {
                     local,
@@ -1327,54 +1236,19 @@ impl App {
                     defines,
                     defines_shared,
                     defines_global,
-                } => {
-                    // 변수 표의 주인 탭(뷰 탭에서 시작한 실행 = 짝 편집기 탭 · 11-13 `vars_tab`).
-                    let ved = self.vars_tab(self.sess.run_editor);
-                    self.tab_defines.insert(ved, defines);
-                    self.sess.shared_macros = defines_shared;
-                    // 스크립트가 치환 변수 글로벌 층을 바꿨으면(`DEFINE x GLOBAL`) 원천 갱신 + 모든 세션 러너에 전파(T-153 후속 10-26).
-                    if defines_global != self.global_macros {
-                        self.global_macros = defines_global;
-                        self.global_macros_changed();
-                    }
-                    let line = vars_log_line(&changed, &local, &shared, &global);
-                    // 스크립트가 글로벌 층을 바꿨으면(`VAR x GLOBAL` · 대입) 단일 원천 갱신 + 저장 + 다른 세션에 전파.
-                    if global != self.global_vars {
-                        self.global_vars = global;
-                        self.global_vars_changed();
-                    }
-                    self.vars_changed = (
-                        ved,
-                        changed.iter().map(|n| n.to_ascii_uppercase()).collect(),
-                    );
-                    self.vars_win.redraw();
-                    self.vars_persist_save(ved, &local);
-                    // ★ 변수 표가 바뀌었으면 프로젝트 자동 저장 대상(사용자 11-12 "변수가 다음 실행 때 없어진다"): 무제 탭의 변수는
-                    //   프로젝트 파일에 담기는데(T-153 ③), 변경 감시(`project_change_gen`)가 변수를 보지 않아 변수만 바꾸면 저장되지
-                    //   않았다 — 앱이 정상 종료되지 않으면(강제 종료·재빌드 재시작) 사라졌다.
-                    if self.tab_vars.get(&ved) != Some(&local) {
-                        self.project_touch();
-                    }
-                    self.tab_vars.insert(ved, local);
-                    self.sess.shared_vars = shared;
-                    if !line.is_empty() {
-                        self.log_win.push(LogEntry::new(
-                            LogKind::Info,
-                            tf(Msg::LogVarsChanged, &[&line]),
-                        ));
-                    }
-                }
+                } => self.on_ev_vars(
+                    local,
+                    shared,
+                    global,
+                    changed,
+                    defines,
+                    defines_shared,
+                    defines_global,
+                ),
                 RunEvent::Requery { index, pin } => {
                     self.sess.run_pin = Some((index, pin));
                 }
-                RunEvent::Binds { index, binds } => {
-                    self.sess.binds_index = Some(index);
-                    // 실행 직전의 바인드 매핑 → 그 문장 행(3계층 · docs/44 §9).
-                    self.txlog
-                        .select_session(self.sess.id)
-                        .set_binds(index, binds);
-                    self.txlog_win.redraw();
-                }
+                RunEvent::Binds { index, binds } => self.on_ev_binds(index, binds),
                 RunEvent::Warning(m) => {
                     // 눈에 띄게(T-202): 상태줄 + 로그(`log_entries`가 이미 넣었다).
                     self.sess.status = m;
@@ -1388,42 +1262,11 @@ impl App {
                     self.on_ev_driver_limits(driver, limits, at_connect);
                 }
                 // ★ 편집기 스크립트 명령(10-01): `CONNTYPE x` → 이 탭 세션의 유형 · `SHOW CONN` → 접속 정보 Output.
-                RunEvent::ConnType(v) => {
-                    let env = if v == "none" {
-                        None
-                    } else {
-                        nsql_script::ConnEnv::from_name(&v)
-                    };
-                    self.set_session_env(env);
-                }
+                RunEvent::ConnType(v) => self.on_ev_conn_type(v),
                 RunEvent::ShowConn => self.output_conn_info(),
                 // ★ `USE db` 성공(101 §3): 세션의 현재 DB → 탐색기(현재 DB 표시 · 메타 추종) · 상태줄.
-                RunEvent::DbChanged(db) => {
-                    self.sess.current_db = Some(db.clone());
-                    // ★ 탭이 기억(⑯): 이 탭에서 바꾼 값 = 돌아올 때 다시 맞춘다.
-                    self.tab_unit
-                        .insert((self.editors.active_id(), self.sess.id), db.clone());
-                    // Oracle `ALTER SESSION SET CURRENT_SCHEMA` · PG `SET search_path` = 현재 스키마가 바뀐 것(⑮).
-                    if matches!(
-                        self.sess.dialect,
-                        nsql_core::Dialect::Oracle | nsql_core::Dialect::Postgres
-                    ) {
-                        self.sess.cur_schema = Some(db.clone());
-                    }
-                    if let Some(spec) = self.sess.spec.clone() {
-                        self.explorer.set_current_db(&spec, &db);
-                    }
-                    self.sess_ui_dirty = true;
-                }
-                RunEvent::Message(m) => {
-                    if m == t(Msg::StCommitted) {
-                        self.tx_close(TxOutcome::Committed);
-                        self.sess.status = m;
-                    } else if m == t(Msg::StRolledBack) {
-                        self.tx_close(TxOutcome::RolledBack);
-                        self.sess.status = m;
-                    }
-                }
+                RunEvent::DbChanged(db) => self.on_ev_db_changed(db),
+                RunEvent::Message(m) => self.on_ev_message(m),
                 RunEvent::Connected {
                     description,
                     dialect,
@@ -1434,35 +1277,7 @@ impl App {
                     self.on_ev_connected(description, dialect, schema, database, autocommit);
                 }
                 RunEvent::Disconnected | RunEvent::ConnectionClosed => {
-                    // 접속이 끊겼다: 결과는 기본으로 **보기용으로 남긴다**(09-18 결정) — `mem.release_results_on_disconnect`를
-                    //   켜면 그 세션으로 받은 결과 그리드를 비워 메모리를 바로 돌려준다.
-                    if self.settings.flag("mem.release_results_on_disconnect") {
-                        self.grid.clear_result();
-                        for g in self.sleeping_grids_mut() {
-                            g.clear_result();
-                        }
-                    }
-                    self.mem_released();
-                    self.sess.status = t(Msg::StDisconnected).into();
-                    self.sess.connected = false;
-                    // (탐색기는 `sync_sess_ui`의 참조 수 맞춤이 처리한다 — 이 서버에 붙은 세션이 남아 있으면 유지.)
-                    self.tx_close(TxOutcome::Lost);
-                    // 공유 모드의 전용 세션이 스크립트 안의 DISCONNECT로 끊겼다 → 세션을 거두고 공유 세션으로 복귀(유휴 닫기는 제외).
-                    // ★ 사용자가 배지 메뉴 "No connection"으로 **명시적으로** 끊은 세션(`user_disconnected`)은 거두지 않는다 —
-                    //   공유로 되돌리면 사용자의 선택을 무시하는 것(09-19). 툴바 Disconnect(keep=false)는 종전대로 공유 복귀.
-                    // ★ `CONNECT`가 실패해 접속을 잃은 경우(`lost_by_connect`)는 **거두지 않는다**(사용자 09-21 "첫 번째에는 오류
-                    //   토스트가 안 뜬다"): 거두면 ① 이 세션의 실행 상태 카드·상태줄에 실릴 접속 오류가 세션과 함께 사라지고
-                    //   ② 탭이 공유 연결(다른 서버일 수 있다)로 조용히 돌아간다. 탭은 "연결 없음"인 전용 세션으로 남는다 —
-                    //   처음부터 접속에 실패한 전용 세션과 같은 모습이다.
-                    if sessions::reap_on_disconnect(
-                        self.sess.is_private(),
-                        self.sess.idle_closed,
-                        self.sess.user_disconnected,
-                        self.session_mode() == SessionMode::Shared,
-                        lost_by_connect,
-                    ) {
-                        self.sess.closing = true;
-                    }
+                    self.on_ev_disconnected(lost_by_connect)
                 }
                 RunEvent::Held {
                     stmts,
@@ -1484,116 +1299,22 @@ impl App {
                 }
             }
         }
+        changed
+    }
+
+    /// 실행 완료(`worker.done`) 루프 — `drain_events`에서 분리(T-583 · 행동 보존). 참 = 다시 그릴 일이 생겼다.
+    fn drain_run_done(&mut self) -> bool {
+        let mut changed = false;
         while let Ok(done) = self.sess.worker.done.try_recv() {
             changed = true;
-            self.sess.touch();
-            if self.sess.skip_done > 0 {
-                // 실행 앞에 끼운 재접속의 완료 — 실패했으면 알리기만 하고 뒤따르는 작업의 완료를 기다린다.
-                self.sess.skip_done -= 1;
-                if let Some(m) = done {
-                    self.sess.status = m;
-                }
-                continue;
-            }
-            self.sess.busy = false;
-            // ★ 테이블 구조 편집기(119 · 11-27): 이 세션에 보낸 문장 하나가 끝났다 → 다음 문장 또는 마무리(오류 = 거기서 멈춤).
-            if self.tbledit_run.is_some() {
-                let (sid, ok) = (self.sess.id, done.is_none() && !self.sess.run_had_err);
-                self.tbledit_run_done(sid, ok);
-            }
-            self.cursor_close_flush();
-            self.sync_run_stmt_button();
-            self.editors.set_running(self.sess.run_editor, false);
-            // ★ 증분 표시(사용자 10-09): 첫 세그먼트가 "더 있음"으로 왔고 탭 행 수가 0(전체)이면 실행이 끝난 지금 나머지를 자동으로
-            //   이어 받는다(⇊과 같은 길 · 배치마다 Batch · 실패한 실행은 아님).
-            if done.is_none() {
-                let tab = self.sess.run_tab;
-                if let Some(g) = self.grid_for(tab) {
-                    if g.take_auto_fetch_all() {
-                        g.request_fetch_all_force();
-                    }
-                }
-                // ★ O-1 `server` 시점(19 §3 (c) · 11-10): 오브젝트 탭의 객체 F5가 **오류 없이** 끝나면 서버가 실제로 가진 소스를
-                //   다시 받아 히스토리에만 넣는다(탭 불변 · 표식을 실은 요청 = T-513 `history_server_request`). 오류가 있었으면 요청하지 않는다.
-                if std::mem::take(&mut self.sess.run_object) && !self.sess.run_had_err {
-                    // 컴파일 뒤 요청 = 저장용.
-                    //   못 보내면(오프라인 · 그 칸에 다른 소스 요청 중) 이번 서버 본 저장은 건너뛴다 — 다음 확인이 "최신 버퍼
-                    //   시점 == 서버 글"이면 그때 서버 기준으로 표시한다(`history_check_done`).
-                    let _ = self.history_server_request(self.sess.run_editor, false, false);
-                }
-            } else {
-                self.sess.run_object = false;
-            }
-            // 실행이 끝났다 = 이번 실행에서 쓰이지 않은 딸린 결과 탭(앞선 실행의 커서 탭)을 걷는다.
-            if std::mem::take(&mut self.sess.run_tracking) {
-                self.prune_child_results(self.sess.run_tab, self.sess.run_children);
-            }
-            // 실행이 끝났다 = 이번 실행의 DDL을 폴더별로 한 번만 탐색기에 반영(스크립트 디바운스 · docs/57 T1).
-            let ddl = std::mem::take(&mut self.sess.ddl_now);
-            self.meta_flush(ddl);
-            // 실행이 끝났다 = 앞선 결과(그리드·텍스트 보기·페치 버퍼)를 놓았다 → 1초 뒤 힙을 한 번 정리.
-            self.mem_released();
-            let failed = done.is_some();
-            // 새 결과 탭으로 시작한 실행이 **결과 하나 없이 오류**로 끝났으면 그 탭을 거두고 앞 탭으로(09-28).
-            if let Some(prev) = self.sess.run_fresh_prev.take() {
-                // ★ 결과 셋 없이 끝난 실행(컴파일 · DDL · PRINT)도 Output 탭이 있으면 빈 새 결과 탭을 거둔다(10-01 · T-266).
-                let only_output = !self.sess.run_had_rs
-                    && self.sess.run_set_stmt.is_none()
-                    && self.panel.output_index().is_some();
-                if (failed && self.sess.run_set_stmt.is_none()) || only_output {
-                    let fresh = Some(self.sess.run_tab);
-                    self.drop_fresh_result_tab(fresh, prev);
-                }
-            }
-            // 뒤에서 끝난 실행(D-104): 그 탭 제목 앞에 ✓/✗ — 탭을 보면 지워진다.
-            if self.editors.active_id() != self.sess.run_editor {
-                self.editors
-                    .set_done_mark(self.sess.run_editor, Some(!failed));
-            }
-            if std::mem::take(&mut self.sess.run_cancel_requested) && !failed {
-                // Attention 취소(SQL Server · 세션 유지): 오류 없이 부분 결과로 끝난다 → "중지됨".
-                self.sess.run_cancel_drops = false;
-                // ★ 실행 중지 = 받은 행은 **보기만 유지**(사용자 09-17 결정): 이번 실행 스트림의 앞부분이라 보는 용도로는 정확하지만
-                //   OFFSET 재실행은 정렬이 없으면 순서가 달라질 수 있어 이어 받기(⇊)·자동 페치는 막는다(`more=false`) · 전체는 재실행.
-                //   (⇊ 나머지 이어 받기의 중지는 T-48b대로 받은 행 + 더 있음 유지 — 늘 연속된 앞부분 · 사용자 "이전 세그먼트 방식 유지".)
-                let rows = self.sess.last_rows.unwrap_or(0) as u64;
-                self.sess.status = tf(Msg::StRunCancelledPartial, &[&rows.to_string()]);
-                self.log_win
-                    .push(LogEntry::new(LogKind::Info, self.sess.status.clone()));
-                self.run_toast
-                    .finish(self.sess.run_card, runtoast::Phase::Stopped { rows });
-                if let Some(g) = self.run_grid() {
-                    g.set_more(false);
-                }
-            } else {
-                self.run_toast.finish_keep(self.sess.run_card, done.clone());
-            }
-            // ★ 실행 중 남긴 트랜잭션 안내(11-15 · SQL Server 오류 266 = 안에서 커밋됨)는 끝의 오류 요약이 덮지 않게 뒤에 잇는다.
-            let note = self.sess.run_note.take();
-            if let Some(m) = done {
-                self.sess.status = match note {
-                    Some(n) => format!("{m} · {n}"),
-                    None => m,
-                };
-            } else if self.sess.status == t(Msg::StRunning) {
-                // ★ 끝맺음 안내가 하나도 없던 실행(11-14 협업 V1: `DEFINE X = 1`만 F5 = 상태줄이 "실행 중…"으로 남음) —
-                //   클라이언트 명령만이라 결과·메시지 사건이 없으면 상태줄을 바꿀 것이 없었다. 실행은 끝났으므로 "완료"로.
-                self.sess.status = t(Msg::StRunFinished).into();
-            }
-            // 현재 문장 실행 뒤 캐럿(설정 `run.after_statement` · 사용자 09-16): stay / next_ok / next_always.
-            if std::mem::take(&mut self.sess.single_run)
-                && self.editors.active_id() == self.sess.run_editor
-            {
-                let mode = self.settings.get("run.after_statement").unwrap_or("stay");
-                if mode == "next_always" || (mode == "next_ok" && !failed) {
-                    self.goto_statement(true);
-                }
-            }
-            // 구조 편집기의 마무리 안내(적용됨 n/m · 중단)는 위의 실행 요약("오류 n건")이 덮지 않게 맨 끝에 다시 쓴다.
-            if let Some(m) = self.tbledit_note.take() {
-                self.sess.status = m;
-            }
+            self.on_run_done(done);
         }
+        changed
+    }
+
+    /// 탐색기 응답 · 메타 다시 그리기 · live/run_watch/tx_block · `explorer_actions`(세션을 바꿀 수 있어 반드시 루프 뒤) — `drain_events`에서 분리(T-583 · 행동 보존). 참 = 다시 그릴 일이 생겼다.
+    fn drain_explorer_tail(&mut self) -> bool {
+        let mut changed = false;
         if self.explorer.drain() {
             changed = true;
             // "불러오는 중"인 완성 팝업은 메타가 도착한 세대에 다시 조립한다(09-23).
@@ -1629,8 +1350,161 @@ impl App {
         if self.explorer_actions() {
             changed = true;
         }
-        if changed {
-            self.redraw();
+        changed
+    }
+
+    /// 실행 사건 하나의 공통 앞처리(로그 · Output 탭 · 실행 감시) — `drain_events`에서 분리(T-583 · 행동 보존).
+    /// 반환 = `lost_by_connect`(다시 접속하려다 기존 접속을 잃은 해제인가 · T-583).
+    fn on_ev_prelude(&mut self, ev: &RunEvent) -> bool {
+        // 다시 접속하려다 기존 접속을 잃었다(`ConnectionClosed`) — 해제는 같지만 **세션은 거두지 않는다**(아래).
+        let lost_by_connect = matches!(ev, RunEvent::ConnectionClosed);
+        if matches!(ev, RunEvent::Disconnected | RunEvent::ConnectionClosed) {
+            // 호스트가 시작한 해제는 이미 경로와 함께 남겼다(disc_path) · 스크립트/서버 쪽 해제만 여기서 남긴다.
+            if self.sess.disc_path.is_none() {
+                self.log_disconnect(if lost_by_connect {
+                    sessions::DiscPath::Reconnect
+                } else {
+                    sessions::DiscPath::Script
+                });
+            }
+        } else {
+            // 줄 번호 = 문서 기준(실행한 조각의 시작 줄을 더한다 · T-492 ② · Output·상태줄과 같게).
+            for e in nsql_run::log_entries_at(ev, self.sess.run_line_base) {
+                if let Some(h) = &self.log_hub {
+                    h.push(e.clone());
+                }
+                self.log_win.push(e);
+            }
+        }
+        // ★ Output 탭(09-30): 사람이 읽는 메시지(PRINT · 서버 출력 · 컴파일 · 경고 · 오류 · 문장 완료)는 실행한 탭의 Output으로.
+        self.output_on_event(ev);
+        self.sess.watch.event(
+            match ev {
+                RunEvent::Begin { server, .. } => Some(*server),
+                RunEvent::Done { .. } | RunEvent::Error { .. } => Some(false),
+                _ => None,
+            },
+            Instant::now(),
+        );
+        if let RunEvent::Begin {
+            index,
+            server: true,
+            ..
+        } = ev
+        {
+            self.sess.watch.begin(self.sess.last_run_items.get(*index));
+        }
+        lost_by_connect
+    }
+
+    /// 실행 완료 한 건(`worker.done`) 처리 — `drain_events`의 완료 루프 본문(T-583 · 행동 보존 · `continue` = `return`).
+    fn on_run_done(&mut self, done: Option<String>) {
+        self.sess.touch();
+        if self.sess.skip_done > 0 {
+            // 실행 앞에 끼운 재접속의 완료 — 실패했으면 알리기만 하고 뒤따르는 작업의 완료를 기다린다.
+            self.sess.skip_done -= 1;
+            if let Some(m) = done {
+                self.sess.status = m;
+            }
+            return;
+        }
+        self.sess.busy = false;
+        // ★ 테이블 구조 편집기(119 · 11-27): 이 세션에 보낸 문장 하나가 끝났다 → 다음 문장 또는 마무리(오류 = 거기서 멈춤).
+        if self.tbledit_run.is_some() {
+            let (sid, ok) = (self.sess.id, done.is_none() && !self.sess.run_had_err);
+            self.tbledit_run_done(sid, ok);
+        }
+        self.cursor_close_flush();
+        self.sync_run_stmt_button();
+        self.editors.set_running(self.sess.run_editor, false);
+        // ★ 증분 표시(사용자 10-09): 첫 세그먼트가 "더 있음"으로 왔고 탭 행 수가 0(전체)이면 실행이 끝난 지금 나머지를 자동으로
+        //   이어 받는다(⇊과 같은 길 · 배치마다 Batch · 실패한 실행은 아님).
+        if done.is_none() {
+            let tab = self.sess.run_tab;
+            if let Some(g) = self.grid_for(tab) {
+                if g.take_auto_fetch_all() {
+                    g.request_fetch_all_force();
+                }
+            }
+            // ★ O-1 `server` 시점(19 §3 (c) · 11-10): 오브젝트 탭의 객체 F5가 **오류 없이** 끝나면 서버가 실제로 가진 소스를
+            //   다시 받아 히스토리에만 넣는다(탭 불변 · 표식을 실은 요청 = T-513 `history_server_request`). 오류가 있었으면 요청하지 않는다.
+            if std::mem::take(&mut self.sess.run_object) && !self.sess.run_had_err {
+                // 컴파일 뒤 요청 = 저장용.
+                //   못 보내면(오프라인 · 그 칸에 다른 소스 요청 중) 이번 서버 본 저장은 건너뛴다 — 다음 확인이 "최신 버퍼
+                //   시점 == 서버 글"이면 그때 서버 기준으로 표시한다(`history_check_done`).
+                let _ = self.history_server_request(self.sess.run_editor, false, false);
+            }
+        } else {
+            self.sess.run_object = false;
+        }
+        // 실행이 끝났다 = 이번 실행에서 쓰이지 않은 딸린 결과 탭(앞선 실행의 커서 탭)을 걷는다.
+        if std::mem::take(&mut self.sess.run_tracking) {
+            self.prune_child_results(self.sess.run_tab, self.sess.run_children);
+        }
+        // 실행이 끝났다 = 이번 실행의 DDL을 폴더별로 한 번만 탐색기에 반영(스크립트 디바운스 · docs/57 T1).
+        let ddl = std::mem::take(&mut self.sess.ddl_now);
+        self.meta_flush(ddl);
+        // 실행이 끝났다 = 앞선 결과(그리드·텍스트 보기·페치 버퍼)를 놓았다 → 1초 뒤 힙을 한 번 정리.
+        self.mem_released();
+        let failed = done.is_some();
+        // 새 결과 탭으로 시작한 실행이 **결과 하나 없이 오류**로 끝났으면 그 탭을 거두고 앞 탭으로(09-28).
+        if let Some(prev) = self.sess.run_fresh_prev.take() {
+            // ★ 결과 셋 없이 끝난 실행(컴파일 · DDL · PRINT)도 Output 탭이 있으면 빈 새 결과 탭을 거둔다(10-01 · T-266).
+            let only_output = !self.sess.run_had_rs
+                && self.sess.run_set_stmt.is_none()
+                && self.panel.output_index().is_some();
+            if (failed && self.sess.run_set_stmt.is_none()) || only_output {
+                let fresh = Some(self.sess.run_tab);
+                self.drop_fresh_result_tab(fresh, prev);
+            }
+        }
+        // 뒤에서 끝난 실행(D-104): 그 탭 제목 앞에 ✓/✗ — 탭을 보면 지워진다.
+        if self.editors.active_id() != self.sess.run_editor {
+            self.editors
+                .set_done_mark(self.sess.run_editor, Some(!failed));
+        }
+        if std::mem::take(&mut self.sess.run_cancel_requested) && !failed {
+            // Attention 취소(SQL Server · 세션 유지): 오류 없이 부분 결과로 끝난다 → "중지됨".
+            self.sess.run_cancel_drops = false;
+            // ★ 실행 중지 = 받은 행은 **보기만 유지**(사용자 09-17 결정): 이번 실행 스트림의 앞부분이라 보는 용도로는 정확하지만
+            //   OFFSET 재실행은 정렬이 없으면 순서가 달라질 수 있어 이어 받기(⇊)·자동 페치는 막는다(`more=false`) · 전체는 재실행.
+            //   (⇊ 나머지 이어 받기의 중지는 T-48b대로 받은 행 + 더 있음 유지 — 늘 연속된 앞부분 · 사용자 "이전 세그먼트 방식 유지".)
+            let rows = self.sess.last_rows.unwrap_or(0) as u64;
+            self.sess.status = tf(Msg::StRunCancelledPartial, &[&rows.to_string()]);
+            self.log_win
+                .push(LogEntry::new(LogKind::Info, self.sess.status.clone()));
+            self.run_toast
+                .finish(self.sess.run_card, runtoast::Phase::Stopped { rows });
+            if let Some(g) = self.run_grid() {
+                g.set_more(false);
+            }
+        } else {
+            self.run_toast.finish_keep(self.sess.run_card, done.clone());
+        }
+        // ★ 실행 중 남긴 트랜잭션 안내(11-15 · SQL Server 오류 266 = 안에서 커밋됨)는 끝의 오류 요약이 덮지 않게 뒤에 잇는다.
+        let note = self.sess.run_note.take();
+        if let Some(m) = done {
+            self.sess.status = match note {
+                Some(n) => format!("{m} · {n}"),
+                None => m,
+            };
+        } else if self.sess.status == t(Msg::StRunning) {
+            // ★ 끝맺음 안내가 하나도 없던 실행(11-14 협업 V1: `DEFINE X = 1`만 F5 = 상태줄이 "실행 중…"으로 남음) —
+            //   클라이언트 명령만이라 결과·메시지 사건이 없으면 상태줄을 바꿀 것이 없었다. 실행은 끝났으므로 "완료"로.
+            self.sess.status = t(Msg::StRunFinished).into();
+        }
+        // 현재 문장 실행 뒤 캐럿(설정 `run.after_statement` · 사용자 09-16): stay / next_ok / next_always.
+        if std::mem::take(&mut self.sess.single_run)
+            && self.editors.active_id() == self.sess.run_editor
+        {
+            let mode = self.settings.get("run.after_statement").unwrap_or("stay");
+            if mode == "next_always" || (mode == "next_ok" && !failed) {
+                self.goto_statement(true);
+            }
+        }
+        // 구조 편집기의 마무리 안내(적용됨 n/m · 중단)는 위의 실행 요약("오류 n건")이 덮지 않게 맨 끝에 다시 쓴다.
+        if let Some(m) = self.tbledit_note.take() {
+            self.sess.status = m;
         }
     }
 }

@@ -20,7 +20,7 @@ import subprocess
 import sys
 
 ALLOW_NEW = [
-    r"^(pub(\([a-z]+\))?)?fn\w+\(&mutself.*\)(->bool)?$",  # 새 함수 머리
+    r"^(#\[allow\(clippy::too_many_arguments\)\])?(pub(\([a-z]+\))?)?fn\w+\(&mutself.*\)(->bool)?$",  # 새 함수 머리
     r"^(if)?(!)?self\.\w+\([\w,&.]*\)(\|\|self\.\w+\([\w,&.]*\))*$",  # 호출 줄(if self.x(id) · self.on_x(a,b))
     r"^letmutchanged=(false|self\.\w+\(\))$",
     r"^changed\|=self\.\w+\([\w,&.]*\)$",

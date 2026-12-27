@@ -678,4 +678,211 @@ impl App {
         }
         false
     }
+
+    /// `drain_events`의 `RunEvent::Done` 가지(T-583 분해 · 동작 불변 · 12-27).
+    pub(super) fn on_ev_done(
+        &mut self,
+        index: usize,
+        rows_affected: Option<u64>,
+        elapsed: Duration,
+        delivery: String,
+    ) {
+        let secs = format!("{:.3}", elapsed.as_secs_f64());
+        self.sess.status = match rows_affected {
+            Some(n) => tf(Msg::StRowsAffected, &[&n.to_string(), &secs]),
+            None => tf(Msg::StOk, &[&secs]),
+        };
+        let stmt = self
+            .sess
+            .last_run_items
+            .get(index)
+            .cloned()
+            .unwrap_or_default();
+        self.txlog
+            .select_session(self.sess.id)
+            .done(index, rows_affected, elapsed, &delivery);
+        self.run_toast.set_phase(
+            self.sess.run_card,
+            runtoast::Phase::Done {
+                rows: rows_affected,
+                secs: elapsed.as_secs_f64(),
+                stages: String::new(),
+            },
+        );
+        self.tx_on_done(index, &stmt, rows_affected);
+        self.meta_on_done(&stmt);
+        self.meta_on_ok(&stmt);
+    }
+
+    /// `drain_events`의 `RunEvent::InputNeeded` 가지(T-583 분해 · 동작 불변 · 12-27).
+    pub(super) fn on_ev_input_needed(&mut self, needs: Vec<nsql_script::InputNeed>) {
+        // ★ AI 도구의 숨김 실행(11-12 협업 V1): 값 입력 창을 띄우면 사용자는 영문을 모르고 도구는 답 없이 멈춘다 →
+        //   실행을 취소하고 **없는 변수 이름**을 오류로 돌려준다(어시스턴트가 set_var로 먼저 만들거나 사용자에게 묻는다).
+        if self.ai.pending.as_ref().is_some_and(|p| p.silent) {
+            let names: Vec<String> = needs.iter().map(|n| n.name.clone()).collect();
+            self.sess.worker.input(worker::InputReply::Cancel);
+            self.ai.impact_wait = None;
+            if let Some(mut p) = self.ai.pending.take() {
+                if let Some(r) = p.reply.take() {
+                    let _ = r.send(crate::ai::ToolReply {
+                        output: format!(
+                            "not executed: these variables have no value yet: {} - set them first with set_var, or ask the user for the values",
+                            names.join(", ")
+                        ),
+                        ok: false,
+                    });
+                }
+            }
+        } else if self.ai.auto_run.is_some() {
+            // ★ 턴 끝 자동 표시(어시스턴트의 마지막 조회문 · 사용자 12-24): 사용자가 누른 실행이 아니므로 값 입력 창을
+            //   띄우지 않는다 — 실행을 거두고 대화에 없는 변수 이름을 알린다(블록 ▦로 직접 실행하면 창이 뜬다).
+            let names: Vec<String> = needs.iter().map(|n| n.name.clone()).collect();
+            self.sess.worker.input(worker::InputReply::Cancel);
+            self.ai.auto_run = None;
+            self.ai.fmt_orig = None;
+            self.ai_push(crate::ai::ChatMsg::new(
+                crate::ai::Kind::Note,
+                tf(
+                    nsql_i18n::area::AiApprovalMsg::AutoShowVarsMissing.msg(),
+                    &[&names.join(", ")],
+                ),
+            ));
+        } else {
+            self.sess.status = t(Msg::WinInputs).into();
+            self.input_pending = Some((self.sess.id, needs));
+        }
+    }
+
+    /// `drain_events`의 `RunEvent::Vars` 가지(T-583 분해 · 동작 불변 · 12-27).
+    // T-583: 사건의 필드 일곱을 그대로 받는다(묶으면 순수 이동을 넘는다 · 선례 = `on_conn_page`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn on_ev_vars(
+        &mut self,
+        local: Vec<nsql_script::VarState>,
+        shared: Vec<nsql_script::VarState>,
+        global: Vec<nsql_script::VarState>,
+        changed: Vec<String>,
+        defines: Vec<(String, String, String)>,
+        defines_shared: Vec<(String, String, String)>,
+        defines_global: Vec<(String, String, String)>,
+    ) {
+        // 변수 표의 주인 탭(뷰 탭에서 시작한 실행 = 짝 편집기 탭 · 11-13 `vars_tab`).
+        let ved = self.vars_tab(self.sess.run_editor);
+        self.tab_defines.insert(ved, defines);
+        self.sess.shared_macros = defines_shared;
+        // 스크립트가 치환 변수 글로벌 층을 바꿨으면(`DEFINE x GLOBAL`) 원천 갱신 + 모든 세션 러너에 전파(T-153 후속 10-26).
+        if defines_global != self.global_macros {
+            self.global_macros = defines_global;
+            self.global_macros_changed();
+        }
+        let line = vars_log_line(&changed, &local, &shared, &global);
+        // 스크립트가 글로벌 층을 바꿨으면(`VAR x GLOBAL` · 대입) 단일 원천 갱신 + 저장 + 다른 세션에 전파.
+        if global != self.global_vars {
+            self.global_vars = global;
+            self.global_vars_changed();
+        }
+        self.vars_changed = (
+            ved,
+            changed.iter().map(|n| n.to_ascii_uppercase()).collect(),
+        );
+        self.vars_win.redraw();
+        self.vars_persist_save(ved, &local);
+        // ★ 변수 표가 바뀌었으면 프로젝트 자동 저장 대상(사용자 11-12 "변수가 다음 실행 때 없어진다"): 무제 탭의 변수는
+        //   프로젝트 파일에 담기는데(T-153 ③), 변경 감시(`project_change_gen`)가 변수를 보지 않아 변수만 바꾸면 저장되지
+        //   않았다 — 앱이 정상 종료되지 않으면(강제 종료·재빌드 재시작) 사라졌다.
+        if self.tab_vars.get(&ved) != Some(&local) {
+            self.project_touch();
+        }
+        self.tab_vars.insert(ved, local);
+        self.sess.shared_vars = shared;
+        if !line.is_empty() {
+            self.log_win.push(LogEntry::new(
+                LogKind::Info,
+                tf(Msg::LogVarsChanged, &[&line]),
+            ));
+        }
+    }
+
+    /// `drain_events`의 `RunEvent::Binds` 가지(T-583 분해 · 동작 불변 · 12-27).
+    pub(super) fn on_ev_binds(&mut self, index: usize, binds: Vec<nsql_run::txlog::TxBind>) {
+        self.sess.binds_index = Some(index);
+        // 실행 직전의 바인드 매핑 → 그 문장 행(3계층 · docs/44 §9).
+        self.txlog
+            .select_session(self.sess.id)
+            .set_binds(index, binds);
+        self.txlog_win.redraw();
+    }
+
+    /// `drain_events`의 `RunEvent::ConnType` 가지(T-583 분해 · 동작 불변 · 12-27).
+    pub(super) fn on_ev_conn_type(&mut self, v: String) {
+        let env = if v == "none" {
+            None
+        } else {
+            nsql_script::ConnEnv::from_name(&v)
+        };
+        self.set_session_env(env);
+    }
+
+    /// `drain_events`의 `RunEvent::DbChanged` 가지(T-583 분해 · 동작 불변 · 12-27).
+    pub(super) fn on_ev_db_changed(&mut self, db: String) {
+        self.sess.current_db = Some(db.clone());
+        // ★ 탭이 기억(⑯): 이 탭에서 바꾼 값 = 돌아올 때 다시 맞춘다.
+        self.tab_unit
+            .insert((self.editors.active_id(), self.sess.id), db.clone());
+        // Oracle `ALTER SESSION SET CURRENT_SCHEMA` · PG `SET search_path` = 현재 스키마가 바뀐 것(⑮).
+        if matches!(
+            self.sess.dialect,
+            nsql_core::Dialect::Oracle | nsql_core::Dialect::Postgres
+        ) {
+            self.sess.cur_schema = Some(db.clone());
+        }
+        if let Some(spec) = self.sess.spec.clone() {
+            self.explorer.set_current_db(&spec, &db);
+        }
+        self.sess_ui_dirty = true;
+    }
+
+    /// `drain_events`의 `RunEvent::Message` 가지(T-583 분해 · 동작 불변 · 12-27).
+    pub(super) fn on_ev_message(&mut self, m: String) {
+        if m == t(Msg::StCommitted) {
+            self.tx_close(TxOutcome::Committed);
+            self.sess.status = m;
+        } else if m == t(Msg::StRolledBack) {
+            self.tx_close(TxOutcome::RolledBack);
+            self.sess.status = m;
+        }
+    }
+
+    /// `drain_events`의 `RunEvent::Disconnected` · `ConnectionClosed` 가지(T-583 분해 · 동작 불변 · 12-27).
+    pub(super) fn on_ev_disconnected(&mut self, lost_by_connect: bool) {
+        // 접속이 끊겼다: 결과는 기본으로 **보기용으로 남긴다**(09-18 결정) — `mem.release_results_on_disconnect`를
+        //   켜면 그 세션으로 받은 결과 그리드를 비워 메모리를 바로 돌려준다.
+        if self.settings.flag("mem.release_results_on_disconnect") {
+            self.grid.clear_result();
+            for g in self.sleeping_grids_mut() {
+                g.clear_result();
+            }
+        }
+        self.mem_released();
+        self.sess.status = t(Msg::StDisconnected).into();
+        self.sess.connected = false;
+        // (탐색기는 `sync_sess_ui`의 참조 수 맞춤이 처리한다 — 이 서버에 붙은 세션이 남아 있으면 유지.)
+        self.tx_close(TxOutcome::Lost);
+        // 공유 모드의 전용 세션이 스크립트 안의 DISCONNECT로 끊겼다 → 세션을 거두고 공유 세션으로 복귀(유휴 닫기는 제외).
+        // ★ 사용자가 배지 메뉴 "No connection"으로 **명시적으로** 끊은 세션(`user_disconnected`)은 거두지 않는다 —
+        //   공유로 되돌리면 사용자의 선택을 무시하는 것(09-19). 툴바 Disconnect(keep=false)는 종전대로 공유 복귀.
+        // ★ `CONNECT`가 실패해 접속을 잃은 경우(`lost_by_connect`)는 **거두지 않는다**(사용자 09-21 "첫 번째에는 오류
+        //   토스트가 안 뜬다"): 거두면 ① 이 세션의 실행 상태 카드·상태줄에 실릴 접속 오류가 세션과 함께 사라지고
+        //   ② 탭이 공유 연결(다른 서버일 수 있다)로 조용히 돌아간다. 탭은 "연결 없음"인 전용 세션으로 남는다 —
+        //   처음부터 접속에 실패한 전용 세션과 같은 모습이다.
+        if sessions::reap_on_disconnect(
+            self.sess.is_private(),
+            self.sess.idle_closed,
+            self.sess.user_disconnected,
+            self.session_mode() == SessionMode::Shared,
+            lost_by_connect,
+        ) {
+            self.sess.closing = true;
+        }
+    }
 }
