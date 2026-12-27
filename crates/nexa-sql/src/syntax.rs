@@ -431,3 +431,113 @@ mod datatype_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod structure_span_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use nexa_ctl::{Highlighter, PairOpts, PairTable, TokenKind};
+
+    /// `structure_spans`를 따로 두지 않은 강조기 = 종전 길(`line_spans`).
+    #[derive(Debug)]
+    struct Full(Rc<SyntaxSpec>);
+    impl Highlighter for Full {
+        fn line_spans(&self, line: &str, state: &mut u32, out: &mut Vec<(usize, TokenKind)>) {
+            self.0.line_spans(line, state, out);
+        }
+        fn name(&self) -> &str {
+            self.0.name()
+        }
+        fn doubled_quote_escapes(&self) -> bool {
+            self.0.doubled_quote_escapes()
+        }
+        fn strings_span_lines(&self) -> bool {
+            self.0.strings_span_lines()
+        }
+    }
+
+    /// ★ T-555(12-28): 구현된 방언 전부의 강조 규격에서 `structure_spans`(괄호 쌍 표용 · 낱말 분류 없음)가 `line_spans`와 토큰
+    /// 경계 · 줄 끝 상태가 같고 낱말 종류만 `Plain`이며, 두 길로 만든 쌍 표가 같다 — 난수 본문에 그 방언의 낱말을 섞는다.
+    #[test]
+    fn structure_spans_match_line_spans_for_every_dialect() {
+        fn rng(seed: &mut u64) -> u64 {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            *seed
+        }
+        let word = |k: TokenKind| {
+            matches!(
+                k,
+                TokenKind::Keyword | TokenKind::Datatype | TokenKind::Function | TokenKind::Command
+            )
+        };
+        let reg = SyntaxRegistry::builtin();
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for d in Dialect::ALL {
+            let spec = reg.sql_for(d);
+            let mut pieces: Vec<String> = [
+                " ", " ", "\t", "\n", "\n", "(", ")", "[", "]", "{", "}", "/*", "*/", "--", "#",
+                "'", "''", "\"", "`", "\\", ";", ",", ":b", "@v", "$$", "1.5", "x_1", "값", "/\n",
+                "go\n",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+            for set in [&spec.keywords, &spec.datatypes, &spec.functions] {
+                let mut ws: Vec<&String> = set.iter().collect();
+                ws.sort();
+                pieces.extend(
+                    ws.iter()
+                        .step_by(ws.len() / 12 + 1)
+                        .map(|w| w.to_lowercase()),
+                );
+            }
+            let mut words = 0usize;
+            for _ in 0..20 {
+                let mut text = String::new();
+                for _ in 0..500 {
+                    text.push_str(&pieces[(rng(&mut seed) as usize) % pieces.len()]);
+                    if rng(&mut seed) % 3 == 0 {
+                        text.push(' ');
+                    }
+                }
+                let (mut sa, mut sb) = (0u32, 0u32);
+                let (mut a, mut b) = (Vec::new(), Vec::new());
+                for line in text.split('\n') {
+                    a.clear();
+                    b.clear();
+                    spec.line_spans(line, &mut sa, &mut a);
+                    spec.structure_spans(line, &mut sb, &mut b);
+                    assert_eq!(sa, sb, "{d:?} 줄 끝 상태: {line:?}");
+                    // 스팬은 (길이, 종류)의 이어 붙인 꼴 — 낱말 종류를 `Plain`으로 접고 이웃한 같은 종류를 합치면 구조 스팬과 같아야 한다.
+                    let mut folded: Vec<(usize, TokenKind)> = Vec::new();
+                    for &(n, k) in &a {
+                        let k = if word(k) {
+                            words += 1;
+                            TokenKind::Plain
+                        } else {
+                            k
+                        };
+                        match folded.last_mut() {
+                            Some(last) if last.1 == k => last.0 += n,
+                            _ => folded.push((n, k)),
+                        }
+                    }
+                    assert_eq!(folded, b, "{d:?} 스팬: {line:?}");
+                }
+                let opts = PairOpts::default();
+                let full = Full(spec.clone());
+                let (ta, tb) = (
+                    PairTable::build(&text, Some(&full), opts),
+                    PairTable::build(&text, Some(&*spec), opts),
+                );
+                assert_eq!(ta.len(), tb.len(), "{d:?} 쌍 수");
+                for i in 0..ta.len() {
+                    assert_eq!(ta.get(i), tb.get(i), "{d:?} 쌍 {i}");
+                }
+            }
+            assert!(words > 100, "{d:?}: 낱말 갈래를 타지 않았다({words})");
+        }
+    }
+}
