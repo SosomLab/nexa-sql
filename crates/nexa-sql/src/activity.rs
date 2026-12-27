@@ -58,6 +58,30 @@ fn top_fit(bar_h: i32, slot_h: i32, bottoms: i32) -> i32 {
     ((bar_h - slot_h * bottoms) / slot_h).max(0)
 }
 
+/// 위 묶음 `idx`번째 항목이 그려질 칸 번호(없으면 숨김) — `fit` = 들어가는 칸 수 · `active` = 활성 패널 항목의 순번. 활성 항목이
+///   넘쳐서 숨을 순번이면 **마지막 보이는 칸을 활성 항목에 내준다**(그 칸의 원래 항목은 숨는다 · 12-28: 숨은 아이콘의 패널이
+///   활성일 때 표시가 어디에도 없던 것). 칸이 하나도 없으면(`fit` 0) 표시할 자리가 없다 · 순수.
+fn top_slot(idx: i32, active: Option<i32>, fit: i32) -> Option<i32> {
+    match active {
+        Some(a) if fit > 0 && a >= fit => {
+            if idx == a {
+                Some(fit - 1)
+            } else {
+                (idx < fit - 1).then_some(idx)
+            }
+        }
+        _ => (idx < fit).then_some(idx),
+    }
+}
+
+/// 아래 묶음 칸의 세로 범위(위 · 높이) — 막대 위로 넘치는 만큼 잘라 막대 안에 둔다(12-28: 막대가 칸 하나보다 낮으면 톱니 칸이
+///   막대 위로 넘쳐 도구줄에 얹히던 것) · 남는 높이가 없으면 높이 0 · 순수.
+fn bottom_span(bar_y: i32, bar_bottom: i32, slot_h: i32, after: i32) -> (i32, i32) {
+    let y = bar_bottom - slot_h * (after + 1);
+    let top = y.max(bar_y);
+    (top, (y + slot_h - top).max(0))
+}
+
 pub(crate) struct ActItem {
     pub id: &'static str,
     icon: MenuIcon,
@@ -210,7 +234,11 @@ impl ActivityBar {
                 .iter()
                 .filter(|x| x.bottom && !x.hidden)
                 .count() as i32;
-            Rect::new(b.x, b.bottom() - h * (bottoms_after + 1), b.w, h)
+            let (y, hh) = bottom_span(b.y, b.bottom(), h, bottoms_after);
+            if hh <= 0 {
+                return Rect::default();
+            }
+            Rect::new(b.x, y, b.w, hh)
         } else {
             let idx = self.items[..i]
                 .iter()
@@ -218,10 +246,18 @@ impl ActivityBar {
                 .count() as i32;
             // 아래 묶음은 제자리 · 그와 겹쳐 온전히 못 드는 위 묶음 칸은 없는 칸(빈 rect = 그리지도 클릭도 받지 않는다).
             let bottoms = self.items.iter().filter(|x| x.bottom && !x.hidden).count() as i32;
-            if idx >= top_fit(b.h, h, bottoms) {
-                return Rect::default();
+            // 활성 패널 항목의 순번(위 묶음 · 숨김 제외) — 넘쳐서 숨을 자리면 마지막 보이는 칸을 내준다(`top_slot`).
+            let active = self.active.and_then(|id| {
+                self.items
+                    .iter()
+                    .filter(|x| !x.bottom && !x.hidden)
+                    .position(|x| x.panel && x.id == id)
+                    .map(|n| n as i32)
+            });
+            match top_slot(idx, active, top_fit(b.h, h, bottoms)) {
+                Some(slot) => Rect::new(b.x, b.y + h * slot, b.w, h),
+                None => Rect::default(),
             }
-            Rect::new(b.x, b.y + h * idx, b.w, h)
         }
     }
 
@@ -433,5 +469,67 @@ mod tests {
         assert_eq!(top_fit(30, 48, 1), 0);
         assert_eq!(top_fit(-5, 48, 1), 0);
         assert_eq!(top_fit(300, 0, 1), 0);
+    }
+    /// 12-28: 넘쳐서 숨는 항목의 패널이 활성이면 마지막 보이는 칸을 그 항목에 내준다(표시 · 클릭 · 툴팁이 함께 따라온다).
+    #[test]
+    fn hidden_active_item_takes_the_last_visible_slot() {
+        let mut a = bar(210); // 위 3칸 + 톱니
+        let before = visible(&a);
+        assert_eq!(before.len(), 4, "{before:?}");
+        let tops: Vec<&'static str> = a
+            .items
+            .iter()
+            .filter(|x| !x.bottom && !x.hidden && x.panel)
+            .map(|x| x.id)
+            .collect();
+        let hidden = *tops
+            .iter()
+            .find(|id| !before.contains(id))
+            .expect("숨은 패널 항목");
+        a.set_active(Some(hidden));
+        let after = visible(&a);
+        assert_eq!(after.len(), 4, "{after:?}");
+        assert!(after.contains(&hidden), "{after:?}");
+        assert_eq!(&after[..2], &before[..2]);
+        assert!(!after.contains(&before[2]));
+        // 셋째 칸(y 96~143)을 누르면 활성 항목이 받는다.
+        assert_eq!(click(&mut a, 10, 100), Some(hidden));
+        // 보이는 항목이 활성이면 배치는 그대로.
+        a.set_active(Some(before[0]));
+        assert_eq!(visible(&a), before);
+        // 순수 함수: 칸 0개면 자리가 없다 · 활성이 보이는 순번이면 그대로.
+        assert_eq!(top_slot(4, Some(4), 3), Some(2));
+        assert_eq!(top_slot(2, Some(4), 3), None);
+        assert_eq!(top_slot(1, Some(4), 3), Some(1));
+        assert_eq!(top_slot(4, Some(4), 0), None);
+        assert_eq!(top_slot(1, Some(1), 3), Some(1));
+        assert_eq!(top_slot(3, None, 3), None);
+    }
+
+    /// 12-28: 어떤 높이에서도 아래 묶음(톱니) 칸이 막대 밖으로 나가지 않는다 · 활성 항목이 있어도 겹치지 않는다.
+    #[test]
+    fn bottom_slot_never_leaves_the_bar() {
+        for h in -10..300 {
+            for active in [None, Some("view.outline"), Some("view.explorer")] {
+                let mut a = bar(h);
+                a.set_active(active);
+                let rects: Vec<Rect> = (0..a.items.len())
+                    .map(|i| a.slot_rect(i))
+                    .filter(|r| !r.is_empty())
+                    .collect();
+                for r in &rects {
+                    assert!(r.y >= 0 && r.bottom() <= h.max(0), "h={h} {r:?}");
+                }
+                for (i, r) in rects.iter().enumerate() {
+                    for q in &rects[i + 1..] {
+                        assert!(r.bottom() <= q.y || q.bottom() <= r.y, "h={h} {r:?} {q:?}");
+                    }
+                }
+            }
+        }
+        assert_eq!(bottom_span(0, 30, 48, 0), (0, 30));
+        assert_eq!(bottom_span(0, 100, 48, 0), (52, 48));
+        assert_eq!(bottom_span(0, 0, 48, 0), (0, 0));
+        assert_eq!(bottom_span(0, 60, 48, 1), (0, 12));
     }
 }
