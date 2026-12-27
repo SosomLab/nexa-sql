@@ -4,8 +4,9 @@
 #   구간(각 3초 · C만 1.5초):
 #     A idle     기동이 가라앉은 뒤 아무것도 안 함(캐럿 깜빡임만)
 #     B tabhover 포인터를 편집기 탭 위에(`ui.move` = 앱 안 사건 · OS 커서는 건드리지 않는다) — 툴팁 대기 0.9초 + 뜬 뒤 머무는 구간
-#     C aimock   모의 AI 호스트(`NSQL_AI_MOCK=1` · 글 조각 4개 · 5 ms 간격 + 도구 한 번)에 `ai.send` 한 번 · `ai.mode=cli`(api 모드는 프로필이 없으면
-#                보내기가 프로필 편집 화면에서 멈춘다) · 조각 수 · 간격을 늘리는 환경 변수는 없다
+#     C aimock   모의 AI 호스트(`NSQL_AI_MOCK=1` · 글 조각 4개 · 5 ms 간격 + 도구 한 번)에 `ai.send` 한 번 · 기본 `ai.mode=api` 그대로 —
+#                api 모드는 **AI 프로필이 있어야** 모의가 돈다(없으면 보내기가 프로필 폼을 연다 = 제품 동작 · 489cf51b) → 격리 홈에
+#                모의용 프로필(`ai/profiles.conf` · 이름만 · 키 없음 — 모의는 키 조회 앞에서 갈린다)을 미리 만든다(12-27 · 종전 = `ai.mode=cli` 우회)
 #   읽는 법: 헤드리스는 그리기 요청마다 깨움이 한 번 더 붙는다 → paints와 wakes를 함께 본다 · B − A가 C4 · C가 C5의 크기.
 #   판정(PASS/FAIL)은 하지 않는다 — 수치만(`target/perf-wakes/<시각>/summary.txt`). 기준선 지표가 아니다(perf.sh와 별개).
 #     C는 `--chunks "4 50 200"`처럼 조각 수를 여럿 줄 수 있다(`NSQL_AI_MOCK_CHUNKS` · 4 = 환경 변수 없이 종전 각본 · 구간 = 조각 수 × 5 ms + 1.5초).
@@ -29,6 +30,7 @@ one() { # <구간> <회차> <env 줄 또는 빈 글> <명령 목록> <앞 덤프
   local name=$1 i=$2 envs=$3 cmd=$4 f0=$5 f1=$6
   local H; H=$(mktemp -d "${TEMP:-/tmp}/nsql-wakes-XXXX")
   printf 'ui.lang=en\ndemo.prompted=on\nexplorer.details=off\nproject.ask_path_vars=off\nproject.autosave=off\nwindow.main_size=1400,900\n%b' "${EXTRA_SET:-}" > "$H/settings.conf"
+  if [ -n "${WITH_AI_PROFILE:-}" ]; then mkdir -p "$H/ai"; printf 'current=mock\n\nname=mock\nprovider=claude\n' > "$H/ai/profiles.conf"; fi
   local arg=(); if [ -n "${WITH_SQLITE:-}" ]; then NSQL_HOME="$H" "$ROOT/target/debug/nsql$SUF" conn add lite "sqlite:$(M "$H")/d.sqlite" -d sqlite --no-prompt </dev/null >/dev/null 2>&1; arg=(lite); fi
   env $envs NSQL_HOME="$H" NSQL_HEADLESS=1 NSQL_NO_ACTIVATE=1 NSQL_STARTUP_CMD="$cmd" timeout -s KILL 40 "$EXE" "${arg[@]}" > "$OUT/$name-$i.stdout" 2> "$OUT/$name-$i.stderr"
   rm -rf "${H:?}"
@@ -47,7 +49,7 @@ for i in $(seq 1 "$RUNS"); do
   for n in $CHUNKS; do
     tag="aimock$n"; envs="NSQL_AI_MOCK=1"; [ "$n" = 4 ] || envs="NSQL_AI_MOCK=1 NSQL_AI_MOCK_CHUNKS=$n"
     end=$((4010 + n * 5 + 1500))
-    EXTRA_SET="ai.mode=cli\n" one "$tag" "$i" "$envs" "@after:2000:ai.open,@after:4000:perf.counts:$O/$tag-$i-0.txt,@after:4010:ai.send:hello,@after:$end:perf.counts:$O/$tag-$i-1.txt,@after:$((end + 100)):ai.dump:$O/$tag-$i-ai.txt,@after:$((end + 500)):file.exit" "$OUT/$tag-$i-0.txt" "$OUT/$tag-$i-1.txt"
+    WITH_AI_PROFILE=1 one "$tag" "$i" "$envs" "@after:2000:ai.open,@after:4000:perf.counts:$O/$tag-$i-0.txt,@after:4010:ai.send:hello,@after:$end:perf.counts:$O/$tag-$i-1.txt,@after:$((end + 100)):ai.dump:$O/$tag-$i-ai.txt,@after:$((end + 500)):file.exit" "$OUT/$tag-$i-0.txt" "$OUT/$tag-$i-1.txt"
   done
   if [ -n "$FINDXY" ]; then
     one findhover "$i" "" "@after:2000:edit.find,@after:4000:perf.counts:$O/findhover-$i-0.txt,@after:4010:ui.move:$FINDXY,@after:7010:perf.counts:$O/findhover-$i-1.txt,@after:7500:file.exit" "$OUT/findhover-$i-0.txt" "$OUT/findhover-$i-1.txt"
