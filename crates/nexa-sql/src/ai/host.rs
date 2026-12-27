@@ -1044,7 +1044,12 @@ impl Host {
                 };
                 for w in chunks {
                     send(AiEvent::TextDelta(w));
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    // 조각 간격 5 ms 를 시계로 맞춘다 — `sleep(5ms)` 는 Windows 기본 타이머 해상도(15.6 ms)에서 세 배로
+                    // 늘어져, 같은 200조각이 1.1초 또는 3.1초가 되고 그리기 수 측정이 두 무리로 갈렸다(12-27 재측정).
+                    let until = std::time::Instant::now() + std::time::Duration::from_millis(5);
+                    while std::time::Instant::now() < until {
+                        std::thread::yield_now();
+                    }
                 }
                 // ★ 모의 도구 호출 목록(헤드리스 V1 · 협업 제안 11-12): `NSQL_AI_MOCK_TOOL="name:{json};name2:{json}"` — 없으면 종전
                 //   `get_setting` 하나. 결과는 " → <앞 200자>" 글로 되돌려 덤프로 판정한다(도구 결과 줄은 basic 레벨에서 숨기므로).
