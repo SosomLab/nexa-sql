@@ -54,7 +54,7 @@ jobs:
         with:
           path: nexa-sql
       # 패키지·프로그램 안에 박히는 글(메타 · 설치 스크립트 출력 · README)이 영어인지 포장 전에 본다(T-320 ④ · docs/33 §5-6).
-      #   생성된 THIRD-PARTY-NOTICES 전체(`--notices`)는 DBMS 로고 고지(T-320 ③)가 영어가 된 뒤에 더한다.
+      #   생성된 THIRD-PARTY-NOTICES 전체(`--notices`)는 package 잡의 "Third-party notices are English" 단계가 본다(T-320 ③ · 12-28).
       - name: Package text is English
         shell: bash
         run: scripts/pkg-text-english-check.sh
@@ -295,6 +295,20 @@ jobs:
             Get-ChildItem -Force -Recurse $dir | ForEach-Object { "잔여: " + $_.FullName }
             throw "제거 후 잔여: $dir"
           }
+
+      # 실행 파일 크기를 기준선(perf/baseline-<os>.tsv · lite 값)과 견준다 — 경고만 · 릴리스를 막지 않는다(T-545 ④ · docs/129 §3).
+      #   macOS 는 기준선과 같은 Apple Silicon 조각 폴더만 본다(x86_64 조각 · Universal 파일과는 견주지 않는다).
+      - name: Binary size vs baseline (warning only)
+        if: matrix.variant == 'lite'
+        continue-on-error: true
+        shell: bash
+        run: scripts/ci-size-check.sh ${{ matrix.slug }} ${{ matrix.slug == 'macos' && 'target/aarch64-apple-darwin/release' || '' }}
+      # 설치본에 실리는 THIRD-PARTY-NOTICES 전체가 영어인지(T-320 ③ 뒤 · docs/33 §5-6) — 포장 단계가 만든 파일을 본다 · 없으면 건너뛴다.
+      - name: Third-party notices are English
+        shell: bash
+        run: |
+          f=$(find target/packaging -name 'THIRD-PARTY-NOTICES.txt' | head -1)
+          if [ -n "$f" ]; then scripts/pkg-text-english-check.sh --notices "$f"; else echo "THIRD-PARTY-NOTICES.txt not found under target/packaging - skipped"; fi
 
       - name: 산출물 모으기
         shell: bash
