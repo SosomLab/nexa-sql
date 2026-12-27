@@ -258,16 +258,6 @@ impl App {
             self.redraw();
             return true;
         }
-        // `tx.manual`/`tx.auto` = 상태줄 Auto-commit 팝업의 선택과 같은 길(수동 커밋 실기를 입력 주입 없이 · `tx.log`는 창이라 아래로).
-        // T-583: 앞 갈래(`sc_conn_1`의 `multi.`·`tx.`·`disc.`·`close.`·`rclose.` 묶음)가 먼저 받아 닿지 않음 — 행동 보존으로 남김.
-        if let Some(rest) = id
-            .strip_prefix("tx.")
-            .filter(|r| matches!(*r, "manual" | "auto"))
-        {
-            self.tx_pick(rest);
-            self.redraw();
-            return true;
-        }
         // ★ T-352 자체 시험 훅: OS 파일 열기 사건 흉내(모든 OS · `about_to_wait`에서 `pump_os_open_files`가 연다 = 실제 경로와 같은 길).
         if let Some(path) = id.strip_prefix("os.open:") {
             nexa_sys::open_files::simulate([std::path::PathBuf::from(path)]);

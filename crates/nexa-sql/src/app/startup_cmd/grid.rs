@@ -598,26 +598,6 @@ cells={n}
             );
             return true;
         }
-        // T-583: 앞 갈래(`sc_ui_1`의 `ui.<kind>:` 열 종 · wheel · hwheel 포함)가 먼저 받아 닿지 않음 — 행동 보존으로 남김.
-        if let Some((kind, rest)) = id
-            .strip_prefix("ui.")
-            .and_then(|r| r.split_once(':'))
-            .filter(|(k, _)| matches!(*k, "wheel" | "hwheel"))
-        {
-            let mut it = rest.split('/');
-            let x: i32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-            let y: i32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-            let d: i32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-            self.route(InputEvent::MouseMove { x, y });
-            let ev = if kind == "wheel" {
-                InputEvent::Wheel { delta: d }
-            } else {
-                InputEvent::HWheel { delta: d }
-            };
-            self.route(ev);
-            self.redraw();
-            return true;
-        }
         if let Some(path) = id.strip_prefix("grid.dump:") {
             let _ = std::fs::write(path, self.grid.dump_edit());
             return true;
