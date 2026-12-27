@@ -48,4 +48,40 @@ for k in rtab etab ctrl; do b=$(open_n "$V1_OUT/$k.before.tsv"); [ "$b" -ge 1 ] 
 expect_eq "rtab-closed" "$(open_n "$V1_OUT/rtab.after.tsv")" 0
 expect_eq "etab-closed" "$(open_n "$V1_OUT/etab.after.tsv")" 0
 a=$(open_n "$V1_OUT/ctrl.after.tsv"); [ "$a" -ge 1 ] && v1_pass "ctrl-still-open" || v1_failmsg "ctrl-still-open" "OPEN=$a(대조군이 닫힘 = 판정 근거 없음)"
+# ── T-93 딸린 결과 탭(스크립트 전체 실행 = 문장마다 결과 탭)의 실행 끝 정리 `prune_child_results`(6cd98db6 · 12-28):
+#   세션의 서버 커서는 하나이고(주인 = 마지막으로 "더 있음"이 된 결과 탭), **서버로 가는 문장을 하나라도 더 실행하면 그 커서는 닫힌다**
+#   (12-28 실측: S · D · S · S 전체 실행 뒤 D 커서 OPEN = 0). 그래서 탭 정리 때문에 닫혔는지를 보려면 다시 실행하는 문장이 서버로
+#   가지 않아야 한다 → 클라이언트에서 끝나는 `DEFINE` 한 줄만 다시 실행한다.
+#   pctl  = 대조군: DEFINE · D(D = 첫 결과 = 부모 탭 = 걷히지 않는다) 전체 실행 → DEFINE만 다시 실행 → D 커서가 남아 있어야.
+#   prune = DEFINE · S · D(D = 딸린 탭) 전체 실행 → DEFINE만 다시 실행 → 이번 실행에서 쓰이지 않은 딸린 탭이 걷히고 D 커서가 닫혀야.
+#   ※ 상한 정리(`child_result_tab` · `grid.result_tabs_max`)는 실서버 커서 수로 가를 수 없다 — 탭이 걷히려면 뒤 문장이 새 결과 탭을
+#     만들어야 하는데, 그 문장의 실행이 먼저 커서를 닫는다(위 실측). 그 경로는 단위 시험 · 코드 판독으로만 본다.
+count_d() {   # <산출 파일> — 표식 끝 글자 D 문장의 OPEN 커서 수 한 줄(접속 안내 줄은 .err로)
+  printf "SELECT COUNT(*) n FROM v\$open_cursor WHERE sql_text LIKE '%%%s'||'%sD%%' AND cursor_type = 'OPEN' AND sid <> SYS_CONTEXT('USERENV','SID');\n" "$HALF1" "$HALF2" \
+    | "$V1_NSQL" run -c "$PROF" --no-prompt -f tsv - 2> "$1.err" | awk '/^[0-9]+$/ {print; f=1} END{if(!f) print "x"}' > "$1"
+}
+S="SELECT /* ${TAG}S */ 1 FROM dual;"; D="SELECT /* ${TAG}D */ * FROM all_objects;"
+printf 'DEFINE NSQLV = 1\n%s\n' "$D" > "$V1_OUT/q-vd.sql"
+printf 'DEFINE NSQLV = 1\n%s\n%s\n' "$S" "$D" > "$V1_OUT/q-vsd.sql"
+run_multi() {   # <태그> <문서> — 전체 실행 → 첫 줄(DEFINE)만 다시 실행
+  local tag=$1 doc=$2 c=""
+  rm -f "$V1_OUT/$tag".m1 "$V1_OUT/$tag".m2
+  c="@connected:open:$W/$doc,@connected:@after:1500:run.all,@connected:@after:12000:result.dump:$W/$tag.a.res,@connected:@after:12200:fs.write:$W/$tag.m1|1"
+  c="$c,@connected:@after:16000:editor.caret:0,@connected:@after:16300:run.statement"
+  c="$c,@connected:@after:24000:result.dump:$W/$tag.b.res,@connected:@after:24200:fs.write:$W/$tag.m2|1,@connected:@after:32000:file.exit"
+  v1_gui "$tag" "$c" 55 "$PROF" &
+  local gp=$!
+  if wait_file "$V1_OUT/$tag.m1"; then count_d "$V1_OUT/$tag.before.txt"; else echo x > "$V1_OUT/$tag.before.txt"; fi
+  if wait_file "$V1_OUT/$tag.m2"; then sleep 1; count_d "$V1_OUT/$tag.after.txt"; else echo x > "$V1_OUT/$tag.after.txt"; fi
+  wait "$gp"
+  echo "INFO $V1_NAME $tag 결과 탭 전=$(grep -c '|false$' "$V1_OUT/$tag.a.res" 2>/dev/null) 후=$(grep -c '|false$' "$V1_OUT/$tag.b.res" 2>/dev/null) · D 커서 OPEN 전=$(cat "$V1_OUT/$tag.before.txt") 후=$(cat "$V1_OUT/$tag.after.txt")"
+}
+run_multi pctl q-vd.sql
+run_multi prune q-vsd.sql
+expect_eq "pctl-d-open-before" "$(cat "$V1_OUT/pctl.before.txt")" 1
+expect_eq "pctl-d-still-open" "$(cat "$V1_OUT/pctl.after.txt")" 1
+expect_eq "prune-tabs-before" "$(grep -c '|false$' "$V1_OUT/prune.a.res" 2>/dev/null)" 2
+expect_eq "prune-d-open-before" "$(cat "$V1_OUT/prune.before.txt")" 1
+expect_eq "prune-tab-gone" "$(grep -c '|false$' "$V1_OUT/prune.b.res" 2>/dev/null)" 1
+expect_eq "prune-d-closed" "$(cat "$V1_OUT/prune.after.txt")" 0
 v1_done
