@@ -176,6 +176,7 @@ scripts/perf.sh --level full      # quick + 큰 파일(6 · 20 · 65 MB) · 누�
 | 열기 | `open.*.fill_ms` · `open.stall_count` | ms · count |
 | 조회 | `query.100k.{fetch,total,frame_max}_ms` | ms · lower |
 | 팔레트(12-05 · T-560 · quick · full) | `palette.{open_build,reopen,key_extend,key_fresh}_ms`(파일 2만 개 프로젝트 + 2 MB 문서 · Go to Anything 네 번 열고 한 글자씩 · 앱의 `NSQL_TRACE_PALETTE=1` 계측) · `palette.candidates`(info) | ms · lower |
+| 장식 따라가기(12-28 · T-166 · quick · full) | `deco.sync_5k_us`(5,000줄 문서 · 범위 5,000개를 자체 시험 명령 `editor.deco.seed`로 얹고 맨 앞에 한 글자 넣은 직후의 sync · `editor.deco.bench` 9회 × 2의 min · 목표 ≤ 200 · 첫 값 7.9 = Windows 12-28 · 기준선 미등록) · `deco.spans` · `deco.count_only_us`(info) | µs · lower |
 | CLI | `cli.sqlite.{100k,200}_wall_min_ms` · `cli.version_wall_min_ms` | ms · lower |
 | 누수 | `mem.leak.open6m_mb_per_cycle` | MB/cycle · lower |
 | 빌드(full) | `build.incr.{bin_leaf,i18n,settings,core,nexa_ctl}_s` · `build.edit.{bin_leaf,i18n,i18n_add,i18n_area_add}_s` · `build.{test_norun,clippy_tests}_s` | s · lower · `i18n_add` = b74b799f 추가 · 기준선 없음(NOBASE · 갱신 = 사용자 확인 뒤) |
