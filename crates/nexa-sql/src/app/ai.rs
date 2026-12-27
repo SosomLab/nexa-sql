@@ -1323,6 +1323,7 @@ impl App {
                     // WIF 프로필은 키가 없다(볼트 봉투 = 로그인 토큰 · [로그인…]이 채운다).
                     let key = if p.wif.is_some() { None } else { key };
                     let renamed = prev.filter(|o| *o != name);
+                    let renamed_none = renamed.is_none();
                     let exists = self.ai.store.profiles.iter().any(|q| q.name == name);
                     // 새 프로필이거나 이름을 바꿨는데 그 이름이 이미 있으면 덮어쓰지 않는다.
                     if exists && (renamed.is_some() || self.ai_view.editing_name().is_none()) {
@@ -1359,9 +1360,26 @@ impl App {
                             }
                         }
                     }
+                    // ★ 새 프로필을 만든 세션이 살아 있는 프로필을 들고 있지 않으면(프로필 없이 보내려다 폼으로 온 세션 · 쓰던
+                    //   프로필이 지워진 세션) 방금 저장한 것으로 옮긴다 — 다시 보낼 때 또 빈 폼이 뜨지 않게(12-28).
+                    let adopt = {
+                        let alive = self.ai_cur().is_some_and(|s| {
+                            self.ai.store.profiles.iter().any(|q| q.name == s.profile)
+                        });
+                        let same = self.ai_cur().is_some_and(|s| s.provider == p.provider);
+                        adopt_saved_profile(!exists && renamed_none, same, alive)
+                    };
+                    let (p_model, p_effort) = (p.model.clone(), p.effort.clone());
                     self.ai.store.upsert(p);
                     if self.ai.store.current.is_empty() {
                         self.ai.store.current = name.clone();
+                    }
+                    if adopt {
+                        if let Some(s) = self.ai_cur_mut() {
+                            s.profile = name.clone();
+                            s.model = p_model;
+                            s.effort = p_effort;
+                        }
                     }
                     self.ai_store_save();
                     let has_key = self.ai_key_exists(&name);
@@ -1971,12 +1989,33 @@ impl App {
             self.redraw();
             return;
         }
-        let (mode, profile) = {
+        let (mode, mut profile) = {
             let s = self.ai_cur().expect("session");
             (s.mode, s.profile.clone())
         };
+        // ★ 세션이 든 프로필 이름이 죽었으면(빈 이름 · 지워진 프로필) 현재 프로필(같은 제공자)로 옮겨 보낸다 — 모델 · 노력도도
+        //   그 프로필 것으로([사용]과 같은 규칙) · 다른 키로 넘어가므로 한 줄 알린다(12-28).
+        let pick = (mode == Mode::Api)
+            .then(|| send_profile(&self.ai.store, self.ai_provider(), &profile).cloned())
+            .flatten();
+        if let Some(p) = pick.as_ref().filter(|p| p.name != profile) {
+            if let Some(s) = self.ai_cur_mut() {
+                s.profile = p.name.clone();
+                s.model = p.model.clone();
+                s.effort = p.effort.clone();
+            }
+            self.ai.note = if profile.is_empty() {
+                tf(Msg::AiProfileInUse, &[&p.name])
+            } else {
+                tf(
+                    nsql_i18n::area::AiFilesMsg::ProfileSwitched.into(),
+                    &[&profile, &p.name],
+                )
+            };
+            profile = p.name.clone();
+        }
         // API 모드인데 프로필이 없으면 오류 대신 프로필 폼(키 칸부터)을 연다(사용자 11-11 "직관적으로").
-        if mode == Mode::Api && !self.ai.store.profiles.iter().any(|p| p.name == profile) {
+        if mode == Mode::Api && pick.is_none() {
             self.ai_view.set_composer_text(text);
             self.ai_view.show_page(Page::Profiles);
             self.ai_view.edit_profile(None, false);
@@ -6403,8 +6442,80 @@ fn codex_fix(
     (new_model, new_effort)
 }
 
+/// 보낼 때 쓸 프로필 — 세션이 든 이름이 살아 있으면 그것 · 아니면 저장소의 현재 프로필(**같은 제공자일 때만**) · 그 밖은 없음
+///   (= 프로필 폼). 사용자가 고르지 않은 프로필(다른 키 = 다른 과금 계정)을 임의로 집지 않는다(12-28) · 순수.
+fn send_profile<'a>(
+    store: &'a ProfileStore,
+    provider: Provider,
+    wanted: &str,
+) -> Option<&'a Profile> {
+    store
+        .profiles
+        .iter()
+        .find(|p| !wanted.is_empty() && p.name == wanted)
+        .or_else(|| store.current().filter(|p| p.provider == provider))
+}
+
+/// 프로필 저장 뒤 이 세션이 방금 저장한 프로필로 옮겨 가야 하는가 — 새 프로필이고(이름 변경 · 고쳐 쓰기 아님) 같은 제공자이며
+///   세션이 든 이름이 살아 있지 않을 때만(그 폼에서 사용자가 직접 만든 것 = 임의 선택이 아니다 · 12-28) · 순수.
+fn adopt_saved_profile(is_new: bool, same_provider: bool, session_profile_alive: bool) -> bool {
+    is_new && same_provider && !session_profile_alive
+}
+
 #[cfg(test)]
 mod tests {
+    /// ★ 12-28: 보낼 때의 프로필 — 살아 있는 이름은 그대로 · 죽은 이름(빈 이름 · 지워진 것)은 같은 제공자의 현재 프로필로 ·
+    ///   그 밖은 폼(None). 고르지 않은 프로필을 임의로 집지 않는다.
+    #[test]
+    fn send_profile_falls_back_to_the_current_profile_only() {
+        use super::{
+            adopt_saved_profile, ai::Profile, ai::ProfileStore, ai::Provider, send_profile,
+        };
+        let prof = |name: &str, pv: Provider| {
+            let mut p = Profile::new(name);
+            p.provider = pv;
+            p
+        };
+        let name = |o: Option<&Profile>| o.map(|p| p.name.clone());
+        // 빈 목록 = 폼.
+        let mut st = ProfileStore::default();
+        assert_eq!(name(send_profile(&st, Provider::Claude, "")), None);
+        // (1) 프로필 없이 만든 세션(빈 이름) + 첫 프로필 저장(저장이 current를 세운다) → 그 프로필.
+        st.upsert(prof("work", Provider::Claude));
+        st.current = "work".into();
+        assert_eq!(
+            name(send_profile(&st, Provider::Claude, "")),
+            Some("work".into())
+        );
+        // 살아 있는 이름은 그대로(현재 프로필이 달라도).
+        st.upsert(prof("side", Provider::Claude));
+        assert_eq!(
+            name(send_profile(&st, Provider::Claude, "side")),
+            Some("side".into())
+        );
+        // (2) 지워진 이름 → 현재 프로필.
+        assert_eq!(
+            name(send_profile(&st, Provider::Claude, "gone")),
+            Some("work".into())
+        );
+        // 현재 프로필이 다른 제공자 것이면 폼(같은 제공자의 다른 프로필이 있어도 임의로 집지 않는다).
+        st.upsert(prof("cx", Provider::Codex));
+        st.current = "cx".into();
+        assert_eq!(name(send_profile(&st, Provider::Claude, "gone")), None);
+        assert_eq!(
+            name(send_profile(&st, Provider::Codex, "")),
+            Some("cx".into())
+        );
+        // 현재 프로필 이름이 죽었으면 폼.
+        st.current = "nope".into();
+        assert_eq!(name(send_profile(&st, Provider::Claude, "")), None);
+        // 저장 뒤 옮겨 가기 = 새 프로필 · 같은 제공자 · 세션의 이름이 죽었을 때만.
+        assert!(adopt_saved_profile(true, true, false));
+        assert!(!adopt_saved_profile(false, true, false));
+        assert!(!adopt_saved_profile(true, false, false));
+        assert!(!adopt_saved_profile(true, true, true));
+    }
+
     /// ★ T-485 (a) 활동 패널 분리(11-16) + T-488 따라가기: 활동 막대는 패널의 제공자만 바꾸고 작업 세션은 그대로 · 패널은 현재
     /// 세션이 자기 제공자 것일 때만 그것을 보인다 · 채팅 탭이 바뀐 그때만 패널이 따라간다.
     #[test]
