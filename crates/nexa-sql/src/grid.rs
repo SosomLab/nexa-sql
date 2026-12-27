@@ -9306,7 +9306,7 @@ pub(crate) struct Predicate {
     pub kind: ColKind,
     pub op: FilterOp,
     pub value: String,
-    pub rx: Option<regex::Regex>,
+    pub rx: Option<GridRx>,
 }
 
 impl PartialEq for Predicate {
@@ -9378,14 +9378,38 @@ fn list_items(p: &Predicate) -> Vec<String> {
     }
 }
 
-/// 정규식 컴파일(사용자 패턴 · `(?`로 시작하지 않으면 `(?i)` 대소문자 무시).
-pub(crate) fn compile_regex(pat: &str) -> Result<regex::Regex, String> {
+/// 열 필터의 컴파일된 정규식 — `Plain` = 종전 엔진(`regex` · 선형 시간 · 서버로 보낼 수 있다) · `Fancy` = `regex`가 못 읽는 식
+///   (전후방 탐색 · 역참조)만 찾기 막대와 같은 `fancy-regex`로 읽은 것 = **로컬 전용**(12-27 · 같은 식이 찾기에서는 되고 필터에서는 오류였다).
+#[derive(Clone, Debug)]
+pub(crate) enum GridRx {
+    Plain(regex::Regex),
+    Fancy(fancy_regex::Regex),
+}
+
+impl GridRx {
+    /// `Fancy`의 실행 오류(백트래킹 상한 초과)는 "안 맞음"으로 본다(찾기 막대 관례 · 그 행은 걸러진다).
+    pub(crate) fn is_match(&self, s: &str) -> bool {
+        match self {
+            GridRx::Plain(r) => r.is_match(s),
+            GridRx::Fancy(r) => r.is_match(s).unwrap_or(false),
+        }
+    }
+}
+
+/// 정규식 컴파일(사용자 패턴 · `(?`로 시작하지 않으면 `(?i)` 대소문자 무시) — 먼저 종전 엔진으로(되던 식은 한 글자도 다르게 동작하지
+///   않는다) · 실패했을 때만 같은 글을 `fancy-regex`로 · 둘 다 실패면 종전 엔진의 오류 글.
+pub(crate) fn compile_regex(pat: &str) -> Result<GridRx, String> {
     let p = if pat.starts_with("(?") {
         pat.to_string()
     } else {
         format!("(?i){pat}")
     };
-    regex::Regex::new(&p).map_err(|e| e.to_string())
+    match regex::Regex::new(&p) {
+        Ok(r) => Ok(GridRx::Plain(r)),
+        Err(e) => fancy_regex::Regex::new(&p)
+            .map(GridRx::Fancy)
+            .map_err(|_| e.to_string()),
+    }
 }
 
 impl Predicate {
@@ -9581,7 +9605,10 @@ impl Predicate {
         let c = format!("q.\"{}\"", col.replace('"', "\"\""));
         let esc = |s: &str| s.replace('\'', "''");
         let pat = self.value.as_str();
+        // 로컬 전용 식(`GridRx::Fancy`)은 방언 정규식 · LIKE로 보내지 않는다(서버 엔진이 못 읽거나 뜻이 다르다) → 아래 값 목록으로.
+        let local = self.local_only_regex();
         match dialect {
+            _ if local => {}
             Dialect::Oracle => {
                 return (
                     format!("REGEXP_LIKE({c}, '{}', 'i')", esc(pat)),
@@ -9602,7 +9629,7 @@ impl Predicate {
             }
             _ => {}
         }
-        if let Some(likes) = regex_to_like(pat) {
+        if let Some(likes) = regex_to_like(pat).filter(|_| !local) {
             let parts: Vec<String> = likes
                 .iter()
                 .map(|l| format!("{c} LIKE '{}'", esc(l)))
@@ -9641,11 +9668,16 @@ impl Predicate {
     /// ③단계 값 목록이 필요한가 — 정규식 술어이고, 방언 정규식(①)도 LIKE 번역(②)도 안 될 때만. 순수.
     pub(crate) fn needs_value_list(&self, dialect: Dialect) -> bool {
         self.op == FilterOp::Regex
-            && !matches!(
-                dialect,
-                Dialect::Oracle | Dialect::Postgres | Dialect::Mysql
-            )
-            && regex_to_like(&self.value).is_none()
+            && (self.local_only_regex()
+                || (!matches!(
+                    dialect,
+                    Dialect::Oracle | Dialect::Postgres | Dialect::Mysql
+                ) && regex_to_like(&self.value).is_none()))
+    }
+
+    /// 서버로 보낼 수 없는 정규식인가(`GridRx::Fancy` = 전후방 탐색 · 역참조) — 자동 서버 승격의 "번역 가능" 판정이 이것을 본다.
+    fn local_only_regex(&self) -> bool {
+        matches!(self.rx, Some(GridRx::Fancy(_)))
     }
 }
 
@@ -10641,6 +10673,47 @@ mod tests {
         assert!(!rx.needs_value_list(Dialect::Mssql)); // LIKE 번역 가능
         assert!(hard.needs_value_list(Dialect::Mssql));
         assert!(!hard.needs_value_list(Dialect::Postgres));
+    }
+
+    /// 전후방 탐색 식은 찾기 막대처럼 그리드 필터에서도 된다(12-27) — `regex`가 못 읽는 식만 `fancy-regex`로 다시 읽고,
+    ///   그런 식은 로컬 전용(방언 정규식 · LIKE로 보내지 않는다 = 값 목록 단계). 종전에 되던 식 · 오류 글은 그대로.
+    #[test]
+    fn filter_regex_lookaround_is_local_only() {
+        let s = |x: &str| Value::Str(x.into());
+        let mk = |pat: &str| Predicate::new(0, ColKind::Text, FilterOp::Regex, pat.into());
+        // 전방 탐색 — `(?`로 시작하지 않으니 종전 규칙대로 대소문자 무시.
+        let ahead = mk("foo(?=bar)").expect("lookahead");
+        assert!(ahead.pass_value(&s("xfoobar")) && ahead.pass_value(&s("FOOBAR")));
+        assert!(!ahead.pass_value(&s("foobaz")) && !ahead.pass_value(&s("bar")));
+        // 후방 탐색 — `(?`로 시작하니 종전 규칙대로 대소문자 구분.
+        let behind = mk("(?<=a)b").expect("lookbehind");
+        assert!(behind.pass_value(&s("ab")) && !behind.pass_value(&s("cb")));
+        assert!(!behind.pass_value(&s("AB")));
+        // 종전에 되던 식 = 결과 그대로.
+        let plain = mk("^a.*z$").expect("plain");
+        assert!(plain.pass_value(&s("AbcZ")) && !plain.pass_value(&s("abc")));
+        let cs = mk("(?-i)Abc").expect("case");
+        assert!(cs.pass_value(&s("xAbc")) && !cs.pass_value(&s("abc")));
+        let grp = mk("(?:a|b)").expect("group");
+        assert!(grp.pass_value(&s("a")) && !grp.pass_value(&s("A")));
+        // 잘못된 식의 오류 글 = `regex`의 글 그대로.
+        let bad = format!("(?i){}", "("); // 글자 그대로 쓰면 clippy `invalid_regex`가 막는다
+        let want = regex::Regex::new(&bad).expect_err("bad").to_string();
+        assert_eq!(mk("(").expect_err("bad"), want);
+        // 서버로는 종전 식만: 전후방 탐색 식은 어느 방언에서도 값 목록 단계(= 자동 승격 대상 아님).
+        for d in [
+            Dialect::Oracle,
+            Dialect::Postgres,
+            Dialect::Mysql,
+            Dialect::Mssql,
+        ] {
+            assert!(ahead.needs_value_list(d), "{d:?}");
+            let (sql, _) = ahead.regex_sql("C", d, &["foobar".into()], 1000);
+            assert_eq!(sql, "q.\"C\" IN ('foobar')", "{d:?}");
+        }
+        assert!(!plain.needs_value_list(Dialect::Oracle));
+        let (o, _) = plain.regex_sql("C", Dialect::Oracle, &[], 1000);
+        assert_eq!(o, "REGEXP_LIKE(q.\"C\", '^a.*z$', 'i')");
     }
 
     /// T-285 판정표 MC/DC(5조건): 완전 결과·필터 없음·편집 중·번역 불가 = 채움 · 부분+auto = 서버 · ask = 안내 · local = 채움.
