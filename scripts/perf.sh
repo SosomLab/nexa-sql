@@ -6,7 +6,7 @@
 # 사용:
 #   scripts/perf.sh --level quick          # 크기 · 기동 · 2 MB 열기 · 10만 행(조회 구간 + 메모리 4시점) · CLI wall  (≈ 10분 + 첫 Release 빌드)
 #   scripts/perf.sh --level full           # quick + 큰 파일(6 · 20 · 65 MB) · 누수 주기 · 빌드 시간(증분 · 전체 --timings)
-#   옵션: --no-build(있는 Release lite를 그대로 쓴다) · --only <단계,…>(size,startup,scenario,palette,memory,cli,build) ·
+#   옵션: --no-build(있는 Release lite를 그대로 쓴다) · --only <단계,…>(size,startup,scenario,palette,deco,memory,cli,build) ·
 #         --update-baseline(이번 값으로 기준선을 쓴다) · --runs <N>(기동 반복 · 기본 quick 5 / full 10 · Windows 15) · --out <폴더> ·
 #         --lite-dir <폴더>(그 폴더의 nexa-sql · nsql · SQLite 확장을 잰다 = 프로필 변형 비교 · 빌드 안 함)
 # 원칙:
@@ -479,9 +479,30 @@ PY
   done
 }
 
+# ── 장식 따라가기(T-166 ② · docs/131 §7 · D-585 ⑨): 장식 범위 5,000개가 얹힌 문서의 맨 앞에 한 글자를 넣은 직후(전 범위가 밀린다 =
+#    가장 나쁜 경우) 장식을 본문의 지금 판에 맞추는 시간(nexa-ctl `Decorations::sync`). 범위는 앱의 자체 시험 기동 명령
+#    `editor.deco.seed:5000`으로 직접 얹는다 — 예제 확장(Highlight TODO)은 약 5,000줄 문서에서 사건 연료가 바닥나 범위를 못 만든다(12-28).
+#    계측 = `editor.deco.bench:<N>:<파일>`(파일 한 줄 `spans=… n=… min_us=… med_us=… count_only_min_us=…` · min_us = sync + 범위 수 세기).
+s_deco() {
+  local DOC="$DATA/todo5k.sql" R="$OUT/deco-bench.txt"
+  [ -f "$DOC" ] || awk 'BEGIN{for(i=1;i<=5000;i++) printf "-- TODO %d\n", i}' > "$DOC"
+  rm -f "$R" "$R.2"
+  run_app deco 9 "@after:1500:open:$DOC,@after:3500:editor.deco.seed:5000,@after:4000:editor.caret:0,@after:4300:editor.deco.bench:9:$R,@after:5000:editor.deco.bench:9:$R.2" Local
+  [ -f "$R" ] || { echo "deco: 계측 결과 파일이 없다(기동 명령 editor.deco.bench 가 없는 판이거나 문서가 열리지 않음)"; return 1; }
+  local sp a b c
+  sp=$(sed -n 's/^spans=\([0-9]*\) .*/\1/p' "$R"); num "${sp:-}" && m deco.spans "$sp" count
+  a=$(sed -n 's/.* min_us=\([0-9.]*\).*/\1/p' "$R"); b=$(sed -n 's/.* min_us=\([0-9.]*\).*/\1/p' "$R.2" 2>/dev/null)
+  num "${a:-}" || { echo "deco: min_us를 읽지 못했다 — $(head -1 "$R")"; return 1; }
+  num "${b:-}" && a=$(awk -v a="$a" -v b="$b" 'BEGIN{print (b<a)?b:a}')
+  [ "${sp:-0}" = 5000 ] || { echo "deco: 범위 수가 5000이 아니다(${sp:-없음}) — 값을 적지 않는다 · $(head -1 "$R")"; return 1; }
+  m deco.sync_5k_us "$a" us 18
+  c=$(sed -n 's/.*count_only_min_us=\([0-9.]*\).*/\1/p' "$R"); num "${c:-}" && m deco.count_only_us "$c" us 9
+  echo "deco.sync_5k_us = $a · 세기만 = ${c:-?} · $(head -1 "$R") / $(head -1 "$R.2" 2>/dev/null)"
+}
+
 # ── 단계 실행기(verify.sh와 같은 꼴: 실패해도 끝까지 · 단계 로그 · 작업판) ───────────────────────────
 PLAN=(release drivers prep); want size && PLAN+=(size); want startup && PLAN+=(startup); want scenario && PLAN+=(scenario)
-want palette && PLAN+=(palette); want memory && PLAN+=(memory); want cli && PLAN+=(cli); { [ "$LEVEL" = full ] && want build; } && PLAN+=(build)
+want palette && PLAN+=(palette); want deco && PLAN+=(deco); want memory && PLAN+=(memory); want cli && PLAN+=(cli); { [ "$LEVEL" = full ] && want build; } && PLAN+=(build)
 printf '# perf %s · level=%s · os=%s · %s · %s%s ·%s\n\n| 단계 | 결과 | 초 |\n|---|---|---|\n' "$STAMP" "$LEVEL" "$OS" "$MODE" "$COMMIT" "$([ "$DIRTY" -gt 0 ] && echo "+dirty")" "${NOTE:- quiet}" > "$SUM"
 STEPN=0; READY=1
 step() {
@@ -526,7 +547,7 @@ if [ "$UPDATE" = 1 ]; then
     # 이번에 재지 않은 키(--only · quick)는 종전 기준선 줄을 그대로 둔다.
     if [ -f "$BASE" ]; then awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen)' "$UPD" "$BASE"; fi
     while IFS=$'\t' read -r k v u n sp; do
-      dir=lower; case "$k" in palette.candidates|start.phase.*|start.floor.*|start.login.over_floor_ms|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
+      dir=lower; case "$k" in palette.candidates|deco.spans|deco.count_only_us|start.phase.*|start.floor.*|start.login.over_floor_ms|size.*.text_bytes|size.*.const_bytes|size.*.unwind_bytes|query.100k.*_ms|*.window_ms|env.*|mem.rows100k.*.surfaces_mb|mem.rows100k.*.resultdata_mb|mem.rows100k.peak_mb|mem.rows100k.closed_mb|*_rss_mb|start.*.appwin_ms|start.*.paint_ms|start.*.cpu3s_ms|cli.*_wall_ms|open.2m.frame_max_ms) dir=info;; esac
       case "$k" in query.100k.frame_max_ms) dir=lower;; esac
       printf '%s\t%s\t%s\t%s\t%s\tlite\t%s\t%s\n' "$k" "$v" "$u" "$(tol_of "$u" "$k")" "$dir" "$COMMIT" "$(date +%F)"
     done < "$UPD"; } | sort -t$'\t' -k1,1 -s | awk '/^#/ {print; next} {body[++n]=$0} END {for (i=1;i<=n;i++) print body[i]}' > "$BASE.new"
@@ -560,7 +581,7 @@ fi
   # 기준선에는 있는데 이번에 재지 못한 지표(같은 수준에서 기대되는 것만 알 수 없으므로 전부 적는다).
   #   ★ `--only`로 일부 단계만 돌려도 **그 단계에 속한 지표**는 본다(12-05 — 종전에는 `--only`면 이 검사가 통째로 꺼져,
   #   `--only build`에서 탐침이 깨진 `build.edit.i18n_add_s`가 조용히 빠졌다). 지표 → 단계 = 열쇠의 머리(`stage_of_key`).
-  stage_of_key() { case "$1" in size.*) echo size;; start.*|mem.login.*|mem.conn.*) echo startup;; palette.*) echo palette;; open.*|mem.open*) echo scenario;;
+  stage_of_key() { case "$1" in size.*) echo size;; start.*|mem.login.*|mem.conn.*) echo startup;; palette.*) echo palette;; deco.*) echo deco;; open.*|mem.open*) echo scenario;;
     mem.*|query.*) echo memory;; cli.*) echo cli;; build.*) echo build;; *) echo "";; esac; }
   if [ -f "$BASE" ]; then
     awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen) {print $1}' "$MET" "$BASE" | while read -r k; do

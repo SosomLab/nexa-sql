@@ -578,6 +578,55 @@ tab={}
             let _ = std::fs::write(path, out);
             return true;
         }
+        // ★ 자체 시험(T-166 · docs/131 §7 지표 `deco.sync_5k_us` · `scripts/perf.sh` deco 단계): `editor.deco.bench:<N>:<파일>` =
+        //   N번 { 캐럿 자리에 한 글자 넣기 → 장식을 본문의 지금 판에 맞추는 시간 } — `decoration_count("")`는 sync 뒤 범위 수를
+        //   세므로 같은 호출을 바로 한 번 더 불러(sync 없음 = 세기만) 그 몫을 따로 적는다. 파일 한 줄 =
+        //   `spans=<M> n=<N> min_us=<sync+세기> med_us=<…> count_only_min_us=<세기만>`.
+        // ★ 자체 시험(T-166 · 위 bench의 재료): `editor.deco.seed:<M>` = 활성 편집기에 장식 범위 M개(세 글자마다 두 글자 `[3i, 3i+2)` ·
+        //   층 `bench:seed`)를 직접 얹는다 — 확장을 거치지 않는다(예제 확장은 약 5,000줄 문서에서 사건 연료가 바닥나 범위를 못 만든다).
+        //   본문이 3M 글자보다 짧으면 넘는 범위는 버려진다(bench의 `spans=`로 확인).
+        if let Some(m) = id.strip_prefix("editor.deco.seed:") {
+            let m = m.parse::<usize>().unwrap_or(0).min(100_000);
+            let spans: Vec<(usize, usize)> = (0..m).map(|i| (3 * i, 3 * i + 2)).collect();
+            let style = nexa_ctl::edit::DecoStyle {
+                kind: nexa_ctl::edit::DecoKind::Fill,
+                color: nexa_ctl::edit::DecoColor::Warn,
+            };
+            self.editors
+                .cur_mut()
+                .set_decorations("bench:seed", style, spans);
+            self.redraw();
+            return true;
+        }
+        if let Some(rest) = id.strip_prefix("editor.deco.bench:") {
+            if let Some((n, path)) = rest.split_once(':') {
+                let n = n.parse::<usize>().unwrap_or(1).clamp(1, 1000);
+                let (mut sync_ns, mut count_ns) = (Vec::with_capacity(n), Vec::with_capacity(n));
+                let mut spans = 0;
+                for _ in 0..n {
+                    let mut inv = nexa_ctl::Invalidations::default();
+                    self.editors.cur_mut().paste("x", &mut inv);
+                    let t = std::time::Instant::now();
+                    spans = self.editors.cur().decoration_count("");
+                    sync_ns.push(t.elapsed().as_nanos());
+                    let t = std::time::Instant::now();
+                    let _ = self.editors.cur().decoration_count("");
+                    count_ns.push(t.elapsed().as_nanos());
+                }
+                sync_ns.sort_unstable();
+                count_ns.sort_unstable();
+                let us = |ns: u128| ns as f64 / 1000.0;
+                let out = format!(
+                    "spans={spans} n={n} min_us={:.1} med_us={:.1} count_only_min_us={:.1}\n",
+                    us(sync_ns[0]),
+                    us(sync_ns[n / 2]),
+                    us(count_ns[0])
+                );
+                let _ = std::fs::write(path, out);
+                self.redraw();
+            }
+            return true;
+        }
         if let Some(path) = id.strip_prefix("editor.paste:") {
             if let Ok(text) = std::fs::read_to_string(path) {
                 let mut inv = nexa_ctl::Invalidations::default();

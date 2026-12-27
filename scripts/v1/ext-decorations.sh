@@ -26,7 +26,7 @@ v1_gui xd-1 "@after:1500:open:$W/xd-doc.sql,@after:3000:editor.deco.dump:$W/xd-a
 @after:3200:editor.caret:0,@after:3400:editor.paste:$W/xd-ins.txt,@after:3700:editor.deco.dump:$W/xd-b.txt,\
 @after:6500:editor.deco.dump:$W/xd-c.txt,\
 @after:6700:ext.highlight_todo.clear,@after:7000:editor.deco.dump:$W/xd-d1.txt,\
-@after:7200:ext.highlight_todo.refresh,@after:7500:editor.deco.dump:$W/xd-d2.txt,@after:7700:log.dump:$W/xd-log1.txt,\
+@after:7200:ext.highlight_todo.refresh,@after:7500:editor.deco.dump:$W/xd-d2.txt,@after:7600:editor.deco.bench:3:$W/xd-bench.txt,@after:7640:editor.deco.seed:3,@after:7670:editor.deco.dump:$W/xd-seed.txt,@after:7700:log.dump:$W/xd-log1.txt,\
 @after:8000:file.exit,@after:8500:toolbar.pick:project.exit_skip" 30
 expect "a-two-layers" "$V1_OUT/xd-a.txt" "layers=2 spans=4"
 expect "a-todo-fill" "$V1_OUT/xd-a.txt" "highlight-todo:todo|Fill|warn|3-7,56-60"
@@ -36,6 +36,8 @@ expect "b-fixme-shifted" "$V1_OUT/xd-b.txt" "highlight-todo:fixme|Squiggly|dange
 expect "c-recomputed-after-edit-event" "$V1_OUT/xd-c.txt" "highlight-todo:todo|Fill|warn|0-4,12-16,65-69"
 expect "d1-cleared" "$V1_OUT/xd-d1.txt" "layers=0 spans=0"
 expect "d2-refreshed" "$V1_OUT/xd-d2.txt" "layers=2 spans=5"
+expect "d3-bench-line" "$V1_OUT/xd-bench.txt" "spans=5 n=3 min_us="
+expect "d4-seed-layer" "$V1_OUT/xd-seed.txt" "bench:seed|Fill|warn|0-2,3-5,6-8"
 expect_not "1-no-refusal" "$V1_OUT/xd-log1.txt" "request refused"
 expect_not "1-no-panic" "$V1_OUT/xd-1.stderr" "panicked"
 # ── e: 상한 2 = 층마다 앞에서부터, 확장 전체 합이 2를 넘지 않는다.
