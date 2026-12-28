@@ -4,6 +4,7 @@
 #   판정 = ① 매번 focused ≤ 1(포커스 링 하나 이하) ② Tab이 몇 칸을 돌아 처음 칸으로 돌아온다(한 바퀴) ③ Shift+Tab = 그 순서의 거꾸로
 #          ④ 창별 기대 순서(findobj 미리보기 없음 = query → schema → filter → list · import 새 표 = null → table → batch → commit ·
 #          기존 표 = table을 건너뜀 · txlog 상세가 안 보이면 search에 머묾 · license = name ↔ email) ⑤ 패닉 0.
+#   2단계(12-29) = 작은 창 넷(변수 · 키 · 프로필 변수 · 경로 변수): 입력 칸 → 보이고 활성인 버튼(화면 순서) · 꺼진 버튼은 건너뜀.
 #   헤드리스 · 격리 홈 · SQLite 프로필(서버 없음) · 입력 주입 0.
 . "$(dirname "$0")/../lib/v1.sh"
 mkdir -p "$V1_OUT"; W=$(v1_m "$V1_OUT"); rm -f "$V1_OUT"/wt-*.txt
@@ -63,6 +64,13 @@ run imp-old import "${C}@after:1500:import.open:t;$W/wt.csv" lite "$C" "null,bat
 run txlog txlog "${C}@after:1500:view.txlog" lite "$C" "stay:search"
 run license license "@after:1500:help.license" "" "" "name,email"
 run conn conn "@after:1500:conn.toggle,@after:2500:conn.edit:lite" "" "" "AUTO"
+# 작은 창(T-239 2단계 · 12-29): 입력란 → 버튼(화면 순서) · 꺼진 버튼은 건너뜀.
+run vars vars "${C}@after:1500:view.variables" lite "$C" "edit,set,null,share,delete,script,refresh"
+run keys keys "@after:1500:view.keys" "" "" "AUTO"
+#   프로필 변수 창은 헤드리스에서 스스로 그리지 않아(자리 배치 = 그릴 때) 캡처 한 번으로 그리게 한다.
+run profvars profvars "@after:1500:conn.toggle,@after:2500:conn.vars:lite,@after:3300:capture:$W/wt-profvars.png@Profile" "" "" "edit,set,close"
+rm -f "$V1_OUT/wt-profvars.png"
+run pathvars pathvars "@after:1500:project.path_vars" "" "" "edit,shared,close"
 # 접속 폼 첫 포커스 = 보이는 칸(f6245fad · 파일 기반 방언 = Database · 12-10 · 종전 = 숨은 host 칸)
 expect_eq conn-first-focus-visible "$(sed -n 's/^focus=\([^ ]*\).*/\1/p' "$V1_OUT/wt-conn-f0.txt" 2>/dev/null)" "database"
 # 기동 명령 `tx.log`(툴바 버튼 · 키맵과 같은 id)도 트랜잭션 로그 창을 연다(12-27 · 종전 = 팝업 픽 묶음 `tx.`이 삼켜 무동작) —

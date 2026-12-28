@@ -156,6 +156,10 @@ impl ProfVarsWin {
         std::mem::take(&mut self.close_requested)
     }
 
+    pub(crate) fn window(&self) -> Option<&Window> {
+        self.window.as_deref()
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         self.window.is_some()
     }
@@ -284,9 +288,10 @@ impl ProfVarsWin {
                     if up || b.bounds().contains(p) {
                         b.on_event(&e, &mut inv);
                     }
-                    // 포커스 링은 입력란 하나에만.
+                    // 포커스 링은 하나: 마우스를 쓰면 입력란으로 돌아간다(버튼 포커스는 Tab 으로만 · T-239).
                     b.set_focused(false);
                 }
+                self.edit.set_focused(true);
                 self.redraw();
                 return self.button_action();
             }
@@ -303,6 +308,22 @@ impl ProfVarsWin {
                 self.redraw();
             }
             WindowEvent::KeyboardInput { event: kev, .. } if kev.state == ElementState::Pressed => {
+                // Tab · Shift+Tab = 입력란 → 버튼(화면 순서) · 포커스된 버튼의 Enter/Space = 그 버튼(T-239).
+                let bkey = match kev.logical_key.as_ref() {
+                    Key::Named(NamedKey::Tab) => {
+                        self.tab_focus(self.shift);
+                        self.redraw();
+                        return ProfVarsAction::None;
+                    }
+                    Key::Named(NamedKey::Enter) => Some(nexa_ctl::Key::Enter),
+                    Key::Named(NamedKey::Space) => Some(nexa_ctl::Key::Space),
+                    _ => None,
+                };
+                if bkey.is_some_and(|k| crate::winhost::focused_button_key(&mut self.buttons(), k))
+                {
+                    self.redraw();
+                    return self.button_action();
+                }
                 match kev.logical_key.as_ref() {
                     Key::Named(NamedKey::Escape) => {
                         self.close_requested = true;
@@ -356,6 +377,40 @@ impl ProfVarsWin {
             _ => {}
         }
         ProfVarsAction::None
+    }
+
+    /// Tab 이동(T-239 · 12-29): 입력란 → 버튼(화면 순서 · 왼→오른) · 꺼진 버튼 · 자리 없는 칸은 건너뛴다 · 포커스 링은 하나.
+    /// 입력란으로 돌아오면 전체 선택 · 떠날 때는 조합 글자를 걷는다.
+    fn tab_focus(&mut self, back: bool) {
+        let mut inv = Invalidations::default();
+        let next = crate::winhost::tab_cycle(
+            &mut [
+                &mut self.edit as &mut dyn crate::winhost::TabStop,
+                &mut self.set_btn,
+                &mut self.del_btn,
+                &mut self.close_btn,
+            ],
+            back,
+        );
+        match next {
+            Some(0) => self.edit.on_event(&InputEvent::SelectAll, &mut inv),
+            Some(_) => self.edit.set_preedit("", &mut inv),
+            None => {}
+        }
+    }
+
+    /// 자체 시험(T-239): Tab 한 번(키 처리와 같은 함수) · 포커스 한 줄.
+    pub(crate) fn test_tab(&mut self, back: bool) {
+        self.tab_focus(back);
+    }
+
+    pub(crate) fn focus_dump(&self) -> String {
+        crate::input::focus_line(&[
+            ("edit", self.edit.is_focused()),
+            ("set", self.set_btn.is_focused()),
+            ("delete", self.del_btn.is_focused()),
+            ("close", self.close_btn.is_focused()),
+        ])
     }
 
     /// [값 넣기]·Enter: 입력란 → Set(이름, 값) · 넣은 뒤 입력란은 비우고 선택을 푼다(다음 변수 입력).

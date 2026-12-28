@@ -280,6 +280,9 @@ impl App {
     pub(crate) fn capture_windows(&self) -> Vec<&Window> {
         let mut v = self.all_windows();
         v.extend(self.tool_floats.iter().filter_map(|f| f.window()));
+        // 경로 변수 · 프로필 변수 창(12-29 · T-239): 헤드리스에서 한 번도 그려지지 않아 자리 배치가 없던 것 — 판정 대상에만 넣는다.
+        v.extend(self.pathvars_win.window());
+        v.extend(self.profvars_win.window());
         v
     }
 

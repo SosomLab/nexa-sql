@@ -54,6 +54,10 @@ impl App {
                 "import" => self.import_win.test_tab(back),
                 "txlog" => self.txlog_win.test_tab(back),
                 "license" => self.license_win.test_tab(back),
+                "vars" => self.vars_win.test_tab(back),
+                "keys" => self.keys_win.test_tab(back),
+                "profvars" => self.profvars_win.test_tab(back),
+                "pathvars" => self.pathvars_win.test_tab(back),
                 other => self.sess.status = format!("win.tab: unknown window {other}"),
             }
             return true;
@@ -66,6 +70,10 @@ impl App {
                     "import" => self.import_win.focus_dump(),
                     "txlog" => self.txlog_win.focus_dump(),
                     "license" => self.license_win.focus_dump(),
+                    "vars" => self.vars_win.focus_dump(),
+                    "keys" => self.keys_win.focus_dump(),
+                    "profvars" => self.profvars_win.focus_dump(),
+                    "pathvars" => self.pathvars_win.focus_dump(),
                     other => format!("unknown window {other}\n"),
                 };
                 let _ = std::fs::write(path, text);

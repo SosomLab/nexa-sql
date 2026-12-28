@@ -578,7 +578,18 @@ impl KeysWin {
                     self.close();
                     return KeysAction::None;
                 }
+                // Tab · Shift+Tab = 검색 칸 → 버튼(화면 순서) · 포커스된 버튼의 Enter/Space = 그 버튼(T-239).
+                let bkey = match kev.logical_key.as_ref() {
+                    Key::Named(NamedKey::Enter) => Some(nexa_ctl::Key::Enter),
+                    Key::Named(NamedKey::Space) => Some(nexa_ctl::Key::Space),
+                    _ => None,
+                };
+                if bkey.is_some_and(|k| crate::winhost::focused_button_key(&mut self.buttons(), k))
+                {
+                    return self.button_action();
+                }
                 match kev.logical_key.as_ref() {
+                    Key::Named(NamedKey::Tab) => self.tab_focus(self.shift),
                     Key::Named(NamedKey::ArrowDown) => self.move_sel(1),
                     Key::Named(NamedKey::ArrowUp) => self.move_sel(-1),
                     Key::Named(NamedKey::Enter) if self.editable() => self.start_capture(),
@@ -670,6 +681,44 @@ impl KeysWin {
                 self.search.set_focused(false);
             }
         }
+        self.button_action()
+    }
+
+    /// Tab 이동(T-239 · 12-29): 검색 칸 → 지정 → 지우기 → 초기화 → 닫기(화면 순서) · 꺼진 버튼은 건너뛴다 · 포커스 링은 하나.
+    fn tab_focus(&mut self, back: bool) {
+        let next = crate::winhost::tab_cycle(
+            &mut [
+                &mut self.search as &mut dyn crate::winhost::TabStop,
+                &mut self.assign_btn,
+                &mut self.clear_btn,
+                &mut self.reset_btn,
+                &mut self.close_btn,
+            ],
+            back,
+        );
+        if next == Some(0) {
+            let mut inv = Invalidations::default();
+            self.search.on_event(&InputEvent::SelectAll, &mut inv);
+        }
+    }
+
+    /// 자체 시험(T-239): Tab 한 번(키 처리와 같은 함수) · 포커스 한 줄.
+    pub(crate) fn test_tab(&mut self, back: bool) {
+        self.tab_focus(back);
+    }
+
+    pub(crate) fn focus_dump(&self) -> String {
+        crate::input::focus_line(&[
+            ("search", self.search.is_focused()),
+            ("assign", self.assign_btn.is_focused()),
+            ("clear", self.clear_btn.is_focused()),
+            ("reset", self.reset_btn.is_focused()),
+            ("close", self.close_btn.is_focused()),
+        ])
+    }
+
+    /// 눌린 버튼의 동작(마우스 · 포커스된 버튼의 Enter/Space 공용).
+    fn button_action(&mut self) -> KeysAction {
         if self.assign_btn.take_clicked() {
             if self.editable() {
                 self.start_capture();
