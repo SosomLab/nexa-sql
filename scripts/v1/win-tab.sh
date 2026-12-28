@@ -71,6 +71,8 @@ run keys keys "@after:1500:view.keys" "" "" "AUTO"
 run profvars profvars "@after:1500:conn.toggle,@after:2500:conn.vars:lite,@after:3300:capture:$W/wt-profvars.png@Profile" "" "" "edit,set,close"
 rm -f "$V1_OUT/wt-profvars.png"
 run pathvars pathvars "@after:1500:project.path_vars" "" "" "edit,shared,close"
+# 색 창(T-239 2단계): 색 패널 = 한 정지 + 버튼(화면 자리 순) — 순서는 관찰한 주기로(목록 모드 = 목록 버튼 포함).
+run colors colors "colors.open:ext.rainbow_pairs.colors" "" "" "panel,add,del,down,preview,reset,close"
 # 목록이 Tab 정지인 창(T-239 2단계 · 12-29 · 드라이버 창): 목록 = 첫 정지 · 처음 포커스. 판정 = ① Tab 전 키 동작 불변(↓ = 커서 줄 고름 1 →
 #   Space = 풀림 0 → Space = 다시 1) ② Tab 한 번 = 첫 버튼 · 그 상태의 Space 는 목록을 건드리지 않음(고름 수 그대로) ③ Shift+Tab 으로 목록에
 #   돌아온 뒤 Space = 다시 토글. `win.key:` = 키 처리와 같은 함수(OS 입력 아님).

@@ -531,6 +531,8 @@ impl ColorsWin {
             WindowEvent::KeyboardInput { event: kev, .. } if kev.state == ElementState::Pressed => {
                 match kev.logical_key.as_ref() {
                     Key::Named(NamedKey::Enter) => key(CtlKey::Enter),
+                    // 포커스된 버튼의 Space = 그 버튼(T-239 · 버튼이 아니면 종전대로 아무 일 없음).
+                    Key::Named(NamedKey::Space) if self.button_focused() => key(CtlKey::Space),
                     Key::Named(NamedKey::ArrowLeft) => key(CtlKey::Left),
                     Key::Named(NamedKey::ArrowRight) => key(CtlKey::Right),
                     Key::Named(NamedKey::Home) => key(CtlKey::Home),
@@ -595,6 +597,15 @@ impl ColorsWin {
                     && matches!(kev.logical_key.as_ref(), Key::Named(NamedKey::Escape)) =>
             {
                 self.close();
+                return ColorsAction::None;
+            }
+            // Tab · Shift+Tab = 색 패널(한 정지 · 안쪽 칸과 Enter/←→ 는 패널이 스스로) ↔ 버튼(화면 순서) · T-239.
+            WindowEvent::KeyboardInput { event: kev, .. }
+                if kev.state == ElementState::Pressed
+                    && matches!(kev.logical_key.as_ref(), Key::Named(NamedKey::Tab)) =>
+            {
+                self.tab_focus(self.shift);
+                self.redraw();
                 return ColorsAction::None;
             }
             WindowEvent::RedrawRequested => return ColorsAction::Paint,
@@ -693,6 +704,47 @@ impl ColorsWin {
         }
         self.redraw();
         self.after_panel()
+    }
+
+    fn button_focused(&self) -> bool {
+        self.preview.is_focused()
+            || self.reset_btn.is_focused()
+            || self.close_btn.is_focused()
+            || self.list_btns.iter().any(|b| b.is_focused())
+    }
+
+    /// Tab 이동(T-239 · 12-29): 색 패널(한 정지) + 보이고 활성인 버튼 — 순서 = 화면 자리(위→아래 · 왼→오른)로 정렬 · 포커스 링은 하나.
+    fn tab_focus(&mut self, back: bool) {
+        let mut stops: Vec<(Rect, &mut dyn crate::winhost::TabStop)> =
+            vec![(self.panel.bounds(), &mut self.panel)];
+        for b in self.list_btns.iter_mut() {
+            stops.push((b.bounds(), b));
+        }
+        for b in [&mut self.preview, &mut self.reset_btn, &mut self.close_btn] {
+            stops.push((b.bounds(), b));
+        }
+        stops.sort_by_key(|(r, _)| (r.y, r.x));
+        let mut order: Vec<&mut dyn crate::winhost::TabStop> =
+            stops.into_iter().map(|(_, s)| s).collect();
+        crate::winhost::tab_cycle(&mut order, back);
+    }
+
+    /// 자체 시험(T-239): Tab 한 번(키 처리와 같은 함수) · 포커스 한 줄.
+    pub(crate) fn test_tab(&mut self, back: bool) {
+        self.tab_focus(back);
+    }
+
+    pub(crate) fn focus_dump(&self) -> String {
+        crate::input::focus_line(&[
+            ("panel", self.panel.is_focused()),
+            ("add", self.list_btns[0].is_focused()),
+            ("del", self.list_btns[1].is_focused()),
+            ("up", self.list_btns[2].is_focused()),
+            ("down", self.list_btns[3].is_focused()),
+            ("preview", self.preview.is_focused()),
+            ("reset", self.reset_btn.is_focused()),
+            ("close", self.close_btn.is_focused()),
+        ])
     }
 
     /// 패널 변경 수거 → 호스트에 보고(실시간 적용).
