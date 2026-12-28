@@ -280,10 +280,14 @@ impl ExplorerSet {
             // 틀 오른쪽 부가 토글 = "Include Description"(설명 포함 검색 · 사용자 10-15 · 프로젝트 탐색기 숨김 토글과 같은 자리 · 기본 끔).
             filter: FilterBar::new(
                 t(Msg::PhExplorerFilter),
-                &[(
-                    crate::findbar::BtnKind::DescMatch,
-                    crate::toolicons::mi_description,
-                )],
+                &[
+                    (
+                        crate::findbar::BtnKind::DescMatch,
+                        crate::toolicons::mi_description,
+                    ),
+                    // 검색 범위 = 보이는 서버만(T-209 · 설정 `explorer.filter_scope` 값 하나가 원천).
+                    (crate::findbar::BtnKind::ScopeShown, crate::toolicons::mi_db),
+                ],
             ),
             filter_scope: FilterScope::All,
             area: Rect::default(),
@@ -1457,6 +1461,11 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
         } else {
             FilterScope::All
         };
+        // 토글 표시 = 설정 값 하나(설정 창에서 바꿔도 따라온다 · T-209).
+        self.filter.set_checked(
+            crate::findbar::BtnKind::ScopeShown,
+            matches!(self.filter_scope, FilterScope::Shown),
+        );
         self.apply_filter();
     }
 
@@ -2633,6 +2642,10 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
             // ★ 설명 포함 토글(10-15): 설정 `explorer.search_desc`를 뒤집는 명령 → 호스트가 설정 변경 훅으로 `set_index_cfg`에 되돌려 준다.
             FilterEvent::Side(crate::findbar::BtnKind::DescMatch) => {
                 self.pending.push(ExplorerAction::ToggleDescSearch);
+            }
+            // 보이는 서버만 토글(T-209): 설정 `explorer.filter_scope`를 뒤집는 명령 → 변경 훅이 `set_filter_scope`로 되돌려 준다.
+            FilterEvent::Side(crate::findbar::BtnKind::ScopeShown) => {
+                self.pending.push(ExplorerAction::ToggleFilterScope);
             }
             FilterEvent::Consumed | FilterEvent::None | FilterEvent::Side(_) => {}
         }

@@ -14,6 +14,7 @@ mod ai_files;
 mod cli_project;
 mod conn_env;
 mod edit_now;
+mod explorer_filter;
 mod grid_filter;
 mod pathvars;
 mod run_vars;
@@ -30,6 +31,7 @@ pub use ai_files::AiFilesMsg;
 pub use cli_project::CliProjectMsg;
 pub use conn_env::ConnEnvMsg;
 pub use edit_now::EditNowMsg;
+pub use explorer_filter::ExplorerFilterMsg;
 pub use grid_filter::GridFilterMsg;
 pub use pathvars::PathVarsMsg;
 pub use run_vars::RunVarsMsg;
@@ -59,6 +61,11 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
     (AiApprovalMsg::AREA, "ai_approval", AiApprovalMsg::ROWS),
     (AiAttachMsg::AREA, "ai_attach", AiAttachMsg::ROWS),
     (RunVarsMsg::AREA, "run_vars", RunVarsMsg::ROWS),
+    (
+        ExplorerFilterMsg::AREA,
+        "explorer_filter",
+        ExplorerFilterMsg::ROWS,
+    ),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

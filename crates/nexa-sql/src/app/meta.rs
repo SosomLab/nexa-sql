@@ -606,6 +606,16 @@ impl App {
                     let _ = self.apply_setting("explorer.search_desc");
                     self.redraw();
                 }
+                // 필터 틀 "보이는 서버만" 토글(T-209) = 설정 `explorer.filter_scope`를 all ↔ shown 으로 뒤집는다.
+                ExplorerAction::ToggleFilterScope => {
+                    let shown = self.settings.get("explorer.filter_scope") == Some("shown");
+                    let _ = self
+                        .settings
+                        .set("explorer.filter_scope", if shown { "all" } else { "shown" });
+                    self.persist_settings();
+                    let _ = self.apply_setting("explorer.filter_scope");
+                    self.redraw();
+                }
                 // (서버 제거는 `ExplorerSet::take_actions`가 안에서 처리한다.)
                 ExplorerAction::RemoveServer => {}
                 ExplorerAction::DisconnectServer(spec) => {

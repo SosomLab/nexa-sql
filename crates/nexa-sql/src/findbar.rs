@@ -70,6 +70,8 @@ pub(crate) enum BtnKind {
     PathMatch,
     /// 객체 탐색기 전용(10-15) — 설명(코멘트) 포함 검색(틀 오른쪽 토글 · 기본 끔 · 설정 `explorer.search_desc`).
     DescMatch,
+    /// 객체 탐색기 전용(T-209 · 12-29) — 검색 범위 = 보이는 서버만(틀 오른쪽 토글 · 기본 끔 = 전 서버 · 설정 `explorer.filter_scope`).
+    ScopeShown,
     /// ★ 아웃라인 전용(T-422 · D-357 · 10-24) — 문장 행 종류 토글(DataGrip Show …): Select · DML · DDL · 기타(명령·블록) ·
     ///   기본 끔 · 설정 `outline.show_*`(호스트가 뒤집고 `set_cfg`로 되돌린다).
     OlSelect,
@@ -89,6 +91,7 @@ impl BtnKind {
             BtnKind::DotFiles => Msg::TipProjectDot,
             BtnKind::PathMatch => Msg::TipFilterPath,
             BtnKind::DescMatch => Msg::TipFilterDesc,
+            BtnKind::ScopeShown => nsql_i18n::area::ExplorerFilterMsg::TipScopeShown.msg(),
             BtnKind::OlSelect => Msg::TipOutlineSelect,
             BtnKind::OlDml => Msg::TipOutlineDml,
             BtnKind::OlDdl => Msg::TipOutlineDdl,
@@ -136,6 +139,7 @@ impl BtnKind {
                 | BtnKind::DotFiles
                 | BtnKind::PathMatch
                 | BtnKind::DescMatch
+                | BtnKind::ScopeShown
                 | BtnKind::OlSelect
                 | BtnKind::OlDml
                 | BtnKind::OlDdl
@@ -1005,6 +1009,7 @@ impl FindBar {
             | BtnKind::DotFiles
             | BtnKind::PathMatch
             | BtnKind::DescMatch
+            | BtnKind::ScopeShown
             | BtnKind::OlSelect
             | BtnKind::OlDml
             | BtnKind::OlDdl

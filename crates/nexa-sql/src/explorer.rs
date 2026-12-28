@@ -888,6 +888,8 @@ impl ObjectOrigin {
 pub(crate) enum ExplorerAction {
     /// ★ 필터 틀 "Include Description" 토글(10-15) — 호스트가 설정 `explorer.search_desc`를 뒤집는다(프로젝트 탐색기 숨김 토글과 같은 길).
     ToggleDescSearch,
+    /// 필터 틀 "보이는 서버만" 토글(T-209) — 호스트가 설정 `explorer.filter_scope`(all ↔ shown)를 뒤집는다.
+    ToggleFilterScope,
     /// 새 편집기 탭에 텍스트(SELECT 템플릿 · 소스).
     OpenSql {
         title: String,
