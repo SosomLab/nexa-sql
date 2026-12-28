@@ -1998,6 +1998,8 @@ impl App {
         let pick = (mode == Mode::Api)
             .then(|| send_profile(&self.ai.store, self.ai_provider(), &profile).cloned())
             .flatten();
+        // 이름이 죽어 다른 프로필로 넘어간 차례의 안내 — 프로필 화면의 `note`만으로는 보낸 자리에서 보이지 않는다(실기 12-28).
+        let mut switched: Option<String> = None;
         if let Some(p) = pick.as_ref().filter(|p| p.name != profile) {
             if let Some(s) = self.ai_cur_mut() {
                 s.profile = p.name.clone();
@@ -2007,10 +2009,12 @@ impl App {
             self.ai.note = if profile.is_empty() {
                 tf(Msg::AiProfileInUse, &[&p.name])
             } else {
-                tf(
+                let m = tf(
                     nsql_i18n::area::AiFilesMsg::ProfileSwitched.into(),
                     &[&profile, &p.name],
-                )
+                );
+                switched = Some(m.clone());
+                m
             };
             profile = p.name.clone();
         }
@@ -2044,6 +2048,10 @@ impl App {
         }
         let mut um = ChatMsg::new(Kind::User, text);
         um.attachments = attachments.iter().map(|a| a.label().to_string()).collect();
+        // 전환 안내는 그 차례의 요청 바로 위에 한 줄(모델 바뀜 안내와 같은 종류 · 진행 상태 줄에 덮이지 않고 대화에 남는다).
+        if let Some(m) = switched {
+            self.ai_push(ChatMsg::new(Kind::Note, m));
+        }
         self.ai_push(um);
         self.ai.turn_started = Some(Instant::now());
         self.ai.turn_wall = {
