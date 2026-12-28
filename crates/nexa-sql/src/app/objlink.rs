@@ -1066,6 +1066,31 @@ impl Resolver for SnapResolver<'_> {
 }
 
 /// 설정의 색(`#RRGGBB[AA]` · 빈 값/형식 오류 = None).
+/// 컬럼 링크 툴팁의 이름 줄에 붙는 글 — `타입[ NOT NULL][ DEFAULT 식]`(T-257 · 기본값은 카탈로그가 준 식 그대로 · 한 줄로 ·
+/// 길면 40자에서 `…`). 기본값이 비었거나 타입이 비면 그 조각은 붙이지 않는다.
+fn col_type_label(data_type: &str, nullable: Option<bool>, default: Option<&str>) -> String {
+    const DEFAULT_MAX: usize = 40;
+    let mut t = data_type.to_string();
+    if nullable == Some(false) {
+        t.push_str(" NOT NULL");
+    }
+    let d: String = default
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !d.is_empty() && !t.trim().is_empty() {
+        t.push_str(" DEFAULT ");
+        if d.chars().count() > DEFAULT_MAX {
+            t.extend(d.chars().take(DEFAULT_MAX - 1));
+            t.push('…');
+        } else {
+            t.push_str(&d);
+        }
+    }
+    t
+}
+
 fn color_opt(settings: &Settings, key: &str) -> Option<nexa_ctl::Color> {
     let v = settings.get(key).unwrap_or("").trim();
     nexa_ctl::rgba_from_hex(v).map(|rgba| nexa_ctl::Color(rgba >> 8))
@@ -2237,11 +2262,11 @@ impl App {
                         .iter()
                         .find(|c| names.get(c.name).eq_ignore_ascii_case(col))
                         .map(|c| {
-                            let mut t = names.get(c.data_type).to_string();
-                            if c.nullable == Some(false) {
-                                t.push_str(" NOT NULL");
-                            }
-                            t
+                            col_type_label(
+                                names.get(c.data_type),
+                                c.nullable,
+                                c.default.map(|d| names.get(d)),
+                            )
                         }),
                     _ => None,
                 });
@@ -3399,6 +3424,35 @@ impl Drop for AnalysisTimer {
 
 #[cfg(test)]
 mod tests {
+    /// T-257: 컬럼 툴팁 이름 줄 = 타입 · NOT NULL · 기본값(여러 줄 · 긴 식은 한 줄 40자로).
+    #[test]
+    fn col_type_label_adds_not_null_and_default() {
+        use super::col_type_label;
+        assert_eq!(col_type_label("NUMBER(10)", None, None), "NUMBER(10)");
+        assert_eq!(
+            col_type_label("NUMBER(10)", Some(false), None),
+            "NUMBER(10) NOT NULL"
+        );
+        assert_eq!(
+            col_type_label("CHAR(1)", Some(false), Some("'Y'")),
+            "CHAR(1) NOT NULL DEFAULT 'Y'"
+        );
+        assert_eq!(
+            col_type_label("DATE", Some(true), Some(" SYSDATE\n ")),
+            "DATE DEFAULT SYSDATE"
+        );
+        // 빈 기본값 · 빈 타입 = 붙이지 않는다.
+        assert_eq!(col_type_label("DATE", None, Some("  ")), "DATE");
+        assert_eq!(col_type_label("", None, Some("1")), "");
+        let long = col_type_label("VARCHAR2(200)", None, Some(&"가 ".repeat(60)));
+        assert!(long.ends_with('…'), "{long}");
+        assert_eq!(
+            long.strip_prefix("VARCHAR2(200) DEFAULT ")
+                .map(|d| d.chars().count()),
+            Some(40)
+        );
+    }
+
     /// T-153 ⑤: 변수 링크 = `:이름`·`&이름`(문자열·주석 밖 · `&&` · 숫자 바인드 제외) · 글자 인덱스(한글 앞머리) · known = 호스트 판정.
     #[test]
     fn variable_links_find_binds_and_macros_in_char_indices() {
