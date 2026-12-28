@@ -1881,6 +1881,377 @@ fn cmd_connect_spec(
     true
 }
 
+#[allow(clippy::too_many_arguments)]
+fn cmd_fetch_page(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    key: u64,
+    sql: String,
+    offset: usize,
+    limit: usize,
+    budget_bytes: u64,
+    strict: bool,
+    strict_all: bool,
+    confirm: bool,
+    pin: Option<std::sync::Arc<nsql_run::RequeryPin>>,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+    } = st;
+    let WorkerIo {
+        ctx_tx,
+        cancel_flag,
+        cancel_slot,
+        wake_now,
+        ..
+    } = *io;
+    runner.pin_requery(pin);
+    let mut stop: Option<FetchStop> = None;
+    let mut replace = false;
+    let mut via_cursor = false;
+    // ★ 페치 중 ■(10-11): 서버 취소 핸들을 **이 페치**에 맞춘다(종전엔 앞선 실행의 핸들이 남아 있었다).
+    if let Ok(mut g) = cancel_slot.lock() {
+        *g = runner.cancel_handle();
+    }
+    let alive = ensure_alive(
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+        None,
+        true,
+        ctx_tx,
+        emit,
+    );
+    let result = match (alive, runner.dialect()) {
+        (Err(m), _) => Err(if m.is_empty() {
+            t(Msg::ExpNotConnected).to_string()
+        } else {
+            m
+        }),
+        (Ok(()), None) => Err(t(Msg::ExpNotConnected).to_string()),
+        (Ok(()), Some(_)) => {
+            if !runner.cursor_matches(&sql, offset)
+                && !nsql_run::Runner::requery_ok_in(&sql, runner.dialect())
+            {
+                // ★ T-202: 커서 결과인데 커서가 없다 — 프로시저를 다시 돌리지 않고 빈 페이지 + 더 없음.
+                stop = Some(FetchStop::CursorGone);
+                Ok((nsql_core::ResultSet::default(), false, Duration::ZERO))
+            } else if ask_refetch(
+                confirm,
+                strict,
+                runner.cursor_matches(&sql, offset),
+                strict_all,
+                nsql_io::paging::has_order_by(&sql),
+            ) {
+                // ★ 재질의 확인(10-12 ④): 아래 두 길(전체 조회·페이지)의 엄격 교체 조건과 같을 때 서버에 가기 전에
+                //   멈춘다 — 행은 그대로(`more` 유지) · 호스트가 토스트로 묻는다.
+                stop = Some(FetchStop::AskRefetch);
+                Ok((nsql_core::ResultSet::default(), true, Duration::ZERO))
+            } else if limit == 0 {
+                // ★ 전체 조회 = **나머지 이어 받기**(사용자 09-17 "현재 위치 유지"): 재실행·교체가 아니라 `offset`
+                //   (= 그리드가 이미 든 행 수)부터 끝까지 받아 이어 붙인다 → 스크롤·정렬·텍스트 보기 위치가 그대로.
+                //   ① 같은 문장의 커서가 그 위치면 커서에서 fetch_all(재전송 0 · 순서 일관)
+                //   ② 커서가 없으면(닫힘·다른 문장) 원문을 커서로 다시 실행해 앞 `offset`행은 **버리고** 이어 받기(메모리 0)
+                //   ③ 커서 없는 드라이버(MSSQL) = OFFSET 재질의로 나머지 전부(진행률·취소 없음 · 예산 절단)
+                // ★ 왕복당 행수는 `db.fetch_all_size`(기본 5000) — 실측(09-17 Oracle WAN 155k행): 200이면 34.3s · 5000이면 4.6s.
+                //   배치마다 진행률 · 취소 깃발 · 예산(D-72)은 받으면서 판정(순간 메모리 = 예산).
+                cancel_flag.store(false, Ordering::Relaxed);
+                let page_fs = runner.fetch_size;
+                let all_fs = nsql_settings::Settings::open_default()
+                    .map(|s| s.int("db.fetch_all_size").max(1) as usize)
+                    .unwrap_or(5000);
+                let batch = page_fs.max(all_fs);
+                runner.set_fetch_size(batch);
+                // ★ 증분 표시(사용자 10-09): 배치마다 `Batch`로 바로 보낸다(러너가 모으지 않음 · 마지막 Page는 빈 행).
+                let live = nsql_settings::Settings::open_default()
+                    .is_ok_and(|s| s.get("grid.fetch_display") != Some("whole"));
+                let cursor_h = if runner.cursor_matches(&sql, offset) {
+                    runner.cursor().map(|(h, _)| h)
+                } else {
+                    None
+                };
+                // ★ 엄격 일관성(docs/43 §9): 커서를 잃었고 정렬(ORDER BY)도 없으면 재실행+건너뛰기/OFFSET은
+                //   순서가 달라질 수 있다 → 처음부터 전부 다시 받아 **교체**(offset 0).
+                let strict_replace = strict
+                    && cursor_h.is_none()
+                    && (strict_all || !nsql_io::paging::has_order_by(&sql));
+                replace = strict_replace;
+                via_cursor = cursor_h.is_some() && !strict_replace;
+                if !via_cursor {
+                    let _ = ctx_tx.send(ConnOutcome::Requery {
+                        key,
+                        offset: if strict_replace { 0 } else { offset },
+                        limit: 0,
+                    });
+                    wake_now();
+                }
+                let rows0 = if strict_replace { 0 } else { offset as u64 };
+                let mut last = std::time::Instant::now();
+                let mut progress = |rows: u64, bytes: u64| {
+                    if last.elapsed() >= Duration::from_millis(100) {
+                        last = std::time::Instant::now();
+                        let _ = ctx_tx.send(ConnOutcome::FetchProgress {
+                            key,
+                            rows: rows0 + rows,
+                            bytes,
+                        });
+                        wake_now();
+                    }
+                    !cancel_flag.load(Ordering::Relaxed)
+                };
+                let r: Result<(nsql_core::ResultSet, bool, Duration), nsql_core::DbError> =
+                    if strict_replace {
+                        // ⓪ 엄격: 처음부터 전부(커서 드라이버는 커서로 스트리밍 · 아니면 OFFSET 0 재질의).
+                        let t0 = std::time::Instant::now();
+                        if runner.cursor_supported() {
+                            runner.query_stream(&sql, batch).and_then(|(mut rs, h, _)| {
+                                let Some(h) = h else {
+                                    return Ok((rs, false, t0.elapsed()));
+                                };
+                                let (rest, stopped, _) =
+                                    runner.fetch_all(h, budget_bytes, &mut progress)?;
+                                rs.rows.extend(rest.rows);
+                                Ok((rs, stopped, t0.elapsed()))
+                            })
+                        } else {
+                            runner.fetch_offset(&sql, 0, 0).map(|(mut rs, more, tl)| {
+                                if budget_bytes > 0 && rs.approx_bytes() > budget_bytes {
+                                    let n = rs.rows.len().max(1);
+                                    let per = (rs.approx_bytes() / n as u64).max(1);
+                                    let keep = (budget_bytes / per) as usize;
+                                    rs.rows.truncate(keep.max(1));
+                                    (rs, true, tl.total())
+                                } else {
+                                    (rs, more, tl.total())
+                                }
+                            })
+                        }
+                    } else if let Some(h) = cursor_h {
+                        // ① 커서 이어 받기 — 증분이면 배치마다 `Batch`(진행률은 100 ms 간격 그대로).
+                        let t0 = std::time::Instant::now();
+                        if live {
+                            let mut sink = |rs: nsql_core::ResultSet, rows: u64, bytes: u64| {
+                                let _ = ctx_tx.send(ConnOutcome::Batch {
+                                    key,
+                                    rs,
+                                    rows: rows0 + rows,
+                                    bytes,
+                                });
+                                wake_now();
+                                progress(rows, bytes)
+                            };
+                            runner
+                                .fetch_all_with(h, budget_bytes, &mut sink)
+                                .map(|(stopped, _)| {
+                                    (nsql_core::ResultSet::default(), stopped, t0.elapsed())
+                                })
+                        } else {
+                            runner
+                                .fetch_all(h, budget_bytes, &mut progress)
+                                .map(|(rest, stopped, _)| (rest, stopped, t0.elapsed()))
+                        }
+                    } else if runner.cursor_supported() {
+                        // ② 원문을 커서로 다시 실행 → 앞 offset행은 버리고 이어 받기.
+                        let t0 = std::time::Instant::now();
+                        runner.query_stream(&sql, batch).and_then(|(mut rs, h, _)| {
+                            let Some(h) = h else {
+                                // 커서 없이 끝났다(전체가 첫 배치 안) — 앞 offset행만 버린다.
+                                let skip = offset.min(rs.rows.len());
+                                rs.rows.drain(..skip);
+                                return Ok((rs, false, t0.elapsed()));
+                            };
+                            let mut skipped = rs.rows.len();
+                            if skipped > offset {
+                                rs.rows.drain(..offset);
+                                // 첫 배치가 offset을 넘었다 — 남은 부분부터 이어 붙일 준비.
+                            } else {
+                                rs.rows.clear();
+                                // 나머지 건너뛰기(배치 단위 · 메모리에 남기지 않음).
+                                while skipped < offset {
+                                    let (chunk, more, _) =
+                                        runner.fetch_next(h, (offset - skipped).min(batch))?;
+                                    skipped += chunk.rows.len();
+                                    if !more || chunk.rows.is_empty() {
+                                        return Ok((rs, false, t0.elapsed()));
+                                    }
+                                }
+                            }
+                            if live {
+                                // 첫 배치의 남은 부분도 배치로 · 그 뒤는 싱크.
+                                let head = rs.rows.len() as u64;
+                                if head > 0 {
+                                    let _ = ctx_tx.send(ConnOutcome::Batch {
+                                        key,
+                                        rs: std::mem::take(&mut rs),
+                                        rows: rows0 + head,
+                                        bytes: 0,
+                                    });
+                                    wake_now();
+                                }
+                                let mut sink = |b: nsql_core::ResultSet, rows: u64, bytes: u64| {
+                                    let _ = ctx_tx.send(ConnOutcome::Batch {
+                                        key,
+                                        rs: b,
+                                        rows: rows0 + head + rows,
+                                        bytes,
+                                    });
+                                    wake_now();
+                                    progress(head + rows, bytes)
+                                };
+                                let (stopped, _) =
+                                    runner.fetch_all_with(h, budget_bytes, &mut sink)?;
+                                return Ok((
+                                    nsql_core::ResultSet::default(),
+                                    stopped,
+                                    t0.elapsed(),
+                                ));
+                            }
+                            let (rest, stopped, _) =
+                                runner.fetch_all(h, budget_bytes, &mut progress)?;
+                            rs.rows.extend(rest.rows);
+                            Ok((rs, stopped, t0.elapsed()))
+                        })
+                    } else {
+                        // ③ OFFSET 재질의(커서 없는 드라이버).
+                        runner
+                            .fetch_offset(&sql, offset, 0)
+                            .map(|(mut rs, more, tl)| {
+                                if budget_bytes > 0 && rs.approx_bytes() > budget_bytes {
+                                    let n = rs.rows.len().max(1);
+                                    let per = (rs.approx_bytes() / n as u64).max(1);
+                                    let keep = (budget_bytes / per) as usize;
+                                    rs.rows.truncate(keep.max(1));
+                                    (rs, true, tl.total())
+                                } else {
+                                    (rs, more, tl.total())
+                                }
+                            })
+                    };
+                let r = r.map(|(rs, stopped, d)| {
+                    if stopped {
+                        runner.close_cursor();
+                        stop = Some(if cancel_flag.load(Ordering::Relaxed) {
+                            FetchStop::Cancelled
+                        } else {
+                            FetchStop::Budget
+                        });
+                    }
+                    (rs, stopped, d)
+                });
+                runner.set_fetch_size(page_fs);
+                r.map_err(|e| e.message)
+            } else if strict
+                && !runner.cursor_matches(&sql, offset)
+                && (strict_all || !nsql_io::paging::has_order_by(&sql))
+            {
+                // ⓪ 엄격(docs/43 §9): 커서 없음 + 정렬 없음 → 처음부터 `offset+limit`행을 한 실행으로 다시 받아 교체.
+                //   커서 드라이버는 그 자리에 커서를 남겨 다음 세그먼트부터는 커서로 잇는다.
+                replace = true;
+                let need = offset + limit;
+                let _ = ctx_tx.send(ConnOutcome::Requery {
+                    key,
+                    offset: 0,
+                    limit: need,
+                });
+                wake_now();
+                let t0 = std::time::Instant::now();
+                // ★ 10-11(사용자 Linux 실기 · 10만 행): 종전엔 첫 배치를 `need`행(= 전부)으로 청해 40 s 동안 진행도
+                //   취소도 없었다 → 배치(`db.fetch_all_size`) 단위로 받으며 100 ms마다 진행을 알리고 취소 깃발을 본다.
+                //   취소 = **기존 행 유지**(부분 결과로 교체하지 않는다 · 오류 줄 "추가 페치 실패: 취소") · `more`는 그대로.
+                cancel_flag.store(false, Ordering::Relaxed);
+                let page_fs = runner.fetch_size;
+                let all_fs = nsql_settings::Settings::open_default()
+                    .map(|s| s.int("db.fetch_all_size").max(1) as usize)
+                    .unwrap_or(5000);
+                let batch = page_fs.max(all_fs).min(need.max(1));
+                let mut last = std::time::Instant::now();
+                let mut cancelled = false;
+                let r: Result<(nsql_core::ResultSet, bool, Duration), nsql_core::DbError> =
+                    if runner.cursor_supported() {
+                        runner.query_stream(&sql, batch).and_then(|(mut rs, h, _)| {
+                            let mut more = h.is_some();
+                            // 바이트 추정은 **증분 합산**(121차 win · 성능): 받은 조각만 더한다 — 모인 `rs` 전체를
+                            //   100 ms마다 걷으면(종전 `rs.approx_bytes()`) 행 수에 비례해 호출마다 비용이 늘어
+                            //   100만 행급 전체 조회에서 워커 시간이 2차로 불었다(`fetch_all_with`와 같은 방식).
+                            let mut bytes = rs.approx_bytes();
+                            if let Some(h) = h {
+                                while rs.rows.len() < need && more {
+                                    if cancel_flag.load(Ordering::Relaxed) {
+                                        cancelled = true;
+                                        break;
+                                    }
+                                    let (chunk, m, _) =
+                                        runner.fetch_next(h, (need - rs.rows.len()).min(batch))?;
+                                    more = m;
+                                    if chunk.rows.is_empty() {
+                                        break;
+                                    }
+                                    bytes += chunk.approx_bytes();
+                                    rs.rows.extend(chunk.rows);
+                                    if last.elapsed() >= Duration::from_millis(100) {
+                                        last = std::time::Instant::now();
+                                        let _ = ctx_tx.send(ConnOutcome::FetchProgress {
+                                            key,
+                                            rows: rs.rows.len() as u64,
+                                            bytes,
+                                        });
+                                        wake_now();
+                                    }
+                                }
+                            }
+                            Ok((rs, more, t0.elapsed()))
+                        })
+                    } else {
+                        runner
+                            .fetch_offset(&sql, 0, need)
+                            .map(|(rs, more, tl)| (rs, more, tl.total()))
+                    };
+                if cancelled {
+                    // 취소됨 = 교체하지 않는다(그리드는 그대로 · 로그 한 줄).
+                    replace = false;
+                    stop = Some(FetchStop::Cancelled);
+                    Err(t(Msg::StRunCancelled).to_string())
+                } else {
+                    r.map_err(|e| e.message)
+                }
+            } else {
+                // 같은 문장의 커서가 그 위치에 있으면 fetch_next · 아니면 OFFSET 재질의(limit+1행 · 09-16 more 규칙).
+                if !(runner.cursor_matches(&sql, offset) && runner.cursor().is_some()) {
+                    let _ = ctx_tx.send(ConnOutcome::Requery { key, offset, limit });
+                    wake_now();
+                }
+                runner
+                    .fetch_page(&sql, offset, limit)
+                    .map(|(rs, more, tl, via)| {
+                        via_cursor = via;
+                        (rs, more, tl.total())
+                    })
+                    .map_err(|e| e.message)
+            }
+        }
+    };
+    let _ = ctx_tx.send(ConnOutcome::Page {
+        key,
+        offset,
+        all: limit == 0,
+        result,
+        stop,
+        replace,
+        via_cursor,
+    });
+    wake_now();
+    true
+}
+
 pub(crate) fn spawn(
     default_dialect: Dialect,
     max_rows: usize,
@@ -1914,17 +2285,21 @@ pub(crate) fn spawn(
                         let dialect = spec.dialect.unwrap_or(default_dialect);
                         // ★ D-350: 드라이버가 없으면(내장 ✗ · 확장 ✗) 설정이 허락할 때 내려받아 설치하고 연다 — 진행은 접속 결과 채널로.
                         let open_auto = |s: &ConnectSpec| -> Result<Box<dyn Session>, DbError> {
-                            nsql_drivers::open_auto(s, default_dialect, &mut |id, stage, done, total| {
-                                let _ = ask_tx.send(ConnOutcome::DriverInstall {
-                                    id: id.to_string(),
-                                    stage: stage.to_string(),
-                                    done,
-                                    total,
-                                });
-                                if let Ok(f) = ask_wake.lock() {
-                                    f();
-                                }
-                            })
+                            nsql_drivers::open_auto(
+                                s,
+                                default_dialect,
+                                &mut |id, stage, done, total| {
+                                    let _ = ask_tx.send(ConnOutcome::DriverInstall {
+                                        id: id.to_string(),
+                                        stage: stage.to_string(),
+                                        done,
+                                        total,
+                                    });
+                                    if let Ok(f) = ask_wake.lock() {
+                                        f();
+                                    }
+                                },
+                            )
                         };
                         vault_trace(
                             match spec.password.as_deref() {
@@ -2125,620 +2500,321 @@ pub(crate) fn spawn(
             let io = &io;
             while let Ok(cmd) = rx.recv() {
                 // 패닉 격리 — 한 명령의 패닉이 워커(=앱 전체)를 죽이지 않는다.
-                let r = catch_unwind(AssertUnwindSafe(|| match cmd {
-                    Cmd::ConnectSpec { spec, reconnect_same, } => cmd_connect_spec(&mut st, io, &mut emit, spec, reconnect_same),
-                    Cmd::Explain { stmt, analyze } => cmd_explain(&mut st, io, &mut emit, stmt, analyze),
-                    Cmd::FetchPage {
-                        key,
-                        sql,
-                        offset,
-                        limit,
-                        budget_bytes,
-                        strict,
-                        strict_all,
-                        confirm,
-                        pin,
-                    } => {
-                        let emit: &mut dyn FnMut(RunEvent) = &mut emit; // T-246 풀어 받기
-                        let WorkerState { runner, active_spec, active_ep, suspect, last_ok, broken_told } = &mut st; // T-246 풀어 받기
-                        let WorkerIo { ctx_tx, cancel_flag, cancel_slot, wake_now, .. } = *io; // T-246 풀어 받기
-                        runner.pin_requery(pin);
-                        let mut stop: Option<FetchStop> = None;
-                        let mut replace = false;
-                        let mut via_cursor = false;
-                        // ★ 페치 중 ■(10-11): 서버 취소 핸들을 **이 페치**에 맞춘다(종전엔 앞선 실행의 핸들이 남아 있었다).
-                        if let Ok(mut g) = cancel_slot.lock() {
-                            *g = runner.cancel_handle();
+                let r =
+                    catch_unwind(AssertUnwindSafe(|| match cmd {
+                        Cmd::ConnectSpec {
+                            spec,
+                            reconnect_same,
+                        } => cmd_connect_spec(&mut st, io, &mut emit, spec, reconnect_same),
+                        Cmd::Explain { stmt, analyze } => {
+                            cmd_explain(&mut st, io, &mut emit, stmt, analyze)
                         }
-                        let alive = ensure_alive(
-                            runner,
-                            active_spec,
-                            active_ep,
-                            suspect,
-                            last_ok,
-                            broken_told,
-                            None,
-                            true,
-                            ctx_tx,
-                            emit,
-                        );
-                        let result = match (alive, runner.dialect()) {
-                            (Err(m), _) => Err(if m.is_empty() {
-                                t(Msg::ExpNotConnected).to_string()
-                            } else {
-                                m
-                            }),
-                            (Ok(()), None) => Err(t(Msg::ExpNotConnected).to_string()),
-                            (Ok(()), Some(_)) => {
-                                if !runner.cursor_matches(&sql, offset)
-                                    && !nsql_run::Runner::requery_ok_in(&sql, runner.dialect())
-                                {
-                                    // ★ T-202: 커서 결과인데 커서가 없다 — 프로시저를 다시 돌리지 않고 빈 페이지 + 더 없음.
-                                    stop = Some(FetchStop::CursorGone);
-                                    Ok((nsql_core::ResultSet::default(), false, Duration::ZERO))
-                                } else if ask_refetch(
-                                    confirm,
-                                    strict,
-                                    runner.cursor_matches(&sql, offset),
-                                    strict_all,
-                                    nsql_io::paging::has_order_by(&sql),
-                                ) {
-                                    // ★ 재질의 확인(10-12 ④): 아래 두 길(전체 조회·페이지)의 엄격 교체 조건과 같을 때 서버에 가기 전에
-                                    //   멈춘다 — 행은 그대로(`more` 유지) · 호스트가 토스트로 묻는다.
-                                    stop = Some(FetchStop::AskRefetch);
-                                    Ok((nsql_core::ResultSet::default(), true, Duration::ZERO))
-                                } else if limit == 0 {
-                                    // ★ 전체 조회 = **나머지 이어 받기**(사용자 09-17 "현재 위치 유지"): 재실행·교체가 아니라 `offset`
-                                    //   (= 그리드가 이미 든 행 수)부터 끝까지 받아 이어 붙인다 → 스크롤·정렬·텍스트 보기 위치가 그대로.
-                                    //   ① 같은 문장의 커서가 그 위치면 커서에서 fetch_all(재전송 0 · 순서 일관)
-                                    //   ② 커서가 없으면(닫힘·다른 문장) 원문을 커서로 다시 실행해 앞 `offset`행은 **버리고** 이어 받기(메모리 0)
-                                    //   ③ 커서 없는 드라이버(MSSQL) = OFFSET 재질의로 나머지 전부(진행률·취소 없음 · 예산 절단)
-                                    // ★ 왕복당 행수는 `db.fetch_all_size`(기본 5000) — 실측(09-17 Oracle WAN 155k행): 200이면 34.3s · 5000이면 4.6s.
-                                    //   배치마다 진행률 · 취소 깃발 · 예산(D-72)은 받으면서 판정(순간 메모리 = 예산).
-                                    cancel_flag.store(false, Ordering::Relaxed);
-                                    let page_fs = runner.fetch_size;
-                                    let all_fs = nsql_settings::Settings::open_default()
-                                        .map(|s| s.int("db.fetch_all_size").max(1) as usize)
-                                        .unwrap_or(5000);
-                                    let batch = page_fs.max(all_fs);
-                                    runner.set_fetch_size(batch);
-                                    // ★ 증분 표시(사용자 10-09): 배치마다 `Batch`로 바로 보낸다(러너가 모으지 않음 · 마지막 Page는 빈 행).
-                                    let live = nsql_settings::Settings::open_default()
-                                        .is_ok_and(|s| s.get("grid.fetch_display") != Some("whole"));
-                                    let cursor_h = if runner.cursor_matches(&sql, offset) {
-                                        runner.cursor().map(|(h, _)| h)
-                                    } else {
-                                        None
-                                    };
-                                    // ★ 엄격 일관성(docs/43 §9): 커서를 잃었고 정렬(ORDER BY)도 없으면 재실행+건너뛰기/OFFSET은
-                                    //   순서가 달라질 수 있다 → 처음부터 전부 다시 받아 **교체**(offset 0).
-                                    let strict_replace = strict
-                                        && cursor_h.is_none()
-                                        && (strict_all || !nsql_io::paging::has_order_by(&sql));
-                                    replace = strict_replace;
-                                    via_cursor = cursor_h.is_some() && !strict_replace;
-                                    if !via_cursor {
-                                        let _ = ctx_tx.send(ConnOutcome::Requery {
-                                            key,
-                                            offset: if strict_replace { 0 } else { offset },
-                                            limit: 0,
-                                        });
-                                        wake_now();
-                                    }
-                                    let rows0 = if strict_replace { 0 } else { offset as u64 };
-                                    let mut last = std::time::Instant::now();
-                                    let mut progress = |rows: u64, bytes: u64| {
-                                        if last.elapsed() >= Duration::from_millis(100) {
-                                            last = std::time::Instant::now();
-                                            let _ = ctx_tx.send(ConnOutcome::FetchProgress {
-                                                key,
-                                                rows: rows0 + rows,
-                                                bytes,
-                                            });
-                                            wake_now();
-                                        }
-                                        !cancel_flag.load(Ordering::Relaxed)
-                                    };
-                                    let r: Result<
-                                        (nsql_core::ResultSet, bool, Duration),
-                                        nsql_core::DbError,
-                                    > = if strict_replace {
-                                        // ⓪ 엄격: 처음부터 전부(커서 드라이버는 커서로 스트리밍 · 아니면 OFFSET 0 재질의).
-                                        let t0 = std::time::Instant::now();
-                                        if runner.cursor_supported() {
-                                            runner.query_stream(&sql, batch).and_then(
-                                                |(mut rs, h, _)| {
-                                                    let Some(h) = h else {
-                                                        return Ok((rs, false, t0.elapsed()));
-                                                    };
-                                                    let (rest, stopped, _) = runner.fetch_all(
-                                                        h,
-                                                        budget_bytes,
-                                                        &mut progress,
-                                                    )?;
-                                                    rs.rows.extend(rest.rows);
-                                                    Ok((rs, stopped, t0.elapsed()))
-                                                },
-                                            )
-                                        } else {
-                                            runner.fetch_offset(&sql, 0, 0).map(
-                                                |(mut rs, more, tl)| {
-                                                    if budget_bytes > 0
-                                                        && rs.approx_bytes() > budget_bytes
-                                                    {
-                                                        let n = rs.rows.len().max(1);
-                                                        let per =
-                                                            (rs.approx_bytes() / n as u64).max(1);
-                                                        let keep = (budget_bytes / per) as usize;
-                                                        rs.rows.truncate(keep.max(1));
-                                                        (rs, true, tl.total())
-                                                    } else {
-                                                        (rs, more, tl.total())
-                                                    }
-                                                },
-                                            )
-                                        }
-                                    } else if let Some(h) = cursor_h {
-                                        // ① 커서 이어 받기 — 증분이면 배치마다 `Batch`(진행률은 100 ms 간격 그대로).
-                                        let t0 = std::time::Instant::now();
-                                        if live {
-                                            let mut sink = |rs: nsql_core::ResultSet, rows: u64, bytes: u64| {
-                                                let _ = ctx_tx.send(ConnOutcome::Batch {
-                                                    key,
-                                                    rs,
-                                                    rows: rows0 + rows,
-                                                    bytes,
-                                                });
-                                                wake_now();
-                                                progress(rows, bytes)
-                                            };
-                                            runner
-                                                .fetch_all_with(h, budget_bytes, &mut sink)
-                                                .map(|(stopped, _)| {
-                                                    (nsql_core::ResultSet::default(), stopped, t0.elapsed())
-                                                })
-                                        } else {
-                                            runner
-                                                .fetch_all(h, budget_bytes, &mut progress)
-                                                .map(|(rest, stopped, _)| (rest, stopped, t0.elapsed()))
-                                        }
-                                    } else if runner.cursor_supported() {
-                                        // ② 원문을 커서로 다시 실행 → 앞 offset행은 버리고 이어 받기.
-                                        let t0 = std::time::Instant::now();
-                                        runner.query_stream(&sql, batch).and_then(
-                                            |(mut rs, h, _)| {
-                                                let Some(h) = h else {
-                                                    // 커서 없이 끝났다(전체가 첫 배치 안) — 앞 offset행만 버린다.
-                                                    let skip = offset.min(rs.rows.len());
-                                                    rs.rows.drain(..skip);
-                                                    return Ok((rs, false, t0.elapsed()));
-                                                };
-                                                let mut skipped = rs.rows.len();
-                                                if skipped > offset {
-                                                    rs.rows.drain(..offset);
-                                                    // 첫 배치가 offset을 넘었다 — 남은 부분부터 이어 붙일 준비.
-                                                } else {
-                                                    rs.rows.clear();
-                                                    // 나머지 건너뛰기(배치 단위 · 메모리에 남기지 않음).
-                                                    while skipped < offset {
-                                                        let (chunk, more, _) = runner.fetch_next(
-                                                            h,
-                                                            (offset - skipped).min(batch),
-                                                        )?;
-                                                        skipped += chunk.rows.len();
-                                                        if !more || chunk.rows.is_empty() {
-                                                            return Ok((rs, false, t0.elapsed()));
-                                                        }
-                                                    }
-                                                }
-                                                if live {
-                                                    // 첫 배치의 남은 부분도 배치로 · 그 뒤는 싱크.
-                                                    let head = rs.rows.len() as u64;
-                                                    if head > 0 {
-                                                        let _ = ctx_tx.send(ConnOutcome::Batch {
-                                                            key,
-                                                            rs: std::mem::take(&mut rs),
-                                                            rows: rows0 + head,
-                                                            bytes: 0,
-                                                        });
-                                                        wake_now();
-                                                    }
-                                                    let mut sink = |b: nsql_core::ResultSet, rows: u64, bytes: u64| {
-                                                        let _ = ctx_tx.send(ConnOutcome::Batch {
-                                                            key,
-                                                            rs: b,
-                                                            rows: rows0 + head + rows,
-                                                            bytes,
-                                                        });
-                                                        wake_now();
-                                                        progress(head + rows, bytes)
-                                                    };
-                                                    let (stopped, _) = runner.fetch_all_with(
-                                                        h,
-                                                        budget_bytes,
-                                                        &mut sink,
-                                                    )?;
-                                                    return Ok((nsql_core::ResultSet::default(), stopped, t0.elapsed()));
-                                                }
-                                                let (rest, stopped, _) = runner.fetch_all(
-                                                    h,
-                                                    budget_bytes,
-                                                    &mut progress,
-                                                )?;
-                                                rs.rows.extend(rest.rows);
-                                                Ok((rs, stopped, t0.elapsed()))
-                                            },
-                                        )
-                                    } else {
-                                        // ③ OFFSET 재질의(커서 없는 드라이버).
-                                        runner.fetch_offset(&sql, offset, 0).map(
-                                            |(mut rs, more, tl)| {
-                                                if budget_bytes > 0
-                                                    && rs.approx_bytes() > budget_bytes
-                                                {
-                                                    let n = rs.rows.len().max(1);
-                                                    let per = (rs.approx_bytes() / n as u64).max(1);
-                                                    let keep = (budget_bytes / per) as usize;
-                                                    rs.rows.truncate(keep.max(1));
-                                                    (rs, true, tl.total())
-                                                } else {
-                                                    (rs, more, tl.total())
-                                                }
-                                            },
-                                        )
-                                    };
-                                    let r = r.map(|(rs, stopped, d)| {
-                                        if stopped {
-                                            runner.close_cursor();
-                                            stop = Some(if cancel_flag.load(Ordering::Relaxed) {
-                                                FetchStop::Cancelled
-                                            } else {
-                                                FetchStop::Budget
-                                            });
-                                        }
-                                        (rs, stopped, d)
-                                    });
-                                    runner.set_fetch_size(page_fs);
-                                    r.map_err(|e| e.message)
-                                } else if strict
-                                    && !runner.cursor_matches(&sql, offset)
-                                    && (strict_all || !nsql_io::paging::has_order_by(&sql))
-                                {
-                                    // ⓪ 엄격(docs/43 §9): 커서 없음 + 정렬 없음 → 처음부터 `offset+limit`행을 한 실행으로 다시 받아 교체.
-                                    //   커서 드라이버는 그 자리에 커서를 남겨 다음 세그먼트부터는 커서로 잇는다.
-                                    replace = true;
-                                    let need = offset + limit;
-                                    let _ = ctx_tx.send(ConnOutcome::Requery {
-                                        key,
-                                        offset: 0,
-                                        limit: need,
-                                    });
-                                    wake_now();
-                                    let t0 = std::time::Instant::now();
-                                    // ★ 10-11(사용자 Linux 실기 · 10만 행): 종전엔 첫 배치를 `need`행(= 전부)으로 청해 40 s 동안 진행도
-                                    //   취소도 없었다 → 배치(`db.fetch_all_size`) 단위로 받으며 100 ms마다 진행을 알리고 취소 깃발을 본다.
-                                    //   취소 = **기존 행 유지**(부분 결과로 교체하지 않는다 · 오류 줄 "추가 페치 실패: 취소") · `more`는 그대로.
-                                    cancel_flag.store(false, Ordering::Relaxed);
-                                    let page_fs = runner.fetch_size;
-                                    let all_fs = nsql_settings::Settings::open_default()
-                                        .map(|s| s.int("db.fetch_all_size").max(1) as usize)
-                                        .unwrap_or(5000);
-                                    let batch = page_fs.max(all_fs).min(need.max(1));
-                                    let mut last = std::time::Instant::now();
-                                    let mut cancelled = false;
-                                    let r: Result<
-                                        (nsql_core::ResultSet, bool, Duration),
-                                        nsql_core::DbError,
-                                    > = if runner.cursor_supported() {
-                                        runner.query_stream(&sql, batch).and_then(
-                                            |(mut rs, h, _)| {
-                                                let mut more = h.is_some();
-                                                // 바이트 추정은 **증분 합산**(121차 win · 성능): 받은 조각만 더한다 — 모인 `rs` 전체를
-                                                //   100 ms마다 걷으면(종전 `rs.approx_bytes()`) 행 수에 비례해 호출마다 비용이 늘어
-                                                //   100만 행급 전체 조회에서 워커 시간이 2차로 불었다(`fetch_all_with`와 같은 방식).
-                                                let mut bytes = rs.approx_bytes();
-                                                if let Some(h) = h {
-                                                    while rs.rows.len() < need && more {
-                                                        if cancel_flag.load(Ordering::Relaxed) {
-                                                            cancelled = true;
-                                                            break;
-                                                        }
-                                                        let (chunk, m, _) = runner.fetch_next(
-                                                            h,
-                                                            (need - rs.rows.len()).min(batch),
-                                                        )?;
-                                                        more = m;
-                                                        if chunk.rows.is_empty() {
-                                                            break;
-                                                        }
-                                                        bytes += chunk.approx_bytes();
-                                                        rs.rows.extend(chunk.rows);
-                                                        if last.elapsed() >= Duration::from_millis(100) {
-                                                            last = std::time::Instant::now();
-                                                            let _ = ctx_tx.send(ConnOutcome::FetchProgress {
-                                                                key,
-                                                                rows: rs.rows.len() as u64,
-                                                                bytes,
-                                                            });
-                                                            wake_now();
-                                                        }
-                                                    }
-                                                }
-                                                Ok((rs, more, t0.elapsed()))
-                                            },
-                                        )
-                                    } else {
-                                        runner
-                                            .fetch_offset(&sql, 0, need)
-                                            .map(|(rs, more, tl)| (rs, more, tl.total()))
-                                    };
-                                    if cancelled {
-                                        // 취소됨 = 교체하지 않는다(그리드는 그대로 · 로그 한 줄).
-                                        replace = false;
-                                        stop = Some(FetchStop::Cancelled);
-                                        Err(t(Msg::StRunCancelled).to_string())
-                                    } else {
-                                        r.map_err(|e| e.message)
-                                    }
-                                } else {
-                                    // 같은 문장의 커서가 그 위치에 있으면 fetch_next · 아니면 OFFSET 재질의(limit+1행 · 09-16 more 규칙).
-                                    if !(runner.cursor_matches(&sql, offset)
-                                        && runner.cursor().is_some())
-                                    {
-                                        let _ = ctx_tx.send(ConnOutcome::Requery {
-                                            key,
-                                            offset,
-                                            limit,
-                                        });
-                                        wake_now();
-                                    }
-                                    runner
-                                        .fetch_page(&sql, offset, limit)
-                                        .map(|(rs, more, tl, via)| {
-                                            via_cursor = via;
-                                            (rs, more, tl.total())
-                                        })
-                                        .map_err(|e| e.message)
-                                }
-                            }
-                        };
-                        let _ = ctx_tx.send(ConnOutcome::Page {
+                        Cmd::FetchPage {
                             key,
+                            sql,
                             offset,
-                            all: limit == 0,
-                            result,
-                            stop,
-                            replace,
-                            via_cursor,
-                        });
-                        wake_now();
-                        true
-                    }
-                    Cmd::Count { key, sql, pin } => cmd_count(&mut st, io, &mut emit, key, sql, pin),
-                    Cmd::Distinct { key, col, sql, max, pin, } => cmd_distinct(&mut st, io, &mut emit, key, col, sql, max, pin),
-                    Cmd::Keys { key, schema, table } => cmd_keys(&mut st, io, &mut emit, key, schema, table),
-                    Cmd::Rebuild { script } => cmd_rebuild(&mut st, io, &mut emit, script),
-                    Cmd::Apply { key, stmts, pre, refetch, refetch_batches, } => cmd_apply(&mut st, io, &mut emit, key, stmts, pre, refetch, refetch_batches),
-                    Cmd::Import { key, path, spec } => cmd_import(&mut st, io, &mut emit, key, path, spec),
-                    Cmd::ExportStream { key, sql, path, format, null, cancel, pin, } => cmd_export_stream(&mut st, io, &mut emit, key, sql, path, format, null, cancel, pin),
-                    Cmd::SetUnit(unit) => cmd_set_unit(&mut st, &mut emit, unit),
-                    c @ (Cmd::Commit | Cmd::Rollback) => cmd_commit_rollback(&mut st, io, &mut emit, c),
-                    Cmd::CloseCursor => cmd_close_cursor(&mut st),
-                    Cmd::Autocommit(on) => cmd_autocommit(&mut st, on),
-                    Cmd::DefineMode(mode) => cmd_define_mode(&mut st, mode),
-                    Cmd::KillSession => cmd_kill_session(&mut st, io, &mut emit),
-                    Cmd::Disconnect => cmd_disconnect(&mut st, io, &mut emit),
-                    Cmd::Connect(target) => cmd_connect(&mut st, io, &mut emit, target),
-                    Cmd::Run {
-                        src,
-                        preflight,
-                        max_rows,
-                        vars,
-                        defines,
-                        intrinsic,
-                        whole,
-                        hold,
-                        refresh_vars,
-                    } => {
-                        let emit: &mut dyn FnMut(RunEvent) = &mut emit; // T-246 풀어 받기
-                        let WorkerState { runner, active_spec, active_ep, suspect, last_ok, broken_told } = &mut st; // T-246 풀어 받기
-                        let WorkerIo { ctx_tx, dtx, input_rx, cancel_slot, run_seq, id_stale, wake_now, .. } = *io; // T-246 풀어 받기
-                        if let Some(v) = vars {
-                            runner.engine.vars.set_local(v);
+                            limit,
+                            budget_bytes,
+                            strict,
+                            strict_all,
+                            confirm,
+                            pin,
+                        } => cmd_fetch_page(
+                            &mut st,
+                            io,
+                            &mut emit,
+                            key,
+                            sql,
+                            offset,
+                            limit,
+                            budget_bytes,
+                            strict,
+                            strict_all,
+                            confirm,
+                            pin,
+                        ),
+                        Cmd::Count { key, sql, pin } => {
+                            cmd_count(&mut st, io, &mut emit, key, sql, pin)
                         }
-                        if let Some(d) = defines {
-                            // 탭 층만 바꾼다(T-153 후속 10-26) — 공유·글로벌 층(`DEFINE x SHARE|GLOBAL`)은 러너가 든 채로 남는다.
-                            runner
-                                .engine
-                                .defines
-                                .set_layer(nsql_script::MacroLayer::Local, d.into_iter().collect());
-                            runner.engine.defines_dirty = true;
+                        Cmd::Distinct {
+                            key,
+                            col,
+                            sql,
+                            max,
+                            pin,
+                        } => cmd_distinct(&mut st, io, &mut emit, key, col, sql, max, pin),
+                        Cmd::Keys { key, schema, table } => {
+                            cmd_keys(&mut st, io, &mut emit, key, schema, table)
                         }
-                        if let Some(m) = intrinsic {
-                            runner.engine.settings.intrinsic = m;
+                        Cmd::Rebuild { script } => cmd_rebuild(&mut st, io, &mut emit, script),
+                        Cmd::Apply {
+                            key,
+                            stmts,
+                            pre,
+                            refetch,
+                            refetch_batches,
+                        } => cmd_apply(
+                            &mut st,
+                            io,
+                            &mut emit,
+                            key,
+                            stmts,
+                            pre,
+                            refetch,
+                            refetch_batches,
+                        ),
+                        Cmd::Import { key, path, spec } => {
+                            cmd_import(&mut st, io, &mut emit, key, path, spec)
                         }
-                        runner.set_max_rows(max_rows);
-                        apply_fetch_settings(runner);
-                        if let Err(m) = ensure_alive(
-                            runner,
-                            active_spec,
-                            active_ep,
-                            suspect,
-                            last_ok,
-                            broken_told,
+                        Cmd::ExportStream {
+                            key,
+                            sql,
+                            path,
+                            format,
+                            null,
+                            cancel,
+                            pin,
+                        } => cmd_export_stream(
+                            &mut st, io, &mut emit, key, sql, path, format, null, cancel, pin,
+                        ),
+                        Cmd::SetUnit(unit) => cmd_set_unit(&mut st, &mut emit, unit),
+                        c @ (Cmd::Commit | Cmd::Rollback) => {
+                            cmd_commit_rollback(&mut st, io, &mut emit, c)
+                        }
+                        Cmd::CloseCursor => cmd_close_cursor(&mut st),
+                        Cmd::Autocommit(on) => cmd_autocommit(&mut st, on),
+                        Cmd::DefineMode(mode) => cmd_define_mode(&mut st, mode),
+                        Cmd::KillSession => cmd_kill_session(&mut st, io, &mut emit),
+                        Cmd::Disconnect => cmd_disconnect(&mut st, io, &mut emit),
+                        Cmd::Connect(target) => cmd_connect(&mut st, io, &mut emit, target),
+                        Cmd::Run {
+                            src,
                             preflight,
-                            true,
-                            ctx_tx,
-                            emit,
-                        ) {
-                            if !m.is_empty() {
-                                emit(err(m));
+                            max_rows,
+                            vars,
+                            defines,
+                            intrinsic,
+                            whole,
+                            hold,
+                            refresh_vars,
+                        } => {
+                            let emit: &mut dyn FnMut(RunEvent) = &mut emit; // T-246 풀어 받기
+                            let WorkerState {
+                                runner,
+                                active_spec,
+                                active_ep,
+                                suspect,
+                                last_ok,
+                                broken_told,
+                            } = &mut st; // T-246 풀어 받기
+                            let WorkerIo {
+                                ctx_tx,
+                                dtx,
+                                input_rx,
+                                cancel_slot,
+                                run_seq,
+                                id_stale,
+                                wake_now,
+                                ..
+                            } = *io; // T-246 풀어 받기
+                            if let Some(v) = vars {
+                                runner.engine.vars.set_local(v);
                             }
-                            let _ = dtx.send(Some(tf(Msg::WkErrors, &["1"])));
-                            wake_now();
-                            return true;
-                        }
-                        // ★ 실행 전에 빠진 입력을 **한 번** 묻는다(D-137 · 설정 `vars.undeclared` = prompt|auto|error · docs/63 V3).
-                        //   prompt = 입력 창(UI가 답할 때까지 기다린다) · auto = 종전(NULL/빈 글) · error = 실행하지 않는다.
-                        let policy = nsql_settings::Settings::open_default()
-                            .ok()
-                            .and_then(|s| s.get("vars.undeclared").map(str::to_string))
-                            .unwrap_or_else(|| "prompt".into());
-                        if policy != "auto" {
-                            let needs = runner.missing_inputs(&src);
-                            if !needs.is_empty() {
-                                if policy == "error" {
-                                    let names: Vec<String> =
-                                        needs.iter().map(|n| n.name.clone()).collect();
-                                    emit(err(tf(Msg::ErrInputsMissing, &[&names.join(", ")])));
-                                    let _ = dtx.send(Some(tf(Msg::WkErrors, &["1"])));
-                                    wake_now();
-                                    return true;
+                            if let Some(d) = defines {
+                                // 탭 층만 바꾼다(T-153 후속 10-26) — 공유·글로벌 층(`DEFINE x SHARE|GLOBAL`)은 러너가 든 채로 남는다.
+                                runner.engine.defines.set_layer(
+                                    nsql_script::MacroLayer::Local,
+                                    d.into_iter().collect(),
+                                );
+                                runner.engine.defines_dirty = true;
+                            }
+                            if let Some(m) = intrinsic {
+                                runner.engine.settings.intrinsic = m;
+                            }
+                            runner.set_max_rows(max_rows);
+                            apply_fetch_settings(runner);
+                            if let Err(m) = ensure_alive(
+                                runner,
+                                active_spec,
+                                active_ep,
+                                suspect,
+                                last_ok,
+                                broken_told,
+                                preflight,
+                                true,
+                                ctx_tx,
+                                emit,
+                            ) {
+                                if !m.is_empty() {
+                                    emit(err(m));
                                 }
-                                // 밀린 답을 비우고(앞 실행의 늦은 답) 묻는다.
-                                while input_rx.try_recv().is_ok() {}
-                                emit(RunEvent::InputNeeded { needs });
+                                let _ = dtx.send(Some(tf(Msg::WkErrors, &["1"])));
                                 wake_now();
-                                match input_rx.recv() {
-                                    Ok(InputReply::Values(v)) => runner.apply_inputs(v),
-                                    Ok(InputReply::Cancel) | Err(_) => {
-                                        let _ =
-                                            dtx.send(Some(t(Msg::StInputCancelled).to_string()));
+                                return true;
+                            }
+                            // ★ 실행 전에 빠진 입력을 **한 번** 묻는다(D-137 · 설정 `vars.undeclared` = prompt|auto|error · docs/63 V3).
+                            //   prompt = 입력 창(UI가 답할 때까지 기다린다) · auto = 종전(NULL/빈 글) · error = 실행하지 않는다.
+                            let policy = nsql_settings::Settings::open_default()
+                                .ok()
+                                .and_then(|s| s.get("vars.undeclared").map(str::to_string))
+                                .unwrap_or_else(|| "prompt".into());
+                            if policy != "auto" {
+                                let needs = runner.missing_inputs(&src);
+                                if !needs.is_empty() {
+                                    if policy == "error" {
+                                        let names: Vec<String> =
+                                            needs.iter().map(|n| n.name.clone()).collect();
+                                        emit(err(tf(Msg::ErrInputsMissing, &[&names.join(", ")])));
+                                        let _ = dtx.send(Some(tf(Msg::WkErrors, &["1"])));
                                         wake_now();
                                         return true;
                                     }
+                                    // 밀린 답을 비우고(앞 실행의 늦은 답) 묻는다.
+                                    while input_rx.try_recv().is_ok() {}
+                                    emit(RunEvent::InputNeeded { needs });
+                                    wake_now();
+                                    match input_rx.recv() {
+                                        Ok(InputReply::Values(v)) => runner.apply_inputs(v),
+                                        Ok(InputReply::Cancel) | Err(_) => {
+                                            let _ = dtx
+                                                .send(Some(t(Msg::StInputCancelled).to_string()));
+                                            wake_now();
+                                            return true;
+                                        }
+                                    }
                                 }
                             }
-                        }
-                        // 실행 중에 새로 드러난 치환 변수(앞의 훑기가 못 본 것)는 빈 값(종전).
-                        let mut prompt = |_: &str| Some(String::new());
-                        let mut conn_err = false;
-                        if let Ok(mut g) = cancel_slot.lock() {
-                            *g = runner.cancel_handle();
-                        }
-                        // ★ 문장 타임아웃(`db.statement_timeout` · 초 · 0 = 없음 · T-90b/T-249 · 39 §S-7): 지나면 취소 핸들로 서버에
-                        //   취소(드라이버 cancel 포트 · Oracle OCIBreak · PG cancel · SQLite interrupt · MSSQL attention) → 실행은 취소
-                        //   오류로 끝난다. 감시 스레드는 실행 세대가 그대로일 때만 취소한다(다음 실행을 잘못 끊지 않게).
-                        let stmt_timeout = nsql_settings::Settings::open_default()
-                            .map(|s| s.int("db.statement_timeout").clamp(0, 86_400) as u64)
-                            .unwrap_or(0);
-                        let this_run = run_seq.fetch_add(1, Ordering::Relaxed) + 1;
-                        if stmt_timeout > 0 {
-                            if let Some(h) = runner.cancel_handle() {
-                                let seq = run_seq.clone();
-                                let _ = std::thread::Builder::new()
-                                    .name("nsql-stmt-timeout".into())
-                                    .spawn(move || {
-                                        std::thread::sleep(Duration::from_secs(stmt_timeout));
-                                        if seq.load(Ordering::Relaxed) == this_run {
-                                            let _ = h.cancel();
-                                        }
+                            // 실행 중에 새로 드러난 치환 변수(앞의 훑기가 못 본 것)는 빈 값(종전).
+                            let mut prompt = |_: &str| Some(String::new());
+                            let mut conn_err = false;
+                            if let Ok(mut g) = cancel_slot.lock() {
+                                *g = runner.cancel_handle();
+                            }
+                            // ★ 문장 타임아웃(`db.statement_timeout` · 초 · 0 = 없음 · T-90b/T-249 · 39 §S-7): 지나면 취소 핸들로 서버에
+                            //   취소(드라이버 cancel 포트 · Oracle OCIBreak · PG cancel · SQLite interrupt · MSSQL attention) → 실행은 취소
+                            //   오류로 끝난다. 감시 스레드는 실행 세대가 그대로일 때만 취소한다(다음 실행을 잘못 끊지 않게).
+                            let stmt_timeout = nsql_settings::Settings::open_default()
+                                .map(|s| s.int("db.statement_timeout").clamp(0, 86_400) as u64)
+                                .unwrap_or(0);
+                            let this_run = run_seq.fetch_add(1, Ordering::Relaxed) + 1;
+                            if stmt_timeout > 0 {
+                                if let Some(h) = runner.cancel_handle() {
+                                    let seq = run_seq.clone();
+                                    let _ = std::thread::Builder::new()
+                                        .name("nsql-stmt-timeout".into())
+                                        .spawn(move || {
+                                            std::thread::sleep(Duration::from_secs(stmt_timeout));
+                                            if seq.load(Ordering::Relaxed) == this_run {
+                                                let _ = h.cancel();
+                                            }
+                                        });
+                                }
+                            }
+                            // Oracle만(PostgreSQL 수동 커밋에서는 이 SELECT가 트랜잭션을 연다).
+                            if runner.engine.dialect == Dialect::Oracle && id_stale.replace(false) {
+                                send_session_id(runner, ctx_tx);
+                            }
+                            let trace_run = std::env::var_os("NSQL_TRACE_RUN").is_some();
+                            let mut on_ev = |e: RunEvent| {
+                                if let RunEvent::Error { error, .. } = &e {
+                                    conn_err |=
+                                        probe::is_connection_error(error.code, &error.message);
+                                }
+                                if trace_run {
+                                    let d = format!("{e:?}");
+                                    // 글자 경계로 자른다(11-15 · 바이트 160이 'µ' 안이면 패닉 → 세션을 버렸다).
+                                    let head: String = d.chars().take(160).collect();
+                                    eprintln!("[run] ev {head}");
+                                }
+                                emit(e);
+                            };
+                            // ★ D-355 2차(사용자 10-24 "`:A + 10`이 보였다가 값으로 바뀌는 과정이 보인다"): 재계산이 켜진 실행은 스크립트 끝의
+                            //   `Vars`를 **보류**했다가 재계산 묶음 뒤 하나로 합쳐(표 = 마지막 · 변경 이름 = 합집합) 한 번만 보낸다 → 창이 stale
+                            //   글자(`⟳ := 수식`)를 거쳐 가지 않고 계산된 값으로 바로 갱신된다. 재계산이 없는 실행은 종전과 같다(즉시).
+                            let mut held_vars: Option<RunEvent> = None;
+                            let mut ev_hold = |e: RunEvent| {
+                                if refresh_vars && matches!(e, RunEvent::Vars { .. }) {
+                                    held_vars = Some(match held_vars.take() {
+                                        Some(prev) => merge_vars(prev, e),
+                                        None => e,
                                     });
-                            }
-                        }
-                        // Oracle만(PostgreSQL 수동 커밋에서는 이 SELECT가 트랜잭션을 연다).
-                        if runner.engine.dialect == Dialect::Oracle && id_stale.replace(false) {
-                            send_session_id(runner, ctx_tx);
-                        }
-                        let trace_run = std::env::var_os("NSQL_TRACE_RUN").is_some();
-                        let mut on_ev = |e: RunEvent| {
-                            if let RunEvent::Error { error, .. } = &e {
-                                conn_err |= probe::is_connection_error(error.code, &error.message);
-                            }
-                            if trace_run {
-                                let d = format!("{e:?}");
-                                // 글자 경계로 자른다(11-15 · 바이트 160이 'µ' 안이면 패닉 → 세션을 버렸다).
-                                let head: String = d.chars().take(160).collect();
-                                eprintln!("[run] ev {head}");
-                            }
-                            emit(e);
-                        };
-                        // ★ D-355 2차(사용자 10-24 "`:A + 10`이 보였다가 값으로 바뀌는 과정이 보인다"): 재계산이 켜진 실행은 스크립트 끝의
-                        //   `Vars`를 **보류**했다가 재계산 묶음 뒤 하나로 합쳐(표 = 마지막 · 변경 이름 = 합집합) 한 번만 보낸다 → 창이 stale
-                        //   글자(`⟳ := 수식`)를 거쳐 가지 않고 계산된 값으로 바로 갱신된다. 재계산이 없는 실행은 종전과 같다(즉시).
-                        let mut held_vars: Option<RunEvent> = None;
-                        let mut ev_hold = |e: RunEvent| {
-                            if refresh_vars && matches!(e, RunEvent::Vars { .. }) {
-                                held_vars = Some(match held_vars.take() {
-                                    Some(prev) => merge_vars(prev, e),
-                                    None => e,
-                                });
-                                return;
-                            }
-                            on_ev(e);
-                        };
-                        runner.set_hold(hold);
-                        // 진단(10-24 · ODBC GUI 분할 결함 추적): `NSQL_TRACE_RUN=1`이면 러너가 보는 방언·항목 수를 stderr로.
-                        if std::env::var_os("NSQL_TRACE_RUN").is_some() {
-                            let items = nsql_script::split_script_in(&src, runner.dialect());
-                            eprintln!(
+                                    return;
+                                }
+                                on_ev(e);
+                            };
+                            runner.set_hold(hold);
+                            // 진단(10-24 · ODBC GUI 분할 결함 추적): `NSQL_TRACE_RUN=1`이면 러너가 보는 방언·항목 수를 stderr로.
+                            if std::env::var_os("NSQL_TRACE_RUN").is_some() {
+                                let items = nsql_script::split_script_in(&src, runner.dialect());
+                                eprintln!(
                                 "[run] whole={whole} dialect={:?} items={} driver={} src_len={}",
                                 runner.dialect(),
                                 items.len(),
                                 runner.session.as_ref().map_or(String::new(), |s| s.driver_name()),
                                 src.len()
                             );
-                        }
-                        let errs = if whole {
-                            runner.run_whole(&src, &mut prompt, &mut ev_hold)
-                        } else {
-                            runner.run_script(&src, &mut prompt, &mut ev_hold)
-                        };
-                        // ★ D-355: 변수 창용 재계산(한 묶음 · 오류 실행 뒤에는 건드리지 않는다).
-                        if refresh_vars && errs == 0 {
-                            let n = runner.refresh_stale_vars(&mut ev_hold);
-                            if n > 0 && std::env::var_os("NSQL_TRACE_RUN").is_some() {
-                                eprintln!("[run] refresh_stale_vars = {n}");
                             }
-                        }
-                        drop(ev_hold);
-                        if let Some(e) = held_vars.take() {
-                            on_ev(e);
-                        }
-                        runner.set_hold(None);
-                        run_seq.fetch_add(1, Ordering::Relaxed);
-                        // 오류 문구로 못 알아본 끊김(다른 도구의 KILL 등)도 드라이버가 알면 끊김이다(왕복 0).
-                        conn_err |= errs > 0 && runner.session.as_ref().is_some_and(|s| !s.is_alive());
-                        // ★ 전용 세션 재접속 원천(사용자 10-09): 스크립트 안 `CONNECT`로 붙은 접속은 워커의 `active_spec`에 없어
-                        //   네트워크 복귀 뒤 `ensure_alive`가 재접속할 사양이 없었다(공유 세션은 `Cmd::ConnectSpec`으로 붙어 있었음) →
-                        //   실행이 끝날 때마다 러너가 붙어 있는 대상(**비밀번호 없음**)으로 맞춘다 · 비밀번호는 재접속 때 opener가
-                        //   세션 자격 금고(`nsql_vault::session::recall`)에서 인출한다(21 §7 · 평문 사본을 더 만들지 않는다).
-                        if let Some(sp) = runner.connected_to() {
-                            if active_spec.as_ref() != Some(sp) {
-                                *active_ep = endpoint(sp);
-                                *active_spec = Some(sp.clone());
+                            let errs = if whole {
+                                runner.run_whole(&src, &mut prompt, &mut ev_hold)
+                            } else {
+                                runner.run_script(&src, &mut prompt, &mut ev_hold)
+                            };
+                            // ★ D-355: 변수 창용 재계산(한 묶음 · 오류 실행 뒤에는 건드리지 않는다).
+                            if refresh_vars && errs == 0 {
+                                let n = runner.refresh_stale_vars(&mut ev_hold);
+                                if n > 0 && std::env::var_os("NSQL_TRACE_RUN").is_some() {
+                                    eprintln!("[run] refresh_stale_vars = {n}");
+                                }
                             }
-                        }
-                        *suspect = conn_err;
-                        if conn_err {
-                            if !*broken_told {
-                                *broken_told = true;
-                                let _ = ctx_tx.send(ConnOutcome::Broken {
-                                    reason: String::new(),
-                                    endpoint: false,
-                                });
+                            drop(ev_hold);
+                            if let Some(e) = held_vars.take() {
+                                on_ev(e);
                             }
-                        } else {
-                            *last_ok = std::time::Instant::now();
-                            // UI가 판정을 요구한 실행(의심 끝점 · 107 ⑤)이 성공 = 의심 해소 신호(UI는 멱등하게 받는다).
-                            if preflight.is_some() && !*broken_told {
-                                let _ = ctx_tx.send(ConnOutcome::Alive);
+                            runner.set_hold(None);
+                            run_seq.fetch_add(1, Ordering::Relaxed);
+                            // 오류 문구로 못 알아본 끊김(다른 도구의 KILL 등)도 드라이버가 알면 끊김이다(왕복 0).
+                            conn_err |=
+                                errs > 0 && runner.session.as_ref().is_some_and(|s| !s.is_alive());
+                            // ★ 전용 세션 재접속 원천(사용자 10-09): 스크립트 안 `CONNECT`로 붙은 접속은 워커의 `active_spec`에 없어
+                            //   네트워크 복귀 뒤 `ensure_alive`가 재접속할 사양이 없었다(공유 세션은 `Cmd::ConnectSpec`으로 붙어 있었음) →
+                            //   실행이 끝날 때마다 러너가 붙어 있는 대상(**비밀번호 없음**)으로 맞춘다 · 비밀번호는 재접속 때 opener가
+                            //   세션 자격 금고(`nsql_vault::session::recall`)에서 인출한다(21 §7 · 평문 사본을 더 만들지 않는다).
+                            if let Some(sp) = runner.connected_to() {
+                                if active_spec.as_ref() != Some(sp) {
+                                    *active_ep = endpoint(sp);
+                                    *active_spec = Some(sp.clone());
+                                }
                             }
+                            *suspect = conn_err;
+                            if conn_err {
+                                if !*broken_told {
+                                    *broken_told = true;
+                                    let _ = ctx_tx.send(ConnOutcome::Broken {
+                                        reason: String::new(),
+                                        endpoint: false,
+                                    });
+                                }
+                            } else {
+                                *last_ok = std::time::Instant::now();
+                                // UI가 판정을 요구한 실행(의심 끝점 · 107 ⑤)이 성공 = 의심 해소 신호(UI는 멱등하게 받는다).
+                                if preflight.is_some() && !*broken_told {
+                                    let _ = ctx_tx.send(ConnOutcome::Alive);
+                                }
+                            }
+                            let _ = dtx.send(if errs > 0 {
+                                Some(tf(Msg::WkErrors, &[&errs.to_string()]))
+                            } else {
+                                None
+                            });
+                            wake_now();
+                            true
                         }
-                        let _ = dtx.send(if errs > 0 {
-                            Some(tf(Msg::WkErrors, &[&errs.to_string()]))
-                        } else {
-                            None
-                        });
-                        wake_now();
-                        true
-                    }
-                    Cmd::SharedVars(v) => cmd_shared_vars(&mut st, v),
-                    Cmd::GlobalVars(v) => cmd_global_vars(&mut st, v),
-                    Cmd::GlobalMacros(v) => cmd_global_macros(&mut st, v),
-                    Cmd::FixedVars(v) => cmd_fixed_vars(&mut st, v),
-                    Cmd::Quit => cmd_quit(&mut st),
-                }));
+                        Cmd::SharedVars(v) => cmd_shared_vars(&mut st, v),
+                        Cmd::GlobalVars(v) => cmd_global_vars(&mut st, v),
+                        Cmd::GlobalMacros(v) => cmd_global_macros(&mut st, v),
+                        Cmd::FixedVars(v) => cmd_fixed_vars(&mut st, v),
+                        Cmd::Quit => cmd_quit(&mut st),
+                    }));
                 match r {
                     Ok(true) => {}
                     Ok(false) => break,
