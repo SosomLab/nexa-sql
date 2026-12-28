@@ -2,6 +2,9 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-28 낮 · T-555 긴 줄 마무리 · T-246 워커 상태 분리 · push · 다음 세션 시작점**([journal 12-28](journal/2026-12-28.md) §11~§20) = 공개 판 그대로 **v0.15.2** · **push ✓** nexa-ui `70e28ca..8e5dd13` · nexa-sql `a17fc371..5741aa78` · CI = ci(3-OS · gui · deny) + integration 전부 success(재실행 0 · §20) · 끝난 것 = T-555 긴 한 줄 타이핑(한글 62 · 72 → 35.6 ms · §15 · §16) · 미니맵 긴 줄 · T-588 ⓒ(§17) · 긴 줄 끝 상태 조각 갱신(§18) · **T-246 ✅**(`worker::spawn` 1,608 → 402줄 · 순수 이동 · §19) · tab-tooltip 장면의 배율 의존 고침
+> - **이어 받을 것** = T-555 남은 것(Release 재측정 32 MB 열기 · 사용자 실기) · T-588 ⓐ ⓑ · T-246 이 남긴 흠(`cmd_fetch_page` 369줄 · `cmd_run` 223줄 · `worker.rs` 3,404줄 = 파일 나누기는 별도 조각 · §19) · 아래 "12-28 아침"의 사용자 확인 거리는 그대로
+>
 > ★ **12-28 아침 마감 · 다음 세션 시작점**([journal 12-28](journal/2026-12-28.md) §1~§10) = 공개 판 그대로 **v0.15.2** · **미push 19건**(origin/main = a17fc371 · a17fc371의 CI = macOS 재실행까지 success) · 밤사이 끝난 것 = 개발 잔여 확인(열린 149행 → 개발 잔여 33 · §1) · D-609 · D-610 기록 · T-93 ✅(커서 닫기 V1 15/0) · T-238 · T-336 · T-111 ✅ · T-166 지표 `deco.sync_5k_us` 7.9 µs · T-545 Windows full(REGRESS 0) + CI size 스크립트 · 릴리스 워크플로 두 단계 · T-552 측정(2 MB 타이핑 프레임 15.7~15.8 ms) · T-320 NOTICE 영어 · verify `--restart` 순서 · disk-check 시간 상한
 > - **이어 받을 것 ① 사용자 확인 거리** = NOTICE 영어 글 사후 확인 + 배포물에서 §3 · 머리 인용을 뺄지(T-320) · T-552 보류를 풀지(측정 끝) · `palette.open_build_ms` 기준선을 반복 판정 값(11.4 ms 안팎)으로 갱신할지 · Windows full 지표 21개 기준선 등록 · T-587 연료 한계의 방향(선택지 셋) · 확장 이름의 개인 계정 표기(T-506)
 > - **② push**(개발 세션 · 사용자 요청 때) — 소스가 든 커밋(focus.rs dfcae089 · release.yml 85812f00 · perf.sh · verify.sh)이 있어 push 뒤 CI 확인 필요 · 로컬 v2(시험 816/0 · check3os PASS)는 10d51c2e 시점
