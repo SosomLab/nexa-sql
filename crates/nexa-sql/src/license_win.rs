@@ -720,6 +720,9 @@ mod tests {
         let mut inv = Invalidations::default();
         w.tb_name.set_text("Name");
         w.tb_email.set_text("a@example.com");
+        // Tab 은 자리를 받은 칸만 돈다(T-239 2단계 · 그리기 전인 버튼은 건너뛴다) — 두 입력 칸에 자리를 준다.
+        w.tb_name.set_bounds(Rect::new(0, 0, 100, 20), &mut inv);
+        w.tb_email.set_bounds(Rect::new(0, 30, 100, 20), &mut inv);
         w.tb_name.set_focused(true);
         w.tab_focus(false, &mut inv);
         assert!(!w.tb_name.is_focused() && w.tb_email.is_focused());
