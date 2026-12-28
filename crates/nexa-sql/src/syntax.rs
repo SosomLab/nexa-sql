@@ -540,4 +540,118 @@ mod structure_span_tests {
             assert!(words > 100, "{d:?}: 낱말 갈래를 타지 않았다({words})");
         }
     }
+    /// ★ T-555 사(12-28): 방언 전부의 강조 규격이 **조각 스캔을 지원**하고(기호 자료에 공백류 없음 = 긴 한 줄의 줄 안 체크포인트가
+    /// 켜진다), 긴 한 줄에 편집을 한 건씩 거듭해도 증분 쌍 표(글자 단위 수렴 → 안 되면 줄 단위)가 처음부터 만든 표와 같다.
+    #[test]
+    fn inline_checkpoint_rebuild_matches_full_build_for_every_dialect() {
+        use nexa_ctl::controls::pairs::Region;
+        use std::borrow::Cow;
+        fn rng(seed: &mut u64) -> u64 {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            *seed
+        }
+        let reg = SyntaxRegistry::builtin();
+        let opts = PairOpts::default();
+        let mut seed = 0xD1B5_4A32_D192_ED03u64;
+        for d in Dialect::ALL {
+            let spec = reg.sql_for(d);
+            assert!(
+                spec.fragment_scan(),
+                "{d:?}: 조각 스캔 미지원(기호 자료에 공백류)"
+            );
+            let hl: Option<&dyn Highlighter> = Some(&*spec);
+            let mut words: Vec<String> = Vec::new();
+            for set in [&spec.keywords, &spec.datatypes, &spec.functions] {
+                let mut ws: Vec<&String> = set.iter().collect();
+                ws.sort();
+                words.extend(
+                    ws.iter()
+                        .step_by(ws.len() / 6 + 1)
+                        .map(|w| w.to_lowercase()),
+                );
+            }
+            // 본문 재료 = 닫힌 덩어리만 · 편집 재료 = 열린 주석 · 인용부호까지.
+            let base = [
+                " ",
+                " ",
+                "\t",
+                "(",
+                ")",
+                "[",
+                "]",
+                "{",
+                "}",
+                "''",
+                "1e-5",
+                "값 ",
+                ";",
+                ",",
+                ":b",
+                "/* c ( */",
+                "'s [ t'",
+                "\"q\"",
+                "x_1",
+            ];
+            let edits = [
+                " ", "(", ")", "[", "]", "'", "\"", "`", "--", "#", "/*", "*/", "\\", "x", "값",
+                "1e-5", ";", "$$",
+            ];
+            let mut cur: Vec<char> = "head (\n".chars().collect();
+            while cur.len() < 40_000 {
+                let k = (rng(&mut seed) as usize) % (base.len() + words.len());
+                match base.get(k) {
+                    Some(p) => cur.extend(p.chars()),
+                    None => {
+                        cur.extend(words[k - base.len()].chars());
+                        cur.push(' ');
+                    }
+                }
+            }
+            cur.extend("\n) tail".chars());
+            let text = |cur: &[char]| cur.iter().collect::<String>();
+            let mut table = PairTable::build(&text(&cur), hl, opts);
+            // 줄 시작 하나 + 줄 안 둘 이상(4만 자 줄 · 16,384자 간격).
+            assert!(
+                table.checkpoint_count() >= 3,
+                "{d:?}: 줄 안 체크포인트 없음"
+            );
+            for step in 0..60 {
+                // 긴 줄 안의 한 줄짜리 편집(개행을 넣거나 지우지 않는다).
+                let at = 7 + (rng(&mut seed) as usize) % (cur.len() - 7 - 8);
+                let del = (rng(&mut seed) as usize) % 9;
+                let mut ins: Vec<char> = Vec::new();
+                for _ in 0..(rng(&mut seed) % 4) {
+                    ins.extend(edits[(rng(&mut seed) as usize) % edits.len()].chars());
+                }
+                let ins_n = ins.len();
+                cur.splice(at..at + del, ins);
+                let s = text(&cur);
+                let lines: Vec<&str> = s.split('\n').collect();
+                let (n, len) = (lines.len(), cur.len());
+                let line_at = |l: usize| Cow::Borrowed(lines[l]);
+                let inc = table
+                    .rebuild_chars(line_at, n, len, hl, opts, 1, 7, (at, del, ins_n))
+                    .unwrap_or_else(|| {
+                        let end_char = 7 + lines[1].chars().count() + 1;
+                        let changed = Region {
+                            lo: 1,
+                            hi: 2,
+                            end_char,
+                        };
+                        table.rebuild_lines(line_at, n, len, hl, opts, changed)
+                    });
+                let full = PairTable::build(&s, hl, opts);
+                assert_eq!(inc.pairs, full.pairs, "{d:?} step {step} at {at}");
+                assert_eq!(inc.unmatched, full.unmatched, "{d:?} step {step} at {at}");
+                assert_eq!(
+                    inc.marks_in(0, len),
+                    full.marks_in(0, len),
+                    "{d:?} step {step} at {at}"
+                );
+                table = inc;
+            }
+        }
+    }
 }
