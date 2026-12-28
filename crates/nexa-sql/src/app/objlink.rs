@@ -1091,6 +1091,19 @@ fn col_type_label(data_type: &str, nullable: Option<bool>, default: Option<&str>
     t
 }
 
+/// 루틴 링크 툴팁의 시그니처 — `(이름 부가, …)`(T-257 · 부가 = 카탈로그가 준 타입 · 모드 그대로 · 인자 없음 = `()`).
+fn routine_signature(args: &[(&str, &str)]) -> String {
+    let parts: Vec<String> = args
+        .iter()
+        .map(|(n, d)| match (n.trim(), d.trim()) {
+            (n, "") => n.to_string(),
+            ("", d) => d.to_string(),
+            (n, d) => format!("{n} {d}"),
+        })
+        .collect();
+    format!("({})", parts.join(", "))
+}
+
 fn color_opt(settings: &Settings, key: &str) -> Option<nexa_ctl::Color> {
     let v = settings.get(key).unwrap_or("").trim();
     nexa_ctl::rgba_from_hex(v).map(|rgba| nexa_ctl::Color(rgba >> 8))
@@ -2095,6 +2108,10 @@ impl App {
             if need_detail {
                 self.explorer.request_detail(spec.as_ref(), id);
             }
+            // 루틴 링크 = 시그니처용 인자(T-257 · 모를 때 한 번 · 루틴이 아니면 `request_args`가 버린다).
+            if link.kind == LinkKind::Routine {
+                self.explorer.request_args(spec.as_ref(), id);
+            }
         } else if link.kind == LinkKind::Column {
             self.explorer
                 .request_columns(spec.as_ref(), schema.as_deref(), &table, true);
@@ -2345,15 +2362,30 @@ impl App {
                 .map(str::to_string)
             }
             // 테이블·루틴도 판정과 같은 길(세션 현재 스키마 + PUBLIC + 접근성 · 96 §6) — 전 스키마 조회 금지(사용자 09-30 "엄격하게").
-            _ => self
-                .objlink_resolve(
+            _ => {
+                let id = self.objlink_resolve(
                     names,
                     &snap,
                     link.schema.as_deref(),
                     cur.as_deref(),
                     &link.name,
-                )
-                .and_then(|id| {
+                );
+                // ★ 사용자 루틴(T-257): 인자를 알면(자동 완성과 같은 원천 `Snapshot::args` · 모르면 `objlink_prefetch`가 청한다)
+                //   시그니처를 설명 앞에 — 시스템 패키지 멤버(위 갈래)와 같은 자리.
+                let sig = (link.kind == LinkKind::Routine)
+                    .then_some(id)
+                    .flatten()
+                    .and_then(|id| match snap.args(id) {
+                        nsql_run::meta::ArgState::Loaded(list) => {
+                            let args: Vec<(&str, &str)> = list
+                                .iter()
+                                .map(|a| (names.get(a.name), names.get(a.detail)))
+                                .collect();
+                            Some(routine_signature(&args))
+                        }
+                        _ => None,
+                    });
+                let comment = id.and_then(|id| {
                     // ★ 11-09: `ObjEntry.comment` → 스키마 코멘트 지도(`Snapshot::comment_of` · 패널과 같은 원천) → 상세(L3) 순.
                     snap.comment_of(names, id)
                         .map(|s| names.get(s).to_string())
@@ -2363,7 +2395,12 @@ impl App {
                             }
                             _ => None,
                         })
-                }),
+                });
+                match (sig, comment) {
+                    (Some(s), Some(c)) if !c.trim().is_empty() => Some(format!("{s} · {c}")),
+                    (s, c) => s.or(c),
+                }
+            }
         };
         let mut name_line = link.qualified(self.settings.flag("objlink.show_schema"));
         if let Some(t) = col_type.filter(|t| !t.trim().is_empty()) {
@@ -3424,6 +3461,22 @@ impl Drop for AnalysisTimer {
 
 #[cfg(test)]
 mod tests {
+    /// T-257: 루틴 툴팁 시그니처 = `(이름 부가, …)` · 빈 조각은 건너뜀 · 인자 없음 = `()`.
+    #[test]
+    fn routine_signature_joins_name_and_detail() {
+        use super::routine_signature;
+        assert_eq!(routine_signature(&[]), "()");
+        assert_eq!(
+            routine_signature(&[("P_ID", "IN NUMBER"), ("P_NAME", "OUT VARCHAR2")]),
+            "(P_ID IN NUMBER, P_NAME OUT VARCHAR2)"
+        );
+        assert_eq!(
+            routine_signature(&[("@id", "int"), ("@x", " ")]),
+            "(@id int, @x)"
+        );
+        assert_eq!(routine_signature(&[("", "NUMBER")]), "(NUMBER)");
+    }
+
     /// T-257: 컬럼 툴팁 이름 줄 = 타입 · NOT NULL · 기본값(여러 줄 · 긴 식은 한 줄 40자로).
     #[test]
     fn col_type_label_adds_not_null_and_default() {
