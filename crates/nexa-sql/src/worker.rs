@@ -1751,6 +1751,136 @@ fn cmd_quit(st: &mut WorkerState) -> bool {
     false
 }
 
+fn cmd_connect_spec(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    spec: ConnectSpec,
+    reconnect_same: bool,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+    } = st;
+    let WorkerIo {
+        ctx_tx,
+        dtx,
+        id_stale,
+        wake_now,
+        ..
+    } = *io;
+    // 같은 서버에 이미 붙어 있으면 세션을 유지한다(설정으로 재접속 강제 가능).
+    let same =
+        runner.session.is_some() && active_spec.as_ref().is_some_and(|a| same_server(a, &spec));
+    if same && !reconnect_same {
+        let desc = runner.connection.clone().unwrap_or_else(|| spec.redacted());
+        let _ = ctx_tx.send(ConnOutcome::Connected(desc));
+        let _ = dtx.send(None);
+        wake_now();
+        return true;
+    }
+    let mut last_err: Option<String> = None;
+    // 접속 전 빠른 판정(SYN 1 · docs/53): 끊긴 네트워크에서 드라이버의 긴 접속 타임아웃을 기다리지 않는다.
+    //   ★ ICMP 보조 판정 없이 TCP 한 번(결과는 `Up`인지만 본다 · 종전 = 상한 뒤 ICMP까지 2~3.5 s · 협업 V1 bin98 · 107 P1 "≤ probe.timeout_ms").
+    //   (같은 서버 재접속·유휴 뒤 재접속·접속 창 Connect 모두 — 접속 창의 신호등과 별개로 지금 이 순간을 본다.)
+    let (timeout, _, _) = liveness_settings();
+    let reachable = match endpoint(&spec) {
+        Some((host, port)) => {
+            let t = std::time::Instant::now();
+            let up = probe::probe_once(&host, port, timeout, false, probe::DEFAULT_DNS_TTL)
+                == probe::Outcome::Up;
+            if !up {
+                let ep = format!("{host}:{port}");
+                let ms = t.elapsed().as_millis().to_string();
+                last_err = Some(tf(Msg::ErrServerUnreachable, &[&ep, &ms]));
+            }
+            up
+        }
+        None => true,
+    };
+    let ok = reachable
+        && runner.connect(&spec, &mut |e: RunEvent| {
+            if let RunEvent::Error { error, .. } = &e {
+                // 드라이버 없음/자동 설치 실패(-1350/-1351) = 상태줄엔 짧은 Msg · 영어 상세는 이 사건의 로그에(사용자 10-23).
+                let dn = spec.dialect.map(|d| d.display_name()).unwrap_or("");
+                last_err = Some(match error.code {
+                    Some(nsql_drivers::ERR_DRIVER_MISSING) => tf(Msg::StDriverMissing, &[dn]),
+                    Some(nsql_drivers::ERR_DRIVER_INSTALL_FAILED) => {
+                        tf(Msg::StDriverInstallFailed, &[dn])
+                    }
+                    Some(nsql_drivers::ERR_DRIVER_OFFLINE) => tf(Msg::StDriverOffline, &[dn]),
+                    _ => error.message.clone(),
+                });
+            }
+            emit(e);
+        });
+    if !reachable {
+        if !*broken_told {
+            *broken_told = true;
+            let _ = ctx_tx.send(ConnOutcome::Broken {
+                reason: last_err.clone().unwrap_or_default(),
+                endpoint: true,
+            });
+        }
+        emit(err(last_err.clone().unwrap_or_default()));
+    }
+    if ok {
+        *last_ok = std::time::Instant::now();
+        if *broken_told {
+            *broken_told = false;
+            let _ = ctx_tx.send(ConnOutcome::Alive);
+        }
+        *active_ep = endpoint(&spec);
+        *active_spec = Some(spec.clone());
+        *suspect = false;
+    }
+    let _ = ctx_tx.send(if ok {
+        ConnOutcome::Connected(spec.redacted())
+    } else {
+        ConnOutcome::ConnectFailed(last_err.unwrap_or_default())
+    });
+    // 접속 직후 1회: ① 서버 안전망 세션 파라미터(docs/56 L4 · 설정 0 = 없음) ② 세션 식별자(라이브 모니터 ·
+    //   막힘 감지 L3). 커밋은 보내지 않는다(T-431 · 아래 주석).
+    if ok {
+        runner.note_tx_ended();
+        let dialect = runner.engine.dialect;
+        let (idle_tx, lock_wait) = nsql_settings::Settings::open_default()
+            .map(|s| {
+                (
+                    s.int("tx.server_idle_timeout_secs"),
+                    s.int("tx.lock_wait_timeout_secs"),
+                )
+            })
+            .unwrap_or((0, 0));
+        if let Some(s) = runner.session.as_mut() {
+            let guards = server_guard_sql(dialect, idle_tx, lock_wait);
+            for sql in &guards {
+                let req = nsql_core::ExecRequest {
+                    sql: sql.clone(),
+                    params: vec![],
+                };
+                if let Err(e) = s.execute(&req) {
+                    emit(RunEvent::Message(format!("{sql} - {}", e.message)));
+                }
+            }
+            // ★ T-431(150차 · 협업 V1-g b2): 접속 직후에는 **커밋을 보내지 않는다** — 종전 "PG의 SET은 트랜잭션에 묶이므로 커밋"은
+            //   전제가 틀렸다(접속 직후엔 열린 트랜잭션이 없어 SET이 자동 커밋으로 바로 끝난다 · 세션 식별자 SELECT는 드라이버가
+            //   BEGIN/COMMIT으로 닫는다) → 빈 COMMIT이 "WARNING: there is no transaction in progress"로 남았다. Oracle ALTER SESSION ·
+            //   SQL Server SET LOCK_TIMEOUT도 트랜잭션과 무관(연결 범위). 러너 상태는 위 `note_tx_ended`가 맞춰 둔다.
+            let _ = &guards;
+        }
+        send_session_id(runner, ctx_tx);
+        id_stale.set(false);
+    }
+    let _ = dtx.send(None);
+    wake_now();
+    true
+}
+
 pub(crate) fn spawn(
     default_dialect: Dialect,
     max_rows: usize,
@@ -1996,123 +2126,7 @@ pub(crate) fn spawn(
             while let Ok(cmd) = rx.recv() {
                 // 패닉 격리 — 한 명령의 패닉이 워커(=앱 전체)를 죽이지 않는다.
                 let r = catch_unwind(AssertUnwindSafe(|| match cmd {
-                    Cmd::ConnectSpec {
-                        spec,
-                        reconnect_same,
-                    } => {
-                        let emit: &mut dyn FnMut(RunEvent) = &mut emit; // T-246 풀어 받기
-                        let WorkerState { runner, active_spec, active_ep, suspect, last_ok, broken_told } = &mut st; // T-246 풀어 받기
-                        let WorkerIo { ctx_tx, dtx, id_stale, wake_now, .. } = *io; // T-246 풀어 받기
-                        // 같은 서버에 이미 붙어 있으면 세션을 유지한다(설정으로 재접속 강제 가능).
-                        let same = runner.session.is_some()
-                            && active_spec.as_ref().is_some_and(|a| same_server(a, &spec));
-                        if same && !reconnect_same {
-                            let desc = runner.connection.clone().unwrap_or_else(|| spec.redacted());
-                            let _ = ctx_tx.send(ConnOutcome::Connected(desc));
-                            let _ = dtx.send(None);
-                            wake_now();
-                            return true;
-                        }
-                        let mut last_err: Option<String> = None;
-                        // 접속 전 빠른 판정(SYN 1 · docs/53): 끊긴 네트워크에서 드라이버의 긴 접속 타임아웃을 기다리지 않는다.
-                        //   ★ ICMP 보조 판정 없이 TCP 한 번(결과는 `Up`인지만 본다 · 종전 = 상한 뒤 ICMP까지 2~3.5 s · 협업 V1 bin98 · 107 P1 "≤ probe.timeout_ms").
-                        //   (같은 서버 재접속·유휴 뒤 재접속·접속 창 Connect 모두 — 접속 창의 신호등과 별개로 지금 이 순간을 본다.)
-                        let (timeout, _, _) = liveness_settings();
-                        let reachable = match endpoint(&spec) {
-                            Some((host, port)) => {
-                                let t = std::time::Instant::now();
-                                let up = probe::probe_once(
-                                    &host,
-                                    port,
-                                    timeout,
-                                    false,
-                                    probe::DEFAULT_DNS_TTL,
-                                ) == probe::Outcome::Up;
-                                if !up {
-                                    let ep = format!("{host}:{port}");
-                                    let ms = t.elapsed().as_millis().to_string();
-                                    last_err = Some(tf(Msg::ErrServerUnreachable, &[&ep, &ms]));
-                                }
-                                up
-                            }
-                            None => true,
-                        };
-                        let ok = reachable
-                            && runner.connect(&spec, &mut |e: RunEvent| {
-                                if let RunEvent::Error { error, .. } = &e {
-                                    // 드라이버 없음/자동 설치 실패(-1350/-1351) = 상태줄엔 짧은 Msg · 영어 상세는 이 사건의 로그에(사용자 10-23).
-                                    let dn = spec.dialect.map(|d| d.display_name()).unwrap_or("");
-                                    last_err = Some(match error.code {
-                                        Some(nsql_drivers::ERR_DRIVER_MISSING) => tf(Msg::StDriverMissing, &[dn]),
-                                        Some(nsql_drivers::ERR_DRIVER_INSTALL_FAILED) => tf(Msg::StDriverInstallFailed, &[dn]),
-                                        Some(nsql_drivers::ERR_DRIVER_OFFLINE) => tf(Msg::StDriverOffline, &[dn]),
-                                        _ => error.message.clone(),
-                                    });
-                                }
-                                emit(e);
-                            });
-                        if !reachable {
-                            if !*broken_told {
-                                *broken_told = true;
-                                let _ = ctx_tx.send(ConnOutcome::Broken {
-                                    reason: last_err.clone().unwrap_or_default(),
-                                    endpoint: true,
-                                });
-                            }
-                            emit(err(last_err.clone().unwrap_or_default()));
-                        }
-                        if ok {
-                            *last_ok = std::time::Instant::now();
-                            if *broken_told {
-                                *broken_told = false;
-                                let _ = ctx_tx.send(ConnOutcome::Alive);
-                            }
-                            *active_ep = endpoint(&spec);
-                            *active_spec = Some(spec.clone());
-                            *suspect = false;
-                        }
-                        let _ = ctx_tx.send(if ok {
-                            ConnOutcome::Connected(spec.redacted())
-                        } else {
-                            ConnOutcome::ConnectFailed(last_err.unwrap_or_default())
-                        });
-                        // 접속 직후 1회: ① 서버 안전망 세션 파라미터(docs/56 L4 · 설정 0 = 없음) ② 세션 식별자(라이브 모니터 ·
-                        //   막힘 감지 L3). 커밋은 보내지 않는다(T-431 · 아래 주석).
-                        if ok {
-                            runner.note_tx_ended();
-                            let dialect = runner.engine.dialect;
-                            let (idle_tx, lock_wait) = nsql_settings::Settings::open_default()
-                                .map(|s| {
-                                    (
-                                        s.int("tx.server_idle_timeout_secs"),
-                                        s.int("tx.lock_wait_timeout_secs"),
-                                    )
-                                })
-                                .unwrap_or((0, 0));
-                            if let Some(s) = runner.session.as_mut() {
-                                let guards = server_guard_sql(dialect, idle_tx, lock_wait);
-                                for sql in &guards {
-                                    let req = nsql_core::ExecRequest {
-                                        sql: sql.clone(),
-                                        params: vec![],
-                                    };
-                                    if let Err(e) = s.execute(&req) {
-                                        emit(RunEvent::Message(format!("{sql} - {}", e.message)));
-                                    }
-                                }
-                                // ★ T-431(150차 · 협업 V1-g b2): 접속 직후에는 **커밋을 보내지 않는다** — 종전 "PG의 SET은 트랜잭션에 묶이므로 커밋"은
-                                //   전제가 틀렸다(접속 직후엔 열린 트랜잭션이 없어 SET이 자동 커밋으로 바로 끝난다 · 세션 식별자 SELECT는 드라이버가
-                                //   BEGIN/COMMIT으로 닫는다) → 빈 COMMIT이 "WARNING: there is no transaction in progress"로 남았다. Oracle ALTER SESSION ·
-                                //   SQL Server SET LOCK_TIMEOUT도 트랜잭션과 무관(연결 범위). 러너 상태는 위 `note_tx_ended`가 맞춰 둔다.
-                                let _ = &guards;
-                            }
-                            send_session_id(runner, ctx_tx);
-                            id_stale.set(false);
-                        }
-                        let _ = dtx.send(None);
-                        wake_now();
-                        true
-                    }
+                    Cmd::ConnectSpec { spec, reconnect_same, } => cmd_connect_spec(&mut st, io, &mut emit, spec, reconnect_same),
                     Cmd::Explain { stmt, analyze } => cmd_explain(&mut st, io, &mut emit, stmt, analyze),
                     Cmd::FetchPage {
                         key,
