@@ -282,28 +282,51 @@ impl LicenseWin {
     /// Tab 이동 — 지금 칸(0 = Name · 1 = E-mail · 없음)에서 다음 칸으로 옮기고, 옮겨 간 칸의 글을 전부 고른다
     /// (바로 덮어쓸 수 있게 · OS 입력 칸의 관례). 조합 중이던 글자는 떠나는 칸에서 걷는다.
     fn tab_focus(&mut self, back: bool, inv: &mut Invalidations) {
-        let cur = if self.tb_name.is_focused() {
-            Some(0)
-        } else if self.tb_email.is_focused() {
-            Some(1)
-        } else {
-            None
-        };
-        let Some(next) = nexa_ctl::focus::tab_next(cur, 2, back) else {
+        // 화면 순서(T-239 2단계 · 12-29): Name → E-mail → [요청 복사] → [열기] → [제거] → [닫기] · 꺼진 버튼은 건너뛴다.
+        let next = crate::winhost::tab_cycle(
+            &mut [
+                &mut self.tb_name as &mut dyn crate::winhost::TabStop,
+                &mut self.tb_email,
+                &mut self.btn_copy,
+                &mut self.btn_open,
+                &mut self.btn_remove,
+                &mut self.btn_close,
+            ],
+            back,
+        );
+        let Some(next) = next else {
             return;
         };
         for (i, tb) in [&mut self.tb_name, &mut self.tb_email]
             .into_iter()
             .enumerate()
         {
-            if i != next {
-                tb.set_preedit("", inv);
-            }
-            tb.set_focused(i == next);
             if i == next {
                 tb.on_event(&InputEvent::SelectAll, inv);
+            } else {
+                tb.set_preedit("", inv);
             }
         }
+    }
+
+    /// 눌린 버튼의 동작(마우스 · 포커스된 버튼의 Enter/Space 공용).
+    fn button_action(&mut self) -> LicAction {
+        if self.btn_copy.take_clicked() {
+            return LicAction::CopyRequest(
+                self.tb_name.text().trim().to_string(),
+                self.tb_email.text().trim().to_string(),
+            );
+        }
+        if self.btn_open.take_clicked() {
+            return LicAction::OpenFile;
+        }
+        if self.btn_remove.take_clicked() {
+            return LicAction::Remove;
+        }
+        if self.btn_close.take_clicked() {
+            return LicAction::Close;
+        }
+        LicAction::None
     }
 
     /// 자체 시험(T-239): Tab 한 번(키 처리와 같은 함수) · 포커스 한 줄(`focus=<칸|none> focused=<켜진 입력 칸 수>`).
@@ -316,6 +339,10 @@ impl LicenseWin {
         let on = [
             ("name", self.tb_name.is_focused()),
             ("email", self.tb_email.is_focused()),
+            ("copy", self.btn_copy.is_focused()),
+            ("open", self.btn_open.is_focused()),
+            ("remove", self.btn_remove.is_focused()),
+            ("close", self.btn_close.is_focused()),
         ];
         crate::input::focus_line(&on)
     }
@@ -427,21 +454,7 @@ impl LicenseWin {
                     b.set_focused(false);
                 }
                 self.redraw();
-                if self.btn_copy.take_clicked() {
-                    return LicAction::CopyRequest(
-                        self.tb_name.text().trim().to_string(),
-                        self.tb_email.text().trim().to_string(),
-                    );
-                }
-                if self.btn_open.take_clicked() {
-                    return LicAction::OpenFile;
-                }
-                if self.btn_remove.take_clicked() {
-                    return LicAction::Remove;
-                }
-                if self.btn_close.take_clicked() {
-                    return LicAction::Close;
-                }
+                return self.button_action();
             }
             WindowEvent::MouseInput { state, button, .. }
                 if *button == MouseButton::Right && *state == ElementState::Pressed =>
@@ -479,6 +492,26 @@ impl LicenseWin {
                     self.tab_focus(self.shift, &mut inv);
                     self.redraw();
                     return LicAction::None;
+                }
+                // 포커스된 버튼의 Enter/Space = 그 버튼(T-239 2단계) · 버튼이 아니면 종전대로.
+                let bkey = match kev.logical_key.as_ref() {
+                    Key::Named(NamedKey::Enter) => Some(nexa_ctl::Key::Enter),
+                    Key::Named(NamedKey::Space) => Some(nexa_ctl::Key::Space),
+                    _ => None,
+                };
+                if bkey.is_some_and(|k| {
+                    crate::winhost::focused_button_key(
+                        &mut [
+                            &mut self.btn_copy,
+                            &mut self.btn_open,
+                            &mut self.btn_remove,
+                            &mut self.btn_close,
+                        ],
+                        k,
+                    )
+                }) {
+                    self.redraw();
+                    return self.button_action();
                 }
                 if let Key::Character(_) = kev.logical_key.as_ref() {
                     if self.primary && crate::input::shortcut_letter(kev) == Some('a') {

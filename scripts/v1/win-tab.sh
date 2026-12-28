@@ -61,8 +61,8 @@ run() { local r; r=$(seq_run "$@"); echo "$r"; _v1_fail=$((_v1_fail + $(printf '
 run findobj findobj "${C}@after:1500:findobj.open" lite "$C" "query,schema,filter,list"
 run imp-new import "${C}@after:1500:import.open:new;$W/wt.csv" lite "$C" "null,table,batch,commit"
 run imp-old import "${C}@after:1500:import.open:t;$W/wt.csv" lite "$C" "null,batch,commit"
-run txlog txlog "${C}@after:1500:view.txlog" lite "$C" "stay:search"
-run license license "@after:1500:help.license" "" "" "name,email"
+run txlog txlog "${C}@after:1500:view.txlog" lite "$C" "search,wrap,all,prev,tab"
+run license license "@after:1500:help.license" "" "" "name,email,copy,open,remove,close"
 run conn conn "@after:1500:conn.toggle,@after:2500:conn.edit:lite" "" "" "AUTO"
 # 작은 창(T-239 2단계 · 12-29): 입력란 → 버튼(화면 순서) · 꺼진 버튼은 건너뜀.
 run vars vars "${C}@after:1500:view.variables" lite "$C" "edit,set,null,share,delete,script,refresh"

@@ -287,21 +287,47 @@ impl TxLogWin {
     /// winit 사건 → 호스트 동작(Paint만 · 나머지는 창이 스스로).
     /// Tab 이동(T-239): 검색 칸(0) ↔ 상세 글상자(1 · 보일 때만) · 떠나는 검색 칸의 조합 글자는 걷는다.
     fn tab_focus(&mut self, back: bool, inv: &mut Invalidations) {
-        let n = if self.detail.h > 0 { 2 } else { 1 };
-        let cur = if self.detail_tb.is_focused() {
-            Some(1)
-        } else if self.search.is_focused() {
-            Some(0)
-        } else {
-            None
-        };
-        if let Some(next) = nexa_ctl::focus::tab_next(cur, n, back) {
-            if next != 0 {
+        // 화면 순서(T-239 2단계 · 12-29): 검색 칸 → 상세 글상자(보일 때만) → 아래 스위치 넷(왼→오른).
+        let mut stops: Vec<&mut dyn crate::winhost::TabStop> = vec![&mut self.search];
+        if self.detail.h > 0 {
+            stops.push(&mut self.detail_tb);
+        }
+        stops.push(&mut self.sw_wrap);
+        stops.push(&mut self.sw_all);
+        stops.push(&mut self.sw_prev);
+        stops.push(&mut self.sw_tab);
+        if crate::winhost::tab_cycle(&mut stops, back).is_some() {
+            if self.detail.h <= 0 {
+                self.detail_tb.set_focused(false);
+            }
+            if !self.search.is_focused() {
                 self.search.set_preedit("", inv);
             }
-            self.search.set_focused(next == 0);
-            self.detail_tb.set_focused(next == 1);
         }
+    }
+
+    fn switches(&mut self) -> [&mut Switch; 4] {
+        [
+            &mut self.sw_wrap,
+            &mut self.sw_all,
+            &mut self.sw_prev,
+            &mut self.sw_tab,
+        ]
+    }
+
+    /// 스위치가 바뀐 뒤(마우스 · 포커스된 스위치의 Enter/Space 공용): 줄바꿈 = 상세 글상자만 · 나머지 = 필터.
+    fn after_switches(&mut self) {
+        if let Some(on) = self.sw_wrap.take_toggled() {
+            self.detail_tb.set_wrap(on);
+        }
+        let toggled = self.sw_all.take_toggled().is_some()
+            | self.sw_prev.take_toggled().is_some()
+            | self.sw_tab.take_toggled().is_some();
+        if toggled {
+            self.scroll = 0;
+        }
+        self.sync_filter();
+        self.redraw();
     }
 
     /// 자체 시험(T-239): Tab 한 번(키 처리와 같은 함수) · 포커스 한 줄.
@@ -314,6 +340,10 @@ impl TxLogWin {
         crate::input::focus_line(&[
             ("search", self.search.is_focused()),
             ("detail", self.detail_tb.is_focused()),
+            ("wrap", self.sw_wrap.is_focused()),
+            ("all", self.sw_all.is_focused()),
+            ("prev", self.sw_prev.is_focused()),
+            ("tab", self.sw_tab.is_focused()),
         ])
     }
 
@@ -577,28 +607,17 @@ impl TxLogWin {
                 if up || self.search.bounds().contains(p) || self.search.popup_open() {
                     self.search.on_event(&e, &mut inv);
                 }
-                for sw in [
-                    &mut self.sw_wrap,
-                    &mut self.sw_all,
-                    &mut self.sw_prev,
-                    &mut self.sw_tab,
-                ] {
+                for sw in self.switches() {
                     if up || sw.bounds().contains(p) {
                         sw.on_event(&e, &mut inv);
                     }
+                    // 포커스 링은 하나: 스위치 포커스는 Tab 으로만(마우스로 누르면 링을 남기지 않는다).
+                    if !up {
+                        sw.set_focused(false);
+                    }
                 }
                 // 줄바꿈 스위치 = 상세 글상자만 바꾼다(목록·필터와 무관).
-                if let Some(on) = self.sw_wrap.take_toggled() {
-                    self.detail_tb.set_wrap(on);
-                }
-                let toggled = self.sw_all.take_toggled().is_some()
-                    | self.sw_prev.take_toggled().is_some()
-                    | self.sw_tab.take_toggled().is_some();
-                if toggled {
-                    self.scroll = 0;
-                }
-                self.sync_filter();
-                self.redraw();
+                self.after_switches();
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
                 self.search.set_preedit("", &mut inv);
@@ -623,6 +642,30 @@ impl TxLogWin {
                     self.tab_focus(self.shift, &mut inv);
                     self.redraw();
                     return TxLogAction::None;
+                }
+                // 포커스된 스위치의 Enter/Space = 그 스위치(T-239 2단계) · 스위치가 아니면 종전대로.
+                let bkey = match kev.logical_key.as_ref() {
+                    Key::Named(NamedKey::Enter) => Some(nexa_ctl::Key::Enter),
+                    Key::Named(NamedKey::Space) => Some(nexa_ctl::Key::Space),
+                    _ => None,
+                };
+                if let Some(key) = bkey {
+                    let mut hit = false;
+                    for sw in self.switches() {
+                        if sw.is_focused() {
+                            let ev = InputEvent::Key {
+                                key,
+                                shift: false,
+                                primary: false,
+                            };
+                            sw.on_event(&ev, &mut inv);
+                            hit = true;
+                        }
+                    }
+                    if hit {
+                        self.after_switches();
+                        return TxLogAction::None;
+                    }
                 }
                 // ★ 상세 글상자가 포커스면 Ctrl+C = 선택(없으면 전체) 복사 · Ctrl+A = 전체 선택 · 이동 키 = 상자(11-13).
                 if self.detail_tb.is_focused() {
