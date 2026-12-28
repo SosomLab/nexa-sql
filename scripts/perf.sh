@@ -537,6 +537,10 @@ s_longtype() {
   [ -f "$H" ] || awk 'BEGIN{for(i=0;i<74075;i++) printf "값 가나다 abc where x = 1; "}' > "$H"
   type_run longtype-ascii "$A" 1000000 type.line2m_ascii 2 40 1 || rc=1
   type_run longtype-ko "$H" 500000 type.line2m_ko 2 40 1 || rc=1
+  # 긴 줄 **뒤에 짧은 줄이 보이는** 문서(한글 줄 + 5줄) — 긴 줄의 끝 구문 상태가 편집마다 필요한 경우(T-555 아 · 12-28).
+  local TL="$DATA/line2m_ko_tail.sql"
+  [ -f "$TL" ] || { cat "$H"; printf '\nselect a from t; -- tail\n%.0s' 1 2 3 4 5; } > "$TL"
+  type_run longtype-tail "$TL" 500000 type.line2m_tail 2 40 1 || rc=1
   return $rc
 }
 
