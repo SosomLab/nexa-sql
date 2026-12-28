@@ -63,7 +63,7 @@ def norm_code(text, strips=()):
     for pat in strips:
         flat, n = re.subn(pat, "", flat)
         stripped += n
-    flat = re.sub(r",([)\]}])", r"\1", flat)
+    flat = re.sub(r",([)\]}>])", r"\1", flat)  # `>` = 여러 줄 제네릭 인자의 끝 쉼표(rustfmt가 한 줄로 접으면 사라진다)
     chunks = []
     # `=> self.x(a),다음 패턴` — 갈래 본문이 호출 한 줄로 접히면 `;`가 없다 → `),` 뒤가 경로(`Enum::`)면 거기서도 자른다(전/후 같은 규칙).
     flat = re.sub(r"\),(?=[A-Z]\w*::)", ");", flat)
