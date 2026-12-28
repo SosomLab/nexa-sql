@@ -71,6 +71,21 @@ run keys keys "@after:1500:view.keys" "" "" "AUTO"
 run profvars profvars "@after:1500:conn.toggle,@after:2500:conn.vars:lite,@after:3300:capture:$W/wt-profvars.png@Profile" "" "" "edit,set,close"
 rm -f "$V1_OUT/wt-profvars.png"
 run pathvars pathvars "@after:1500:project.path_vars" "" "" "edit,shared,close"
+# 목록이 Tab 정지인 창(T-239 2단계 · 12-29 · 드라이버 창): 목록 = 첫 정지 · 처음 포커스. 판정 = ① Tab 전 키 동작 불변(↓ = 커서 줄 고름 1 →
+#   Space = 풀림 0 → Space = 다시 1) ② Tab 한 번 = 첫 버튼 · 그 상태의 Space 는 목록을 건드리지 않음(고름 수 그대로) ③ Shift+Tab 으로 목록에
+#   돌아온 뒤 Space = 다시 토글. `win.key:` = 키 처리와 같은 함수(OS 입력 아님).
+dk() { echo "@after:$1:win.key:driver:$2"; }; df() { echo "@after:$1:win.focus:driver:$W/wt-drv-$2.txt"; }
+v1_gui wt-drv "@after:1500:view.drivers,$(df 3000 0),$(dk 3100 down),$(df 3200 1),$(dk 3300 space),$(df 3400 2),$(dk 3500 space),$(df 3600 3),@after:3700:win.tab:driver,$(df 3800 4),$(dk 3900 space),$(df 4000 5),@after:4100:win.tab:driver:back,$(df 4200 6),$(dk 4300 space),$(df 4400 7),@after:4800:file.exit,@after:5300:toolbar.pick:project.exit_skip" 30
+expect_not drv-no-panic "$V1_OUT/wt-drv.stderr" "panicked"
+dl() { tr '\n' ' ' < "$V1_OUT/wt-drv-$1.txt" 2>/dev/null | sed 's/ rows=[0-9]* *$//'; }
+expect_eq drv-opens-on-list "$(dl 0)" "focus=list focused=1 marked=0"
+expect_eq drv-down-before-tab-selects "$(dl 1)" "focus=list focused=1 marked=1"
+expect_eq drv-space-before-tab-toggles-off "$(dl 2)" "focus=list focused=1 marked=0"
+expect_eq drv-space-before-tab-toggles-on "$(dl 3)" "focus=list focused=1 marked=1"
+expect_eq drv-tab-goes-to-first-button "$(dl 4)" "focus=refresh focused=1 marked=1"
+expect_eq drv-space-on-button-leaves-list "$(dl 5)" "focus=refresh focused=1 marked=1"
+expect_eq drv-shift-tab-back-to-list "$(dl 6)" "focus=list focused=1 marked=1"
+expect_eq drv-space-on-list-toggles-again "$(dl 7)" "focus=list focused=1 marked=0"
 # 접속 폼 첫 포커스 = 보이는 칸(f6245fad · 파일 기반 방언 = Database · 12-10 · 종전 = 숨은 host 칸)
 expect_eq conn-first-focus-visible "$(sed -n 's/^focus=\([^ ]*\).*/\1/p' "$V1_OUT/wt-conn-f0.txt" 2>/dev/null)" "database"
 # 기동 명령 `tx.log`(툴바 버튼 · 키맵과 같은 id)도 트랜잭션 로그 창을 연다(12-27 · 종전 = 팝업 픽 묶음 `tx.`이 삼켜 무동작) —

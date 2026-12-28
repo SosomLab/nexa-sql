@@ -158,6 +158,24 @@ pub(crate) fn focused_button_key(
     false
 }
 
+/// 목록(표)처럼 nexa-ctl 컨트롤이 아닌 Tab 정지 — 켜짐만 든다(표시는 창의 커서 줄 그대로 · 링을 그리지 않는다 = 창에 링 하나 이하).
+/// 목록이 키(↑↓ · Space)를 받는 창은 이것을 **첫 정지 · 처음 포커스**로 둔다: 켜져 있으면 창 수준 목록 키가 종전대로 · 꺼져 있으면
+/// (= 버튼에 포커스) Enter/Space 가 그 버튼으로 간다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ListStop(pub bool);
+
+impl TabStop for ListStop {
+    fn tab_live(&self) -> bool {
+        true
+    }
+    fn tab_on(&self) -> bool {
+        self.0
+    }
+    fn tab_set(&mut self, on: bool) {
+        self.0 = on;
+    }
+}
+
 #[cfg(test)]
 mod tab_tests {
     #![allow(clippy::unwrap_used)]
@@ -203,6 +221,20 @@ mod tab_tests {
         let mut c = Button::new("C");
         assert_eq!(tab_cycle(&mut [&mut c], false), None);
         assert!(!c.is_focused());
+    }
+
+    #[test]
+    fn list_stop_is_first_stop_and_comes_back_around() {
+        let (_tb, mut a, mut b) = three();
+        let mut list = super::ListStop(true);
+        let mut seq = Vec::new();
+        for _ in 0..3 {
+            seq.push(tab_cycle(&mut [&mut list, &mut a, &mut b], false));
+        }
+        assert_eq!(seq, [Some(1), Some(2), Some(0)]);
+        assert!(list.0 && !a.is_focused() && !b.is_focused());
+        assert_eq!(tab_cycle(&mut [&mut list, &mut a, &mut b], true), Some(2));
+        assert!(!list.0);
     }
 
     #[test]

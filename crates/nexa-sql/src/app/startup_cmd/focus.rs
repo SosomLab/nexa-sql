@@ -56,9 +56,27 @@ impl App {
                 "license" => self.license_win.test_tab(back),
                 "vars" => self.vars_win.test_tab(back),
                 "keys" => self.keys_win.test_tab(back),
+                "driver" => self.driver_win.test_tab(back),
                 "profvars" => self.profvars_win.test_tab(back),
                 "pathvars" => self.pathvars_win.test_tab(back),
                 other => self.sess.status = format!("win.tab: unknown window {other}"),
+            }
+            return true;
+        }
+        // 자체 시험(T-239 2단계 · 12-29): 보조 창 키 한 번 `win.key:<창>:<down|space|enter>`(키 처리와 같은 함수 · OS 입력 아님) —
+        //   목록이 Tab 정지인 창의 "Tab 전 키 동작 불변 · 버튼 포커스 중 Space" 판정용. 창이 돌려준 동작은 실행하지 않고 상태줄에만 적는다.
+        if let Some(rest) = id.strip_prefix("win.key:") {
+            if let Some((win, key)) = rest.split_once(':') {
+                self.sess.status = match win.trim() {
+                    "driver" => {
+                        let none = matches!(
+                            self.driver_win.test_key(key.trim()),
+                            crate::driver_win::DriverWinAction::None
+                        );
+                        format!("win.key driver {key} action={}", !none)
+                    }
+                    other => format!("win.key: unknown window {other}"),
+                };
             }
             return true;
         }
@@ -72,6 +90,7 @@ impl App {
                     "license" => self.license_win.focus_dump(),
                     "vars" => self.vars_win.focus_dump(),
                     "keys" => self.keys_win.focus_dump(),
+                    "driver" => self.driver_win.focus_dump(),
                     "profvars" => self.profvars_win.focus_dump(),
                     "pathvars" => self.pathvars_win.focus_dump(),
                     other => format!("unknown window {other}\n"),

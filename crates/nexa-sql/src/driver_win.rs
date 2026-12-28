@@ -299,6 +299,8 @@ pub(crate) struct DriverWin {
     status: String,
     /// 작업 중(버튼 잠금).
     busy: bool,
+    /// Tab 정지로서의 목록(T-239) — 켜짐 = 목록이 키를 받는다(처음 상태 · 종전 동작).
+    list_stop: crate::winhost::ListStop,
 }
 
 impl DriverWin {
@@ -323,6 +325,7 @@ impl DriverWin {
             table: Rect::default(),
             status: String::new(),
             busy: false,
+            list_stop: crate::winhost::ListStop(true),
         }
     }
 
@@ -356,6 +359,7 @@ impl DriverWin {
         self.scale = o.scale;
         self.surface = o.surface;
         self.window = Some(o.window);
+        self.focus_list();
         self.redraw();
     }
 
@@ -509,10 +513,27 @@ impl DriverWin {
                         b.on_event(&e, &mut inv);
                     }
                 }
+                // 마우스를 쓰면 키는 다시 목록으로(버튼 포커스는 Tab 으로만 · 링은 창에 하나 이하 · T-239).
+                self.focus_list();
                 self.redraw();
                 return self.button_action();
             }
             WindowEvent::KeyboardInput { event: kev, .. } if kev.state == ElementState::Pressed => {
+                // Tab · Shift+Tab = 목록 → 버튼(화면 순서) · 버튼에 포커스가 있으면 Enter/Space = 그 버튼, 그 밖의 목록 키는 쉰다(T-239).
+                match kev.logical_key.as_ref() {
+                    Key::Named(NamedKey::Tab) => {
+                        self.tab_focus(self.shift);
+                        self.redraw();
+                        return DriverWinAction::None;
+                    }
+                    Key::Named(NamedKey::Enter) if !self.list_stop.0 => {
+                        return self.press(nexa_ctl::Key::Enter);
+                    }
+                    Key::Named(NamedKey::Space) => return self.press(nexa_ctl::Key::Space),
+                    Key::Named(NamedKey::Escape) | Key::Named(NamedKey::F5) => {}
+                    _ if !self.list_stop.0 => return DriverWinAction::None,
+                    _ => {}
+                }
                 // ★ 키보드 선택 = 파일 그리드와 같게(사용자 10-27): 이동 = 단일 · Shift+이동 = 범위 · Ctrl+이동 = 캐럿만 · Space = 토글 · Ctrl+A = 전부.
                 let mv = match kev.logical_key.as_ref() {
                     Key::Named(NamedKey::ArrowDown) => Some(SelMove::Down),
@@ -534,10 +555,6 @@ impl DriverWin {
                 match kev.logical_key.as_ref() {
                     Key::Named(NamedKey::Escape) => self.close(),
                     Key::Named(NamedKey::F5) => return DriverWinAction::Refresh,
-                    Key::Named(NamedKey::Space) => {
-                        self.sel.toggle_cursor();
-                        self.redraw();
-                    }
                     Key::Character(c) if self.primary && c.eq_ignore_ascii_case("a") => {
                         self.sel.all(self.rows.len());
                         self.redraw();
@@ -548,6 +565,77 @@ impl DriverWin {
             _ => {}
         }
         DriverWinAction::None
+    }
+
+    /// 키는 목록으로(처음 상태 · 마우스를 쓴 뒤) — 버튼 포커스를 걷는다.
+    fn focus_list(&mut self) {
+        self.list_stop.0 = true;
+        for b in self.buttons() {
+            b.set_focused(false);
+        }
+    }
+
+    /// Tab 이동(T-239 · 12-29): 목록(첫 정지) → 새로 고침 → 설치 → 삭제 → 확인 → 파일에서 설치(화면 순서 · 꺼진 버튼 건너뜀).
+    fn tab_focus(&mut self, back: bool) {
+        crate::winhost::tab_cycle(
+            &mut [
+                &mut self.list_stop as &mut dyn crate::winhost::TabStop,
+                &mut self.refresh_btn,
+                &mut self.install_btn,
+                &mut self.remove_btn,
+                &mut self.check_btn,
+                &mut self.file_btn,
+            ],
+            back,
+        );
+    }
+
+    /// Space · Enter: 목록에 포커스 = Space 가 커서 줄 토글(종전) · 버튼에 포커스 = 그 버튼.
+    fn press(&mut self, key: nexa_ctl::Key) -> DriverWinAction {
+        if self.list_stop.0 {
+            if key == nexa_ctl::Key::Space {
+                self.sel.toggle_cursor();
+            }
+            self.redraw();
+            return DriverWinAction::None;
+        }
+        crate::winhost::focused_button_key(&mut self.buttons(), key);
+        self.redraw();
+        self.button_action()
+    }
+
+    /// 자체 시험(T-239): Tab 한 번 · 키 한 번(`down` = 목록 커서 아래로 · `space` · `enter` — 키 처리와 같은 함수) · 포커스 한 줄 + 고른 줄 수.
+    pub(crate) fn test_tab(&mut self, back: bool) {
+        self.tab_focus(back);
+    }
+
+    pub(crate) fn test_key(&mut self, what: &str) -> DriverWinAction {
+        match what {
+            "down" if self.list_stop.0 => {
+                let (n, page) = (self.rows.len(), self.page_rows());
+                let _ = self.sel.key_move(SelMove::Down, n, page, false, false);
+                DriverWinAction::None
+            }
+            "space" => self.press(nexa_ctl::Key::Space),
+            "enter" if !self.list_stop.0 => self.press(nexa_ctl::Key::Enter),
+            _ => DriverWinAction::None,
+        }
+    }
+
+    pub(crate) fn focus_dump(&self) -> String {
+        let line = crate::input::focus_line(&[
+            ("list", self.list_stop.0),
+            ("refresh", self.refresh_btn.is_focused()),
+            ("install", self.install_btn.is_focused()),
+            ("remove", self.remove_btn.is_focused()),
+            ("check", self.check_btn.is_focused()),
+            ("file", self.file_btn.is_focused()),
+        ]);
+        format!(
+            "{line}marked={} rows={}\n",
+            self.sel.marks.len(),
+            self.rows.len()
+        )
     }
 
     fn button_action(&mut self) -> DriverWinAction {
