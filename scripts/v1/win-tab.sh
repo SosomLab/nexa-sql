@@ -105,6 +105,25 @@ expect_eq drv-tab-goes-to-first-button "$(dl 4)" "focus=refresh focused=1 marked
 expect_eq drv-space-on-button-leaves-list "$(dl 5)" "focus=refresh focused=1 marked=1"
 expect_eq drv-shift-tab-back-to-list "$(dl 6)" "focus=list focused=1 marked=1"
 expect_eq drv-space-on-list-toggles-again "$(dl 7)" "focus=list focused=1 marked=0"
+# 순서 창(T-239 2단계 · 목록 = 첫 정지): ① 고정 항목(툴바 순서) = 목록에서 열림 · Tab 전 Space = 선택 줄 표시 토글(종전) · Tab = ▲ ·
+#   버튼 포커스 중 Space 는 표시를 건드리지 않음 · Shift+Tab 으로 목록에 돌아와 Space = 다시 토글 ② 자유 항목(제외 폴더) = 입력란에서
+#   열림(종전) · 한 바퀴 = 입력란 → ▲ → ▼ → 추가 → 삭제 → 기본값 → 목록 → 입력란.
+ok() { echo "@after:$1:win.key:order:$2"; }; of() { echo "@after:$1:win.focus:order:$W/wt-ord-$2.txt"; }; od() { echo "@after:$1:order.dump:$W/wt-ord-d$2.txt"; }
+v1_gui wt-ord "order.open:toolbar.order,$(of 1500 0),$(od 1550 0),$(ok 1600 space),$(od 1700 1),@after:1800:win.tab:order,$(of 1850 1),$(ok 1900 space),$(od 2000 2),@after:2100:win.tab:order:back,$(of 2150 2),$(ok 2200 space),$(od 2300 3),@after:2700:file.exit,@after:3200:toolbar.pick:project.exit_skip" 20
+expect_not ord-no-panic "$V1_OUT/wt-ord.stderr" "panicked"
+ofo() { sed -n 's/^focus=\([^ ]*\) focused=\(.*\)/\1 \2/p' "$V1_OUT/wt-ord-$1.txt" 2>/dev/null; }
+osel() { sed -n 's/^>\(\[.\]\).*/\1/p' "$V1_OUT/wt-ord-d$1.txt" 2>/dev/null | head -1; }
+expect_eq ord-opens-on-list "$(ofo 0)" "list 1"
+expect_eq ord-space-before-tab-toggles "$(osel 0)$(osel 1)" "[x][ ]"
+expect_eq ord-tab-goes-to-first-button "$(ofo 1)" "up 1"
+expect_eq ord-space-on-button-leaves-check "$(osel 2)" "[ ]"
+expect_eq ord-shift-tab-back-to-list "$(ofo 2)" "list 1"
+expect_eq ord-space-on-list-toggles-again "$(osel 3)" "[x]"
+c="order.open:project.exclude,$(of 1500 f0)"; t=1600
+for i in 1 2 3 4 5 6 7; do c="$c,@after:$t:win.tab:order,$(of $((t + 50)) f$i)"; t=$((t + 150)); done
+v1_gui wt-ordf "$c,@after:3000:file.exit,@after:3500:toolbar.pick:project.exit_skip" 20
+expect_not ordf-no-panic "$V1_OUT/wt-ordf.stderr" "panicked"
+expect_eq ordf-cycle "$(for i in 0 1 2 3 4 5 6 7; do ofo f$i; done | tr '\n' ' ')" "input 1 up 1 down 1 add 1 remove 1 reset 1 list 1 input 1 "
 # 접속 폼 첫 포커스 = 보이는 칸(f6245fad · 파일 기반 방언 = Database · 12-10 · 종전 = 숨은 host 칸)
 expect_eq conn-first-focus-visible "$(sed -n 's/^focus=\([^ ]*\).*/\1/p' "$V1_OUT/wt-conn-f0.txt" 2>/dev/null)" "database"
 # 기동 명령 `tx.log`(툴바 버튼 · 키맵과 같은 id)도 트랜잭션 로그 창을 연다(12-27 · 종전 = 팝업 픽 묶음 `tx.`이 삼켜 무동작) —

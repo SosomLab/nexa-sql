@@ -150,6 +150,101 @@ impl OrderWin {
         self.spec.is_some_and(|sp| sp.free)
     }
 
+    fn buttons(&mut self) -> [&mut Button; 5] {
+        [
+            &mut self.up,
+            &mut self.down,
+            &mut self.reset,
+            &mut self.add,
+            &mut self.remove,
+        ]
+    }
+
+    fn button_focused(&self) -> bool {
+        [&self.up, &self.down, &self.reset, &self.add, &self.remove]
+            .iter()
+            .any(|b| b.is_focused())
+    }
+
+    /// Tab 이동(T-239 · 12-29): 목록(첫 정지 · 링 없음 = 입력란도 버튼도 포커스가 아닌 상태) + 입력란 · 버튼을 화면 자리 순으로.
+    /// 자유 항목 모드가 아니면 입력란 · 추가 · 삭제는 정지가 아니다.
+    fn tab_focus(&mut self, back: bool) {
+        let free = self.free();
+        let mut list = crate::winhost::ListStop(!self.input.is_focused() && !self.button_focused());
+        let mut stops: Vec<(Rect, &mut dyn crate::winhost::TabStop)> = vec![
+            (self.list, &mut list),
+            (self.up.bounds(), &mut self.up),
+            (self.down.bounds(), &mut self.down),
+            (self.reset.bounds(), &mut self.reset),
+        ];
+        if free {
+            stops.push((self.input.bounds(), &mut self.input));
+            stops.push((self.add.bounds(), &mut self.add));
+            stops.push((self.remove.bounds(), &mut self.remove));
+        }
+        stops.sort_by_key(|(r, _)| (r.x, r.y));
+        let mut order: Vec<&mut dyn crate::winhost::TabStop> =
+            stops.into_iter().map(|(_, s)| s).collect();
+        crate::winhost::tab_cycle(&mut order, back);
+    }
+
+    /// 포커스된 버튼의 Enter/Space → 그 버튼의 동작.
+    fn press_button(&mut self, key: nexa_ctl::Key) -> OrderWinAction {
+        crate::winhost::focused_button_key(&mut self.buttons(), key);
+        self.redraw();
+        if self.free() {
+            if self.add.take_clicked() {
+                let s = self.input.display_text();
+                return self.add_item(&s);
+            }
+            if self.remove.take_clicked() {
+                return self.remove_sel();
+            }
+        }
+        if self.up.take_clicked() {
+            return self.move_sel(false);
+        }
+        if self.down.take_clicked() {
+            return self.move_sel(true);
+        }
+        if self.reset.take_clicked() {
+            return self.reset_all();
+        }
+        OrderWinAction::None
+    }
+
+    /// 자체 시험(T-239): Tab 한 번 · 키 한 번(`space` · `enter` — 키 처리와 같은 갈래) · 포커스 한 줄.
+    pub(crate) fn test_tab(&mut self, back: bool) {
+        self.tab_focus(back);
+    }
+
+    pub(crate) fn test_key(&mut self, what: &str) -> OrderWinAction {
+        let key = match what {
+            "space" => nexa_ctl::Key::Space,
+            "enter" => nexa_ctl::Key::Enter,
+            _ => return OrderWinAction::None,
+        };
+        if self.button_focused() {
+            return self.press_button(key);
+        }
+        if self.input.is_focused() || key != nexa_ctl::Key::Space {
+            return OrderWinAction::None;
+        }
+        self.toggle(self.sel)
+    }
+
+    pub(crate) fn focus_dump(&self) -> String {
+        crate::input::focus_line(&[
+            ("list", !self.input.is_focused() && !self.button_focused()),
+            ("input", self.input.is_focused()),
+            ("up", self.up.is_focused()),
+            ("down", self.down.is_focused()),
+            ("reset", self.reset.is_focused()),
+            ("add", self.add.is_focused()),
+            ("remove", self.remove.is_focused()),
+        ])
+    }
+
     /// 자유 항목 추가(입력란/기동 명령) — 다듬은 이름 · 빈 글·중복은 무시 · 새 행 선택 · 입력란 비움. 돌려주는 값 = 바뀌었으면 `Changed`.
     pub(crate) fn add_item(&mut self, name: &str) -> OrderWinAction {
         if !self.free() {
@@ -543,6 +638,10 @@ impl OrderWin {
                 let p = Point { x, y };
                 let up = *state == ElementState::Released;
                 if up {
+                    // 버튼 포커스는 Tab 으로만(마우스를 쓴 뒤 키는 목록/입력란으로 · 링은 창에 하나 이하 · T-239).
+                    for b in self.buttons() {
+                        b.set_focused(false);
+                    }
                     self.drag = None;
                 } else if let Some(i) = self.row_at(x, y) {
                     self.sel = i;
@@ -633,6 +732,11 @@ impl OrderWin {
             WindowEvent::KeyboardInput { event: kev, .. }
                 if kev.state == ElementState::Pressed && self.free() && self.input.is_focused() =>
             {
+                if matches!(kev.logical_key.as_ref(), Key::Named(NamedKey::Tab)) {
+                    self.tab_focus(self.shift);
+                    self.redraw();
+                    return OrderWinAction::None;
+                }
                 // 입력란에 포커스: Enter = 추가 · Esc = 글이 있으면 비우기, 없으면 닫기 · 그 밖 = 글자/편집 키.
                 match kev.logical_key.as_ref() {
                     Key::Named(NamedKey::Enter) => {
@@ -673,6 +777,22 @@ impl OrderWin {
             }
             WindowEvent::KeyboardInput { event: kev, .. } if kev.state == ElementState::Pressed => {
                 match kev.logical_key.as_ref() {
+                    // Tab · Shift+Tab = 목록 → 입력란 → 버튼(화면 자리 순) · 버튼에 포커스면 Enter/Space = 그 버튼,
+                    //   그 밖의 목록 키는 쉰다(Esc 는 그대로) · 목록에 포커스(= 처음 상태)면 아래 종전 갈래 그대로(T-239).
+                    Key::Named(NamedKey::Tab) => {
+                        self.tab_focus(self.shift);
+                        self.redraw();
+                        OrderWinAction::None
+                    }
+                    Key::Named(NamedKey::Enter) if self.button_focused() => {
+                        self.press_button(nexa_ctl::Key::Enter)
+                    }
+                    Key::Named(NamedKey::Space) if self.button_focused() => {
+                        self.press_button(nexa_ctl::Key::Space)
+                    }
+                    k if self.button_focused() && !matches!(k, Key::Named(NamedKey::Escape)) => {
+                        OrderWinAction::None
+                    }
                     Key::Named(NamedKey::Delete) if self.free() => self.remove_sel(),
                     Key::Named(NamedKey::Escape) => {
                         // 끌기 중 = 끌기 전으로 되돌림 · 아니면 닫기.

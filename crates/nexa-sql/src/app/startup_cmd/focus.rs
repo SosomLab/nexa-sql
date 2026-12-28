@@ -59,6 +59,7 @@ impl App {
                 "driver" => self.driver_win.test_tab(back),
                 "colors" => self.colors_win.test_tab(back),
                 "sqlprev" => self.sqlprev_win.test_tab(back),
+                "order" => self.order_win.test_tab(back),
                 "profvars" => self.profvars_win.test_tab(back),
                 "pathvars" => self.pathvars_win.test_tab(back),
                 other => self.sess.status = format!("win.tab: unknown window {other}"),
@@ -76,6 +77,14 @@ impl App {
                             crate::driver_win::DriverWinAction::None
                         );
                         format!("win.key driver {key} action={}", !none)
+                    }
+                    "order" => {
+                        let a = self.order_win.test_key(key.trim());
+                        let changed = matches!(a, crate::order_win::OrderWinAction::Changed { .. });
+                        if let crate::order_win::OrderWinAction::Changed { key, value } = a {
+                            self.order_changed(key, &value);
+                        }
+                        format!("win.key order {key} changed={changed}")
                     }
                     other => format!("win.key: unknown window {other}"),
                 };
@@ -95,6 +104,7 @@ impl App {
                     "driver" => self.driver_win.focus_dump(),
                     "colors" => self.colors_win.focus_dump(),
                     "sqlprev" => self.sqlprev_win.focus_dump(),
+                    "order" => self.order_win.focus_dump(),
                     "profvars" => self.profvars_win.focus_dump(),
                     "pathvars" => self.pathvars_win.focus_dump(),
                     other => format!("unknown window {other}\n"),
