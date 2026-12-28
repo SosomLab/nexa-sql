@@ -2,6 +2,9 @@
 
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
+> ★ **12-29 아침 마감 · 야간 묶음 1~4 · 다음 세션 시작점**([journal 12-29](journal/2026-12-29.md) §1~§9) = 공개 판 그대로 **v0.15.2** · **미push** nexa-ui 3건(`c7e704e..9cf0fca` = bf03a35 · 81fb345 · 9cf0fca) · nexa-sql `afe52ab6` 뒤(목록 = journal 12-29 §9) · 직전 push 의 **nexa-sql check(macos) = 러너 미배정으로 미판정 그대로**(재실행 4) · 끝난 것 = T-588 ⓐ ⓑ ⓔ 재현 → 수정(탭이 든 긴 줄 좌표 · 탭 설정 변경 · 미니맵 열쇠) · 긴 줄 끝 한 타 되먹임 수정(9cf0fca — **잠김은 풀린 것으로 보이나 확정은 아님** · 표본 18회 중 2묶음 이상 머문 회차 0) · 두 판 번갈아 재기 `scripts/perf-ab.sh` · T-246 워커 장면 둘 · T-257 툴팁 둘 · T-96 Goto 접속 표시 · T-209 "보이는 서버만" 토글 · T-247 ✅ · T-239 2단계(Tab 부품 + 창 열 · V1 win-tab 87/0)
+> - **이어 받을 것** = nexa-sql macOS check 재실행 · push(사용자 요청 때) · 사용자 결정 대기 7(`target/todo-remain/summary-1229.md` ②) · **새로 생긴 볼 거리**: T-209 토글을 누른 뒤 포커스 점선(포커스 링 규칙에 걸리는지) · "설명 포함" 토글은 누를 때 설정을 저장하지 않음(새 토글만 저장) · 경로 변수 · 프로필 변수 창이 `all_windows` 에 없음(투명도 · 함께 올리기) · `ui.toast_alpha` 종속이 잠길 일 없음 · T-239 남은 창(import · findobj · conn = 설계) · T-109 재현됨(가운뎃점 GDI 2×1) · T-555 남은 것(32 MB 열기 재측정 · 사용자 실기) · 확인 못 한 화면 모양(T-96 · T-257) · 아래 "12-28 밤"의 이어 받을 것은 그대로
+>
 > ★ **12-28 밤 · 실기 점검 세 묶음 · 긴 줄 끝 조합 수정 · 둘째 push · 다음 세션 시작점**([journal 12-28](journal/2026-12-28.md) §21 · §22) = 공개 판 그대로 **v0.15.2** · **push ✓** nexa-ui `8e5dd13..c7e704e` · nexa-sql `5741aa78..afe52ab6` · CI = nexa-ui 3-OS success(macOS 재실행 1) · nexa-sql windows · ubuntu · gui · deny · integration success · **nexa-sql check(macos) 미판정**(러너 미배정으로 cancelled 5회(재실행 4) · 코드 실패 아님 · 실행 52323680520 을 한 번 더 `gh run rerun --failed`) · 끝난 것 = 보이는 창 실기 6항목 · AI 프로필 전환 안내를 보낸 대화에도(f2c6bc09 · V1 `ai-profile-switch`) · OS 입력 주입 실기(사용자 승인 · 한글 조합 · 리사이즈) · 보기보다 긴 줄 끝에서 조합 글 · 캐럿이 안 보이던 것 고침(nexa-ui 012c72e · T-555 이전부터 있던 결함)
 > - **이어 받을 것** = nexa-sql macOS check 재실행 결과 · 사용자 결정 T-589(편집기 조합 밑줄을 둘지) · T-590(주 창 최소 폭 · 상태줄 겹침) · T-591(배율 1.5 실제 창 · 수정 뒤 입력 재실기 = 승인 때만) · 아래 "12-28 낮"의 이어 받을 것은 그대로
 >
