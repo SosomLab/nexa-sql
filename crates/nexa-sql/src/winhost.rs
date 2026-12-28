@@ -94,3 +94,124 @@ pub(crate) fn table_frame(
     dc.fill_rect(Rect::new(table.x, table.y, 1, table.h), th.border);
     dc.fill_rect(Rect::new(table.right() - 1, table.y, 1, table.h), th.border);
 }
+
+/// 보조 창의 Tab 이동(T-239) — `stops`(화면 순서 · 입력 칸과 버튼) 가운데 **보이고 활성인 칸**만 돌아 다음 칸 하나에만
+/// 포커스를 준다(포커스 링은 창에 하나). 돌려주는 값 = 포커스를 받은 칸의 `stops` 인덱스 · 옮길 칸이 없으면 `None`(그대로).
+/// 떠나는 입력 칸의 조합 글자 걷기 · 옮겨 간 칸의 전체 선택 같은 창별 뒷일은 부른 쪽이 한다.
+pub(crate) fn tab_cycle(stops: &mut [&mut dyn TabStop], back: bool) -> Option<usize> {
+    let live: Vec<usize> = stops
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.tab_live())
+        .map(|(i, _)| i)
+        .collect();
+    let cur = live.iter().position(|&i| stops[i].tab_on());
+    let next = live[nexa_ctl::focus::tab_next(cur, live.len(), back)?];
+    for (i, c) in stops.iter_mut().enumerate() {
+        c.tab_set(i == next);
+    }
+    Some(next)
+}
+
+/// [`tab_cycle`]이 보는 칸 — nexa-ctl 컨트롤이면 전부 된다(`Control`은 `dyn`으로 못 써서 세 가지만 뽑은 얇은 포트).
+pub(crate) trait TabStop {
+    /// 지금 Tab 으로 갈 수 있는가(활성 + 자리를 받음).
+    fn tab_live(&self) -> bool;
+    fn tab_on(&self) -> bool;
+    fn tab_set(&mut self, on: bool);
+}
+
+impl<T: nexa_ctl::Control> TabStop for T {
+    fn tab_live(&self) -> bool {
+        let b = self.bounds();
+        self.is_enabled() && b.x >= 0 && b.w > 0 && b.h > 0
+    }
+    fn tab_on(&self) -> bool {
+        self.is_focused()
+    }
+    fn tab_set(&mut self, on: bool) {
+        self.set_focused(on);
+    }
+}
+
+/// 포커스된 버튼이 있으면 Enter/Space 를 그 버튼에 준다(T-239 · 버튼이 스스로 클릭으로 바꾼다 → 창은 `take_clicked` 로 읽는다).
+/// 돌려주는 값 = 버튼이 받았는가(거짓이면 창의 기본 Enter 등 종전 처리로).
+pub(crate) fn focused_button_key(
+    buttons: &mut [&mut nexa_ctl::Button],
+    key: nexa_ctl::Key,
+) -> bool {
+    use nexa_ctl::{Control, Widget};
+    let mut inv = nexa_ctl::Invalidations::default();
+    for b in buttons.iter_mut() {
+        if b.is_focused() && b.is_enabled() {
+            b.on_event(
+                &nexa_ctl::InputEvent::Key {
+                    key,
+                    shift: false,
+                    primary: false,
+                },
+                &mut inv,
+            );
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tab_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::{focused_button_key, tab_cycle};
+    use nexa_ctl::geom::Rect;
+    use nexa_ctl::{Button, Control, Invalidations, Key, TextBox, Widget};
+
+    fn three() -> (TextBox, Button, Button) {
+        let mut inv = Invalidations::default();
+        let mut tb = TextBox::new("");
+        let mut a = Button::new("A");
+        let mut b = Button::new("B");
+        tb.set_bounds(Rect::new(0, 0, 100, 20), &mut inv);
+        a.set_bounds(Rect::new(0, 30, 40, 20), &mut inv);
+        b.set_bounds(Rect::new(50, 30, 40, 20), &mut inv);
+        (tb, a, b)
+    }
+
+    fn on(tb: &TextBox, a: &Button, b: &Button) -> [bool; 3] {
+        [tb.is_focused(), a.is_focused(), b.is_focused()]
+    }
+
+    #[test]
+    fn tab_cycle_moves_one_ring_and_wraps_both_ways() {
+        let (mut tb, mut a, mut b) = three();
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            seen.push(tab_cycle(&mut [&mut tb, &mut a, &mut b], false));
+            assert_eq!(on(&tb, &a, &b).iter().filter(|f| **f).count(), 1);
+        }
+        assert_eq!(seen, [Some(0), Some(1), Some(2), Some(0)]);
+        assert_eq!(tab_cycle(&mut [&mut tb, &mut a, &mut b], true), Some(2));
+        assert_eq!(on(&tb, &a, &b), [false, false, true]);
+    }
+
+    #[test]
+    fn tab_cycle_skips_disabled_and_unplaced_stops() {
+        let (mut tb, mut a, mut b) = three();
+        a.set_enabled(false);
+        tb.set_focused(true);
+        assert_eq!(tab_cycle(&mut [&mut tb, &mut a, &mut b], false), Some(2));
+        // 자리를 못 받은 칸(폭 0)은 건너뛴다 · 남은 칸이 없으면 그대로.
+        let mut c = Button::new("C");
+        assert_eq!(tab_cycle(&mut [&mut c], false), None);
+        assert!(!c.is_focused());
+    }
+
+    #[test]
+    fn focused_button_takes_enter_and_space_only_when_focused() {
+        let (_tb, mut a, mut b) = three();
+        assert!(!focused_button_key(&mut [&mut a, &mut b], Key::Enter));
+        b.set_focused(true);
+        assert!(focused_button_key(&mut [&mut a, &mut b], Key::Space));
+        assert!(b.take_clicked());
+        assert!(!a.take_clicked());
+    }
+}
