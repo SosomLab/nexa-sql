@@ -178,7 +178,7 @@ main.rs에 남은 것: `App` 구조체와 생성 · `layout` · `redraw`/`tmark`
 **손대지 않은 것과 이유**
 
 - `menu_action`(544줄): 이미 명령 id → 동작의 평평한 분배표. 길이 = 명령 수 · 쪼개면 명령 찾는 자리만 는다.
-- `worker::spawn`(1,040줄): DB 작업 스레드 · 지역 상태를 분기들이 공유 · 데이터 보호 불변식(87 §14)이 지나는 길. `WorkerState` 구조체 + 명령별 처리 메서드가 맞는 모양이나, **CI integration(실서버 4종) 초록을 보며** 할 일(§8).
+- `worker::spawn`(1,040줄): DB 작업 스레드 · 지역 상태를 분기들이 공유 · 데이터 보호 불변식(87 §14)이 지나는 길. `WorkerState` 구조체 + 명령별 처리 메서드가 맞는 모양이나, **CI integration(실서버 4종) 초록을 보며** 할 일(§8). → **12-28 함(T-246)**: 그사이 1,608줄로 자란 것을 `WorkerState` · `WorkerIo` + 갈래마다 `cmd_*` 함수로 옮겨 `spawn` 402줄(순수 이동 · journal 12-28 §19).
 - 위젯 트레이트 상용구(`bounds`/`set_bounds` — 라디오·스위치·트리): 매크로로 감추면 읽기 어려워진다.
 - OS별 판(`coretext.rs` ↔ `gdi.rs`)·층 경계를 넘는 판(nsql-core `hangul` ↔ nexa-ctl `hangul` — nsql-core 의존 0 규칙)은 의도된 복제.
 - 목적 있는 시험 자산: `scripts/` 탐침·E2E·누수 주기(입력 주입을 쓰는 옛 탐침 `win-badge-probe.ps1`·`memcycle.ps1` 포함 — 사용자 부재 때만), 자체 시험 기동 명령, 지난 기능 점검 결과 폴더.
