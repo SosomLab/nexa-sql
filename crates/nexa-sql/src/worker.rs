@@ -866,6 +866,891 @@ impl Handle {
     }
 }
 
+/// 워커 스레드가 명령 사이에 이어 드는 상태(T-246) — 스레드 **안에서** 만든다(`Runner`의 여는 함수 · 해석기가 `Send`가 아니다).
+/// 갈래 함수(`cmd_*` · T-246)는 머리에서 쓰는 필드만 풀어 받는다(필드끼리는 서로 다른 `&mut`).
+struct WorkerState {
+    runner: Runner,
+    active_spec: Option<ConnectSpec>,
+    active_ep: Option<(String, u16)>,
+    suspect: bool,
+    last_ok: std::time::Instant,
+    broken_told: bool,
+}
+
+/// 워커 스레드의 채널 · 깃발 묶음(T-246 · 참조만) — 갈래 함수가 머리에서 쓰는 것만 풀어 받는다.
+#[derive(Clone, Copy)]
+struct WorkerIo<'a> {
+    ctx_tx: &'a mpsc::Sender<ConnOutcome>,
+    dtx: &'a mpsc::Sender<Option<String>>,
+    input_rx: &'a mpsc::Receiver<InputReply>,
+    cancel_flag: &'a Arc<AtomicBool>,
+    cancel_slot: &'a Arc<Mutex<Option<Arc<dyn nsql_core::CancelHandle>>>>,
+    run_seq: &'a Arc<std::sync::atomic::AtomicU64>,
+    id_stale: &'a std::rc::Rc<std::cell::Cell<bool>>,
+    wake_now: &'a dyn Fn(),
+    default_dialect: Dialect,
+}
+
+// 끝점 = host/port · ODBC는 접속 문자열에서(`ConnectSpec::endpoint` · 10-23).
+//   ★ SSH 터널 접속은 직접 찌르지 않는다(`direct_endpoint` · 서버가 배스천 뒤 = 직접 닿지 않는 것이 정상 · T-345).
+fn endpoint(spec: &ConnectSpec) -> Option<(String, u16)> {
+    spec.direct_endpoint()
+}
+
+// ★ 동작 직전 생존 판정(docs/53 §3): ① UI가 요청했거나(신호등 ≠ 초록) ② 직전 접속성 오류 ③ 드라이버가 끊김을 안다(`is_alive`)
+//   ④ 마지막 성공 뒤 `probe.stale_secs` 지남 → 호스트:포트 TCP 판정(SYN 1 · `probe.timeout_ms`). 죽었으면 Broken + 오류(막힘 0).
+//   살아 있고 ②③이면(설정) 같은 스펙으로 재접속. 반환 = 진행해도 되는가.
+#[allow(clippy::too_many_arguments)]
+fn ensure_alive(
+    runner: &mut Runner,
+    active_spec: &Option<ConnectSpec>,
+    active_ep: &Option<(String, u16)>,
+    suspect: &mut bool,
+    last_ok: &mut std::time::Instant,
+    broken_told: &mut bool,
+    preflight: Option<Duration>,
+    allow_reconnect: bool,
+    ctx_tx: &mpsc::Sender<ConnOutcome>,
+    emit: &mut dyn FnMut(RunEvent),
+) -> Result<(), String> {
+    let (timeout, stale, auto) = liveness_settings();
+    let dead_hint = runner.session.as_ref().is_some_and(|s| !s.is_alive());
+    let stale_now = stale.as_secs() > 0 && last_ok.elapsed() >= stale;
+    let plan = crate::sessions::live_plan(
+        preflight.is_some(),
+        *suspect,
+        dead_hint,
+        stale_now,
+        allow_reconnect,
+        auto,
+    );
+    let timeout = preflight.unwrap_or(timeout);
+    if let (true, Some((host, port))) = (plan.probe, active_ep.as_ref()) {
+        let t = std::time::Instant::now();
+        if probe::probe_once(host, *port, timeout, false, probe::DEFAULT_DNS_TTL)
+            != probe::Outcome::Up
+        {
+            let ep = format!("{host}:{port}");
+            let ms = t.elapsed().as_millis().to_string();
+            let m = tf(Msg::ErrServerUnreachable, &[&ep, &ms]);
+            *suspect = true;
+            if !*broken_told {
+                *broken_told = true;
+                let _ = ctx_tx.send(ConnOutcome::Broken {
+                    reason: m.clone(),
+                    endpoint: true,
+                });
+            }
+            return Err(m);
+        }
+    }
+    if plan.reconnect {
+        // 재접속할 사양이 없으면 "회복"으로 넘기지 않는다(죽은 접속에 쿼리를 보내 DPI-1010이 나던 자리 · 10-09).
+        if active_spec.is_none() && runner.session.as_ref().is_some_and(|s| !s.is_alive()) {
+            let m = t(Msg::StReconnectNoSpec).to_string();
+            *suspect = true;
+            if !*broken_told {
+                *broken_told = true;
+                let _ = ctx_tx.send(ConnOutcome::Broken {
+                    reason: m.clone(),
+                    endpoint: false,
+                });
+            }
+            return Err(m);
+        }
+        if let Some(spec) = active_spec.clone() {
+            emit(RunEvent::Message(tf(
+                Msg::StReconnecting,
+                &[&spec.redacted()],
+            )));
+            let mut failed = false;
+            let ok = runner.connect(&spec, &mut |e: RunEvent| {
+                if matches!(e, RunEvent::Error { .. }) {
+                    failed = true;
+                }
+                emit(e);
+            });
+            if !ok || failed {
+                *suspect = true;
+                if !*broken_told {
+                    *broken_told = true;
+                    let _ = ctx_tx.send(ConnOutcome::Broken {
+                        reason: tf(Msg::StReconnecting, &[&spec.redacted()]),
+                        endpoint: false,
+                    });
+                }
+                return Err(String::new());
+            }
+            *suspect = false;
+        }
+    }
+    if *broken_told {
+        *broken_told = false;
+        let _ = ctx_tx.send(ConnOutcome::Alive);
+    }
+    *last_ok = std::time::Instant::now();
+    Ok(())
+}
+
+fn cmd_explain(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    stmt: String,
+    analyze: bool,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+    } = st;
+    let WorkerIo {
+        ctx_tx,
+        dtx,
+        wake_now,
+        ..
+    } = *io;
+    apply_fetch_settings(runner);
+    if let Err(m) = ensure_alive(
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+        None,
+        true,
+        ctx_tx,
+        emit,
+    ) {
+        if !m.is_empty() {
+            emit(err(m));
+        }
+        let _ = dtx.send(Some(tf(Msg::WkErrors, &["1"])));
+        wake_now();
+        return true;
+    }
+    let mut conn_err = false;
+    let t0 = std::time::Instant::now();
+    emit(RunEvent::Begin {
+        index: 0,
+        line: 1,
+        summary: if analyze {
+            "EXPLAIN ANALYZE".into()
+        } else {
+            "EXPLAIN".into()
+        },
+        server: true,
+        text: None,
+    });
+    let errs = match runner.explain(&stmt, nsql_script::plan::PlanOptions { analyze }) {
+        Ok(rep) => {
+            for (rs, label) in plan_result_sets(&rep) {
+                emit(RunEvent::ResultSet {
+                    index: 0,
+                    rs,
+                    elapsed: t0.elapsed(),
+                    more: false,
+                    label: Some(label),
+                });
+            }
+            emit(RunEvent::Done {
+                index: 0,
+                rows_affected: None,
+                elapsed: t0.elapsed(),
+                delivery: String::new(),
+            });
+            0
+        }
+        Err(error) => {
+            conn_err |= probe::is_connection_error(error.code, &error.message);
+            emit(RunEvent::Error {
+                index: 0,
+                line: 1,
+                error,
+            });
+            1
+        }
+    };
+    *suspect = conn_err;
+    if !conn_err {
+        *last_ok = std::time::Instant::now();
+    }
+    let _ = dtx.send(if errs > 0 {
+        Some(tf(Msg::WkErrors, &[&errs.to_string()]))
+    } else {
+        None
+    });
+    wake_now();
+    true
+}
+
+fn cmd_count(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    key: u64,
+    sql: String,
+    pin: Option<std::sync::Arc<nsql_run::RequeryPin>>,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+    } = st;
+    let WorkerIo {
+        ctx_tx, wake_now, ..
+    } = *io;
+    runner.pin_requery(pin);
+    let alive = ensure_alive(
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+        None,
+        true,
+        ctx_tx,
+        emit,
+    );
+    let result = match (alive, runner.dialect()) {
+        (Err(m), _) => Err(if m.is_empty() {
+            t(Msg::ExpNotConnected).to_string()
+        } else {
+            m
+        }),
+        (Ok(()), None) => Err(t(Msg::ExpNotConnected).to_string()),
+        (Ok(()), Some(_)) => runner.count(&sql).map(|(n, _)| n).map_err(|e| e.message),
+    };
+    let _ = ctx_tx.send(ConnOutcome::Count { key, result });
+    wake_now();
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_distinct(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    key: u64,
+    col: usize,
+    sql: String,
+    max: usize,
+    pin: Option<std::sync::Arc<nsql_run::RequeryPin>>,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+    } = st;
+    let WorkerIo {
+        ctx_tx, wake_now, ..
+    } = *io;
+    runner.pin_requery(pin);
+    let alive = ensure_alive(
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+        None,
+        true,
+        ctx_tx,
+        emit,
+    );
+    let result = match (alive, runner.dialect()) {
+        (Err(m), _) => Err(if m.is_empty() {
+            t(Msg::ExpNotConnected).to_string()
+        } else {
+            m
+        }),
+        (Ok(()), None) => Err(t(Msg::ExpNotConnected).to_string()),
+        (Ok(()), Some(_)) => runner
+            .fetch_offset(&sql, 0, max.max(1))
+            .map(|(rs, more, _)| (rs, more))
+            .map_err(|e| e.message),
+    };
+    let _ = ctx_tx.send(ConnOutcome::Distinct { key, col, result });
+    wake_now();
+    true
+}
+
+fn cmd_keys(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    key: String,
+    schema: Option<String>,
+    table: String,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+    } = st;
+    let WorkerIo {
+        ctx_tx, wake_now, ..
+    } = *io;
+    let alive = ensure_alive(
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+        None,
+        true,
+        ctx_tx,
+        emit,
+    );
+    let info = alive.ok().and(runner.session.as_mut()).and_then(|s| {
+        let schema = schema.or_else(|| nsql_catalog::current_schema(s.as_mut()).ok())?;
+        let mut info = nsql_catalog::keys(s.as_mut(), &schema, &table).ok()?;
+        // T-537: 생성 컬럼(서버가 채운다)도 같은 답에 — 그리드가 그 칸을 잠근다(실패 = 빈 목록 = 종전대로).
+        info.generated = nsql_catalog::generated_columns(s.as_mut(), &schema, &table);
+        Some(info)
+    });
+    let _ = ctx_tx.send(ConnOutcome::Keys(key, info));
+    wake_now();
+    true
+}
+
+fn cmd_rebuild(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    script: nsql_run::rebuild::RebuildScript,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+    } = st;
+    let WorkerIo {
+        ctx_tx, wake_now, ..
+    } = *io;
+    let alive = ensure_alive(
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+        None,
+        true,
+        ctx_tx,
+        emit,
+    );
+    let rep = match alive {
+        Ok(()) => runner.sqlite_rebuild(&script),
+        // 접속을 되살리지 못했다 = 아무것도 보내지 않았다.
+        Err(m) => nsql_run::rebuild::RebuildReport {
+            fail: Some(nsql_run::rebuild::RebuildFail::Statement {
+                step: "connect",
+                message: m,
+            }),
+            ..Default::default()
+        },
+    };
+    let _ = ctx_tx.send(ConnOutcome::Rebuilt { rep });
+    wake_now();
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_apply(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    key: u64,
+    stmts: Vec<nsql_run::ApplyStmt>,
+    pre: Vec<nsql_run::ApplyPre>,
+    refetch: Vec<nsql_core::ExecRequest>,
+    refetch_batches: Vec<(nsql_core::ExecRequest, usize)>,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+    } = st;
+    let WorkerIo {
+        ctx_tx, wake_now, ..
+    } = *io;
+    let alive = ensure_alive(
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+        None,
+        true,
+        ctx_tx,
+        emit,
+    );
+    let rep = match alive {
+        Ok(()) => runner.apply_changes_pre(&pre, &stmts),
+        Err(m) => nsql_run::ApplyReport {
+            total: stmts.len(),
+            error: Some(nsql_run::ApplyError {
+                index: 0,
+                phase: nsql_run::ApplyPhase::Begin,
+                message: m,
+                label: String::new(),
+            }),
+            ..Default::default()
+        },
+    };
+    let refetched: Vec<Result<nsql_core::ResultSet, String>> =
+        if rep.error.is_none() && rep.done > 0 {
+            // ★ 묶음 먼저(T-182 · 조각마다 한 왕복): 조각 하나라도 오류·순번 불명·수 불일치면 버리고
+            //   종전대로 행마다 읽는다(읽기뿐이라 다시 읽어도 해가 없다). 행 상한 = 행마다 2(중복 탐지) + 1.
+            let batched: Option<Vec<Result<nsql_core::ResultSet, String>>> = (!refetch_batches
+                .is_empty()
+                && refetch_batches.iter().map(|(_, n)| n).sum::<usize>() == refetch.len())
+            .then(|| {
+                let mut all = Vec::with_capacity(refetch.len());
+                for (req, n) in &refetch_batches {
+                    let rs = runner.query_req_once(req, n * 2 + 1).ok()?.0;
+                    all.extend(
+                        crate::gridedit_sql::split_tagged(rs, *n)?
+                            .into_iter()
+                            .map(Ok),
+                    );
+                }
+                Some(all)
+            })
+            .flatten();
+            batched.unwrap_or_else(|| {
+                refetch
+                    .iter()
+                    .map(|req| {
+                        runner
+                            .query_req_once(req, 2)
+                            .map(|(rs, _, _)| rs)
+                            .map_err(|e| e.message)
+                    })
+                    .collect()
+            })
+        } else {
+            Vec::new()
+        };
+    let _ = ctx_tx.send(ConnOutcome::Applied {
+        key,
+        rep,
+        refetched,
+    });
+    wake_now();
+    true
+}
+
+fn cmd_import(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    key: u64,
+    path: std::path::PathBuf,
+    spec: nsql_run::bulk::ImportSpec,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+    } = st;
+    let WorkerIo {
+        ctx_tx, wake_now, ..
+    } = *io;
+    let alive = ensure_alive(
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+        None,
+        true,
+        ctx_tx,
+        emit,
+    );
+    let result = match alive {
+        Err(m) => Err(m),
+        Ok(()) => {
+            let mut last = std::time::Instant::now() - Duration::from_secs(1);
+            let tx2 = ctx_tx.clone();
+            let mut progress = |rows: u64, el: Duration| {
+                if last.elapsed() >= Duration::from_millis(200) {
+                    last = std::time::Instant::now();
+                    let _ = tx2.send(ConnOutcome::ImportProgress {
+                        key,
+                        rows,
+                        secs: el.as_secs_f64(),
+                    });
+                    wake_now();
+                }
+            };
+            runner.close_cursor();
+            runner.import_file(&path.to_string_lossy(), &spec, &mut progress)
+        }
+    };
+    let _ = ctx_tx.send(ConnOutcome::ImportDone { key, result });
+    wake_now();
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_export_stream(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    key: u64,
+    sql: String,
+    path: std::path::PathBuf,
+    format: nsql_io::Format,
+    null: String,
+    cancel: Arc<AtomicBool>,
+    pin: Option<std::sync::Arc<nsql_run::RequeryPin>>,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+    } = st;
+    let WorkerIo {
+        ctx_tx, wake_now, ..
+    } = *io;
+    runner.pin_requery(pin);
+    let alive = ensure_alive(
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+        None,
+        true,
+        ctx_tx,
+        emit,
+    );
+    let t0 = std::time::Instant::now();
+    let result: Result<(u64, f64), String> = match alive {
+        Err(m) => Err(m),
+        Ok(()) => (|| {
+            let file = std::fs::File::create(&path)
+                .map_err(|e| format!("{}: {e}", path.to_string_lossy()))?;
+            let mut out = std::io::BufWriter::new(file);
+            let dialect = runner.engine.dialect;
+            let mut writer = nsql_io::StreamWriter::new(format, dialect, &null);
+            let mut write_err: Option<String> = None;
+            let mut last = std::time::Instant::now() - Duration::from_secs(1);
+            let tx2 = ctx_tx.clone();
+            runner.close_cursor();
+            let streamed = runner.export_stream(&sql, &mut |rs| {
+                if cancel.load(Ordering::Relaxed) {
+                    return false;
+                }
+                match writer.write_batch(&mut out, rs) {
+                    Ok(()) => {
+                        if last.elapsed() >= Duration::from_millis(200) {
+                            last = std::time::Instant::now();
+                            let _ = tx2.send(ConnOutcome::ExportProgress {
+                                key,
+                                rows: writer.rows(),
+                                secs: t0.elapsed().as_secs_f64(),
+                            });
+                            wake_now();
+                        }
+                        true
+                    }
+                    Err(e) => {
+                        write_err = Some(e.to_string());
+                        false
+                    }
+                }
+            });
+            if let Err(e) = writer.finish(&mut out) {
+                write_err.get_or_insert(e.to_string());
+            }
+            use std::io::Write;
+            let _ = out.flush();
+            match (streamed, write_err) {
+                (Err(e), _) => Err(e.message),
+                (Ok(_), Some(e)) => Err(e),
+                (Ok(_), None) if cancel.load(Ordering::Relaxed) => Err("cancelled".to_string()),
+                (Ok(_), None) => Ok((writer.rows(), t0.elapsed().as_secs_f64())),
+            }
+        })(),
+    };
+    let _ = ctx_tx.send(ConnOutcome::ExportDone { key, path, result });
+    wake_now();
+    true
+}
+
+fn cmd_set_unit(st: &mut WorkerState, emit: &mut dyn FnMut(RunEvent), unit: String) -> bool {
+    let WorkerState { runner, .. } = st;
+    if let Some(s) = runner.session.as_mut() {
+        match s.set_option("schema", &unit) {
+            Ok(()) => emit(RunEvent::DbChanged(unit)),
+            Err(e) => {
+                emit(RunEvent::Warning(format!("⚠ {unit}: {}", e.message)));
+            }
+        }
+    }
+    true
+}
+
+fn cmd_commit_rollback(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    c: Cmd,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+    } = st;
+    let WorkerIo {
+        ctx_tx,
+        dtx,
+        wake_now,
+        ..
+    } = *io;
+    let commit = matches!(c, Cmd::Commit);
+    runner.close_cursor(); // 커밋/롤백 = 커서 닫기(docs/43 D-70)
+                           // 커밋/롤백은 재접속하지 않는다(새 세션엔 그 트랜잭션이 없다) — 죽었으면 바로 오류(막힘 0).
+    let alive = ensure_alive(
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+        None,
+        false,
+        ctx_tx,
+        emit,
+    );
+    let r = match (alive, runner.session.as_mut()) {
+        (Err(m), _) => Err(DbError {
+            code: None,
+            message: if m.is_empty() {
+                t(Msg::ExpNotConnected).to_string()
+            } else {
+                m
+            },
+            position: None,
+        }),
+        (Ok(()), Some(s)) => {
+            if commit {
+                s.commit()
+            } else {
+                s.rollback()
+            }
+        }
+        (Ok(()), None) => Ok(()),
+    };
+    runner.note_tx_ended();
+    match r {
+        Ok(()) => emit(RunEvent::Message(
+            t(if commit {
+                Msg::StCommitted
+            } else {
+                Msg::StRolledBack
+            })
+            .to_string(),
+        )),
+        Err(e) => emit(err(e.message)),
+    }
+    let _ = dtx.send(None);
+    wake_now();
+    true
+}
+
+fn cmd_close_cursor(st: &mut WorkerState) -> bool {
+    let WorkerState { runner, .. } = st;
+    // 커서가 없으면 아무 일도 없다 · 완료 신호·응답을 보내지 않는다(호스트가 busy를 올리지 않았다).
+    runner.close_cursor();
+    true
+}
+
+fn cmd_autocommit(st: &mut WorkerState, on: bool) -> bool {
+    let WorkerState { runner, .. } = st;
+    runner.set_autocommit(on);
+    true
+}
+
+fn cmd_define_mode(st: &mut WorkerState, mode: String) -> bool {
+    let WorkerState { runner, .. } = st;
+    runner.engine.set_define_mode(&mode);
+    true
+}
+
+fn cmd_kill_session(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+) -> bool {
+    let WorkerState {
+        runner, suspect, ..
+    } = st;
+    let WorkerIo { wake_now, .. } = *io;
+    // 접속만 버린다(logoff 없음 = 서버 쪽은 끊긴 것과 같음) · `active_spec`/`active_ep`는 그대로 · 다음 실행 = 의심 → 판정 → 재접속.
+    runner.close_cursor();
+    runner.session = None;
+    *suspect = true;
+    emit(RunEvent::Message(
+        "[test] sess.kill: session dropped (reconnect source kept)".to_string(),
+    ));
+    wake_now();
+    true
+}
+
+fn cmd_disconnect(st: &mut WorkerState, io: &WorkerIo<'_>, emit: &mut dyn FnMut(RunEvent)) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        ..
+    } = st;
+    let WorkerIo {
+        ctx_tx,
+        dtx,
+        wake_now,
+        ..
+    } = *io;
+    runner.close_cursor();
+    if let Some(mut s) = runner.session.take() {
+        let _ = s.commit();
+    }
+    *active_ep = None;
+    *active_spec = None;
+    *suspect = false;
+    emit(RunEvent::Disconnected);
+    let _ = ctx_tx.send(ConnOutcome::Disconnected);
+    let _ = dtx.send(None);
+    wake_now();
+    true
+}
+
+fn cmd_connect(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    target: String,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        ..
+    } = st;
+    let WorkerIo {
+        dtx,
+        wake_now,
+        default_dialect,
+        ..
+    } = *io;
+    match resolve_target(&target, default_dialect) {
+        Ok(spec) => {
+            // 접속 전 빠른 판정(docs/53) — 실행 인자 접속도 같은 규칙.
+            let (timeout, _, _) = liveness_settings();
+            let reachable = match endpoint(&spec) {
+                Some((host, port)) => {
+                    let t = std::time::Instant::now();
+                    let up = probe::probe_once(&host, port, timeout, false, probe::DEFAULT_DNS_TTL)
+                        == probe::Outcome::Up;
+                    if !up {
+                        let ep = format!("{host}:{port}");
+                        let ms = t.elapsed().as_millis().to_string();
+                        emit(err(tf(Msg::ErrServerUnreachable, &[&ep, &ms])));
+                    }
+                    up
+                }
+                None => true,
+            };
+            if reachable && runner.connect(&spec, emit) {
+                *last_ok = std::time::Instant::now();
+                *active_ep = endpoint(&spec);
+                *active_spec = Some(spec);
+                *suspect = false;
+            }
+        }
+        Err(e) => emit(err(e)),
+    }
+    let _ = dtx.send(None);
+    wake_now();
+    true
+}
+
+fn cmd_shared_vars(st: &mut WorkerState, v: Vec<nsql_script::VarState>) -> bool {
+    let WorkerState { runner, .. } = st;
+    runner.engine.vars.set_shared(v);
+    true
+}
+
+fn cmd_global_vars(st: &mut WorkerState, v: Vec<nsql_script::VarState>) -> bool {
+    let WorkerState { runner, .. } = st;
+    runner.engine.vars.set_global(v);
+    true
+}
+
+fn cmd_global_macros(st: &mut WorkerState, v: Vec<(String, String)>) -> bool {
+    let WorkerState { runner, .. } = st;
+    runner
+        .engine
+        .defines
+        .set_layer(nsql_script::MacroLayer::Global, v.into_iter().collect());
+    runner.engine.defines_dirty = true;
+    true
+}
+
+fn cmd_fixed_vars(st: &mut WorkerState, v: Vec<(String, String)>) -> bool {
+    let WorkerState { runner, .. } = st;
+    runner.set_profile_vars(v);
+    true
+}
+
+fn cmd_quit(st: &mut WorkerState) -> bool {
+    let WorkerState { runner, .. } = st;
+    runner.close_cursor();
+    if let Some(s) = runner.session.as_mut() {
+        let _ = s.commit();
+    }
+    false
+}
+
 pub(crate) fn spawn(
     default_dialect: Dialect,
     max_rows: usize,
@@ -1087,109 +1972,27 @@ pub(crate) fn spawn(
                 }
             };
             // 활성 세션의 스펙(같은 서버 판정) · 호스트:포트(빠른 판정용) · 직전 실행이 접속성 오류였는가(다음 실행은 무조건 빠른 판정).
-            let mut active_spec: Option<ConnectSpec> = None;
-            let mut active_ep: Option<(String, u16)> = None;
-            let mut suspect = false;
             // 마지막으로 서버와 성공적으로 주고받은 시각(docs/53 §3-1) · 끊김을 UI에 알렸는가(살아나면 Alive 1회).
-            let mut last_ok = std::time::Instant::now();
-            let mut broken_told = false;
-            // 끝점 = host/port · ODBC는 접속 문자열에서(`ConnectSpec::endpoint` · 10-23).
-            //   ★ SSH 터널 접속은 직접 찌르지 않는다(`direct_endpoint` · 서버가 배스천 뒤 = 직접 닿지 않는 것이 정상 · T-345).
-            let endpoint = |spec: &ConnectSpec| spec.direct_endpoint();
-            // ★ 동작 직전 생존 판정(docs/53 §3): ① UI가 요청했거나(신호등 ≠ 초록) ② 직전 접속성 오류 ③ 드라이버가 끊김을 안다(`is_alive`)
-            //   ④ 마지막 성공 뒤 `probe.stale_secs` 지남 → 호스트:포트 TCP 판정(SYN 1 · `probe.timeout_ms`). 죽었으면 Broken + 오류(막힘 0).
-            //   살아 있고 ②③이면(설정) 같은 스펙으로 재접속. 반환 = 진행해도 되는가.
-            #[allow(clippy::too_many_arguments)]
-            fn ensure_alive(
-                runner: &mut Runner,
-                active_spec: &Option<ConnectSpec>,
-                active_ep: &Option<(String, u16)>,
-                suspect: &mut bool,
-                last_ok: &mut std::time::Instant,
-                broken_told: &mut bool,
-                preflight: Option<Duration>,
-                allow_reconnect: bool,
-                ctx_tx: &mpsc::Sender<ConnOutcome>,
-                emit: &mut dyn FnMut(RunEvent),
-            ) -> Result<(), String> {
-                let (timeout, stale, auto) = liveness_settings();
-                let dead_hint = runner.session.as_ref().is_some_and(|s| !s.is_alive());
-                let stale_now = stale.as_secs() > 0 && last_ok.elapsed() >= stale;
-                let plan = crate::sessions::live_plan(
-                    preflight.is_some(),
-                    *suspect,
-                    dead_hint,
-                    stale_now,
-                    allow_reconnect,
-                    auto,
-                );
-                let timeout = preflight.unwrap_or(timeout);
-                if let (true, Some((host, port))) = (plan.probe, active_ep.as_ref()) {
-                    let t = std::time::Instant::now();
-                    if probe::probe_once(host, *port, timeout, false, probe::DEFAULT_DNS_TTL)
-                        != probe::Outcome::Up
-                    {
-                        let ep = format!("{host}:{port}");
-                        let ms = t.elapsed().as_millis().to_string();
-                        let m = tf(Msg::ErrServerUnreachable, &[&ep, &ms]);
-                        *suspect = true;
-                        if !*broken_told {
-                            *broken_told = true;
-                            let _ = ctx_tx.send(ConnOutcome::Broken {
-                                reason: m.clone(),
-                                endpoint: true,
-                            });
-                        }
-                        return Err(m);
-                    }
-                }
-                if plan.reconnect {
-                    // 재접속할 사양이 없으면 "회복"으로 넘기지 않는다(죽은 접속에 쿼리를 보내 DPI-1010이 나던 자리 · 10-09).
-                    if active_spec.is_none() && runner.session.as_ref().is_some_and(|s| !s.is_alive()) {
-                        let m = t(Msg::StReconnectNoSpec).to_string();
-                        *suspect = true;
-                        if !*broken_told {
-                            *broken_told = true;
-                            let _ = ctx_tx.send(ConnOutcome::Broken {
-                                reason: m.clone(),
-                                endpoint: false,
-                            });
-                        }
-                        return Err(m);
-                    }
-                    if let Some(spec) = active_spec.clone() {
-                        emit(RunEvent::Message(tf(
-                            Msg::StReconnecting,
-                            &[&spec.redacted()],
-                        )));
-                        let mut failed = false;
-                        let ok = runner.connect(&spec, &mut |e: RunEvent| {
-                            if matches!(e, RunEvent::Error { .. }) {
-                                failed = true;
-                            }
-                            emit(e);
-                        });
-                        if !ok || failed {
-                            *suspect = true;
-                            if !*broken_told {
-                                *broken_told = true;
-                                let _ = ctx_tx.send(ConnOutcome::Broken {
-                                    reason: tf(Msg::StReconnecting, &[&spec.redacted()]),
-                                    endpoint: false,
-                                });
-                            }
-                            return Err(String::new());
-                        }
-                        *suspect = false;
-                    }
-                }
-                if *broken_told {
-                    *broken_told = false;
-                    let _ = ctx_tx.send(ConnOutcome::Alive);
-                }
-                *last_ok = std::time::Instant::now();
-                Ok(())
-            }
+            let mut st = WorkerState {
+                runner,
+                active_spec: None,
+                active_ep: None,
+                suspect: false,
+                last_ok: std::time::Instant::now(),
+                broken_told: false,
+            };
+            let io = WorkerIo {
+                ctx_tx: &ctx_tx,
+                dtx: &dtx,
+                input_rx: &input_rx,
+                cancel_flag: &cancel_flag,
+                cancel_slot: &cancel_slot,
+                run_seq: &run_seq,
+                id_stale: &id_stale,
+                wake_now: &wake_now,
+                default_dialect,
+            };
+            let io = &io;
             while let Ok(cmd) = rx.recv() {
                 // 패닉 격리 — 한 명령의 패닉이 워커(=앱 전체)를 죽이지 않는다.
                 let r = catch_unwind(AssertUnwindSafe(|| match cmd {
@@ -1197,6 +2000,9 @@ pub(crate) fn spawn(
                         spec,
                         reconnect_same,
                     } => {
+                        let emit: &mut dyn FnMut(RunEvent) = &mut emit; // T-246 풀어 받기
+                        let WorkerState { runner, active_spec, active_ep, suspect, last_ok, broken_told } = &mut st; // T-246 풀어 받기
+                        let WorkerIo { ctx_tx, dtx, id_stale, wake_now, .. } = *io; // T-246 풀어 받기
                         // 같은 서버에 이미 붙어 있으면 세션을 유지한다(설정으로 재접속 강제 가능).
                         let same = runner.session.is_some()
                             && active_spec.as_ref().is_some_and(|a| same_server(a, &spec));
@@ -1246,8 +2052,8 @@ pub(crate) fn spawn(
                                 emit(e);
                             });
                         if !reachable {
-                            if !broken_told {
-                                broken_told = true;
+                            if !*broken_told {
+                                *broken_told = true;
                                 let _ = ctx_tx.send(ConnOutcome::Broken {
                                     reason: last_err.clone().unwrap_or_default(),
                                     endpoint: true,
@@ -1256,14 +2062,14 @@ pub(crate) fn spawn(
                             emit(err(last_err.clone().unwrap_or_default()));
                         }
                         if ok {
-                            last_ok = std::time::Instant::now();
-                            if broken_told {
-                                broken_told = false;
+                            *last_ok = std::time::Instant::now();
+                            if *broken_told {
+                                *broken_told = false;
                                 let _ = ctx_tx.send(ConnOutcome::Alive);
                             }
-                            active_ep = endpoint(&spec);
-                            active_spec = Some(spec.clone());
-                            suspect = false;
+                            *active_ep = endpoint(&spec);
+                            *active_spec = Some(spec.clone());
+                            *suspect = false;
                         }
                         let _ = ctx_tx.send(if ok {
                             ConnOutcome::Connected(spec.redacted())
@@ -1300,84 +2106,14 @@ pub(crate) fn spawn(
                                 //   SQL Server SET LOCK_TIMEOUT도 트랜잭션과 무관(연결 범위). 러너 상태는 위 `note_tx_ended`가 맞춰 둔다.
                                 let _ = &guards;
                             }
-                            send_session_id(&mut runner, &ctx_tx);
+                            send_session_id(runner, ctx_tx);
                             id_stale.set(false);
                         }
                         let _ = dtx.send(None);
                         wake_now();
                         true
                     }
-                    Cmd::Explain { stmt, analyze } => {
-                        apply_fetch_settings(&mut runner);
-                        if let Err(m) = ensure_alive(
-                            &mut runner,
-                            &active_spec,
-                            &active_ep,
-                            &mut suspect,
-                            &mut last_ok,
-                            &mut broken_told,
-                            None,
-                            true,
-                            &ctx_tx,
-                            &mut emit,
-                        ) {
-                            if !m.is_empty() {
-                                emit(err(m));
-                            }
-                            let _ = dtx.send(Some(tf(Msg::WkErrors, &["1"])));
-                            wake_now();
-                            return true;
-                        }
-                        let mut conn_err = false;
-                        let t0 = std::time::Instant::now();
-                        emit(RunEvent::Begin {
-                            index: 0,
-                            line: 1,
-                            summary: if analyze { "EXPLAIN ANALYZE".into() } else { "EXPLAIN".into() },
-                            server: true,
-                            text: None,
-                        });
-                        let errs = match runner.explain(&stmt, nsql_script::plan::PlanOptions { analyze }) {
-                            Ok(rep) => {
-                                for (rs, label) in plan_result_sets(&rep) {
-                                    emit(RunEvent::ResultSet {
-                                        index: 0,
-                                        rs,
-                                        elapsed: t0.elapsed(),
-                                        more: false,
-                                        label: Some(label),
-                                    });
-                                }
-                                emit(RunEvent::Done {
-                                    index: 0,
-                                    rows_affected: None,
-                                    elapsed: t0.elapsed(),
-                                    delivery: String::new(),
-                                });
-                                0
-                            }
-                            Err(error) => {
-                                conn_err |= probe::is_connection_error(error.code, &error.message);
-                                emit(RunEvent::Error {
-                                    index: 0,
-                                    line: 1,
-                                    error,
-                                });
-                                1
-                            }
-                        };
-                        suspect = conn_err;
-                        if !conn_err {
-                            last_ok = std::time::Instant::now();
-                        }
-                        let _ = dtx.send(if errs > 0 {
-                            Some(tf(Msg::WkErrors, &[&errs.to_string()]))
-                        } else {
-                            None
-                        });
-                        wake_now();
-                        true
-                    }
+                    Cmd::Explain { stmt, analyze } => cmd_explain(&mut st, io, &mut emit, stmt, analyze),
                     Cmd::FetchPage {
                         key,
                         sql,
@@ -1389,6 +2125,9 @@ pub(crate) fn spawn(
                         confirm,
                         pin,
                     } => {
+                        let emit: &mut dyn FnMut(RunEvent) = &mut emit; // T-246 풀어 받기
+                        let WorkerState { runner, active_spec, active_ep, suspect, last_ok, broken_told } = &mut st; // T-246 풀어 받기
+                        let WorkerIo { ctx_tx, cancel_flag, cancel_slot, wake_now, .. } = *io; // T-246 풀어 받기
                         runner.pin_requery(pin);
                         let mut stop: Option<FetchStop> = None;
                         let mut replace = false;
@@ -1398,16 +2137,16 @@ pub(crate) fn spawn(
                             *g = runner.cancel_handle();
                         }
                         let alive = ensure_alive(
-                            &mut runner,
-                            &active_spec,
-                            &active_ep,
-                            &mut suspect,
-                            &mut last_ok,
-                            &mut broken_told,
+                            runner,
+                            active_spec,
+                            active_ep,
+                            suspect,
+                            last_ok,
+                            broken_told,
                             None,
                             true,
-                            &ctx_tx,
-                            &mut emit,
+                            ctx_tx,
+                            emit,
                         );
                         let result = match (alive, runner.dialect()) {
                             (Err(m), _) => Err(if m.is_empty() {
@@ -1761,452 +2500,21 @@ pub(crate) fn spawn(
                         wake_now();
                         true
                     }
-                    Cmd::Count { key, sql, pin } => {
-                        runner.pin_requery(pin);
-                        let alive = ensure_alive(
-                            &mut runner,
-                            &active_spec,
-                            &active_ep,
-                            &mut suspect,
-                            &mut last_ok,
-                            &mut broken_told,
-                            None,
-                            true,
-                            &ctx_tx,
-                            &mut emit,
-                        );
-                        let result = match (alive, runner.dialect()) {
-                            (Err(m), _) => Err(if m.is_empty() {
-                                t(Msg::ExpNotConnected).to_string()
-                            } else {
-                                m
-                            }),
-                            (Ok(()), None) => Err(t(Msg::ExpNotConnected).to_string()),
-                            (Ok(()), Some(_)) => {
-                                runner.count(&sql).map(|(n, _)| n).map_err(|e| e.message)
-                            }
-                        };
-                        let _ = ctx_tx.send(ConnOutcome::Count { key, result });
-                        wake_now();
-                        true
-                    }
-                    Cmd::Distinct {
-                        key,
-                        col,
-                        sql,
-                        max,
-                        pin,
-                    } => {
-                        runner.pin_requery(pin);
-                        let alive = ensure_alive(
-                            &mut runner,
-                            &active_spec,
-                            &active_ep,
-                            &mut suspect,
-                            &mut last_ok,
-                            &mut broken_told,
-                            None,
-                            true,
-                            &ctx_tx,
-                            &mut emit,
-                        );
-                        let result = match (alive, runner.dialect()) {
-                            (Err(m), _) => Err(if m.is_empty() {
-                                t(Msg::ExpNotConnected).to_string()
-                            } else {
-                                m
-                            }),
-                            (Ok(()), None) => Err(t(Msg::ExpNotConnected).to_string()),
-                            (Ok(()), Some(_)) => runner
-                                .fetch_offset(&sql, 0, max.max(1))
-                                .map(|(rs, more, _)| (rs, more))
-                                .map_err(|e| e.message),
-                        };
-                        let _ = ctx_tx.send(ConnOutcome::Distinct { key, col, result });
-                        wake_now();
-                        true
-                    }
-                    Cmd::Keys { key, schema, table } => {
-                        let alive = ensure_alive(
-                            &mut runner,
-                            &active_spec,
-                            &active_ep,
-                            &mut suspect,
-                            &mut last_ok,
-                            &mut broken_told,
-                            None,
-                            true,
-                            &ctx_tx,
-                            &mut emit,
-                        );
-                        let info = alive.ok().and(runner.session.as_mut()).and_then(|s| {
-                            let schema =
-                                schema.or_else(|| nsql_catalog::current_schema(s.as_mut()).ok())?;
-                            let mut info = nsql_catalog::keys(s.as_mut(), &schema, &table).ok()?;
-                            // T-537: 생성 컬럼(서버가 채운다)도 같은 답에 — 그리드가 그 칸을 잠근다(실패 = 빈 목록 = 종전대로).
-                            info.generated =
-                                nsql_catalog::generated_columns(s.as_mut(), &schema, &table);
-                            Some(info)
-                        });
-                        let _ = ctx_tx.send(ConnOutcome::Keys(key, info));
-                        wake_now();
-                        true
-                    }
-                    Cmd::Rebuild { script } => {
-                        let alive = ensure_alive(
-                            &mut runner,
-                            &active_spec,
-                            &active_ep,
-                            &mut suspect,
-                            &mut last_ok,
-                            &mut broken_told,
-                            None,
-                            true,
-                            &ctx_tx,
-                            &mut emit,
-                        );
-                        let rep = match alive {
-                            Ok(()) => runner.sqlite_rebuild(&script),
-                            // 접속을 되살리지 못했다 = 아무것도 보내지 않았다.
-                            Err(m) => nsql_run::rebuild::RebuildReport {
-                                fail: Some(nsql_run::rebuild::RebuildFail::Statement {
-                                    step: "connect",
-                                    message: m,
-                                }),
-                                ..Default::default()
-                            },
-                        };
-                        let _ = ctx_tx.send(ConnOutcome::Rebuilt { rep });
-                        wake_now();
-                        true
-                    }
-                    Cmd::Apply {
-                        key,
-                        stmts,
-                        pre,
-                        refetch,
-                        refetch_batches,
-                    } => {
-                        let alive = ensure_alive(
-                            &mut runner,
-                            &active_spec,
-                            &active_ep,
-                            &mut suspect,
-                            &mut last_ok,
-                            &mut broken_told,
-                            None,
-                            true,
-                            &ctx_tx,
-                            &mut emit,
-                        );
-                        let rep = match alive {
-                            Ok(()) => runner.apply_changes_pre(&pre, &stmts),
-                            Err(m) => nsql_run::ApplyReport {
-                                total: stmts.len(),
-                                error: Some(nsql_run::ApplyError {
-                                    index: 0,
-                                    phase: nsql_run::ApplyPhase::Begin,
-                                    message: m,
-                                    label: String::new(),
-                                }),
-                                ..Default::default()
-                            },
-                        };
-                        let refetched: Vec<Result<nsql_core::ResultSet, String>> =
-                            if rep.error.is_none() && rep.done > 0 {
-                                // ★ 묶음 먼저(T-182 · 조각마다 한 왕복): 조각 하나라도 오류·순번 불명·수 불일치면 버리고
-                                //   종전대로 행마다 읽는다(읽기뿐이라 다시 읽어도 해가 없다). 행 상한 = 행마다 2(중복 탐지) + 1.
-                                let batched: Option<Vec<Result<nsql_core::ResultSet, String>>> =
-                                    (!refetch_batches.is_empty()
-                                        && refetch_batches.iter().map(|(_, n)| n).sum::<usize>()
-                                            == refetch.len())
-                                    .then(|| {
-                                        let mut all = Vec::with_capacity(refetch.len());
-                                        for (req, n) in &refetch_batches {
-                                            let rs = runner.query_req_once(req, n * 2 + 1).ok()?.0;
-                                            all.extend(
-                                                crate::gridedit_sql::split_tagged(rs, *n)?
-                                                    .into_iter()
-                                                    .map(Ok),
-                                            );
-                                        }
-                                        Some(all)
-                                    })
-                                    .flatten();
-                                batched.unwrap_or_else(|| {
-                                    refetch
-                                        .iter()
-                                        .map(|req| {
-                                            runner
-                                                .query_req_once(req, 2)
-                                                .map(|(rs, _, _)| rs)
-                                                .map_err(|e| e.message)
-                                        })
-                                        .collect()
-                                })
-                            } else {
-                                Vec::new()
-                            };
-                        let _ = ctx_tx.send(ConnOutcome::Applied {
-                            key,
-                            rep,
-                            refetched,
-                        });
-                        wake_now();
-                        true
-                    }
-                    Cmd::Import { key, path, spec } => {
-                        let alive = ensure_alive(
-                            &mut runner,
-                            &active_spec,
-                            &active_ep,
-                            &mut suspect,
-                            &mut last_ok,
-                            &mut broken_told,
-                            None,
-                            true,
-                            &ctx_tx,
-                            &mut emit,
-                        );
-                        let result = match alive {
-                            Err(m) => Err(m),
-                            Ok(()) => {
-                                let mut last = std::time::Instant::now() - Duration::from_secs(1);
-                                let tx2 = ctx_tx.clone();
-                                let mut progress = |rows: u64, el: Duration| {
-                                    if last.elapsed() >= Duration::from_millis(200) {
-                                        last = std::time::Instant::now();
-                                        let _ = tx2.send(ConnOutcome::ImportProgress {
-                                            key,
-                                            rows,
-                                            secs: el.as_secs_f64(),
-                                        });
-                                        wake_now();
-                                    }
-                                };
-                                runner.close_cursor();
-                                runner.import_file(&path.to_string_lossy(), &spec, &mut progress)
-                            }
-                        };
-                        let _ = ctx_tx.send(ConnOutcome::ImportDone { key, result });
-                        wake_now();
-                        true
-                    }
-                    Cmd::ExportStream {
-                        key,
-                        sql,
-                        path,
-                        format,
-                        null,
-                        cancel,
-                        pin,
-                    } => {
-                        runner.pin_requery(pin);
-                        let alive = ensure_alive(
-                            &mut runner,
-                            &active_spec,
-                            &active_ep,
-                            &mut suspect,
-                            &mut last_ok,
-                            &mut broken_told,
-                            None,
-                            true,
-                            &ctx_tx,
-                            &mut emit,
-                        );
-                        let t0 = std::time::Instant::now();
-                        let result: Result<(u64, f64), String> = match alive {
-                            Err(m) => Err(m),
-                            Ok(()) => (|| {
-                                let file = std::fs::File::create(&path).map_err(|e| {
-                                    format!("{}: {e}", path.to_string_lossy())
-                                })?;
-                                let mut out = std::io::BufWriter::new(file);
-                                let dialect = runner.engine.dialect;
-                                let mut writer = nsql_io::StreamWriter::new(format, dialect, &null);
-                                let mut write_err: Option<String> = None;
-                                let mut last = std::time::Instant::now() - Duration::from_secs(1);
-                                let tx2 = ctx_tx.clone();
-                                runner.close_cursor();
-                                let streamed = runner.export_stream(&sql, &mut |rs| {
-                                    if cancel.load(Ordering::Relaxed) {
-                                        return false;
-                                    }
-                                    match writer.write_batch(&mut out, rs) {
-                                        Ok(()) => {
-                                            if last.elapsed() >= Duration::from_millis(200) {
-                                                last = std::time::Instant::now();
-                                                let _ = tx2.send(ConnOutcome::ExportProgress {
-                                                    key,
-                                                    rows: writer.rows(),
-                                                    secs: t0.elapsed().as_secs_f64(),
-                                                });
-                                                wake_now();
-                                            }
-                                            true
-                                        }
-                                        Err(e) => {
-                                            write_err = Some(e.to_string());
-                                            false
-                                        }
-                                    }
-                                });
-                                if let Err(e) = writer.finish(&mut out) {
-                                    write_err.get_or_insert(e.to_string());
-                                }
-                                use std::io::Write;
-                                let _ = out.flush();
-                                match (streamed, write_err) {
-                                    (Err(e), _) => Err(e.message),
-                                    (Ok(_), Some(e)) => Err(e),
-                                    (Ok(_), None) if cancel.load(Ordering::Relaxed) => {
-                                        Err("cancelled".to_string())
-                                    }
-                                    (Ok(_), None) => Ok((writer.rows(), t0.elapsed().as_secs_f64())),
-                                }
-                            })(),
-                        };
-                        let _ = ctx_tx.send(ConnOutcome::ExportDone { key, path, result });
-                        wake_now();
-                        true
-                    }
-                    Cmd::SetUnit(unit) => {
-                        if let Some(s) = runner.session.as_mut() {
-                            match s.set_option("schema", &unit) {
-                                Ok(()) => emit(RunEvent::DbChanged(unit)),
-                                Err(e) => {
-                                    emit(RunEvent::Warning(format!("⚠ {unit}: {}", e.message)));
-                                }
-                            }
-                        }
-                        true
-                    }
-                    c @ (Cmd::Commit | Cmd::Rollback) => {
-                        let commit = matches!(c, Cmd::Commit);
-                        runner.close_cursor(); // 커밋/롤백 = 커서 닫기(docs/43 D-70)
-                                               // 커밋/롤백은 재접속하지 않는다(새 세션엔 그 트랜잭션이 없다) — 죽었으면 바로 오류(막힘 0).
-                        let alive = ensure_alive(
-                            &mut runner,
-                            &active_spec,
-                            &active_ep,
-                            &mut suspect,
-                            &mut last_ok,
-                            &mut broken_told,
-                            None,
-                            false,
-                            &ctx_tx,
-                            &mut emit,
-                        );
-                        let r = match (alive, runner.session.as_mut()) {
-                            (Err(m), _) => Err(DbError {
-                                code: None,
-                                message: if m.is_empty() {
-                                    t(Msg::ExpNotConnected).to_string()
-                                } else {
-                                    m
-                                },
-                                position: None,
-                            }),
-                            (Ok(()), Some(s)) => {
-                                if commit {
-                                    s.commit()
-                                } else {
-                                    s.rollback()
-                                }
-                            }
-                            (Ok(()), None) => Ok(()),
-                        };
-                        runner.note_tx_ended();
-                        match r {
-                            Ok(()) => emit(RunEvent::Message(
-                                t(if commit {
-                                    Msg::StCommitted
-                                } else {
-                                    Msg::StRolledBack
-                                })
-                                .to_string(),
-                            )),
-                            Err(e) => emit(err(e.message)),
-                        }
-                        let _ = dtx.send(None);
-                        wake_now();
-                        true
-                    }
-                    Cmd::CloseCursor => {
-                        // 커서가 없으면 아무 일도 없다 · 완료 신호·응답을 보내지 않는다(호스트가 busy를 올리지 않았다).
-                        runner.close_cursor();
-                        true
-                    }
-                    Cmd::Autocommit(on) => {
-                        runner.set_autocommit(on);
-                        true
-                    }
-                    Cmd::DefineMode(mode) => {
-                        runner.engine.set_define_mode(&mode);
-                        true
-                    }
-                    Cmd::KillSession => {
-                        // 접속만 버린다(logoff 없음 = 서버 쪽은 끊긴 것과 같음) · `active_spec`/`active_ep`는 그대로 · 다음 실행 = 의심 → 판정 → 재접속.
-                        runner.close_cursor();
-                        runner.session = None;
-                        suspect = true;
-                        emit(RunEvent::Message(
-                            "[test] sess.kill: session dropped (reconnect source kept)".to_string(),
-                        ));
-                        wake_now();
-                        true
-                    }
-                    Cmd::Disconnect => {
-                        runner.close_cursor();
-                        if let Some(mut s) = runner.session.take() {
-                            let _ = s.commit();
-                        }
-                        active_ep = None;
-                        active_spec = None;
-                        suspect = false;
-                        emit(RunEvent::Disconnected);
-                        let _ = ctx_tx.send(ConnOutcome::Disconnected);
-                        let _ = dtx.send(None);
-                        wake_now();
-                        true
-                    }
-                    Cmd::Connect(target) => {
-                        match resolve_target(&target, default_dialect) {
-                            Ok(spec) => {
-                                // 접속 전 빠른 판정(docs/53) — 실행 인자 접속도 같은 규칙.
-                                let (timeout, _, _) = liveness_settings();
-                                let reachable = match endpoint(&spec) {
-                                    Some((host, port)) => {
-                                        let t = std::time::Instant::now();
-                                        let up = probe::probe_once(
-                                            &host,
-                                            port,
-                                            timeout,
-                                            false,
-                                            probe::DEFAULT_DNS_TTL,
-                                        ) == probe::Outcome::Up;
-                                        if !up {
-                                            let ep = format!("{host}:{port}");
-                                            let ms = t.elapsed().as_millis().to_string();
-                                            emit(err(tf(Msg::ErrServerUnreachable, &[&ep, &ms])));
-                                        }
-                                        up
-                                    }
-                                    None => true,
-                                };
-                                if reachable && runner.connect(&spec, &mut emit) {
-                                    last_ok = std::time::Instant::now();
-                                    active_ep = endpoint(&spec);
-                                    active_spec = Some(spec);
-                                    suspect = false;
-                                }
-                            }
-                            Err(e) => emit(err(e)),
-                        }
-                        let _ = dtx.send(None);
-                        wake_now();
-                        true
-                    }
+                    Cmd::Count { key, sql, pin } => cmd_count(&mut st, io, &mut emit, key, sql, pin),
+                    Cmd::Distinct { key, col, sql, max, pin, } => cmd_distinct(&mut st, io, &mut emit, key, col, sql, max, pin),
+                    Cmd::Keys { key, schema, table } => cmd_keys(&mut st, io, &mut emit, key, schema, table),
+                    Cmd::Rebuild { script } => cmd_rebuild(&mut st, io, &mut emit, script),
+                    Cmd::Apply { key, stmts, pre, refetch, refetch_batches, } => cmd_apply(&mut st, io, &mut emit, key, stmts, pre, refetch, refetch_batches),
+                    Cmd::Import { key, path, spec } => cmd_import(&mut st, io, &mut emit, key, path, spec),
+                    Cmd::ExportStream { key, sql, path, format, null, cancel, pin, } => cmd_export_stream(&mut st, io, &mut emit, key, sql, path, format, null, cancel, pin),
+                    Cmd::SetUnit(unit) => cmd_set_unit(&mut st, &mut emit, unit),
+                    c @ (Cmd::Commit | Cmd::Rollback) => cmd_commit_rollback(&mut st, io, &mut emit, c),
+                    Cmd::CloseCursor => cmd_close_cursor(&mut st),
+                    Cmd::Autocommit(on) => cmd_autocommit(&mut st, on),
+                    Cmd::DefineMode(mode) => cmd_define_mode(&mut st, mode),
+                    Cmd::KillSession => cmd_kill_session(&mut st, io, &mut emit),
+                    Cmd::Disconnect => cmd_disconnect(&mut st, io, &mut emit),
+                    Cmd::Connect(target) => cmd_connect(&mut st, io, &mut emit, target),
                     Cmd::Run {
                         src,
                         preflight,
@@ -2218,6 +2526,9 @@ pub(crate) fn spawn(
                         hold,
                         refresh_vars,
                     } => {
+                        let emit: &mut dyn FnMut(RunEvent) = &mut emit; // T-246 풀어 받기
+                        let WorkerState { runner, active_spec, active_ep, suspect, last_ok, broken_told } = &mut st; // T-246 풀어 받기
+                        let WorkerIo { ctx_tx, dtx, input_rx, cancel_slot, run_seq, id_stale, wake_now, .. } = *io; // T-246 풀어 받기
                         if let Some(v) = vars {
                             runner.engine.vars.set_local(v);
                         }
@@ -2233,18 +2544,18 @@ pub(crate) fn spawn(
                             runner.engine.settings.intrinsic = m;
                         }
                         runner.set_max_rows(max_rows);
-                        apply_fetch_settings(&mut runner);
+                        apply_fetch_settings(runner);
                         if let Err(m) = ensure_alive(
-                            &mut runner,
-                            &active_spec,
-                            &active_ep,
-                            &mut suspect,
-                            &mut last_ok,
-                            &mut broken_told,
+                            runner,
+                            active_spec,
+                            active_ep,
+                            suspect,
+                            last_ok,
+                            broken_told,
                             preflight,
                             true,
-                            &ctx_tx,
-                            &mut emit,
+                            ctx_tx,
+                            emit,
                         ) {
                             if !m.is_empty() {
                                 emit(err(m));
@@ -2313,7 +2624,7 @@ pub(crate) fn spawn(
                         }
                         // Oracle만(PostgreSQL 수동 커밋에서는 이 SELECT가 트랜잭션을 연다).
                         if runner.engine.dialect == Dialect::Oracle && id_stale.replace(false) {
-                            send_session_id(&mut runner, &ctx_tx);
+                            send_session_id(runner, ctx_tx);
                         }
                         let trace_run = std::env::var_os("NSQL_TRACE_RUN").is_some();
                         let mut on_ev = |e: RunEvent| {
@@ -2380,23 +2691,23 @@ pub(crate) fn spawn(
                         //   세션 자격 금고(`nsql_vault::session::recall`)에서 인출한다(21 §7 · 평문 사본을 더 만들지 않는다).
                         if let Some(sp) = runner.connected_to() {
                             if active_spec.as_ref() != Some(sp) {
-                                active_ep = endpoint(sp);
-                                active_spec = Some(sp.clone());
+                                *active_ep = endpoint(sp);
+                                *active_spec = Some(sp.clone());
                             }
                         }
-                        suspect = conn_err;
+                        *suspect = conn_err;
                         if conn_err {
-                            if !broken_told {
-                                broken_told = true;
+                            if !*broken_told {
+                                *broken_told = true;
                                 let _ = ctx_tx.send(ConnOutcome::Broken {
                                     reason: String::new(),
                                     endpoint: false,
                                 });
                             }
                         } else {
-                            last_ok = std::time::Instant::now();
+                            *last_ok = std::time::Instant::now();
                             // UI가 판정을 요구한 실행(의심 끝점 · 107 ⑤)이 성공 = 의심 해소 신호(UI는 멱등하게 받는다).
-                            if preflight.is_some() && !broken_told {
+                            if preflight.is_some() && !*broken_told {
                                 let _ = ctx_tx.send(ConnOutcome::Alive);
                             }
                         }
@@ -2408,33 +2719,11 @@ pub(crate) fn spawn(
                         wake_now();
                         true
                     }
-                    Cmd::SharedVars(v) => {
-                        runner.engine.vars.set_shared(v);
-                        true
-                    }
-                    Cmd::GlobalVars(v) => {
-                        runner.engine.vars.set_global(v);
-                        true
-                    }
-                    Cmd::GlobalMacros(v) => {
-                        runner
-                            .engine
-                            .defines
-                            .set_layer(nsql_script::MacroLayer::Global, v.into_iter().collect());
-                        runner.engine.defines_dirty = true;
-                        true
-                    }
-                    Cmd::FixedVars(v) => {
-                        runner.set_profile_vars(v);
-                        true
-                    }
-                    Cmd::Quit => {
-                        runner.close_cursor();
-                        if let Some(s) = runner.session.as_mut() {
-                            let _ = s.commit();
-                        }
-                        false
-                    }
+                    Cmd::SharedVars(v) => cmd_shared_vars(&mut st, v),
+                    Cmd::GlobalVars(v) => cmd_global_vars(&mut st, v),
+                    Cmd::GlobalMacros(v) => cmd_global_macros(&mut st, v),
+                    Cmd::FixedVars(v) => cmd_fixed_vars(&mut st, v),
+                    Cmd::Quit => cmd_quit(&mut st),
                 }));
                 match r {
                     Ok(true) => {}
@@ -2446,11 +2735,11 @@ pub(crate) fn spawn(
                             .map(|s| s.to_string())
                             .or_else(|| payload.downcast_ref::<String>().cloned())
                             .unwrap_or_default();
-                        runner.session = None;
-                        runner.connection = None;
-                        active_ep = None;
-                        active_spec = None;
-                        suspect = false;
+                        st.runner.session = None;
+                        st.runner.connection = None;
+                        st.active_ep = None;
+                        st.active_spec = None;
+                        st.suspect = false;
                         emit(err(tf(Msg::WkPanic, &[&what])));
                         emit(RunEvent::Disconnected);
                         let _ = ctx_tx.send(ConnOutcome::Disconnected);
