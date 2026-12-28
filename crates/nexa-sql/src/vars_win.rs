@@ -846,14 +846,7 @@ impl VarsWin {
             };
             let cols = self.cols();
             let table = Rect::new(pad, pad, wi - pad * 2, (hi - pad * 3 - foot).max(0));
-            dc.fill_rect(table, th.field_bg);
-            dc.fill_rect(Rect::new(table.x, table.y, table.w, 1), th.border);
-            dc.fill_rect(
-                Rect::new(table.x, table.bottom() - 1, table.w, 1),
-                th.border,
-            );
-            dc.fill_rect(Rect::new(table.x, table.y, 1, table.h), th.border);
-            dc.fill_rect(Rect::new(table.right() - 1, table.y, 1, table.h), th.border);
+            crate::winhost::table_frame(&mut dc, table, th);
             self.row_h = th_txt + px(6.0);
             let row_h = self.row_h;
             let fixed: i32 = cols.iter().map(|(_, w)| px(*w as f32)).sum();

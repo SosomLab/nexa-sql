@@ -76,3 +76,21 @@ pub(crate) fn open_window(el: &ActiveEventLoop, spec: OpenSpec<'_>) -> Option<Op
 pub(crate) fn last_geom(w: &Window) -> Option<((i32, i32), (f64, f64))> {
     crate::wingeom::outer_pos(w).map(|p| (p, crate::wingeom::logical_size(w)))
 }
+
+/// 표 창(세션 · 트랜잭션 로그 · 변수)의 **표 틀** — 입력 바탕 채움 + 1px 테두리 넷(T-247 · 세 창의 같은 여덟 줄을 한 곳으로 ·
+/// 그리는 순서 · 사각형 · 색 그대로).
+pub(crate) fn table_frame(
+    dc: &mut dyn nexa_ctl::draw::DrawCtx,
+    table: nexa_ctl::geom::Rect,
+    th: &nexa_ctl::theme::Theme,
+) {
+    use nexa_ctl::geom::Rect;
+    dc.fill_rect(table, th.field_bg);
+    dc.fill_rect(Rect::new(table.x, table.y, table.w, 1), th.border);
+    dc.fill_rect(
+        Rect::new(table.x, table.bottom() - 1, table.w, 1),
+        th.border,
+    );
+    dc.fill_rect(Rect::new(table.x, table.y, 1, table.h), th.border);
+    dc.fill_rect(Rect::new(table.right() - 1, table.y, 1, table.h), th.border);
+}

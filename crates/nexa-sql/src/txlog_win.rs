@@ -776,14 +776,7 @@ impl TxLogWin {
             } else {
                 Rect::new(0, 0, 0, 0)
             };
-            dc.fill_rect(table, th.field_bg);
-            dc.fill_rect(Rect::new(table.x, table.y, table.w, 1), th.border);
-            dc.fill_rect(
-                Rect::new(table.x, table.bottom() - 1, table.w, 1),
-                th.border,
-            );
-            dc.fill_rect(Rect::new(table.x, table.y, 1, table.h), th.border);
-            dc.fill_rect(Rect::new(table.right() - 1, table.y, 1, table.h), th.border);
+            crate::winhost::table_frame(&mut dc, table, th);
             self.row_h = th_txt + px(6.0);
             let row_h = self.row_h;
             // 열 폭(문장 열 = 나머지)
