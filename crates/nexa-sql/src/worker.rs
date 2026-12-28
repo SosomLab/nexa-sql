@@ -2252,6 +2252,231 @@ fn cmd_fetch_page(
     true
 }
 
+#[allow(clippy::too_many_arguments)]
+fn cmd_run(
+    st: &mut WorkerState,
+    io: &WorkerIo<'_>,
+    emit: &mut dyn FnMut(RunEvent),
+    src: String,
+    preflight: Option<Duration>,
+    max_rows: usize,
+    vars: Option<Vec<nsql_script::VarState>>,
+    defines: Option<Vec<(String, String)>>,
+    intrinsic: Option<std::sync::Arc<std::collections::BTreeMap<String, String>>>,
+    whole: bool,
+    hold: Option<nsql_run::HoldPolicy>,
+    refresh_vars: bool,
+) -> bool {
+    let WorkerState {
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+    } = st;
+    let WorkerIo {
+        ctx_tx,
+        dtx,
+        input_rx,
+        cancel_slot,
+        run_seq,
+        id_stale,
+        wake_now,
+        ..
+    } = *io;
+    if let Some(v) = vars {
+        runner.engine.vars.set_local(v);
+    }
+    if let Some(d) = defines {
+        // 탭 층만 바꾼다(T-153 후속 10-26) — 공유·글로벌 층(`DEFINE x SHARE|GLOBAL`)은 러너가 든 채로 남는다.
+        runner
+            .engine
+            .defines
+            .set_layer(nsql_script::MacroLayer::Local, d.into_iter().collect());
+        runner.engine.defines_dirty = true;
+    }
+    if let Some(m) = intrinsic {
+        runner.engine.settings.intrinsic = m;
+    }
+    runner.set_max_rows(max_rows);
+    apply_fetch_settings(runner);
+    if let Err(m) = ensure_alive(
+        runner,
+        active_spec,
+        active_ep,
+        suspect,
+        last_ok,
+        broken_told,
+        preflight,
+        true,
+        ctx_tx,
+        emit,
+    ) {
+        if !m.is_empty() {
+            emit(err(m));
+        }
+        let _ = dtx.send(Some(tf(Msg::WkErrors, &["1"])));
+        wake_now();
+        return true;
+    }
+    // ★ 실행 전에 빠진 입력을 **한 번** 묻는다(D-137 · 설정 `vars.undeclared` = prompt|auto|error · docs/63 V3).
+    //   prompt = 입력 창(UI가 답할 때까지 기다린다) · auto = 종전(NULL/빈 글) · error = 실행하지 않는다.
+    let policy = nsql_settings::Settings::open_default()
+        .ok()
+        .and_then(|s| s.get("vars.undeclared").map(str::to_string))
+        .unwrap_or_else(|| "prompt".into());
+    if policy != "auto" {
+        let needs = runner.missing_inputs(&src);
+        if !needs.is_empty() {
+            if policy == "error" {
+                let names: Vec<String> = needs.iter().map(|n| n.name.clone()).collect();
+                emit(err(tf(Msg::ErrInputsMissing, &[&names.join(", ")])));
+                let _ = dtx.send(Some(tf(Msg::WkErrors, &["1"])));
+                wake_now();
+                return true;
+            }
+            // 밀린 답을 비우고(앞 실행의 늦은 답) 묻는다.
+            while input_rx.try_recv().is_ok() {}
+            emit(RunEvent::InputNeeded { needs });
+            wake_now();
+            match input_rx.recv() {
+                Ok(InputReply::Values(v)) => runner.apply_inputs(v),
+                Ok(InputReply::Cancel) | Err(_) => {
+                    let _ = dtx.send(Some(t(Msg::StInputCancelled).to_string()));
+                    wake_now();
+                    return true;
+                }
+            }
+        }
+    }
+    // 실행 중에 새로 드러난 치환 변수(앞의 훑기가 못 본 것)는 빈 값(종전).
+    let mut prompt = |_: &str| Some(String::new());
+    let mut conn_err = false;
+    if let Ok(mut g) = cancel_slot.lock() {
+        *g = runner.cancel_handle();
+    }
+    // ★ 문장 타임아웃(`db.statement_timeout` · 초 · 0 = 없음 · T-90b/T-249 · 39 §S-7): 지나면 취소 핸들로 서버에
+    //   취소(드라이버 cancel 포트 · Oracle OCIBreak · PG cancel · SQLite interrupt · MSSQL attention) → 실행은 취소
+    //   오류로 끝난다. 감시 스레드는 실행 세대가 그대로일 때만 취소한다(다음 실행을 잘못 끊지 않게).
+    let stmt_timeout = nsql_settings::Settings::open_default()
+        .map(|s| s.int("db.statement_timeout").clamp(0, 86_400) as u64)
+        .unwrap_or(0);
+    let this_run = run_seq.fetch_add(1, Ordering::Relaxed) + 1;
+    if stmt_timeout > 0 {
+        if let Some(h) = runner.cancel_handle() {
+            let seq = run_seq.clone();
+            let _ = std::thread::Builder::new()
+                .name("nsql-stmt-timeout".into())
+                .spawn(move || {
+                    std::thread::sleep(Duration::from_secs(stmt_timeout));
+                    if seq.load(Ordering::Relaxed) == this_run {
+                        let _ = h.cancel();
+                    }
+                });
+        }
+    }
+    // Oracle만(PostgreSQL 수동 커밋에서는 이 SELECT가 트랜잭션을 연다).
+    if runner.engine.dialect == Dialect::Oracle && id_stale.replace(false) {
+        send_session_id(runner, ctx_tx);
+    }
+    let trace_run = std::env::var_os("NSQL_TRACE_RUN").is_some();
+    let mut on_ev = |e: RunEvent| {
+        if let RunEvent::Error { error, .. } = &e {
+            conn_err |= probe::is_connection_error(error.code, &error.message);
+        }
+        if trace_run {
+            let d = format!("{e:?}");
+            // 글자 경계로 자른다(11-15 · 바이트 160이 'µ' 안이면 패닉 → 세션을 버렸다).
+            let head: String = d.chars().take(160).collect();
+            eprintln!("[run] ev {head}");
+        }
+        emit(e);
+    };
+    // ★ D-355 2차(사용자 10-24 "`:A + 10`이 보였다가 값으로 바뀌는 과정이 보인다"): 재계산이 켜진 실행은 스크립트 끝의
+    //   `Vars`를 **보류**했다가 재계산 묶음 뒤 하나로 합쳐(표 = 마지막 · 변경 이름 = 합집합) 한 번만 보낸다 → 창이 stale
+    //   글자(`⟳ := 수식`)를 거쳐 가지 않고 계산된 값으로 바로 갱신된다. 재계산이 없는 실행은 종전과 같다(즉시).
+    let mut held_vars: Option<RunEvent> = None;
+    let mut ev_hold = |e: RunEvent| {
+        if refresh_vars && matches!(e, RunEvent::Vars { .. }) {
+            held_vars = Some(match held_vars.take() {
+                Some(prev) => merge_vars(prev, e),
+                None => e,
+            });
+            return;
+        }
+        on_ev(e);
+    };
+    runner.set_hold(hold);
+    // 진단(10-24 · ODBC GUI 분할 결함 추적): `NSQL_TRACE_RUN=1`이면 러너가 보는 방언·항목 수를 stderr로.
+    if std::env::var_os("NSQL_TRACE_RUN").is_some() {
+        let items = nsql_script::split_script_in(&src, runner.dialect());
+        eprintln!(
+            "[run] whole={whole} dialect={:?} items={} driver={} src_len={}",
+            runner.dialect(),
+            items.len(),
+            runner
+                .session
+                .as_ref()
+                .map_or(String::new(), |s| s.driver_name()),
+            src.len()
+        );
+    }
+    let errs = if whole {
+        runner.run_whole(&src, &mut prompt, &mut ev_hold)
+    } else {
+        runner.run_script(&src, &mut prompt, &mut ev_hold)
+    };
+    // ★ D-355: 변수 창용 재계산(한 묶음 · 오류 실행 뒤에는 건드리지 않는다).
+    if refresh_vars && errs == 0 {
+        let n = runner.refresh_stale_vars(&mut ev_hold);
+        if n > 0 && std::env::var_os("NSQL_TRACE_RUN").is_some() {
+            eprintln!("[run] refresh_stale_vars = {n}");
+        }
+    }
+    drop(ev_hold);
+    if let Some(e) = held_vars.take() {
+        on_ev(e);
+    }
+    runner.set_hold(None);
+    run_seq.fetch_add(1, Ordering::Relaxed);
+    // 오류 문구로 못 알아본 끊김(다른 도구의 KILL 등)도 드라이버가 알면 끊김이다(왕복 0).
+    conn_err |= errs > 0 && runner.session.as_ref().is_some_and(|s| !s.is_alive());
+    // ★ 전용 세션 재접속 원천(사용자 10-09): 스크립트 안 `CONNECT`로 붙은 접속은 워커의 `active_spec`에 없어
+    //   네트워크 복귀 뒤 `ensure_alive`가 재접속할 사양이 없었다(공유 세션은 `Cmd::ConnectSpec`으로 붙어 있었음) →
+    //   실행이 끝날 때마다 러너가 붙어 있는 대상(**비밀번호 없음**)으로 맞춘다 · 비밀번호는 재접속 때 opener가
+    //   세션 자격 금고(`nsql_vault::session::recall`)에서 인출한다(21 §7 · 평문 사본을 더 만들지 않는다).
+    if let Some(sp) = runner.connected_to() {
+        if active_spec.as_ref() != Some(sp) {
+            *active_ep = endpoint(sp);
+            *active_spec = Some(sp.clone());
+        }
+    }
+    *suspect = conn_err;
+    if conn_err {
+        if !*broken_told {
+            *broken_told = true;
+            let _ = ctx_tx.send(ConnOutcome::Broken {
+                reason: String::new(),
+                endpoint: false,
+            });
+        }
+    } else {
+        *last_ok = std::time::Instant::now();
+        // UI가 판정을 요구한 실행(의심 끝점 · 107 ⑤)이 성공 = 의심 해소 신호(UI는 멱등하게 받는다).
+        if preflight.is_some() && !*broken_told {
+            let _ = ctx_tx.send(ConnOutcome::Alive);
+        }
+    }
+    let _ = dtx.send(if errs > 0 {
+        Some(tf(Msg::WkErrors, &[&errs.to_string()]))
+    } else {
+        None
+    });
+    wake_now();
+    true
+}
+
 pub(crate) fn spawn(
     default_dialect: Dialect,
     max_rows: usize,
@@ -2500,321 +2725,122 @@ pub(crate) fn spawn(
             let io = &io;
             while let Ok(cmd) = rx.recv() {
                 // 패닉 격리 — 한 명령의 패닉이 워커(=앱 전체)를 죽이지 않는다.
-                let r =
-                    catch_unwind(AssertUnwindSafe(|| match cmd {
-                        Cmd::ConnectSpec {
-                            spec,
-                            reconnect_same,
-                        } => cmd_connect_spec(&mut st, io, &mut emit, spec, reconnect_same),
-                        Cmd::Explain { stmt, analyze } => {
-                            cmd_explain(&mut st, io, &mut emit, stmt, analyze)
-                        }
-                        Cmd::FetchPage {
-                            key,
-                            sql,
-                            offset,
-                            limit,
-                            budget_bytes,
-                            strict,
-                            strict_all,
-                            confirm,
-                            pin,
-                        } => cmd_fetch_page(
-                            &mut st,
-                            io,
-                            &mut emit,
-                            key,
-                            sql,
-                            offset,
-                            limit,
-                            budget_bytes,
-                            strict,
-                            strict_all,
-                            confirm,
-                            pin,
-                        ),
-                        Cmd::Count { key, sql, pin } => {
-                            cmd_count(&mut st, io, &mut emit, key, sql, pin)
-                        }
-                        Cmd::Distinct {
-                            key,
-                            col,
-                            sql,
-                            max,
-                            pin,
-                        } => cmd_distinct(&mut st, io, &mut emit, key, col, sql, max, pin),
-                        Cmd::Keys { key, schema, table } => {
-                            cmd_keys(&mut st, io, &mut emit, key, schema, table)
-                        }
-                        Cmd::Rebuild { script } => cmd_rebuild(&mut st, io, &mut emit, script),
-                        Cmd::Apply {
-                            key,
-                            stmts,
-                            pre,
-                            refetch,
-                            refetch_batches,
-                        } => cmd_apply(
-                            &mut st,
-                            io,
-                            &mut emit,
-                            key,
-                            stmts,
-                            pre,
-                            refetch,
-                            refetch_batches,
-                        ),
-                        Cmd::Import { key, path, spec } => {
-                            cmd_import(&mut st, io, &mut emit, key, path, spec)
-                        }
-                        Cmd::ExportStream {
-                            key,
-                            sql,
-                            path,
-                            format,
-                            null,
-                            cancel,
-                            pin,
-                        } => cmd_export_stream(
-                            &mut st, io, &mut emit, key, sql, path, format, null, cancel, pin,
-                        ),
-                        Cmd::SetUnit(unit) => cmd_set_unit(&mut st, &mut emit, unit),
-                        c @ (Cmd::Commit | Cmd::Rollback) => {
-                            cmd_commit_rollback(&mut st, io, &mut emit, c)
-                        }
-                        Cmd::CloseCursor => cmd_close_cursor(&mut st),
-                        Cmd::Autocommit(on) => cmd_autocommit(&mut st, on),
-                        Cmd::DefineMode(mode) => cmd_define_mode(&mut st, mode),
-                        Cmd::KillSession => cmd_kill_session(&mut st, io, &mut emit),
-                        Cmd::Disconnect => cmd_disconnect(&mut st, io, &mut emit),
-                        Cmd::Connect(target) => cmd_connect(&mut st, io, &mut emit, target),
-                        Cmd::Run {
-                            src,
-                            preflight,
-                            max_rows,
-                            vars,
-                            defines,
-                            intrinsic,
-                            whole,
-                            hold,
-                            refresh_vars,
-                        } => {
-                            let emit: &mut dyn FnMut(RunEvent) = &mut emit; // T-246 풀어 받기
-                            let WorkerState {
-                                runner,
-                                active_spec,
-                                active_ep,
-                                suspect,
-                                last_ok,
-                                broken_told,
-                            } = &mut st; // T-246 풀어 받기
-                            let WorkerIo {
-                                ctx_tx,
-                                dtx,
-                                input_rx,
-                                cancel_slot,
-                                run_seq,
-                                id_stale,
-                                wake_now,
-                                ..
-                            } = *io; // T-246 풀어 받기
-                            if let Some(v) = vars {
-                                runner.engine.vars.set_local(v);
-                            }
-                            if let Some(d) = defines {
-                                // 탭 층만 바꾼다(T-153 후속 10-26) — 공유·글로벌 층(`DEFINE x SHARE|GLOBAL`)은 러너가 든 채로 남는다.
-                                runner.engine.defines.set_layer(
-                                    nsql_script::MacroLayer::Local,
-                                    d.into_iter().collect(),
-                                );
-                                runner.engine.defines_dirty = true;
-                            }
-                            if let Some(m) = intrinsic {
-                                runner.engine.settings.intrinsic = m;
-                            }
-                            runner.set_max_rows(max_rows);
-                            apply_fetch_settings(runner);
-                            if let Err(m) = ensure_alive(
-                                runner,
-                                active_spec,
-                                active_ep,
-                                suspect,
-                                last_ok,
-                                broken_told,
-                                preflight,
-                                true,
-                                ctx_tx,
-                                emit,
-                            ) {
-                                if !m.is_empty() {
-                                    emit(err(m));
-                                }
-                                let _ = dtx.send(Some(tf(Msg::WkErrors, &["1"])));
-                                wake_now();
-                                return true;
-                            }
-                            // ★ 실행 전에 빠진 입력을 **한 번** 묻는다(D-137 · 설정 `vars.undeclared` = prompt|auto|error · docs/63 V3).
-                            //   prompt = 입력 창(UI가 답할 때까지 기다린다) · auto = 종전(NULL/빈 글) · error = 실행하지 않는다.
-                            let policy = nsql_settings::Settings::open_default()
-                                .ok()
-                                .and_then(|s| s.get("vars.undeclared").map(str::to_string))
-                                .unwrap_or_else(|| "prompt".into());
-                            if policy != "auto" {
-                                let needs = runner.missing_inputs(&src);
-                                if !needs.is_empty() {
-                                    if policy == "error" {
-                                        let names: Vec<String> =
-                                            needs.iter().map(|n| n.name.clone()).collect();
-                                        emit(err(tf(Msg::ErrInputsMissing, &[&names.join(", ")])));
-                                        let _ = dtx.send(Some(tf(Msg::WkErrors, &["1"])));
-                                        wake_now();
-                                        return true;
-                                    }
-                                    // 밀린 답을 비우고(앞 실행의 늦은 답) 묻는다.
-                                    while input_rx.try_recv().is_ok() {}
-                                    emit(RunEvent::InputNeeded { needs });
-                                    wake_now();
-                                    match input_rx.recv() {
-                                        Ok(InputReply::Values(v)) => runner.apply_inputs(v),
-                                        Ok(InputReply::Cancel) | Err(_) => {
-                                            let _ = dtx
-                                                .send(Some(t(Msg::StInputCancelled).to_string()));
-                                            wake_now();
-                                            return true;
-                                        }
-                                    }
-                                }
-                            }
-                            // 실행 중에 새로 드러난 치환 변수(앞의 훑기가 못 본 것)는 빈 값(종전).
-                            let mut prompt = |_: &str| Some(String::new());
-                            let mut conn_err = false;
-                            if let Ok(mut g) = cancel_slot.lock() {
-                                *g = runner.cancel_handle();
-                            }
-                            // ★ 문장 타임아웃(`db.statement_timeout` · 초 · 0 = 없음 · T-90b/T-249 · 39 §S-7): 지나면 취소 핸들로 서버에
-                            //   취소(드라이버 cancel 포트 · Oracle OCIBreak · PG cancel · SQLite interrupt · MSSQL attention) → 실행은 취소
-                            //   오류로 끝난다. 감시 스레드는 실행 세대가 그대로일 때만 취소한다(다음 실행을 잘못 끊지 않게).
-                            let stmt_timeout = nsql_settings::Settings::open_default()
-                                .map(|s| s.int("db.statement_timeout").clamp(0, 86_400) as u64)
-                                .unwrap_or(0);
-                            let this_run = run_seq.fetch_add(1, Ordering::Relaxed) + 1;
-                            if stmt_timeout > 0 {
-                                if let Some(h) = runner.cancel_handle() {
-                                    let seq = run_seq.clone();
-                                    let _ = std::thread::Builder::new()
-                                        .name("nsql-stmt-timeout".into())
-                                        .spawn(move || {
-                                            std::thread::sleep(Duration::from_secs(stmt_timeout));
-                                            if seq.load(Ordering::Relaxed) == this_run {
-                                                let _ = h.cancel();
-                                            }
-                                        });
-                                }
-                            }
-                            // Oracle만(PostgreSQL 수동 커밋에서는 이 SELECT가 트랜잭션을 연다).
-                            if runner.engine.dialect == Dialect::Oracle && id_stale.replace(false) {
-                                send_session_id(runner, ctx_tx);
-                            }
-                            let trace_run = std::env::var_os("NSQL_TRACE_RUN").is_some();
-                            let mut on_ev = |e: RunEvent| {
-                                if let RunEvent::Error { error, .. } = &e {
-                                    conn_err |=
-                                        probe::is_connection_error(error.code, &error.message);
-                                }
-                                if trace_run {
-                                    let d = format!("{e:?}");
-                                    // 글자 경계로 자른다(11-15 · 바이트 160이 'µ' 안이면 패닉 → 세션을 버렸다).
-                                    let head: String = d.chars().take(160).collect();
-                                    eprintln!("[run] ev {head}");
-                                }
-                                emit(e);
-                            };
-                            // ★ D-355 2차(사용자 10-24 "`:A + 10`이 보였다가 값으로 바뀌는 과정이 보인다"): 재계산이 켜진 실행은 스크립트 끝의
-                            //   `Vars`를 **보류**했다가 재계산 묶음 뒤 하나로 합쳐(표 = 마지막 · 변경 이름 = 합집합) 한 번만 보낸다 → 창이 stale
-                            //   글자(`⟳ := 수식`)를 거쳐 가지 않고 계산된 값으로 바로 갱신된다. 재계산이 없는 실행은 종전과 같다(즉시).
-                            let mut held_vars: Option<RunEvent> = None;
-                            let mut ev_hold = |e: RunEvent| {
-                                if refresh_vars && matches!(e, RunEvent::Vars { .. }) {
-                                    held_vars = Some(match held_vars.take() {
-                                        Some(prev) => merge_vars(prev, e),
-                                        None => e,
-                                    });
-                                    return;
-                                }
-                                on_ev(e);
-                            };
-                            runner.set_hold(hold);
-                            // 진단(10-24 · ODBC GUI 분할 결함 추적): `NSQL_TRACE_RUN=1`이면 러너가 보는 방언·항목 수를 stderr로.
-                            if std::env::var_os("NSQL_TRACE_RUN").is_some() {
-                                let items = nsql_script::split_script_in(&src, runner.dialect());
-                                eprintln!(
-                                "[run] whole={whole} dialect={:?} items={} driver={} src_len={}",
-                                runner.dialect(),
-                                items.len(),
-                                runner.session.as_ref().map_or(String::new(), |s| s.driver_name()),
-                                src.len()
-                            );
-                            }
-                            let errs = if whole {
-                                runner.run_whole(&src, &mut prompt, &mut ev_hold)
-                            } else {
-                                runner.run_script(&src, &mut prompt, &mut ev_hold)
-                            };
-                            // ★ D-355: 변수 창용 재계산(한 묶음 · 오류 실행 뒤에는 건드리지 않는다).
-                            if refresh_vars && errs == 0 {
-                                let n = runner.refresh_stale_vars(&mut ev_hold);
-                                if n > 0 && std::env::var_os("NSQL_TRACE_RUN").is_some() {
-                                    eprintln!("[run] refresh_stale_vars = {n}");
-                                }
-                            }
-                            drop(ev_hold);
-                            if let Some(e) = held_vars.take() {
-                                on_ev(e);
-                            }
-                            runner.set_hold(None);
-                            run_seq.fetch_add(1, Ordering::Relaxed);
-                            // 오류 문구로 못 알아본 끊김(다른 도구의 KILL 등)도 드라이버가 알면 끊김이다(왕복 0).
-                            conn_err |=
-                                errs > 0 && runner.session.as_ref().is_some_and(|s| !s.is_alive());
-                            // ★ 전용 세션 재접속 원천(사용자 10-09): 스크립트 안 `CONNECT`로 붙은 접속은 워커의 `active_spec`에 없어
-                            //   네트워크 복귀 뒤 `ensure_alive`가 재접속할 사양이 없었다(공유 세션은 `Cmd::ConnectSpec`으로 붙어 있었음) →
-                            //   실행이 끝날 때마다 러너가 붙어 있는 대상(**비밀번호 없음**)으로 맞춘다 · 비밀번호는 재접속 때 opener가
-                            //   세션 자격 금고(`nsql_vault::session::recall`)에서 인출한다(21 §7 · 평문 사본을 더 만들지 않는다).
-                            if let Some(sp) = runner.connected_to() {
-                                if active_spec.as_ref() != Some(sp) {
-                                    *active_ep = endpoint(sp);
-                                    *active_spec = Some(sp.clone());
-                                }
-                            }
-                            *suspect = conn_err;
-                            if conn_err {
-                                if !*broken_told {
-                                    *broken_told = true;
-                                    let _ = ctx_tx.send(ConnOutcome::Broken {
-                                        reason: String::new(),
-                                        endpoint: false,
-                                    });
-                                }
-                            } else {
-                                *last_ok = std::time::Instant::now();
-                                // UI가 판정을 요구한 실행(의심 끝점 · 107 ⑤)이 성공 = 의심 해소 신호(UI는 멱등하게 받는다).
-                                if preflight.is_some() && !*broken_told {
-                                    let _ = ctx_tx.send(ConnOutcome::Alive);
-                                }
-                            }
-                            let _ = dtx.send(if errs > 0 {
-                                Some(tf(Msg::WkErrors, &[&errs.to_string()]))
-                            } else {
-                                None
-                            });
-                            wake_now();
-                            true
-                        }
-                        Cmd::SharedVars(v) => cmd_shared_vars(&mut st, v),
-                        Cmd::GlobalVars(v) => cmd_global_vars(&mut st, v),
-                        Cmd::GlobalMacros(v) => cmd_global_macros(&mut st, v),
-                        Cmd::FixedVars(v) => cmd_fixed_vars(&mut st, v),
-                        Cmd::Quit => cmd_quit(&mut st),
-                    }));
+                let r = catch_unwind(AssertUnwindSafe(|| match cmd {
+                    Cmd::ConnectSpec {
+                        spec,
+                        reconnect_same,
+                    } => cmd_connect_spec(&mut st, io, &mut emit, spec, reconnect_same),
+                    Cmd::Explain { stmt, analyze } => {
+                        cmd_explain(&mut st, io, &mut emit, stmt, analyze)
+                    }
+                    Cmd::FetchPage {
+                        key,
+                        sql,
+                        offset,
+                        limit,
+                        budget_bytes,
+                        strict,
+                        strict_all,
+                        confirm,
+                        pin,
+                    } => cmd_fetch_page(
+                        &mut st,
+                        io,
+                        &mut emit,
+                        key,
+                        sql,
+                        offset,
+                        limit,
+                        budget_bytes,
+                        strict,
+                        strict_all,
+                        confirm,
+                        pin,
+                    ),
+                    Cmd::Count { key, sql, pin } => {
+                        cmd_count(&mut st, io, &mut emit, key, sql, pin)
+                    }
+                    Cmd::Distinct {
+                        key,
+                        col,
+                        sql,
+                        max,
+                        pin,
+                    } => cmd_distinct(&mut st, io, &mut emit, key, col, sql, max, pin),
+                    Cmd::Keys { key, schema, table } => {
+                        cmd_keys(&mut st, io, &mut emit, key, schema, table)
+                    }
+                    Cmd::Rebuild { script } => cmd_rebuild(&mut st, io, &mut emit, script),
+                    Cmd::Apply {
+                        key,
+                        stmts,
+                        pre,
+                        refetch,
+                        refetch_batches,
+                    } => cmd_apply(
+                        &mut st,
+                        io,
+                        &mut emit,
+                        key,
+                        stmts,
+                        pre,
+                        refetch,
+                        refetch_batches,
+                    ),
+                    Cmd::Import { key, path, spec } => {
+                        cmd_import(&mut st, io, &mut emit, key, path, spec)
+                    }
+                    Cmd::ExportStream {
+                        key,
+                        sql,
+                        path,
+                        format,
+                        null,
+                        cancel,
+                        pin,
+                    } => cmd_export_stream(
+                        &mut st, io, &mut emit, key, sql, path, format, null, cancel, pin,
+                    ),
+                    Cmd::SetUnit(unit) => cmd_set_unit(&mut st, &mut emit, unit),
+                    c @ (Cmd::Commit | Cmd::Rollback) => {
+                        cmd_commit_rollback(&mut st, io, &mut emit, c)
+                    }
+                    Cmd::CloseCursor => cmd_close_cursor(&mut st),
+                    Cmd::Autocommit(on) => cmd_autocommit(&mut st, on),
+                    Cmd::DefineMode(mode) => cmd_define_mode(&mut st, mode),
+                    Cmd::KillSession => cmd_kill_session(&mut st, io, &mut emit),
+                    Cmd::Disconnect => cmd_disconnect(&mut st, io, &mut emit),
+                    Cmd::Connect(target) => cmd_connect(&mut st, io, &mut emit, target),
+                    Cmd::Run {
+                        src,
+                        preflight,
+                        max_rows,
+                        vars,
+                        defines,
+                        intrinsic,
+                        whole,
+                        hold,
+                        refresh_vars,
+                    } => cmd_run(
+                        &mut st,
+                        io,
+                        &mut emit,
+                        src,
+                        preflight,
+                        max_rows,
+                        vars,
+                        defines,
+                        intrinsic,
+                        whole,
+                        hold,
+                        refresh_vars,
+                    ),
+                    Cmd::SharedVars(v) => cmd_shared_vars(&mut st, v),
+                    Cmd::GlobalVars(v) => cmd_global_vars(&mut st, v),
+                    Cmd::GlobalMacros(v) => cmd_global_macros(&mut st, v),
+                    Cmd::FixedVars(v) => cmd_fixed_vars(&mut st, v),
+                    Cmd::Quit => cmd_quit(&mut st),
+                }));
                 match r {
                     Ok(true) => {}
                     Ok(false) => break,
