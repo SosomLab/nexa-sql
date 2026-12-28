@@ -243,9 +243,21 @@ impl App {
                 .map(nexa_fs::path::display)
                 .unwrap_or_else(|| t(Msg::PalUntitled).to_string());
             let act = if active { "✓ " } else { "" };
+            // ★ 접속 표시(T-96): 그 탭이 쓰는 세션이 접속 중이면 이름(프로필 · 없으면 접속 설명)을 끝에 — 공유 세션이면 여러 탭에
+            //   같은 이름이 보인다(전용 세션 · 개별 모드에서 갈린다) · 미접속 탭은 표시 없음.
+            let conn = self
+                .sess_by_id(self.sess_id_for_tab(id))
+                .filter(|s| s.connected && !s.closing)
+                .map(|s| {
+                    if s.profile.is_empty() {
+                        s.desc.as_str()
+                    } else {
+                        s.profile.as_str()
+                    }
+                });
             cmds.push((
                 format!("tab:{id}"),
-                format!("{act}{title}{mark}  -  {where_}"),
+                goto_tab_label(act, &title, mark, &where_, conn),
             ));
         }
         for (i, p) in self.recent_files().iter().enumerate() {
@@ -928,10 +940,39 @@ fn fast_project_label(ps: &str, roots: &[Option<(&str, &str)>], multi: bool) -> 
     None
 }
 
+/// Goto 목록의 열린 탭 줄 — `[✓ ]제목[*]  -  경로[  [접속]]`(T-96 · 접속 이름이 비면 붙이지 않는다).
+fn goto_tab_label(act: &str, title: &str, mark: &str, where_: &str, conn: Option<&str>) -> String {
+    let mut s = format!("{act}{title}{mark}  -  {where_}");
+    if let Some(c) = conn.map(str::trim).filter(|c| !c.is_empty()) {
+        s.push_str("  [");
+        s.push_str(c);
+        s.push(']');
+    }
+    s
+}
+
 #[cfg(test)]
 mod label_tests {
     use super::{fast_project_label, slow_project_label};
     use std::path::PathBuf;
+
+    /// T-96: 열린 탭 줄 끝의 접속 표시 — 이름이 있으면 `  [이름]` · 없거나 비면 종전 글 그대로.
+    #[test]
+    fn goto_tab_label_appends_connection_name() {
+        use super::goto_tab_label;
+        assert_eq!(
+            goto_tab_label("✓ ", "a.sql", "*", "src/a.sql", None),
+            "✓ a.sql*  -  src/a.sql"
+        );
+        assert_eq!(
+            goto_tab_label("", "a.sql", "", "src/a.sql", Some("APPDB_DEV")),
+            "a.sql  -  src/a.sql  [APPDB_DEV]"
+        );
+        assert_eq!(
+            goto_tab_label("", "a.sql", "", "src/a.sql", Some("  ")),
+            "a.sql  -  src/a.sql"
+        );
+    }
 
     /// ★ 12-05 성능 수정의 회귀 방지: 빠른 길이 내는 라벨 = 느린 길의 라벨(빠른 길이 `None`이면 느린 길을 쓰므로 그 경우는 통과).
     #[test]
