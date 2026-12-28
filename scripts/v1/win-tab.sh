@@ -73,6 +73,23 @@ rm -f "$V1_OUT/wt-profvars.png"
 run pathvars pathvars "@after:1500:project.path_vars" "" "" "edit,shared,close"
 # 색 창(T-239 2단계): 색 패널 = 한 정지 + 버튼(화면 자리 순) — 순서는 관찰한 주기로(목록 모드 = 목록 버튼 포함).
 run colors colors "colors.open:ext.rainbow_pairs.colors" "" "" "panel,add,del,down,preview,reset,close"
+# 값 창(sqlprev · T-239 2단계): **읽기 전용일 때만** Tab 순환(본문 → 버튼) · 편집할 수 있는 값(기본 키 있는 표의 셀)은 Tab 이 본문에 머문다
+#   (편집 모드의 Tab = 본문 입력 그대로).
+printf 'CREATE TABLE tk (id INTEGER PRIMARY KEY, a TEXT);\nINSERT INTO tk VALUES (1, %s);\n' "'x'" | "$V1_NSQL" run -c lite --no-prompt - >/dev/null 2>&1
+printf "SELECT 'x' AS a;\n" > "$V1_OUT/wt-ro.sql"; printf 'SELECT * FROM tk;\n' > "$V1_OUT/wt-rw.sql"
+for k in ro rw; do
+  col=0; [ $k = rw ] && col=1
+  c="open:$W/wt-$k.sql,${C}@after:1500:run.all,${C}@after:4000:cellview.open:0;$col,${C}@after:4600:cellview.dump:$W/wt-sp-$k-d.txt,${C}@after:4700:win.focus:sqlprev:$W/wt-sp-$k-0.txt"
+  t=4800; for i in 1 2 3 4 5; do c="$c,${C}@after:$t:win.tab:sqlprev,${C}@after:$((t + 50)):win.focus:sqlprev:$W/wt-sp-$k-$i.txt"; t=$((t + 150)); done
+  v1_gui "wt-sp-$k" "$c,${C}@after:6200:file.exit,${C}@after:6700:toolbar.pick:project.exit_skip" 30 lite
+  expect_not "sqlprev-$k-no-panic" "$V1_OUT/wt-sp-$k.stderr" "panicked"
+done
+sq() { for i in 0 1 2 3 4 5; do sed -n 's/^focus=\([^ ]*\).*/\1/p' "$V1_OUT/wt-sp-$1-$i.txt" 2>/dev/null; done | tr '\n' ' '; }
+expect sqlprev-ro-is-read-only "$V1_OUT/wt-sp-ro-d.txt" "editable=false"
+expect sqlprev-rw-is-editable "$V1_OUT/wt-sp-rw-d.txt" "editable=true"
+expect_eq sqlprev-ro-tab-cycles-body-then-buttons "$(sq ro)" "body btn0 btn1 btn2 body btn0 "
+expect_eq sqlprev-rw-tab-stays-in-body "$(sq rw)" "body body body body body body "
+expect_not sqlprev-one-ring-at-most "$V1_OUT/wt-sp-ro-3.txt" "focused=2"
 # 목록이 Tab 정지인 창(T-239 2단계 · 12-29 · 드라이버 창): 목록 = 첫 정지 · 처음 포커스. 판정 = ① Tab 전 키 동작 불변(↓ = 커서 줄 고름 1 →
 #   Space = 풀림 0 → Space = 다시 1) ② Tab 한 번 = 첫 버튼 · 그 상태의 Space 는 목록을 건드리지 않음(고름 수 그대로) ③ Shift+Tab 으로 목록에
 #   돌아온 뒤 Space = 다시 토글. `win.key:` = 키 처리와 같은 함수(OS 입력 아님).

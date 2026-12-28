@@ -930,75 +930,22 @@ impl SqlPrevWin {
                     // 포커스 링은 본문 하나(포커스 규칙).
                     b.set_focused(false);
                 }
-                let mut toggled = false;
                 for cb in &mut self.cbs {
                     if up || cb.bounds().contains(p) {
                         cb.on_event(&e, &mut inv);
                     }
                     cb.set_focused(false);
-                    if cb.take_toggled().is_some() {
-                        toggled = true;
-                    }
                 }
                 // ★ 값 상태 라디오(설계 B): 고르면 상태 전환(본문·안내·반영 내용이 따라간다).
-                let mut picked: Option<String> = None;
                 if let Some(g) = self.radio.as_mut() {
                     if up || g.bounds().contains(p) {
                         g.on_event(&e, &mut inv);
                     }
                     g.set_focused(false);
-                    picked = g.take_changed();
                 }
                 self.tb.set_focused(true);
                 self.redraw();
-                if let Some(v) = picked {
-                    self.set_nullness(match v.as_str() {
-                        "null" => Nullness::Null,
-                        "empty" => Nullness::Empty,
-                        _ => Nullness::Value,
-                    });
-                    return SqlPrevAction::None;
-                }
-                if toggled {
-                    // 옵션 → 사양에 반영하고 다시 생성.
-                    let vals: Vec<bool> = self.cbs.iter().map(|c| c.is_checked()).collect();
-                    if let Some(sp) = self.spec.as_mut() {
-                        sp.opts = GenOpts {
-                            qualified: vals[0],
-                            compact: vals[1],
-                            full_ddl: vals[2],
-                            separate_fk: vals[3],
-                            format: vals[4],
-                            ..sp.opts
-                        };
-                    }
-                    return SqlPrevAction::Refresh;
-                }
-                let clicked = (0..self.btns.len()).find(|&i| self.btns[i].take_clicked());
-                if let Some(i) = clicked {
-                    match self.acts.get(i).cloned() {
-                        Some(SqlPrevAction::Mode(m)) => {
-                            self.set_mode(m);
-                            return SqlPrevAction::None;
-                        }
-                        Some(SqlPrevAction::ApplyCell { row, col, .. }) => {
-                            // 상태대로 반영(설계 B): NULL = 글 무시 · 빈 문자열 = '' · 값 = 본문.
-                            let k = self.value.as_ref().map_or(Nullness::Value, |s| s.nullness);
-                            return SqlPrevAction::ApplyCell {
-                                row,
-                                col,
-                                text: if k == Nullness::Value {
-                                    self.tb.text()
-                                } else {
-                                    String::new()
-                                },
-                                null: k == Nullness::Null,
-                            };
-                        }
-                        Some(a) => return a,
-                        None => {}
-                    }
-                }
+                return self.after_controls();
             }
             WindowEvent::MouseInput { state, button, .. }
                 if *button == MouseButton::Right && *state == ElementState::Pressed =>
@@ -1022,6 +969,23 @@ impl SqlPrevWin {
                 self.redraw();
             }
             WindowEvent::KeyboardInput { event: kev, .. } if kev.state == ElementState::Pressed => {
+                // Tab 순환은 읽기 전용 모드에서만(편집 모드 = 본문 입력 그대로) · 포커스된 체크 · 라디오 · 버튼의 Enter/Space = 그 컨트롤(T-239).
+                match kev.logical_key.as_ref() {
+                    Key::Named(NamedKey::Tab) if self.tb.is_read_only() => {
+                        self.tab_focus(self.shift);
+                        self.redraw();
+                        return SqlPrevAction::None;
+                    }
+                    Key::Named(NamedKey::Enter) if self.control_key(nexa_ctl::Key::Enter) => {
+                        self.redraw();
+                        return self.after_controls();
+                    }
+                    Key::Named(NamedKey::Space) if self.control_key(nexa_ctl::Key::Space) => {
+                        self.redraw();
+                        return self.after_controls();
+                    }
+                    _ => {}
+                }
                 match kev.logical_key.as_ref() {
                     Key::Named(NamedKey::Escape) => return SqlPrevAction::Close,
                     // ★ 값 창에서도 지금 날짜/시간(사용자 10-13): Ctrl+; = 열 종류대로 · Ctrl+Shift+;(= `:`) = 지금 시간(날짜 뒤 붙임).
@@ -1075,6 +1039,131 @@ impl SqlPrevWin {
             _ => {}
         }
         SqlPrevAction::None
+    }
+
+    /// 체크 · 라디오 · 버튼이 바뀐 뒤의 동작(마우스 · 포커스된 컨트롤의 Enter/Space 공용 · T-239).
+    fn after_controls(&mut self) -> SqlPrevAction {
+        let mut toggled = false;
+        for cb in &mut self.cbs {
+            if cb.take_toggled().is_some() {
+                toggled = true;
+            }
+        }
+        let picked: Option<String> = self.radio.as_mut().and_then(|g| g.take_changed());
+        if let Some(v) = picked {
+            self.set_nullness(match v.as_str() {
+                "null" => Nullness::Null,
+                "empty" => Nullness::Empty,
+                _ => Nullness::Value,
+            });
+            return SqlPrevAction::None;
+        }
+        if toggled {
+            // 옵션 → 사양에 반영하고 다시 생성.
+            let vals: Vec<bool> = self.cbs.iter().map(|c| c.is_checked()).collect();
+            if let Some(sp) = self.spec.as_mut() {
+                sp.opts = GenOpts {
+                    qualified: vals[0],
+                    compact: vals[1],
+                    full_ddl: vals[2],
+                    separate_fk: vals[3],
+                    format: vals[4],
+                    ..sp.opts
+                };
+            }
+            return SqlPrevAction::Refresh;
+        }
+        let clicked = (0..self.btns.len()).find(|&i| self.btns[i].take_clicked());
+        if let Some(i) = clicked {
+            match self.acts.get(i).cloned() {
+                Some(SqlPrevAction::Mode(m)) => {
+                    self.set_mode(m);
+                    return SqlPrevAction::None;
+                }
+                Some(SqlPrevAction::ApplyCell { row, col, .. }) => {
+                    // 상태대로 반영(설계 B): NULL = 글 무시 · 빈 문자열 = '' · 값 = 본문.
+                    let k = self.value.as_ref().map_or(Nullness::Value, |s| s.nullness);
+                    return SqlPrevAction::ApplyCell {
+                        row,
+                        col,
+                        text: if k == Nullness::Value {
+                            self.tb.text()
+                        } else {
+                            String::new()
+                        },
+                        null: k == Nullness::Null,
+                    };
+                }
+                Some(a) => return a,
+                None => {}
+            }
+        }
+        SqlPrevAction::None
+    }
+
+    /// Tab 이동(T-239 · 12-29 · **읽기 전용 모드만** — 편집 모드의 Tab 은 본문 입력 그대로): 본문 → 체크 줄/값 상태 라디오 → 버튼(왼→오른).
+    fn tab_focus(&mut self, back: bool) {
+        let mut stops: Vec<&mut dyn crate::winhost::TabStop> = vec![&mut self.tb];
+        for cb in &mut self.cbs {
+            stops.push(cb);
+        }
+        if let Some(g) = self.radio.as_mut() {
+            stops.push(g);
+        }
+        for b in &mut self.btns {
+            stops.push(b);
+        }
+        crate::winhost::tab_cycle(&mut stops, back);
+    }
+
+    /// 포커스된 체크 · 라디오 · 버튼에 Enter/Space — 받았으면 참(본문에 포커스면 거짓 = 종전 처리).
+    fn control_key(&mut self, key: nexa_ctl::Key) -> bool {
+        let mut inv = Invalidations::default();
+        let ev = InputEvent::Key {
+            key,
+            shift: false,
+            primary: false,
+        };
+        let mut hit = false;
+        for cb in &mut self.cbs {
+            if cb.is_focused() {
+                cb.on_event(&ev, &mut inv);
+                hit = true;
+            }
+        }
+        if let Some(g) = self.radio.as_mut().filter(|g| g.is_focused()) {
+            g.on_event(&ev, &mut inv);
+            hit = true;
+        }
+        for b in &mut self.btns {
+            if b.is_focused() && b.is_enabled() {
+                b.on_event(&ev, &mut inv);
+                hit = true;
+            }
+        }
+        hit
+    }
+
+    /// 자체 시험(T-239): Tab 한 번(읽기 전용일 때만 · 키 처리와 같은 조건) · 포커스 한 줄(칸 = body · cb<n> · radio · btn<n>).
+    pub(crate) fn test_tab(&mut self, back: bool) {
+        if self.tb.is_read_only() {
+            self.tab_focus(back);
+        }
+    }
+
+    pub(crate) fn focus_dump(&self) -> String {
+        let mut names: Vec<(String, bool)> = vec![("body".into(), self.tb.is_focused())];
+        for (i, cb) in self.cbs.iter().enumerate() {
+            names.push((format!("cb{i}"), cb.is_focused()));
+        }
+        if let Some(g) = &self.radio {
+            names.push(("radio".into(), g.is_focused()));
+        }
+        for (i, b) in self.btns.iter().enumerate() {
+            names.push((format!("btn{i}"), b.is_focused()));
+        }
+        let on: Vec<(&str, bool)> = names.iter().map(|(n, f)| (n.as_str(), *f)).collect();
+        crate::input::focus_line(&on)
     }
 
     pub(crate) fn paint(
