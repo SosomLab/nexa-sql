@@ -4001,3 +4001,76 @@ fn generated_columns_are_listed_for_grid_lock() {
         let _ = s.commit();
     }
 }
+
+/// ★ 대소문자 무시 `LIKE '%글%'` 술어(`nsql_catalog::find::like_contains_ci` · 객체 검색 · 결과 그리드 값 목록의 서버 검색 T-284)를
+/// **실서버에서 실행**한다 — 값 넷(`a%b` · `axb` · `a_b` · `a\b`)에 검색어마다 기대 건수: 와일드카드 글자는 글자 그대로 ·
+/// 대소문자 무시. 방언마다 리터럴 · ESCAPE 문법이 달라 문자열 대조만으로는 못 잡는다(MySQL 의 `ESCAPE '\'` = 문법 오류 · 12-30).
+fn like_contains_check(r: &mut Runner, d: Dialect) {
+    let dual = if d == Dialect::Oracle {
+        " FROM dual"
+    } else {
+        ""
+    };
+    // MySQL 은 리터럴의 `\` 를 겹쳐 적어야 `a\b` 가 된다.
+    let back = if d == Dialect::Mysql {
+        "'a\\\\b'"
+    } else {
+        "'a\\b'"
+    };
+    let union = ["'a%b'", "'axb'", "'a_b'", back]
+        .iter()
+        .map(|v| format!("SELECT {v} AS c{dual}"))
+        .collect::<Vec<_>>()
+        .join(" UNION ALL ");
+    for (needle, want) in [
+        ("a%b", 1),
+        ("a_b", 1),
+        ("a\\b", 1),
+        ("B", 4),
+        ("X", 1),
+        ("zz", 0),
+    ] {
+        let pred = nsql_catalog::find::like_contains_ci(d, "q.c", needle);
+        let sql = format!("SELECT q.c FROM ({union}) q WHERE {pred};\n");
+        let ev = run(r, &sql);
+        let got = first_rs(&ev).map_or(0, |rs| rs.rows.len());
+        assert_eq!(got, want, "{d:?} needle={needle:?} sql={sql}");
+    }
+}
+
+#[test]
+fn like_contains_ci_runs_on_sqlite() {
+    let opener: Opener = Box::new(move |s: &ConnectSpec| open_session(s, Dialect::Sqlite));
+    let mut r = Runner::new(Dialect::Sqlite, opener);
+    run(&mut r, "CONNECT sqlite::memory:\n");
+    like_contains_check(&mut r, Dialect::Sqlite);
+}
+
+#[test]
+fn like_contains_ci_runs_on_pg() {
+    let Some(mut r) = runner_for("NSQL_PG_URL", Dialect::Postgres) else {
+        return;
+    };
+    like_contains_check(&mut r, Dialect::Postgres);
+}
+
+#[test]
+fn like_contains_ci_runs_on_mssql() {
+    let Some(mut r) = runner_for("NSQL_MSSQL_URL", Dialect::Mssql) else {
+        return;
+    };
+    like_contains_check(&mut r, Dialect::Mssql);
+}
+
+#[test]
+fn like_contains_ci_runs_on_mysql() {
+    let Some(mut r) = runner_for("NSQL_MYSQL_URL", Dialect::Mysql) else {
+        return;
+    };
+    like_contains_check(&mut r, Dialect::Mysql);
+}
+
+#[test]
+fn like_contains_ci_runs_on_oracle() {
+    for_each_oracle(|mut r| like_contains_check(&mut r, Dialect::Oracle));
+}

@@ -249,7 +249,14 @@ fn like_pred(d: Dialect, expr: &str, pat: &FindPat) -> String {
             format!("{expr} COLLATE Latin1_General_CS_AS LIKE {p} ESCAPE '\\'")
         }
         (Dialect::Sqlite, true) => format!("instr({expr}, {}) > 0", lit(&pat.text)),
-        (Dialect::Mysql, true) => format!("{expr} LIKE BINARY {p} ESCAPE '\\'"),
+        // ★ MySQL · MariaDB 는 문자열 리터럴 안의 `\` 가 이스케이프 문자다(기본 SQL 모드) — `ESCAPE '\'` 는 닫히지 않는 문자열이
+        //   되어 문법 오류가 나고, 패턴의 `\%` 도 리터럴 단계에서 한 번 풀린다 → 패턴과 ESCAPE 글의 `\` 를 겹쳐 적는다(12-30 ·
+        //   통합 시험 `like_contains_ci_runs_on_mysql`). NO_BACKSLASH_ESCAPES 모드의 서버는 해당 없음(미지원).
+        (Dialect::Mysql, cs) => {
+            let p = p.replace('\\', "\\\\");
+            let op = if cs { "LIKE BINARY" } else { "LIKE" };
+            format!("{expr} {op} {p} ESCAPE '\\\\'")
+        }
         _ => format!("{expr} LIKE {p} ESCAPE '\\'"),
     }
 }
@@ -765,6 +772,17 @@ mod tests {
             case_sensitive: cs,
             whole_word: ww,
         }
+    }
+
+    /// MySQL 은 리터럴 안의 `\` 를 겹쳐 적는다(패턴 · ESCAPE 글) — 그 밖 방언은 `ESCAPE '\'` 그대로.
+    #[test]
+    fn like_pred_doubles_backslashes_for_mysql() {
+        let my = like_contains_ci(Dialect::Mysql, "c", "a%b\\");
+        assert_eq!(my, "c LIKE '%a\\\\%b\\\\\\\\%' ESCAPE '\\\\'");
+        let cs = like_pred(Dialect::Mysql, "c", &pat("x", true, false));
+        assert_eq!(cs, "c LIKE BINARY '%x%' ESCAPE '\\\\'");
+        let pg = like_contains_ci(Dialect::Postgres, "c", "a%b");
+        assert_eq!(pg, "c ILIKE '%a\\%b%' ESCAPE '\\'");
     }
 
     #[test]
