@@ -189,10 +189,10 @@ pub(crate) struct ConnectPanel {
     field_focus: Option<Field>,
     /// 포커스된 입력 칸 아닌 컨트롤(번호) — `field_focus` 가 `Some` 이면 늘 `None`(포커스는 [`Self::set_stop`] 하나로만 바꾼다).
     ctl_focus: Option<usize>,
-    /// 마지막으로 포커스였던 입력 칸 — 마우스로 컨트롤을 누른 뒤 여기로 돌아온다(T-239 R7).
+    /// 마지막으로 포커스였던 입력 칸 — 패널이 포커스를 잃었다가 돌아오면 여기로.
     last_field: Option<Field>,
-    /// 마우스로 연 콤보가 닫히면 돌아갈 입력 칸(열린 동안만 콤보가 포커스).
-    mouse_prev: Option<Option<Field>>,
+    /// 자체 시험 덤프용: 버튼(Test · Connect · Save)이 낸 클릭 수 — 연타 차단이 키 경로에도 드는지 장면이 센다.
+    btn_acts: u32,
     /// 동작(Test/Connect/Save)을 눌렀을 때 비어 있던 필수 칸 — 경고 띠 · 채우면 즉시 해제(22 §10).
     warn: Vec<Field>,
     /// 방언 콤보가 바꾼 기본 포트(사용자가 손대지 않은 포트 칸만 따라간다).
@@ -571,7 +571,7 @@ impl ConnectPanel {
             field_focus: None,
             ctl_focus: None,
             last_field: None,
-            mouse_prev: None,
+            btn_acts: 0,
             warn: Vec::new(),
             auto_port: None,
             snap: FormSnap::default(),
@@ -1577,12 +1577,15 @@ impl ConnectPanel {
             return Some(a);
         }
         if self.test_btn.take_clicked() {
+            self.btn_acts += 1;
             return self.act_test();
         }
         if self.connect_btn.take_clicked() {
+            self.btn_acts += 1;
             return self.act_connect();
         }
         if self.save_btn.take_clicked() {
+            self.btn_acts += 1;
             return self.act_save();
         }
         if self.quick_btn.take_clicked() {
@@ -1597,17 +1600,6 @@ impl ConnectPanel {
             inv.push(self.bounds);
         }
         None
-    }
-
-    /// 열린 콤보(모달)가 사건을 받은 뒤 — 마우스로 열었던 콤보가 닫혔으면 누르기 전 입력 칸으로 돌아간다.
-    fn after_modal_combo(&mut self) -> Option<PanelAction> {
-        if !self.popup_open() {
-            if let Some(prev) = self.mouse_prev.take() {
-                let f = prev.filter(|f| self.visible_fields().contains(f));
-                self.set_stop(f.map(Stop::Field));
-            }
-        }
-        self.after_combo()
     }
 
     /// 자체 시험: 정지 이름의 클릭 자리(가운데) — 입력 칸은 `Field` 이름 소문자 · 컨트롤은 [`CTL_NAMES`].
@@ -1670,13 +1662,14 @@ impl ConnectPanel {
             "none"
         };
         format!(
-            "open={open} savepw={} readonly={} nopw={} ssh={} dialect={} env={}",
+            "open={open} savepw={} readonly={} nopw={} ssh={} dialect={} env={} acts={}",
             self.save_pw.is_checked(),
             self.read_only.is_checked(),
             self.no_pw.is_checked(),
             self.ssh_open,
             self.dialect.value(),
             self.env.value(),
+            self.btn_acts,
         )
     }
 
@@ -1824,15 +1817,15 @@ impl ConnectPanel {
         };
         if self.dialect.is_open() {
             self.dialect.on_event(ev, inv);
-            return self.after_modal_combo();
+            return self.after_combo();
         }
         if self.env.is_open() {
             self.env.on_event(ev, inv);
-            return self.after_modal_combo();
+            return self.after_combo();
         }
         if self.role.is_open() {
             self.role.on_event(ev, inv);
-            return self.after_modal_combo();
+            return self.after_combo();
         }
         // 상태 메시지 스크롤(휠 · 썸 드래그) — 넘칠 때만 소비.
         if matches!(
@@ -1952,19 +1945,11 @@ impl ConnectPanel {
             if self.ssh_btn.bounds().w > 0 {
                 self.ssh_btn.on_event(ev, inv);
             }
-            // ★ 마우스 뒤 정리(T-239 R7): 컨트롤을 눌렀으면 그 컨트롤에 포커스를 남기지 않고 마지막 입력 칸으로 돌아간다 —
-            //   눌러서 **열린 콤보**만 열린 동안 포커스를 갖고(링 하나) 닫히면 돌아간다(`after_modal_combo`).
+            // ★ 마우스 뒤(종전 동작 그대로): 눌린 컨트롤이 포커스를 갖는다(링 하나 · 입력 칸 포커스 없음) — 입력 칸으로 돌려보내지 않는다
+            //   (체크를 누른 뒤의 Enter 가 접속이 되면 뜻하지 않은 접속이다 · 눌러 연 콤보는 닫힌 뒤에도 그 콤보에 포커스).
             if let InputEvent::MouseDown { x, y, .. } = *ev {
                 if let Some(i) = self.ctl_hit(Point { x, y }) {
-                    let back = self
-                        .last_field
-                        .filter(|f| self.visible_fields().contains(f));
-                    if self.popup_open() {
-                        self.mouse_prev = Some(back);
-                        self.set_stop(Some(Stop::Ctl(i)));
-                    } else {
-                        self.set_stop(back.map(Stop::Field));
-                    }
+                    self.set_stop(Some(Stop::Ctl(i)));
                 }
             }
             return self.after_controls(inv);
@@ -3334,7 +3319,7 @@ mod tests {
         );
         assert_ne!(before, after, "체크가 바뀌지 않았다(정지 {at:?})");
         assert_eq!(p.stop(), at);
-        // 마우스로 체크를 누르면 포커스는 마지막 입력 칸으로 돌아간다(링 하나).
+        // 마우스로 체크를 누르면 그 체크가 포커스를 갖는다(종전 동작 · 링 하나 · 입력 칸 포커스 없음) → 이어진 Enter 는 접속이 아니라 그 체크.
         p.set_stop(Some(Stop::Field(Field::User)));
         let r = p.save_pw.bounds();
         let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
@@ -3348,9 +3333,20 @@ mod tests {
             &mut inv,
         );
         p.route(&InputEvent::MouseUp { x, y }, &mut inv);
-        assert_eq!(p.stop(), Some(Stop::Field(Field::User)));
+        assert_eq!(p.stop(), Some(Stop::Ctl(1)));
         assert!(p.focus_invariant());
-        assert_eq!(p.ctl_rings(), 0);
+        assert_eq!(p.ctl_rings(), 1);
+        let was = p.save_pw.is_checked();
+        let act = p.route(
+            &InputEvent::Key {
+                key: Key::Enter,
+                shift: false,
+                primary: false,
+            },
+            &mut inv,
+        );
+        assert!(act.is_none(), "체크 포커스의 Enter 가 폼 동작을 냈다");
+        assert_ne!(p.save_pw.is_checked(), was);
         // 패널이 포커스를 잃으면 컨트롤 링도 꺼지고, 돌아오면 입력 칸.
         p.set_stop(Some(Stop::Ctl(4)));
         p.set_focused(false);

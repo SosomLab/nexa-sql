@@ -8,7 +8,8 @@
 #   2단계(12-29): 폼 안의 정지 = 입력 칸(종전 순서 그대로) + 버튼 · 콤보 · 체크(화면 자리 순 · 보이고 활성인 것).
 #   판정 = ⑨ 입력 칸끼리의 순서 불변 ⑩ 컨트롤 정지가 고리에 있다 ⑪ 비밀번호 칸 → Tab = 컨트롤 · 가린 칸 안내 대상이 아님
 #          ⑫ 컨트롤에서 Space = 체크 토글 · ↓/Enter = 콤보 열기 · Enter = 고르기 · Esc = 목록만 닫음(폼 · 창 그대로)
-#          ⑬ 마우스로 컨트롤을 누른 뒤 포커스 = 누르기 전 입력 칸(링 하나) · 눌러 연 콤보는 열린 동안만 포커스.
+#          ⑬ 마우스로 컨트롤을 누른 뒤 포커스 = 그 컨트롤(종전 동작 · 링 하나 · 입력 칸 포커스 없음) · 눌러 연 콤보는 닫힌 뒤에도 그 콤보
+#          ⑭ 체크를 누른 뒤 Enter = 그 체크(접속 아님) ⑮ 버튼을 누른 직후의 Enter 는 연타 차단이 버리고(키 경로) 차단 시간 뒤의 Enter = 한 번 더.
 . "$(dirname "$0")/../lib/v1.sh"
 mkdir -p "$V1_OUT"; W=$(v1_m "$V1_OUT"); rm -f "$V1_OUT"/wtc-*.txt
 v1_home en
@@ -100,9 +101,10 @@ D p-0
 goto savepw; D p-c0; K space; D p-c1
 goto env; D p-e0; K down; D p-e1; K down; K enter; D p-e2; K enter; D p-e3; K esc; D p-e4
 CL user; cur=user; D m-1
-CL savepw; D m-2
+CL savepw; D m-2; K enter; D m-2e
 CL env; D m-3; CL env; D m-4
-goto connect; CL database; cur=database; D m-5
+cur=env; goto connect; CL database; cur=database; D m-5
+CL save; D m-6; K enter; D m-7; Z 600; K enter; D m-8
 fin; go form
 expect_eq form-check-is-a-stop "$(fo p-c0)" "savepw 1"
 expect_eq form-space-toggles-check "$([ "$(st p-c0 savepw)" != "$(st p-c1 savepw)" ] && echo flip) $(fo p-c1)" "flip savepw 1"
@@ -110,8 +112,12 @@ expect_eq form-combo-down-opens "$(st p-e1 open) $(fo p-e1)" "env env 1"
 expect_eq form-combo-enter-picks "$(st p-e2 open) $([ "$(st p-e0 env)" != "$(st p-e2 env)" ] && echo changed) $(fo p-e2)" "none changed env 1"
 expect_eq form-combo-enter-opens-esc-closes-list-only "$(st p-e3 open)→$(st p-e4 open) $(st p-e4 detail) $(fo p-e4)" "env→none true env 1"
 expect_eq form-mouse-click-input "$(fo m-1)" "user 1"
-expect_eq form-mouse-check-returns-to-input "$([ "$(st m-1 savepw)" != "$(st m-2 savepw)" ] && echo flip) $(fo m-2)" "flip user 1"
+expect_eq form-mouse-check-keeps-focus "$([ "$(st m-1 savepw)" != "$(st m-2 savepw)" ] && echo flip) $(fo m-2)" "flip savepw 1"
+expect_eq form-mouse-check-then-enter-toggles-not-connect "$([ "$(st m-2 savepw)" != "$(st m-2e savepw)" ] && echo flip) $(st m-2e acts) $(st m-2e detail) $(fo m-2e)" "flip 0 true savepw 1"
 expect_eq form-mouse-open-combo-one-ring "$(st m-3 open) $(fo m-3)" "env env 1"
-expect_eq form-mouse-closed-combo-returns-to-input "$(st m-4 open) $(fo m-4)" "none user 1"
+expect_eq form-mouse-closed-combo-keeps-focus "$(st m-4 open) $(fo m-4)" "none env 1"
 expect_eq form-mouse-input-after-keyboard-button "$(fo m-5)" "database 1"
+expect_eq form-mouse-button-keeps-focus "$(st m-6 acts) $(fo m-6)" "1 save 1"
+expect_eq form-button-enter-inside-click-guard-dropped "$(st m-7 acts)" "1"
+expect_eq form-button-enter-after-guard-fires-again "$(st m-8 acts) $(fo m-8)" "2 save 1"
 v1_done
