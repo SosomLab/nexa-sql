@@ -418,6 +418,7 @@ Use this to move settings to another PC or to a reinstalled Nexa SQL.
 | Key | Default | Meaning |
 |---|---|---|
 | `editor.invisible_codes` (Show invisible characters as codes) | on | Characters you cannot see — no-break space, zero-width and control characters, spaces of other widths — are drawn in the editor as a dimmed code such as `<0xa0>`, like Sublime Text. The code takes the width of its text, but the caret, selection and Delete still treat it as one character. Turn it off to draw them as the font does (blank), like Notepad. Only editor tabs are affected; the grid, search boxes, the value window and diff views are unchanged. |
+| `editor.split_layout` (Side-by-side editing: layout) | columns | How the tabs chosen with Shift/Ctrl+click on the tab bar are arranged: `columns` (side by side · the previous behavior), `rows` (stacked top to bottom) or `grid` (two rows — the first half on top, the rest below; two tabs = top and bottom, three = two on top and one full-width below, four = 2×2). Applies immediately. Sits right after `editor.split_max`. |
 
 ## Building the value list of a column filter (12-29)
 

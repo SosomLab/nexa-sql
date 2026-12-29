@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# V1 split-layout — 동시 편집 칸의 배치(T-135 · `editor.split_layout` = columns 기본 · rows · grid · 12-30).
+#   위험 = 배치 값이 무시됨(늘 열) · 칸을 눌러도 활성 탭이 안 바뀜 · 설정 카드가 엉뚱한 자리.
+#   격리 홈 · 헤드리스 · 앱 안 마우스 사건(`ui.cclick` · `ui.click` = OS 입력 주입 아님) · 클립보드 0 · 창 1375×945(헤드리스 기본).
+#   탭 넷(Script_1 · fa · fb · fc) 중 fc 가 활성 → fa · fb 를 Ctrl+클릭 = 칸 셋(fa · fb · fc 순).
+#   편집기 덤프에 칸 영역 줄이 없어 **누른 자리의 활성 탭**으로 배치를 가린다 — 두 자리의 답이 배치마다 다르다:
+#     P1 = 본문 오른쪽 위(1100/180)  : columns → fc(셋째 열) · rows → fa(첫 행) · grid → fb(윗줄 오른쪽)
+#     P2 = 본문 가운데 아래(800/420) : columns → fb(가운데 열) · rows → fc(셋째 행) · grid → fc(아랫줄 전체 폭)
+#     P3 = 본문 왼쪽 위(480/180)     : 셋 다 fa
+#   + 실행 중 `config.set` 으로 바꿔도 바로 반영 · 설정 창 카드 순서 = editor.split_max 바로 아래.
+. "$(dirname "$0")/../lib/v1.sh"
+mkdir -p "$V1_OUT"; rm -f "$V1_OUT"/sl-*; W=$(v1_m "$V1_OUT")
+for n in a b c; do printf 'select %s from dual;\n-- file %s\n' $n $n > "$V1_OUT/sl-f$n.sql"; done
+mv "$V1_OUT/sl-fa.sql" "$V1_OUT/fa.sql"; mv "$V1_OUT/sl-fb.sql" "$V1_OUT/fb.sql"; mv "$V1_OUT/sl-fc.sql" "$V1_OUT/fc.sql"
+OPEN="open:$W/fa.sql,open:$W/fb.sql,open:$W/fc.sql,@after:2000:ui.cclick:452/80,@after:2400:ui.cclick:531/80"
+EX() { echo "@after:$1:file.exit,@after:$(($1 + 500)):toolbar.pick:project.exit_skip"; }
+active() { grep '^\*' "$V1_OUT/$1" 2>/dev/null | head -1 | cut -d'|' -f1 | tr -d '\r'; }
+# <배치> <P1 기대> <P2 기대>
+one() { local L=$1 p1=$2 p2=$3
+  v1_home en; [ "$L" = default ] || v1_set "editor.split_layout=$L"
+  v1_gui "sl-$L" "$OPEN,@after:3000:tabs.dump:$W/sl-$L-t0.txt${SL_CAPTURE:+,@after:3200:capture:$W/sl-$L.png},@after:3600:ui.click:1100/180,@after:3900:tabs.dump:$W/sl-$L-t1.txt,@after:4200:ui.click:800/420,@after:4500:tabs.dump:$W/sl-$L-t2.txt,@after:4800:ui.click:480/180,@after:5100:tabs.dump:$W/sl-$L-t3.txt,$(EX 5600)" 25
+  expect_not "$L-no-panic" "$V1_OUT/sl-$L.stderr" "panicked"
+  expect_eq "$L-tabs-4" "$(grep -c '|' "$V1_OUT/sl-$L-t0.txt" 2>/dev/null)" "4"
+  expect_eq "$L-p1-right-top" "$(active sl-$L-t1.txt)" "*$p1"
+  expect_eq "$L-p2-center-bottom" "$(active sl-$L-t2.txt)" "*$p2"
+  expect_eq "$L-p3-left-top" "$(active sl-$L-t3.txt)" "*fa.sql"
+}
+one default fc.sql fb.sql   # 기본값 = 종전(열)
+one columns fc.sql fb.sql
+one rows    fa.sql fc.sql
+one grid    fb.sql fc.sql
+# 실행 중 바꾸기 = 즉시 반영(columns → rows → grid)
+v1_home en
+v1_gui sl-live "$OPEN,@after:3000:ui.click:1100/180,@after:3300:tabs.dump:$W/sl-live-c.txt,@after:3600:config.set:editor.split_layout=rows,@after:4000:ui.click:1100/180,@after:4300:tabs.dump:$W/sl-live-r.txt,@after:4600:config.set:editor.split_layout=grid,@after:5000:ui.click:1100/180,@after:5300:tabs.dump:$W/sl-live-g.txt,$(EX 5800)" 25
+expect_not "live-no-panic" "$V1_OUT/sl-live.stderr" "panicked"
+expect_eq "live-columns" "$(active sl-live-c.txt)" "*fc.sql"
+expect_eq "live-to-rows" "$(active sl-live-r.txt)" "*fa.sql"
+expect_eq "live-to-grid" "$(active sl-live-g.txt)" "*fb.sql"
+# 설정 창 카드 순서 + CLI 순서 = split_max 바로 아래
+v1_home en; v1_set "ui.prefs_advanced=on"
+v1_gui sl-prefs "prefs.goto:editor.split_max,@after:3000:prefs.dump:$W/sl-prefs.txt,@after:3400:file.exit" 20
+expect_eq "prefs-card-right-after-split-max" "$(tr -d '\r' < "$V1_OUT/sl-prefs.txt" 2>/dev/null | grep -A1 '^editor\.split_max$' | tail -1)" "editor.split_layout"
+v1_cli config list all > "$V1_OUT/sl-config.txt" 2>/dev/null
+expect_eq "cli-right-after-split-max" "$(tr -d '\r' < "$V1_OUT/sl-config.txt" | grep -A1 '^editor\.split_max ' | tail -1 | awk '{print $1 " " $2}')" "editor.split_layout columns"
+rm -f "$V1_OUT"/f[abc].sql
+v1_done

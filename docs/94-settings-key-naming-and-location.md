@@ -543,3 +543,11 @@
 | `grid.filter_values_budget_ms` | Int(1~1000) | 30 | GridFilter(`grid.filter_enabled`에 종속) | 열 필터의 값 목록을 만들 때 한 번에 쓰는 최대 시간 — 넘으면 다음 프레임에 이어 만들고 그동안 팝업에 "Computing n/N" |
 
 명명 확인 = 기능 접두 `grid.filter_` · 대상 = `values`(값 목록) · 뜻 = `budget` · 단위 접미 `_ms`(기본 10초 이하 = ms · §6-5) · 문구 = 영역 열거형 `area/grid_filter.rs`(D-581).
+
+### 6-55. 12-30 새 키 1(동시 편집 칸 배치 · T-135 · e0b4c82a · [journal 12-29 §34](journal/2026-12-29.md))
+
+| 키 | 종류 | 기본 | 분류 | 뜻 |
+|---|---|---|---|---|
+| `editor.split_layout` | Choice(columns · rows · grid) | columns | Editor(`editor.split_max` 바로 뒤) | 탭 바 Shift/Ctrl+클릭으로 고른 칸을 열(종전) · 행(위아래) · 격자(두 행: 앞 절반 윗줄 · 나머지 아랫줄)로 놓는다 · 즉시 반영 |
+
+명명 확인 = 기능 접두 `editor.split_`(기존 `editor.split_max` 와 같은 묶음) · 대상 = `layout` · 값 = 배치 이름(columns · rows · grid) · 시간 값 없음 · 문구 = 영역 열거형 `area/set_editor.rs`(D-581) · 기본값이면 종전과 같다.
