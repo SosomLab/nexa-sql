@@ -141,7 +141,7 @@
 
 - 메타(탐색기 스냅숏)에 없는 이름은 `builtin_class(dialect, schema, name)`(순수)로 한 번 더 — 시스템 패키지(`builtins::package`) = Package · 사전 객체(`builtins::system_objects`) = Relation · 접두는 `SYS`/`PUBLIC`/`SYSTEM`만. `SnapResolver::object_class`의 폴백.
 - 툴팁: 시스템 패키지 멤버 = `builtins::signature`(예 `DBMS_XPLAN.DISPLAY_CURSOR(sql_id => NULL, …)`) · 사전 객체 = "(설명 없음)". "탐색기에서 보기"는 흐림(탐색기에 없다).
-- 표에 없는 SYS 패키지는 아직 링크가 아니다(후속 = 접속 뒤 유휴에 SYS 패키지 이름을 L1에 올리기).
+- 표에 없는 SYS 패키지(12-29 · T-257): 접속 뒤 사전 버킷을 읽을 때 SYS 패키지 이름도 함께 읽어(`nsql_catalog::dictionary` · 같은 요청의 질의 하나 · `ALL_OBJECTS` = 접근 가능한 것만 · 상한 5,000 · 실패 = 0개) 가짜 스키마 `$dict`의 **Package 버킷**에 올린다 → `SnapResolver::dict_package`가 정적 표보다 먼저 본다(접두 규칙은 같다). 완성 후보는 View 버킷만 읽으므로 섞이지 않는다. 버킷을 읽기 전 · 오프라인 = 정적 표(22개). 표 밖 패키지의 멤버는 시그니처가 없다(설명 없음).
 - 시험: `objlink.dump:<파일>` · E2E ⑤.
 
 ## 9. "탐색기에서 보기" 조합 매트릭스(10-01 ㉗-i · `scripts/win-reveal-matrix-e2e.sh` · MC/DC)

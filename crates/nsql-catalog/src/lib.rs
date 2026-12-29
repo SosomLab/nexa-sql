@@ -1356,6 +1356,63 @@ pub fn current_schema(s: &mut dyn Session) -> Result<String, DbError> {
     Ok(rs.rows.first().map(|r| col(r, 0)).unwrap_or_default())
 }
 
+/// 사전 버킷에 올리는 SYS 패키지 이름의 상한(T-257 · 19c 실측 SYS 패키지는 천 개 안팎 — 넉넉히).
+pub const DICT_PACKAGE_MAX: usize = 5000;
+
+/// Oracle 사전 버킷(순수 — 질의는 `q`가 한다 · 시험은 가짜 `q`로).
+/// ① `ALL_OBJECTS`(owner SYS · VIEW · `ALL_`/`DBA_`/`USER_`/`CDB_`) ② `V$FIXED_TABLE`(`V$`/`GV$` · 권한 없으면 건너뜀) ③ `DUAL`
+/// ④ ★ T-257: SYS **패키지** 이름(kind = Package · Ctrl 링크가 정적 표 22개 밖의 `DBMS_*`·`UTL_*`도 알아보게) — 같은 요청 안의 질의
+///    하나 · 실패(권한 없음 등)는 조용히 0개(①~③은 그대로 성공) · 상한 [`DICT_PACKAGE_MAX`].
+fn oracle_dictionary(
+    q: &mut dyn FnMut(&str) -> Result<Vec<String>, DbError>,
+) -> Result<Vec<ObjectInfo>, DbError> {
+    let mk = |kind: ObjectKind| {
+        move |name: String| ObjectInfo {
+            db: String::new(),
+            schema: DICT_SCHEMA.into(),
+            name,
+            kind,
+            status: String::new(),
+            modified: String::new(),
+            extra: String::new(),
+        }
+    };
+    // ★ 09-24 실측(APPDB 19c): `ALL_VIEWS` + LIKE 4개 = **121 s**(앱 로그 `[meta] dictionary`) ↔ `ALL_OBJECTS`(owner SYS · VIEW · LIKE)
+    //   3,078행 ≈ 0.1 s · `V$FIXED_TABLE` 1,518행 ≈ 0.1 s → 그것으로. 둘 다 접근 가능한 것만 보인다(권한 반영 유지).
+    //   `ALL_SYNONYMS`는 수 초라 쓰지 않는다(09-23 — 메타 워커 큐를 막아 컬럼 로딩이 늦어졌다).
+    let mut out: Vec<ObjectInfo> = q("SELECT object_name FROM all_objects WHERE owner = 'SYS' AND object_type = 'VIEW' AND (object_name LIKE 'ALL\\_%' ESCAPE '\\' OR object_name LIKE 'DBA\\_%' ESCAPE '\\' OR object_name LIKE 'USER\\_%' ESCAPE '\\' OR object_name LIKE 'CDB\\_%' ESCAPE '\\') ORDER BY object_name")?
+        .into_iter()
+        .filter(|n| !n.is_empty())
+        .map(mk(ObjectKind::View))
+        .collect();
+    // V$/GV$ 이름 — SELECT ANY DICTIONARY·SELECT_CATALOG_ROLE이 없으면 실패 = 그 계정은 V$도 못 읽는다 → 건너뜀.
+    if let Ok(names) = q(
+        "SELECT name FROM v$fixed_table WHERE name LIKE 'V$%' OR name LIKE 'GV$%' ORDER BY name",
+    ) {
+        out.extend(
+            names
+                .into_iter()
+                .filter(|n| !n.is_empty())
+                .map(mk(ObjectKind::View)),
+        );
+    }
+    // `DUAL`(SYS 테이블 · 위 LIKE에 안 걸림) — 사전 버킷이 읽히면 정적 표가 숨으므로 여기 넣는다(09-24 4-DBMS 검토).
+    out.push(mk(ObjectKind::View)("DUAL".to_string()));
+    if let Ok(names) = q(ORACLE_DICT_PACKAGES_SQL) {
+        out.extend(
+            names
+                .into_iter()
+                .filter(|n| !n.is_empty())
+                .take(DICT_PACKAGE_MAX)
+                .map(mk(ObjectKind::Package)),
+        );
+    }
+    Ok(out)
+}
+
+/// SYS 패키지 이름(접근 가능한 것만 = `ALL_OBJECTS` · 상한은 서버에서도 건다).
+const ORACLE_DICT_PACKAGES_SQL: &str = "SELECT object_name FROM (SELECT object_name FROM all_objects WHERE owner = 'SYS' AND object_type = 'PACKAGE' ORDER BY object_name) WHERE ROWNUM <= 5000";
+
 /// 사전 뷰 버킷의 가짜 스키마 이름(메타 저장소 열쇠 · 자동 완성 전용 · docs/76 §8).
 pub const DICT_SCHEMA: &str = "$dict";
 
@@ -1382,24 +1439,13 @@ pub fn dictionary(s: &mut dyn Session) -> Result<Vec<ObjectInfo>, DbError> {
     // Oracle은 질의 둘로(09-23 실측: `ALL_SYNONYMS`가 수 초 — 메타 워커 큐를 막아 컬럼 로딩이 늦어졌다): ① `ALL_VIEWS`(접근 가능한
     //   사전 뷰만) ② `V$FIXED_TABLE`(V$/GV$ 이름 · SELECT ANY DICTIONARY·SELECT_CATALOG_ROLE이 없으면 실패 = 그 계정은 V$도 못 읽는다 → 건너뜀).
     if s.dialect() == Dialect::Oracle {
-        // ★ 09-24 실측(APPDB 19c): `ALL_VIEWS` + LIKE 4개 = **121 s**(앱 로그 `[meta] dictionary`) ↔ `ALL_OBJECTS`(owner SYS · VIEW · LIKE)
-        //   3,078행 ≈ 0.1 s · `V$FIXED_TABLE` 1,518행 ≈ 0.1 s → 그것으로. 둘 다 접근 가능한 것만 보인다(권한 반영 유지).
-        let mut out: Vec<ObjectInfo> = query(s, "SELECT object_name FROM all_objects WHERE owner = 'SYS' AND object_type = 'VIEW' AND (object_name LIKE 'ALL\\_%' ESCAPE '\\' OR object_name LIKE 'DBA\\_%' ESCAPE '\\' OR object_name LIKE 'USER\\_%' ESCAPE '\\' OR object_name LIKE 'CDB\\_%' ESCAPE '\\') ORDER BY object_name")?
-            .rows
-            .iter()
-            .map(|r| col(r, 0))
-            .filter(|n| !n.is_empty())
-            .map(mk)
-            .collect();
-        if let Ok(rs) = query(
-            s,
-            "SELECT name FROM v$fixed_table WHERE name LIKE 'V$%' OR name LIKE 'GV$%' ORDER BY name",
-        ) {
-            out.extend(rs.rows.iter().map(|r| col(r, 0)).filter(|n| !n.is_empty()).map(mk));
-        }
-        // `DUAL`(SYS 테이블 · 위 LIKE에 안 걸림) — 사전 버킷이 읽히면 정적 표가 숨으므로 여기 넣는다(09-24 4-DBMS 검토).
-        out.push(mk("DUAL".to_string()));
-        return Ok(out);
+        return oracle_dictionary(&mut |sql| {
+            Ok(query(s, sql)?
+                .rows
+                .iter()
+                .map(|r| col(r, 0))
+                .collect::<Vec<String>>())
+        });
     }
     let sql = match s.dialect() {
         Dialect::Oracle => unreachable!(),
@@ -5387,6 +5433,72 @@ pub fn select_template_q(dialect: Dialect, q: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// T-257: Oracle 사전 버킷 = 뷰 + V$ + DUAL(View) + SYS 패키지(Package) · 패키지 질의가 실패해도(권한 없음) 나머지는 그대로 ·
+    /// V$ 실패도 종전대로 조용히 · 첫 질의(뷰) 실패만 오류 · 패키지 상한.
+    #[test]
+    fn oracle_dictionary_adds_packages_and_survives_their_failure() {
+        use super::{oracle_dictionary, DbError, ObjectKind, DICT_PACKAGE_MAX, DICT_SCHEMA};
+        let run = |pkg: Result<Vec<String>, ()>, fixed_ok: bool, views_ok: bool| {
+            let mut asked = 0;
+            let r = oracle_dictionary(&mut |sql: &str| {
+                asked += 1;
+                let fail = || {
+                    Err(DbError {
+                        code: Some(942),
+                        message: "ORA-00942".into(),
+                        position: None,
+                    })
+                };
+                if sql.contains("'PACKAGE'") {
+                    pkg.clone().or_else(|()| fail())
+                } else if sql.contains("v$fixed_table") {
+                    if fixed_ok {
+                        Ok(vec!["V$SESSION".to_string()])
+                    } else {
+                        fail()
+                    }
+                } else if views_ok {
+                    Ok(vec!["ALL_TABLES".to_string(), String::new()])
+                } else {
+                    fail()
+                }
+            });
+            (r, asked)
+        };
+        let names = |r: &[super::ObjectInfo], k: ObjectKind| -> Vec<String> {
+            r.iter()
+                .filter(|o| o.kind == k)
+                .map(|o| o.name.clone())
+                .collect()
+        };
+        let (r, asked) = run(Ok(vec!["DBMS_AQADM".into(), "UTL_SMTP".into()]), true, true);
+        let r = r.expect("성공");
+        assert_eq!(asked, 3, "질의 셋 · 재시도 없음");
+        assert!(r.iter().all(|o| o.schema == DICT_SCHEMA));
+        assert_eq!(
+            names(&r, ObjectKind::View),
+            ["ALL_TABLES", "V$SESSION", "DUAL"]
+        );
+        assert_eq!(names(&r, ObjectKind::Package), ["DBMS_AQADM", "UTL_SMTP"]);
+        // 패키지 질의 실패 = 패키지 0 · 뷰는 그대로 · 다시 묻지 않는다.
+        let (r, asked) = run(Err(()), false, true);
+        let r = r.expect("뷰 목록은 성공");
+        assert_eq!(asked, 3);
+        assert_eq!(names(&r, ObjectKind::View), ["ALL_TABLES", "DUAL"]);
+        assert!(names(&r, ObjectKind::Package).is_empty());
+        // 첫 질의 실패만 오류(종전과 같다).
+        assert!(run(Ok(Vec::new()), true, false).0.is_err());
+        // 상한.
+        let many: Vec<String> = (0..DICT_PACKAGE_MAX + 10)
+            .map(|i| format!("P{i}"))
+            .collect();
+        let (r, _) = run(Ok(many), true, true);
+        assert_eq!(
+            names(&r.expect("성공"), ObjectKind::Package).len(),
+            DICT_PACKAGE_MAX
+        );
+    }
+
     #[test]
     fn table_function_flag_per_dialect() {
         use super::{table_function, Dialect, ObjectKind};

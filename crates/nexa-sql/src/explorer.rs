@@ -5364,11 +5364,23 @@ impl Explorer {
                         continue;
                     }
                     match r {
-                        Ok(list) => self.meta_load_objects(
-                            nsql_catalog::DICT_SCHEMA,
-                            ObjectKind::View,
-                            &list,
-                        ),
+                        Ok(list) => {
+                            // ★ T-257: SYS 패키지 이름은 같은 가짜 스키마의 **Package 버킷**으로(완성은 View 버킷만 읽는다 ·
+                            //   Ctrl 링크 판정이 Package 버킷을 본다) — 패키지가 0개여도 버킷은 만든다(읽었음 표시).
+                            let (pkgs, views): (Vec<ObjectInfo>, Vec<ObjectInfo>) = list
+                                .into_iter()
+                                .partition(|o| o.kind == ObjectKind::Package);
+                            self.meta_load_objects(
+                                nsql_catalog::DICT_SCHEMA,
+                                ObjectKind::View,
+                                &views,
+                            );
+                            self.meta_load_objects(
+                                nsql_catalog::DICT_SCHEMA,
+                                ObjectKind::Package,
+                                &pkgs,
+                            );
+                        }
                         Err(e) => self.meta.mark_error(
                             nsql_catalog::DICT_SCHEMA,
                             ObjectKind::View,

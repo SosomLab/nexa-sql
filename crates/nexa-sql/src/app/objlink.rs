@@ -1013,6 +1013,23 @@ impl SnapResolver<'_> {
     }
 }
 
+impl SnapResolver<'_> {
+    /// ★ T-257: 서버에서 읽은 SYS 패키지 이름(사전 버킷 `$dict`의 Package · 접속 뒤 한 번) — 정적 표(22개) 밖의 `DBMS_*`·`UTL_*`도
+    ///   링크가 된다. 접두는 [`builtin_class`]와 같이 없거나 `SYS`/`PUBLIC`/`SYSTEM`만 · 버킷이 아직 없으면 None(정적 표로).
+    fn dict_package(&self, schema: Option<&str>, name: &str) -> Option<ObjClass> {
+        if schema.is_some_and(|s| {
+            !matches!(s.to_ascii_uppercase().as_str(), "SYS" | "PUBLIC" | "SYSTEM")
+        }) {
+            return None;
+        }
+        let id = self
+            .snap
+            .lookup(self.names, Some(nsql_catalog::DICT_SCHEMA), name)?;
+        (self.snap.object(id)?.kind == nsql_catalog::ObjectKind::Package)
+            .then_some(ObjClass::Package)
+    }
+}
+
 impl Resolver for SnapResolver<'_> {
     fn has_constraint(&self, schema: Option<&str>, table: &str, name: &str) -> Option<bool> {
         let id = self.resolve(schema, table)?;
@@ -1029,7 +1046,9 @@ impl Resolver for SnapResolver<'_> {
     fn object_class(&self, schema: Option<&str>, name: &str) -> Option<ObjClass> {
         // 서버가 풀 수 있고 이 세션이 닿을 수 있는 이름만 정상(96 §6) · 메타에 없으면 시스템 객체 표(㉙).
         let Some(id) = self.resolve(schema, name) else {
-            return builtin_class(self.dialect, schema, name);
+            return self
+                .dict_package(schema, name)
+                .or_else(|| builtin_class(self.dialect, schema, name));
         };
         let o = self.snap.object(id)?;
         use nsql_catalog::ObjectKind as K;
@@ -4082,6 +4101,55 @@ EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'주문 상
         assert!(!schema_visible("EDU01", Some("APPDB"), Some("APPDB"), None));
         // 대소문자 무시.
         assert!(schema_visible("edu01", Some("EDU01"), None, None));
+    }
+
+    /// T-257: 정적 표에 없는 SYS 패키지도 사전 버킷(`$dict` · Package)에 있으면 링크 대상 · 접두 규칙은 정적 표와 같다 ·
+    /// 사전 버킷의 뷰는 패키지로 보지 않는다 · 버킷이 없으면 종전(정적 표)대로.
+    #[test]
+    fn dict_bucket_packages_are_link_targets() {
+        use nsql_catalog::ObjectKind;
+        use nsql_core::Dialect;
+        use nsql_run::meta::{MetaStore, NewObj};
+        let obj = |n: &str| NewObj {
+            name: n.into(),
+            ..Default::default()
+        };
+        let mut m = MetaStore::new(1 << 20);
+        m.set_schemas(&["APPDB".into()], Some("APPDB"));
+        let class = |m: &MetaStore, sc: Option<&str>, n: &str| {
+            SnapResolver::new(
+                &m.names,
+                &m.snapshot(),
+                Some(Dialect::Oracle),
+                Some("APPDB".into()),
+                Some("APPDB".into()),
+                None,
+            )
+            .object_class(sc, n)
+        };
+        // 버킷 전: 정적 표에 있는 것만.
+        assert_eq!(class(&m, None, "DBMS_XPLAN"), Some(ObjClass::Package));
+        assert_eq!(class(&m, None, "DBMS_AQADM"), None);
+        m.load_bucket(
+            nsql_catalog::DICT_SCHEMA,
+            ObjectKind::View,
+            &[obj("ALL_QUEUES")],
+            1,
+        );
+        m.load_bucket(
+            nsql_catalog::DICT_SCHEMA,
+            ObjectKind::Package,
+            &[obj("DBMS_AQADM"), obj("UTL_SMTP")],
+            1,
+        );
+        assert_eq!(class(&m, None, "DBMS_AQADM"), Some(ObjClass::Package));
+        assert_eq!(class(&m, None, "dbms_aqadm"), Some(ObjClass::Package));
+        assert_eq!(class(&m, Some("SYS"), "UTL_SMTP"), Some(ObjClass::Package));
+        assert_eq!(class(&m, Some("APPDB"), "UTL_SMTP"), None);
+        assert_eq!(class(&m, None, "DBMS_NO_SUCH"), None);
+        // 사전 버킷의 뷰는 패키지가 아니다(정적 표의 사전 객체 판정은 그대로).
+        assert_ne!(class(&m, None, "ALL_QUEUES"), Some(ObjClass::Package));
+        assert_eq!(class(&m, None, "DBMS_XPLAN"), Some(ObjClass::Package));
     }
 
     /// ㉙ 시스템 객체 분류(순수): 패키지 · 사전 객체 · 접두 · 모르는 이름.

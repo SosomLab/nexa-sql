@@ -4554,6 +4554,68 @@ mod tests {
         ));
     }
 
+    /// T-257: 사전 버킷(`$dict`)의 **Package** 버킷(SYS 패키지 이름 · Ctrl 링크용)은 FROM 자리 완성 후보에 섞이지 않는다 —
+    /// 완성은 View 버킷만 읽는다.
+    #[test]
+    fn dict_package_bucket_stays_out_of_completion() {
+        let obj = |n: &str| NewObj {
+            name: n.into(),
+            ..Default::default()
+        };
+        let mut m = MetaStore::new(1 << 20);
+        m.set_schemas(&["APPDB".into()], Some("APPDB"));
+        m.load_bucket("APPDB", ObjectKind::Table, &[obj("T_ONE")], 1);
+        for k in [
+            ObjectKind::View,
+            ObjectKind::MaterializedView,
+            ObjectKind::Synonym,
+            ObjectKind::Function,
+            ObjectKind::Package,
+            ObjectKind::Procedure,
+        ] {
+            m.load_bucket("APPDB", k, &[], 1);
+        }
+        m.load_bucket(
+            nsql_catalog::DICT_SCHEMA,
+            ObjectKind::View,
+            &[obj("ALL_QUEUES")],
+            1,
+        );
+        m.load_bucket(
+            nsql_catalog::DICT_SCHEMA,
+            ObjectKind::Package,
+            &[obj("DBMS_AQADM")],
+            1,
+        );
+        let mut c = cfg();
+        c.routines = true;
+        c.max_items = 200;
+        let mut it = Intel::new(c);
+        let view = MetaView {
+            names: &m.names,
+            snap: m.snapshot(),
+        };
+        let doc = "SELECT * FROM ";
+        assert!(it.request(
+            1,
+            1,
+            doc,
+            doc.len(),
+            Some(Dialect::Oracle),
+            Some(&view),
+            Some(Point { x: 0, y: 0 }),
+            Rect::new(0, 0, 800, 600),
+            1.0,
+            &|_| None
+        ));
+        let texts: Vec<&str> = it.cands.iter().map(|c| c.text.as_str()).collect();
+        assert!(texts.contains(&"ALL_QUEUES"), "사전 뷰는 후보: {texts:?}");
+        assert!(
+            !texts.contains(&"DBMS_AQADM"),
+            "사전 패키지는 후보 아님: {texts:?}"
+        );
+    }
+
     /// 09-23(사용자 "FROM 뒤 DMS_ 테이블이 안 보인다 · MI40으로도 · 권한 반영 사전 뷰 · 기본 스키마 접속 시 · 스키마. 시점 캐싱"):
     /// 버킷이 없으면 채움 요청 + "불러오는 중" · 채워지면 이름순 상한 없이 전부가 랭킹 대상 · 약어 퍼지 · 사전 버킷 우선 · 스키마. 요청 · 문서 언급 판정.
     /// ★ FROM 자리(사용자 09-24): 뷰·구체화 뷰 = 테이블과 같은 레이어(일치 등급으로 경쟁) · 함수(테이블 함수 먼저)·패키지·
