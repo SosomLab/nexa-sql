@@ -81,6 +81,8 @@ pub(crate) struct IntelCfg {
     /// 캐럿 위 시그니처 카드(`intel.signature_card` · T-178) — 상태줄 글은 그대로 두고 카드를 더한다.
     pub signature_card: bool,
     pub budget_ms: u64,
+    /// 권한을 확인하지 못한 객체(`intel.unverified_objects` · T-264): false = 숨김(기본) · true = 미확인 표시와 함께 아래에.
+    pub unverified_dim: bool,
 }
 
 impl IntelCfg {
@@ -134,6 +136,7 @@ impl IntelCfg {
             signature_help: s.flag("intel.signature_help"),
             signature_card: s.flag("intel.signature_card"),
             budget_ms: s.int("intel.budget_ms").clamp(5, 500) as u64,
+            unverified_dim: s.get("intel.unverified_objects") == Some("dim"),
         }
     }
 }
@@ -195,6 +198,8 @@ pub(crate) struct Intel {
     cfg: IntelCfg,
     /// 활성 탭의 들여쓰기 단위(탭 = true · 호스트가 요청마다 넣음) — `star_tab`이 "편집기 설정"일 때.
     editor_tab: bool,
+    /// 이 요청의 메타를 다른 계정이 읽었다(T-264 · 호스트가 요청마다 넣는다) — 현재 스키마 · PUBLIC 밖의 객체 후보 = 미확인.
+    foreign: bool,
     /// 종류 아이콘 캐시(탐색기 도형을 메뉴 아이콘으로 · 종류당 한 번 래스터).
     icons: HashMap<IconKind, MenuIcon>,
     /// ★ 페이지 로딩(76 §13 · T-196): `cands` = 한 세트(전체 랭킹 ≤ `max_total`) · 팝업 항목은 `cands[..shown]`만 조립 · 끝에 닿으면
@@ -418,6 +423,7 @@ impl Intel {
             menu: ContextMenu::new(),
             cfg,
             editor_tab: false,
+            foreign: false,
             icons: HashMap::new(),
             shown: 0,
             icon_kinds: Vec::new(),
@@ -456,6 +462,11 @@ impl Intel {
     /// 활성 탭의 들여쓰기 단위(탭 = true) — `star_tab`이 "편집기 설정"일 때 쉼표 뒤 글자(호스트가 요청마다 넣는다).
     pub(crate) fn set_editor_tab(&mut self, tab: bool) {
         self.editor_tab = tab;
+    }
+
+    /// 이 탭이 보는 메타를 다른 계정이 읽었는가(T-264 · 호스트가 요청마다 넣는다).
+    pub(crate) fn set_foreign(&mut self, foreign: bool) {
+        self.foreign = foreign;
     }
 
     /// 닫힌 탭의 문서 캐시(아웃라인 · 낱말)를 놓는다 — `live` = 지금 열려 있는 탭 id. 종전에는 탭이 32개를 넘을 때만 걷어
@@ -864,6 +875,26 @@ impl Intel {
         // ★ `*`/`A.*` 뒤는 "모든 컬럼" 조각 말고는 고를 것이 없다(사용자 09-24) — 다른 후보를 전부 걷어낸다.
         if ctx.star.is_some() {
             cands.retain(|c| c.kind == CandKind::Snippet);
+        }
+        // ★ 권한을 확인하지 못한 객체(T-264 · D-612 ④ · 96 §6): 메타를 다른 계정이 읽었으면 현재 스키마 · PUBLIC 밖의 객체는
+        //   이 계정으로 닿는지 알 수 없다 — 기본 = 후보에서 뺀다 · 설정 `dim` = 같은 일치 등급의 맨 아래에 표시와 함께.
+        if let (true, Some(m)) = (self.foreign, meta) {
+            let dim = self.cfg.unverified_dim;
+            cands.retain_mut(|c| {
+                if !unverified(c, m) {
+                    return true;
+                }
+                if dim {
+                    let mark = nsql_i18n::t(nsql_i18n::area::SetIntelMsg::MarkUnverified.msg());
+                    c.layer = UNVERIFIED_LAYER;
+                    c.detail = if c.detail.is_empty() {
+                        mark.to_string()
+                    } else {
+                        format!("{} · {mark}", c.detail)
+                    };
+                }
+                dim
+            });
         }
         // ★ 한 세트 + 창 투영(76 §13 · T-196): 전부 랭킹해 `max_total`까지 들고, 팝업에는 첫 페이지(`max_items`)만 조립한다 —
         //   끝까지 스크롤하면 `extend`가 다음 페이지를 이어 붙인다(그리드 43 §5와 같은 사상).
@@ -3148,6 +3179,30 @@ fn from_ok(
     }
 }
 
+/// 미확인 후보의 레이어(T-264) — 같은 일치 등급 안에서 확인된 객체(0~3) 아래.
+const UNVERIFIED_LAYER: u8 = 9;
+
+/// 이 후보가 **미확인 객체**인가(T-264 · 메타를 다른 계정이 읽었을 때만 부른다): 메타 객체(태그 2)이고, 스키마 · 데이터베이스
+/// 자체가 아니며, 그 스키마가 이름을 풀 기준 스키마([`MetaView::cur`]) · PUBLIC · 사전(`$dict`)이 아닐 때.
+/// Ctrl 링크의 `schema_visible`(스키마 단위 · 계정 비교)과 같은 원칙이다.
+fn unverified(c: &Cand, m: &MetaView<'_>) -> bool {
+    if c.tag >> 56 != 2 {
+        return false;
+    }
+    let id = nsql_run::meta::ObjId(((c.tag >> 16) & 0xFFFF_FFFF) as u32);
+    let Some(o) = m.snap.object(id) else {
+        return false;
+    };
+    if matches!(o.kind, ObjectKind::Schema | ObjectKind::Database) {
+        return false;
+    }
+    let schema = m.names.get(o.schema);
+    !(schema.is_empty()
+        || schema.eq_ignore_ascii_case("public")
+        || schema == nsql_catalog::DICT_SCHEMA
+        || Some(o.schema) == m.cur())
+}
+
 /// 메타 객체 하나 → 후보(레이어 · 테이블 함수 표기 · 카드용 태그).
 fn obj_cand(
     m: &MetaView<'_>,
@@ -3519,6 +3574,7 @@ mod tests {
             signature_help: true,
             signature_card: true,
             budget_ms: 30,
+            unverified_dim: false,
         }
     }
 
@@ -3570,6 +3626,69 @@ mod tests {
         let meta = plain(None);
         assert!(meta.iter().any(|t| t == "EMP"), "{meta:?}");
         assert!(!meta.iter().any(|t| t == "JOBS"), "{meta:?}");
+    }
+
+    /// T-264(D-612 ④): 메타를 다른 계정이 읽었으면 현재 스키마 밖의 객체는 기본으로 후보에서 빠지고, 설정 `dim` 이면
+    /// 미확인 표시와 함께 나온다 · 현재 스키마의 객체와 자기가 읽은 메타(foreign 아님)는 그대로.
+    #[test]
+    fn unverified_objects_are_hidden_or_marked_when_another_account_read_the_catalog() {
+        let host = Rect::new(0, 0, 800, 600);
+        let mut m = store();
+        m.load_bucket(
+            "HR",
+            ObjectKind::Table,
+            &[NewObj {
+                name: "JOBS".into(),
+                ..Default::default()
+            }],
+            1,
+        );
+        let ask = |foreign: bool, dim: bool, doc: &str| -> Vec<(String, String)> {
+            let view = MetaView {
+                cur: None,
+                names: &m.names,
+                snap: m.snapshot(),
+            };
+            let mut c = cfg();
+            c.unverified_dim = dim;
+            let mut it = Intel::new(c);
+            it.set_foreign(foreign);
+            let _ = it.request(
+                1,
+                1,
+                doc,
+                doc.len(),
+                Some(Dialect::Oracle),
+                Some(&view),
+                Some(Point { x: 0, y: 0 }),
+                host,
+                1.0,
+                &|_| None,
+            );
+            it.cands
+                .iter()
+                .map(|c| (c.text.clone(), c.detail.clone()))
+                .collect()
+        };
+        let has = |v: &[(String, String)], n: &str| v.iter().any(|(t, _)| t == n);
+        let other = "SELECT * FROM HR.";
+        let own = ask(false, false, other);
+        assert!(has(&own, "JOBS"), "자기가 읽은 메타: {own:?}");
+        let hidden = ask(true, false, other);
+        assert!(
+            !has(&hidden, "JOBS"),
+            "남이 읽은 메타 · 기본 = 숨김: {hidden:?}"
+        );
+        let dimmed = ask(true, true, other);
+        let mark = nsql_i18n::t(nsql_i18n::area::SetIntelMsg::MarkUnverified.msg());
+        assert!(
+            dimmed.iter().any(|(t, d)| t == "JOBS" && d.contains(mark)),
+            "dim = 표시와 함께: {dimmed:?}"
+        );
+        // 현재 스키마(SCOTT)의 객체는 남이 읽은 메타에서도 그대로.
+        let mine = ask(true, false, "SELECT * FROM ");
+        assert!(has(&mine, "EMP"), "{mine:?}");
+        assert!(mine.iter().all(|(_, d)| !d.contains(mark)));
     }
 
     fn store() -> MetaStore {

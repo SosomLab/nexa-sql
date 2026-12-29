@@ -1887,6 +1887,12 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
         self.panes.get(i).and_then(|p| p.ex.collector())
     }
 
+    /// ★ 그 연결이 보는 메타(`meta_pane`)를 **그 연결의 계정 혼자** 읽었는가(T-264) — 거짓 = 남이 읽은 카탈로그.
+    pub(crate) fn meta_same_reader(&self, spec: &ConnectSpec) -> bool {
+        let i = self.meta_pane(Some(spec));
+        self.panes.get(i).is_some_and(|p| p.ex.sole_reader_is(spec))
+    }
+
     /// 자동 완성이 읽는 메타 스냅샷(docs/76): `spec`의 칸이 있으면 그 칸 · 없으면 보이는 칸.
     pub(crate) fn meta_view(
         &self,

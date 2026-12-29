@@ -23,6 +23,7 @@ mod runwatch;
 mod search_cap;
 mod set_editor;
 mod set_ext;
+mod set_intel;
 mod set_mssql;
 mod set_pg;
 mod set_project;
@@ -43,6 +44,7 @@ pub use runwatch::RunWatchMsg;
 pub use search_cap::SearchCapMsg;
 pub use set_editor::SetEditorMsg;
 pub use set_ext::SetExtMsg;
+pub use set_intel::SetIntelMsg;
 pub use set_mssql::SetMssqlMsg;
 pub use set_pg::SetPgMsg;
 pub use set_project::SetProjectMsg;
@@ -75,6 +77,7 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
     (SetWindowMsg::AREA, "set_window", SetWindowMsg::ROWS),
     (PrefsMsg::AREA, "prefs", PrefsMsg::ROWS),
     (SetEditorMsg::AREA, "set_editor", SetEditorMsg::ROWS),
+    (SetIntelMsg::AREA, "set_intel", SetIntelMsg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

@@ -747,6 +747,14 @@ const COLUMN_SELECT: &[(&str, Msg)] = &[
     ("shift_right", Msg::ValColumnShiftRight),
 ];
 
+/// 권한을 확인하지 못한 객체의 완성 후보(T-264 · D-612 ④): 숨김(기본) · 미확인 표시와 함께 보임.
+const INTEL_UNVERIFIED: &[(&str, Msg)] = &[
+    (
+        "hide",
+        nsql_i18n::area::SetIntelMsg::ValUnverifiedHide.msg(),
+    ),
+    ("dim", nsql_i18n::area::SetIntelMsg::ValUnverifiedDim.msg()),
+];
 const INTEL_STAR_LAYOUT: &[(&str, Msg)] = &[
     ("inline", Msg::ValIntelStarInline),
     ("lines", Msg::ValIntelStarLines),
@@ -8174,6 +8182,15 @@ pub const REGISTRY: &[Entry] = &[
         default: "on",
     },
     // ★ `*` 조각의 구분(사용자 09-24): 한 줄 `A, B, C`(기본) / 여러 줄 `A` ↵ `, B` ↵ `, C`(들여쓰기 없음) · 쉼표 뒤 Space(기본)/Tab.
+    // ★ T-264(D-612 ④): 다른 계정이 읽은 카탈로그에서 현재 스키마 · PUBLIC 밖의 객체 = 이 계정으로는 미확인.
+    Entry {
+        key: "intel.unverified_objects",
+        cat: Msg::CatIntel,
+        label: nsql_i18n::area::SetIntelMsg::LblUnverified.msg(),
+        desc: nsql_i18n::area::SetIntelMsg::DescUnverified.msg(),
+        kind: SettingKind::Choice(INTEL_UNVERIFIED),
+        default: "hide",
+    },
     Entry {
         key: "intel.star_layout",
         cat: Msg::CatIntel,
@@ -9859,6 +9876,7 @@ pub const DEPENDS: &[(&str, &str, Dep)] = &[
     ("objlink.max_kb", "objlink.enabled", Dep::On),
     ("objlink.hold_ms", "objlink.enabled", Dep::On),
     ("intel.star_layout", "intel.insert_columns", Dep::On),
+    ("intel.unverified_objects", "intel.enabled", Dep::On),
     ("intel.star_comma_space", "intel.insert_columns", Dep::On),
     // ★ 145차(사용자 10-27 "intel.insert_alias가 꺼지면 intel.alias_style을 못 바꾸게 · 선후/종속/상하 관계로 Enable 종속") — 마스터가 꺼지면
     //   아무 효과도 없는 키를 전수 등재(docs/94 §8 종속 규칙 · 공용 키(`intel.alias_*` = Generate SQL도 씀)는 등재 안 함 · 사용자 10-27). 인텔리센스 = `intel.enabled` 아래 전부(세부 마스터는 사슬 · `locked_by_chain`).

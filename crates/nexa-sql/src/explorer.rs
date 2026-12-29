@@ -8324,6 +8324,12 @@ impl Explorer {
     /// 둘 이상이 읽어 넣었으면 None(누구의 눈인지 말할 수 없다 → 다른 스키마의 객체는 누구에게도 "확인됨"이 아니다).
     /// 종전 = 칸을 처음 만든 연결의 계정(칸 열쇠) — 재결합 뒤에도 옛 계정으로 남아, 그 계정이 돌아오면 다른 계정이 읽은 객체가
     /// 자기가 읽은 것으로 판정됐다.
+    /// 이 저장소를 읽은 것이 **그 연결의 계정 하나뿐**인가(T-264 · 계정 + 역할 · 계정 이름이 빈 접속도 같은 접속이면 참) —
+    /// 거짓이면 그 연결에게 이 저장소는 남이 읽은 것이다(현재 스키마 · PUBLIC 밖의 객체 = 미확인).
+    pub(crate) fn sole_reader_is(&self, spec: &ConnectSpec) -> bool {
+        self.meta_users.len() == 1 && self.meta_users[0] == meta_user_key(spec)
+    }
+
     pub(crate) fn collector(&self) -> Option<String> {
         (self.meta_users.len() == 1 && !self.conn_user.is_empty()).then(|| self.conn_user.clone())
     }

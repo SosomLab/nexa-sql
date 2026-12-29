@@ -195,6 +195,11 @@ impl App {
         // `*` 펼치기의 쉼표 뒤 글자 = 활성 탭의 들여쓰기 단위(설정 "편집기 설정 따름" · 기본).
         let (_, spaces) = self.editors.indent();
         self.intel.set_editor_tab(!spaces);
+        // 이 탭이 보는 카탈로그를 다른 계정이 읽었는가(T-264 · D-612 ④) — 그렇다면 현재 스키마 · PUBLIC 밖의 객체는 미확인.
+        self.intel.set_foreign(
+            spec.as_ref()
+                .is_some_and(|s| !self.explorer.meta_same_reader(s)),
+        );
         let ed = self.editors.cur();
         let point_of = |b: usize| ed.point_at(text[..b.min(text.len())].chars().count());
         let opened = self.intel.request(
