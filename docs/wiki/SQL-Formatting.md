@@ -26,7 +26,7 @@ The Edit menu and the Command Palette have the same items.
 
 Indent unit (tab/spaces) · width · keyword/identifier/function case · comma position (line start/line end) · spacing after the comma (space/tab) · AND/OR position · `WHERE 1=1` seed · lists (one item per line/one line/auto) · line width · CASE one-line limit · operator spacing · aliases on every column · column/table alias `AS` (keep/add/remove) · JOIN indentation · keep one-line DML · blank lines between statements · maximum consecutive blank lines · newline · final newline · `;` line.
 
-**Basic and the extension both** read these options. With `ext.sqlfmt_kiros33.strict` on, kiros33 enforces the skill's prescribed values (tab · width 4 · leading comma · `,\t` · `1=1` · uppercase · AND at line start); with it off, it follows the common values above.
+**Basic and the extension both** read these options. With `ext.sqlfmt_kiros33.strict` on, the extension enforces the skill's prescribed values (tab · width 4 · leading comma · `,\t` · `1=1` · uppercase · AND at line start); with it off, it follows the common values above.
 
 ## What is kept as written
 
