@@ -1617,6 +1617,139 @@ impl ConnWin {
         }
     }
 
+    /// Tab 을 창의 고리가 받지 않는 상태(종전 경로로).
+    fn tab_modal(&self) -> bool {
+        self.veil.is_some()
+            || self.env_arm.is_some()
+            || self.menu.is_open()
+            || self.head.is_open()
+            || self.filter.popup_open()
+            || self.panel.popup_open()
+            || self.panel.edit_menu_open()
+    }
+
+    /// 창의 Tab 고리(T-239 3단계 · 화면 자리 순): 필터 → 상단 버튼(보이고 활성인 것 · New · Details · Delete · Close) → 목록 →
+    /// 폼(펼쳐져 있을 때 · 칸마다) → 필터. 폼 안에서는 폼이 칸을 옮기고 끝 칸에서만 바깥으로 나온다(폼의 칸 순서는 종전 그대로).
+    /// 삭제 무장은 Tab 으로 푼다(포커스가 떠난 버튼이 무장된 채 남지 않게).
+    fn tab_outer(&mut self, back: bool) {
+        use crate::winhost::TabStop;
+        self.sync_enabled();
+        if self.del_arm.is_some() {
+            self.disarm_delete();
+        }
+        if self.focus == WFocus::Panel
+            && self.detail_open()
+            && self.panel.tab(back) == crate::connect::TabOut::Stayed
+        {
+            return;
+        }
+        // (정지 · 버튼 번호)
+        let mut stops: Vec<(WFocus, usize)> = vec![(WFocus::Filter, 0)];
+        for (i, b) in [
+            &self.btn_new,
+            &self.btn_edit,
+            &self.btn_delete,
+            &self.btn_close,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if b.tab_live() {
+                stops.push((WFocus::Button, i));
+            }
+        }
+        stops.push((WFocus::List, 0));
+        if self.detail_open() {
+            stops.push((WFocus::Panel, 0));
+        }
+        let cur = stops
+            .iter()
+            .position(|(f, i)| *f == self.focus && (*f != WFocus::Button || *i == self.focus_btn));
+        let Some(j) = nexa_ctl::focus::tab_next(cur, stops.len(), back) else {
+            return;
+        };
+        let (f, i) = stops[j];
+        if f == WFocus::Button {
+            self.focus_btn = i;
+        }
+        self.set_focus(f);
+        if f == WFocus::Panel {
+            self.panel.focus_edge(back);
+        }
+    }
+
+    /// 자체 시험(T-239): Tab 한 번 — 키 처리와 같은 길(`route`).
+    pub(crate) fn test_tab(&mut self, back: bool) -> Vec<ConnWinAction> {
+        let ev = if back {
+            InputEvent::Key {
+                key: CtlKey::Tab,
+                shift: true,
+                primary: false,
+            }
+        } else {
+            InputEvent::Char { c: '\t', now_ms: 0 }
+        };
+        let mut out = Vec::new();
+        self.route(ev, &mut out);
+        out
+    }
+
+    /// 자체 시험(T-239 3단계): 키 한 번 `enter|space|down|up`(키 처리와 같은 길 `route` · OS 입력 아님).
+    pub(crate) fn test_key(&mut self, key: &str) -> Vec<ConnWinAction> {
+        let k = |key| InputEvent::Key {
+            key,
+            shift: false,
+            primary: false,
+        };
+        let ev = match key {
+            "enter" => k(CtlKey::Enter),
+            "space" => InputEvent::Char { c: ' ', now_ms: 0 },
+            "down" => k(CtlKey::Down),
+            "up" => k(CtlKey::Up),
+            _ => return Vec::new(),
+        };
+        let mut out = Vec::new();
+        self.route(ev, &mut out);
+        out
+    }
+
+    /// 자체 시험: 포커스 한 줄(`focus=<filter|new|edit|delete|close|list|폼의 칸> focused=<켜진 링 수>`) + 상태 한 줄.
+    pub(crate) fn focus_dump(&self) -> String {
+        let pd = self.panel.focus_dump();
+        let field = pd
+            .strip_prefix("focus=")
+            .and_then(|r| r.split(' ').next())
+            .unwrap_or("none")
+            .to_string();
+        let pn: usize = pd
+            .trim()
+            .rsplit('=')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        let btns = [
+            ("new", self.btn_new.is_focused()),
+            ("edit", self.btn_edit.is_focused()),
+            ("delete", self.btn_delete.is_focused()),
+            ("close", self.btn_close.is_focused()),
+        ];
+        let name = match self.focus {
+            WFocus::Filter => "filter".to_string(),
+            WFocus::List => "list".to_string(),
+            WFocus::Button => btns[self.focus_btn.min(3)].0.to_string(),
+            WFocus::Panel => field,
+        };
+        let n =
+            pn + usize::from(self.filter.is_focused()) + btns.iter().filter(|(_, f)| *f).count();
+        format!(
+            "focus={name} focused={n}\nstate detail={} sel={} shown={} armed={}\n",
+            self.detail_open(),
+            self.sel.map_or(-1, |s| s as i64),
+            self.shown.len(),
+            self.del_arm.is_some(),
+        )
+    }
+
     /// Details·Delete는 선택 항목이 있을 때만(사용자 09-14) — Details는 펼쳐진 폼을 접는 용도로는 항상.
     fn sync_enabled(&mut self) {
         let has_sel = self.sel.is_some();
@@ -2379,6 +2512,26 @@ impl ConnWin {
                 }
             }
         }
+        // ★ Tab · Shift+Tab = 창의 바깥 고리가 먼저(T-239 3단계): 필터 → 상단 버튼 → 목록 → (펼친) 폼의 칸들 → 필터.
+        //   모달 상태(접속 중 막 · 확인 띠 · 콤보/편집 메뉴/우클릭 메뉴가 열림)면 종전대로 아래로 보낸다.
+        let tab = match ev {
+            InputEvent::Char { c: '\t', .. } => Some(false),
+            InputEvent::Key {
+                key: CtlKey::Tab,
+                shift,
+                ..
+            } => Some(shift),
+            _ => None,
+        };
+        if let Some(back) = tab {
+            if !self.tab_modal() {
+                self.tab_outer(back);
+                self.sync_enabled();
+                self.ime_sync(false);
+                self.redraw();
+                return;
+            }
+        }
         self.route_inner(ev, out);
         if typed {
             // 가린 칸(비밀번호)에 글자가 들어갔으면 입력 언어 안내(IME 조합은 `Ime` 사건 쪽에서) · 일반 키 = 영문(Linux 보정).
@@ -2931,6 +3084,15 @@ impl ConnWin {
                 WFocus::List => {}
                 WFocus::Button => {
                     // 포커스 버튼은 Enter/Space로 눌린다. 무장된 Delete는 Enter/Space = 확인 삭제.
+                    //   Space 는 글자 사건(`Char(' ')`)으로 온다 → 키로 맞춘다(T-239 R3 · 종전 = 버튼이 무시해 Space 무동작).
+                    let ev = match crate::winhost::stop_key(&ev) {
+                        Some(key) => InputEvent::Key {
+                            key,
+                            shift: false,
+                            primary: false,
+                        },
+                        None => ev,
+                    };
                     if self.focus_btn == 2 && self.del_arm.is_some() {
                         if let InputEvent::Key {
                             key: CtlKey::Enter, ..

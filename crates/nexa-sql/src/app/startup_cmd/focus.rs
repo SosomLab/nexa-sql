@@ -62,17 +62,8 @@ impl App {
             };
             match win.trim() {
                 "conn" => {
-                    let mut inv = nexa_ctl::Invalidations::default();
-                    let ev = if back {
-                        nexa_ctl::InputEvent::Key {
-                            key: nexa_ctl::Key::Tab,
-                            shift: true,
-                            primary: false,
-                        }
-                    } else {
-                        nexa_ctl::InputEvent::Char { c: '\t', now_ms: 0 }
-                    };
-                    let _ = self.conn_win.panel.route(&ev, &mut inv);
+                    // 창의 Tab 고리(키 처리와 같은 길 · 3단계부터 폼이 아니라 창이 먼저 받는다).
+                    let _ = self.conn_win.test_tab(back);
                 }
                 "findobj" => self.findobj_win.test_tab(back),
                 "import" => self.import_win.test_tab(back),
@@ -114,6 +105,15 @@ impl App {
                         let a = self.import_win.test_key(key.trim());
                         let n = self.import_test_action(a);
                         format!("win.key import {key} action={n}")
+                    }
+                    "conn" => {
+                        // 창이 돌려준 동작은 호스트의 같은 길로(창 사건 처리와 같은 함수).
+                        let acts = self.conn_win.test_key(key.trim());
+                        let n = acts.len();
+                        for a in acts {
+                            self.handle_conn_win_action(a);
+                        }
+                        format!("win.key conn {key} actions={n}")
                     }
                     "findobj" => {
                         // 창 안에서 끝나지 않는 동작은 호스트의 같은 길로(닫기만 실행하지 않고 이름만).
@@ -168,7 +168,7 @@ impl App {
         if let Some(rest) = id.strip_prefix("win.focus:") {
             if let Some((win, path)) = rest.split_once(':') {
                 let text = match win.trim() {
-                    "conn" => self.conn_win.panel.focus_dump(),
+                    "conn" => self.conn_win.focus_dump(),
                     "findobj" => self.findobj_win.focus_dump(),
                     "import" => self.import_win.focus_dump(),
                     "txlog" => self.txlog_win.focus_dump(),

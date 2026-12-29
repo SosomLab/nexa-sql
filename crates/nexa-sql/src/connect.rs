@@ -75,7 +75,16 @@ pub(crate) enum ConnState {
     TestOk(String),
 }
 
+/// [`ConnectPanel::tab`]의 결과(T-239 3단계).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TabOut {
+    /// 폼 안에서 옮겼다.
+    Stayed,
+    /// 폼의 끝(앞) 칸이었다 — 창이 바깥 정지로.
+    Left,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Field {
     /// 간략 접속 문자열 칸(폼 맨 위 · 저장본·필수 판정 밖 · Enter = 간략 접속).
     Quick,
@@ -1450,6 +1459,34 @@ impl ConnectPanel {
         format!("focus={name} focused={n}\n")
     }
 
+    /// 창의 Tab 고리에서 부른다(T-239 3단계): 폼 안에서 다음(앞) 칸으로 — 끝 칸에서 더 가면 `Left`(창이 바깥 정지로 옮긴다 · 포커스는 그대로).
+    pub(crate) fn tab(&mut self, back: bool) -> TabOut {
+        let vis = self.visible_fields();
+        let cur = self
+            .field_focus
+            .and_then(|f| vis.iter().position(|x| *x == f));
+        let at_edge = match cur {
+            Some(i) if back => i == 0,
+            Some(i) => i + 1 == vis.len(),
+            None => vis.is_empty(),
+        };
+        if at_edge {
+            return TabOut::Left;
+        }
+        self.focus_next(back);
+        TabOut::Stayed
+    }
+
+    /// 창의 Tab 고리가 폼으로 들어올 때 — 첫 칸(Shift+Tab 이면 끝 칸).
+    pub(crate) fn focus_edge(&mut self, last: bool) {
+        let vis = self.visible_fields();
+        let f = if last { vis.last() } else { vis.first() };
+        if let Some(f) = f {
+            self.field_focus = Some(*f);
+            self.sync_focus();
+        }
+    }
+
     fn focus_next(&mut self, back: bool) {
         let vis = self.visible_fields();
         let cur = self
@@ -2804,6 +2841,18 @@ mod dirty_tests {
         p.focus_next(false);
         assert_eq!(p.field_focus, Some(vis[0]));
         p.focus_next(false);
+        assert_eq!(p.field_focus, Some(vis[1]));
+        // 창의 Tab 고리(T-239 3단계): 끝(앞) 칸에서는 `Left`(포커스 그대로) · 그 밖에는 폼 안에서 옮긴다 · 들어올 때는 첫/끝 칸.
+        p.focus_edge(true);
+        assert_eq!(p.field_focus, vis.last().copied());
+        assert_eq!(p.tab(false), TabOut::Left);
+        assert_eq!(p.field_focus, vis.last().copied());
+        assert_eq!(p.tab(true), TabOut::Stayed);
+        assert_eq!(p.field_focus, Some(vis[vis.len() - 2]));
+        p.focus_edge(false);
+        assert_eq!(p.field_focus, Some(vis[0]));
+        assert_eq!(p.tab(true), TabOut::Left);
+        assert_eq!(p.tab(false), TabOut::Stayed);
         assert_eq!(p.field_focus, Some(vis[1]));
         let mut inv = Invalidations::default();
         p.route(

@@ -62,7 +62,7 @@ run() { local r; r=$(seq_run "$@"); echo "$r"; _v1_fail=$((_v1_fail + $(printf '
 # Import 창 = 3단계(12-29)부터 모든 정지를 화면 순으로 돈다 — 한 바퀴 · 옛 순서(null → table → batch → commit) 부분열 판정은 `win-tab-import.sh`.
 run txlog txlog "${C}@after:1500:view.txlog" lite "$C" "search,wrap,all,prev,tab"
 run license license "@after:1500:help.license" "" "" "name,email,copy,open,remove,close"
-run conn conn "@after:1500:conn.toggle,@after:2500:conn.edit:lite" "" "" "AUTO"
+# 접속 창 = 3단계(12-29)부터 Tab 을 창의 바깥 고리가 받는다(필터 → 상단 버튼 → 목록 → 폼) — 판정은 `win-tab-conn.sh`(폼 첫 포커스 포함).
 # 작은 창(T-239 2단계 · 12-29): 입력란 → 버튼(화면 순서) · 꺼진 버튼은 건너뜀.
 run vars vars "${C}@after:1500:view.variables" lite "$C" "edit,set,null,share,delete,script,refresh"
 run keys keys "@after:1500:view.keys" "" "" "AUTO"
@@ -123,8 +123,6 @@ for i in 1 2 3 4 5 6 7; do c="$c,@after:$t:win.tab:order,$(of $((t + 50)) f$i)";
 v1_gui wt-ordf "$c,@after:3000:file.exit,@after:3500:toolbar.pick:project.exit_skip" 20
 expect_not ordf-no-panic "$V1_OUT/wt-ordf.stderr" "panicked"
 expect_eq ordf-cycle "$(for i in 0 1 2 3 4 5 6 7; do ofo f$i; done | tr '\n' ' ')" "input 1 up 1 down 1 add 1 remove 1 reset 1 list 1 input 1 "
-# 접속 폼 첫 포커스 = 보이는 칸(f6245fad · 파일 기반 방언 = Database · 12-10 · 종전 = 숨은 host 칸)
-expect_eq conn-first-focus-visible "$(sed -n 's/^focus=\([^ ]*\).*/\1/p' "$V1_OUT/wt-conn-f0.txt" 2>/dev/null)" "database"
 # 기동 명령 `tx.log`(툴바 버튼 · 키맵과 같은 id)도 트랜잭션 로그 창을 연다(12-27 · 종전 = 팝업 픽 묶음 `tx.`이 삼켜 무동작) —
 #   열기 전 = 포커스 없음 · 연 뒤 = 검색 칸(`view.txlog`로 연 위 txlog 장면의 f0과 같은 값).
 v1_gui wt-txcmd "${C}@after:1500:win.focus:txlog:$W/wt-txcmd-0.txt,${C}@after:1800:tx.log,${C}@after:4000:win.focus:txlog:$W/wt-txcmd-1.txt,${C}@after:4400:file.exit,${C}@after:4900:toolbar.pick:project.exit_skip" 40 lite
