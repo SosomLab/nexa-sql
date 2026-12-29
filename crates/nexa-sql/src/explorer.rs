@@ -1231,6 +1231,11 @@ pub(crate) struct Explorer {
     err_text: HashMap<usize, String>,
     /// 부모에서 조립한 주인과 **다른** 주인을 받은 하위 폴더의 주인(노드 → 주인 · 평소 비어 있다 — 안전 그물).
     owner_over: HashMap<usize, Box<ObjectInfo>>,
+    /// 떼어 낸 자리 수(`Kind::Tomb`) — 압축 판정([`Self::compact_due`]).
+    tombs: usize,
+    /// 노드 인덱스를 실은 요청(Schemas · Objects · Databases · Columns · SubItems) 가운데 아직 답이 안 온 수 — 0 일 때만 압축한다
+    /// (답이 옛 인덱스를 들고 온다). 답 없이 버려진 요청이 있으면 0 으로 안 돌아온다 = 압축을 안 할 뿐(세대가 바뀌면 0).
+    node_reqs: usize,
     bounds: Rect,
     scale: f32,
     scroll: i32,
@@ -3025,6 +3030,8 @@ impl Explorer {
             nodes: Vec::new(),
             err_text: HashMap::new(),
             owner_over: HashMap::new(),
+            tombs: 0,
+            node_reqs: 0,
             bounds: Rect::default(),
             scale: 1.0,
             scroll: 0,
@@ -3202,6 +3209,7 @@ impl Explorer {
         }];
         self.err_text.clear();
         self.owner_over.clear();
+        self.tombs = 0;
         self.selected = None;
         self.hover = None;
         self.scroll = 0;
@@ -4003,6 +4011,7 @@ impl Explorer {
         self.offline = true;
         self.suspended = false;
         self.gen += 1;
+        self.node_reqs = 0;
         self.detail_cache.clear();
         self.pending_cols.clear();
         self.missing_cols.clear();
@@ -4050,6 +4059,7 @@ impl Explorer {
         self.suspended = false;
         self.last_used = Instant::now();
         self.gen += 1;
+        self.node_reqs = 0;
         // 세대가 바뀌면 진행 중이던 소스 요청은 워커가 답 없이 버린다 → 여기서 접는다(표식이 달렸으면 호스트에 알림 · 검토 11-23).
         self.source_abandon();
         self.detail_cache.clear();
@@ -4105,6 +4115,7 @@ impl Explorer {
         self.offline = false;
         self.suspended = false;
         self.gen += 1;
+        self.node_reqs = 0;
         self.detail_cache.clear();
         self.pending_cols.clear();
         self.missing_cols.clear();
@@ -4920,6 +4931,7 @@ impl Explorer {
                     if gen != self.gen {
                         continue;
                     }
+                    self.node_reqs = self.node_reqs.saturating_sub(1);
                     match r {
                         // ★ SSMS 골격(101): 루트의 스키마 목록 = 메타(완성·인덱스)만 · 보안 ▸ 스키마 묶음 = 잎 목록.
                         Ok(list) if self.ssms_mode() => {
@@ -5005,6 +5017,7 @@ impl Explorer {
                     if gen != self.gen {
                         continue;
                     }
+                    self.node_reqs = self.node_reqs.saturating_sub(1);
                     match r {
                         Ok(list) => {
                             // 완성(`USE` 뒤 · 10-01 ⑩)용 버킷 — 스키마 "" · 종류 Database.
@@ -5288,6 +5301,7 @@ impl Explorer {
                     if gen != self.gen {
                         continue;
                     }
+                    self.node_reqs = self.node_reqs.saturating_sub(1);
                     let was_completing = self.completing == Some(node);
                     if was_completing {
                         self.completing = None;
@@ -5412,6 +5426,7 @@ impl Explorer {
                     if gen != self.gen {
                         continue;
                     }
+                    self.node_reqs = self.node_reqs.saturating_sub(1);
                     match r {
                         Ok(list) => {
                             // 컬럼 폴더의 주인(관계)만 메타에(83 §1 — 인덱스 컬럼은 `SubItems` 길).
@@ -5454,6 +5469,7 @@ impl Explorer {
                     if gen != self.gen {
                         continue;
                     }
+                    self.node_reqs = self.node_reqs.saturating_sub(1);
                     // ★ 테이블의 Indexes 하위 폴더 = 그 스키마의 인덱스 용량을 한 번(이미 있으면 생략 · 사용자 09-30).
                     if let (true, NodeKind::Sub { owner, sub }) = (self.sizes_on, &self.full(node))
                     {
@@ -6326,6 +6342,7 @@ impl Explorer {
         self.last_used = Instant::now();
         self.suspended = false;
         self.soft.insert(i);
+        self.node_reqs += 1;
         let _ = self.tx.send(req);
         true
     }
@@ -6808,6 +6825,7 @@ impl Explorer {
             self.server_schema = None;
             self.intel_buckets.clear();
             self.index_reset();
+            self.node_reqs += 1;
             let _ = self.tx.send(Req::Schemas {
                 gen: self.gen,
                 node: 0,
@@ -6835,6 +6853,7 @@ impl Explorer {
             return;
         }
         self.soft.insert(node);
+        self.node_reqs += 1;
         let _ = self.tx.send(Req::Schemas {
             gen: self.gen,
             node,
@@ -7397,6 +7416,9 @@ impl Explorer {
         }
         // ★ 떼어 낸 자리(T-184 S3): 힙을 바로 돌려준다 · 자리는 그대로(유휴 때 `compact_nodes` 가 모은다).
         let n = &mut self.nodes[i];
+        if !matches!(n.kind, Kind::Tomb) {
+            self.tombs += 1;
+        }
         n.kind = Kind::Tomb;
         n.parent = NO_PARENT;
         n.state = LoadState::Idle;
@@ -7416,6 +7438,154 @@ impl Explorer {
         if self.hover == Some(i) {
             self.hover = None;
         }
+    }
+
+    // ── 떼어 낸 자리 모으기(T-184 S3) ───────────────────────────────────────────────────────────────
+
+    /// 지금 모아도 되는가: 떼어 낸 자리 > max(4096, 살아 있는 노드의 절반) **그리고** 노드 인덱스를 든 일이 하나도 진행 중이 아님 —
+    /// 답 안 온 노드 요청 0 · 읽는 중 노드 0 · 조용한 다시 읽기 0 · 폴더 완성 0 · 끌기 0 · 메뉴 닫힘 · 묶음 처리 중 아님.
+    fn compact_due(&self) -> bool {
+        let live = self.nodes.len() - self.tombs;
+        self.tombs > 4096.max(live / 2)
+            && self.node_reqs == 0
+            && self.soft.is_empty()
+            && self.soft_again.is_empty()
+            && self.soft_redo.is_empty()
+            && self.completing.is_none()
+            && self.complete_q.is_empty()
+            && self.loading_since.is_empty()
+            && self.drag.is_none()
+            && !self.menu.is_open()
+            && !self.batching
+            && !self.nodes.iter().any(|n| n.state == LoadState::Loading)
+    }
+
+    /// ★ 노드 인덱스를 든 **모든 보유처**를 한 곳에서 옮긴다(`f` = 옛 인덱스 → 새 인덱스 · `None` = 버린다). 압축과 디버그 검증
+    /// ([`Self::dangling_refs`])이 같은 목록을 쓴다 — 보유처를 새로 만들면 **여기에** 더한다(노드 배열의 `children` · `parent` 포함).
+    fn remap_refs(&mut self, f: &dyn Fn(usize) -> Option<usize>) {
+        fn set(s: &mut HashSet<usize>, f: &dyn Fn(usize) -> Option<usize>) {
+            *s = s.iter().filter_map(|&i| f(i)).collect();
+        }
+        fn map<V>(m: &mut HashMap<usize, V>, f: &dyn Fn(usize) -> Option<usize>) {
+            *m = std::mem::take(m)
+                .into_iter()
+                .filter_map(|(i, v)| f(i).map(|j| (j, v)))
+                .collect();
+        }
+        for n in &mut self.nodes {
+            n.children = n.children.iter().filter_map(|&c| f(c)).collect();
+            if n.parent != NO_PARENT {
+                n.parent = f(n.parent as usize).map_or(NO_PARENT, |p| p as u32);
+            }
+        }
+        map(&mut self.err_text, f);
+        map(&mut self.owner_over, f);
+        map(&mut self.loading_since, f);
+        map(&mut self.missing_at, f);
+        self.selected = self.selected.and_then(f);
+        self.caret = self.caret.and_then(f);
+        self.hover = self.hover.and_then(f);
+        self.completing = self.completing.and_then(f);
+        if let Some(k) = &mut self.filter_keep {
+            set(k, f);
+        }
+        set(&mut self.filter_expanded, f);
+        set(&mut self.soft, f);
+        set(&mut self.soft_again, f);
+        set(&mut self.soft_redo, f);
+        self.complete_q = self.complete_q.iter().filter_map(|&i| f(i)).collect();
+        self.size_want = std::mem::take(&mut self.size_want)
+            .into_iter()
+            .filter_map(|(i, s)| f(i).map(|j| (j, s)))
+            .collect();
+        self.fresh = self
+            .fresh
+            .iter()
+            .filter_map(|&(i, t)| f(i).map(|j| (j, t)))
+            .collect();
+        self.rows_cache = self
+            .rows_cache
+            .iter()
+            .filter_map(|&(n, p)| {
+                let p = f(p)?;
+                match n {
+                    Some(i) => f(i).map(|j| (Some(j), p)),
+                    None => Some((None, p)),
+                }
+            })
+            .collect();
+        self.drag = self
+            .drag
+            .and_then(|d| f(d.node).map(|node| TreeDrag { node, ..d }));
+        self.last_click = self.last_click.and_then(|(i, t)| f(i).map(|j| (j, t)));
+        // 소문자 라벨 사본은 노드 자리와 나란하다.
+        let old = std::mem::take(&mut self.lower_labels);
+        for (i, l) in old.into_iter().enumerate() {
+            if let (Some(l), Some(j)) = (l, f(i)) {
+                if self.lower_labels.len() <= j {
+                    self.lower_labels.resize(j + 1, None);
+                }
+                self.lower_labels[j] = Some(l);
+            }
+        }
+    }
+
+    /// 보유처가 가리키는 노드 가운데 없는 자리 · 떼어 낸 자리의 수(디버그 검증 — 떼어 낸 자리를 가리키던 것은 걷힌다).
+    #[cfg(any(test, debug_assertions))]
+    fn dangling_refs(&mut self) -> usize {
+        let ok: Vec<bool> = self
+            .nodes
+            .iter()
+            .map(|n| !matches!(n.kind, Kind::Tomb))
+            .collect();
+        let bad = std::cell::Cell::new(0usize);
+        self.remap_refs(&|i| {
+            if ok.get(i).copied().unwrap_or(false) {
+                Some(i)
+            } else {
+                bad.set(bad.get() + 1);
+                None
+            }
+        });
+        bad.get()
+    }
+
+    /// ★ 떼어 낸 자리를 모은다 — 살아 있는 노드를 앞으로 당기고(순서 그대로 = 자식이 부모보다 뒤) 모든 보유처의 인덱스를 옮긴다.
+    /// 부르는 쪽이 [`Self::compact_due`] 를 본다(진행 중인 노드 요청이 있으면 답이 옛 인덱스를 들고 온다). 돌려주는 값 = 걷은 자리 수.
+    fn compact_nodes(&mut self) -> usize {
+        let n = self.nodes.len();
+        let mut to: Vec<u32> = vec![NO_PARENT; n];
+        let mut next = 0u32;
+        for (i, s) in self.nodes.iter().enumerate() {
+            if i == 0 || !matches!(s.kind, Kind::Tomb) {
+                to[i] = next;
+                next += 1;
+            }
+        }
+        let gone = n - next as usize;
+        if gone == 0 {
+            return 0;
+        }
+        self.remap_refs(&|i| {
+            to.get(i)
+                .copied()
+                .filter(|&j| j != NO_PARENT)
+                .map(|j| j as usize)
+        });
+        let mut i = 0;
+        self.nodes.retain(|_| {
+            let keep = to[i] != NO_PARENT;
+            i += 1;
+            keep
+        });
+        let len = self.nodes.len();
+        self.nodes.shrink_to(len + len / 8);
+        self.lower_labels.truncate(len);
+        self.lower_labels.shrink_to(len + len / 8);
+        self.tombs = 0;
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(self.dangling_refs(), 0);
+        gone
     }
 
     fn set_error(&mut self, node: usize, e: String) {
@@ -7464,6 +7634,7 @@ impl Explorer {
             NodeKind::Root => {
                 self.nodes[i].state = LoadState::Loading;
                 self.loading_since.insert(i, self.now_hint);
+                self.node_reqs += 1;
                 let _ = self.tx.send(Req::Schemas {
                     gen,
                     node: i,
@@ -7471,6 +7642,7 @@ impl Explorer {
                 });
                 // ★ SSMS 골격(101): 스키마 목록은 메타(완성)용 · 트리는 Databases 층으로.
                 if self.ssms_mode() {
+                    self.node_reqs += 1;
                     let _ = self.tx.send(Req::Databases { gen, node: i });
                 }
             }
@@ -7495,6 +7667,7 @@ impl Explorer {
                 self.nodes[i].state = LoadState::Loading;
                 self.loading_since.insert(i, self.now_hint);
                 let db = self.db_of(i);
+                self.node_reqs += 1;
                 let _ = self.tx.send(Req::Objects {
                     gen,
                     node: i,
@@ -7548,6 +7721,7 @@ impl Explorer {
                         sub,
                     }
                 };
+                self.node_reqs += 1;
                 let _ = self.tx.send(req);
             }
             // ★ 패키지 멤버 잎 = 하위 폴더(Arguments) — 서버 왕복 없이 즉시 · 주인은 `패키지.멤버`.
@@ -7816,6 +7990,7 @@ impl Explorer {
     /// 진행 중이던 요청은 세대가 바뀌어 버려지므로 읽는 중이던 노드는 `Idle`로(다시 펼치면 읽는다).
     pub(crate) fn rebind(&mut self, spec: &ConnectSpec) {
         self.gen += 1;
+        self.node_reqs = 0;
         self.detail_cache.clear();
         self.pending_cols.clear();
         self.missing_cols.clear();
@@ -9472,6 +9647,7 @@ impl Explorer {
         self.suspended = false;
         self.soft.insert(f);
         let db = self.db_of(f);
+        self.node_reqs += 1;
         let _ = self.tx.send(Req::Objects {
             gen: self.gen,
             node: f,
@@ -9762,6 +9938,10 @@ impl Explorer {
 
     pub(crate) fn tick(&mut self, now_ms: u64) -> bool {
         self.now_hint = now_ms;
+        // 떼어 낸 자리가 쌓였고 진행 중인 요청이 없으면 모은다(T-184 S3 · `drain` 안에서는 하지 않는다 — 호스트가 그 앞뒤로 노드를 든다).
+        if self.compact_due() {
+            self.compact_nodes();
+        }
         let a = self.bars.tick(now_ms) | self.typeahead.tick(now_ms);
         let b = self.hover_fade.tick(now_ms);
         // 로딩 점(…)은 300ms마다 한 단계 — 로딩 노드가 있을 때만.
@@ -11694,6 +11874,137 @@ mod refresh_tests {
         let st = ex.tree_stat();
         assert_eq!(st.str_detached, 0, "떼어 낸 자리의 문자열이 남았다");
         assert_eq!(st.owner_copies, 0);
+    }
+
+    /// T-184 S3 난수 대조(1,000회 · 고정 씨앗): 임의의 붙이기 · 디프 · 떼기 · 하위 폴더 · 선택 · 펼침 · 보유처 등록 뒤 `compact_nodes` —
+    /// 화면 행(경로) · 선택 경로 · 펼침 집합 · 보유처(경로)가 압축 전과 같다 · 떼어 낸 자리 0 · 매달린 인덱스 0 · 부모 링크 = 자식 목록.
+    #[test]
+    fn compact_keeps_rows_selection_and_holders_random() {
+        fn path(ex: &Explorer, i: usize) -> String {
+            let mut v = Vec::new();
+            let mut c = Some(i);
+            while let Some(n) = c {
+                v.push(slot_key(&ex.nodes[n].kind));
+                c = ex.parent_of(n);
+            }
+            v.reverse();
+            v.join("/")
+        }
+        fn snap(ex: &Explorer) -> (Vec<String>, Option<String>, Vec<String>, Vec<String>) {
+            let live = |i: &usize| !matches!(ex.nodes[*i].kind, Kind::Tomb);
+            let rows = ex.visible_rows().iter().map(|&i| path(ex, i)).collect();
+            let sel = ex.selected.map(|i| path(ex, i));
+            let mut open: Vec<String> = (0..ex.nodes.len())
+                .filter(|i| live(i) && ex.nodes[*i].expanded)
+                .map(|i| path(ex, i))
+                .collect();
+            open.sort();
+            let mut held: Vec<String> = Vec::new();
+            for i in ex.soft.iter().filter(|i| live(i)) {
+                held.push(format!("soft {}", path(ex, *i)));
+            }
+            for (i, _) in ex.fresh.iter().filter(|(i, _)| live(i)) {
+                held.push(format!("fresh {}", path(ex, *i)));
+            }
+            for i in ex.missing_at.keys().filter(|i| live(i)) {
+                held.push(format!("missing {}", path(ex, *i)));
+            }
+            for (i, e) in ex.err_text.iter().filter(|(i, _)| live(i)) {
+                held.push(format!("err {} {e}", path(ex, *i)));
+            }
+            for (i, _) in ex.size_want.iter().filter(|(i, _)| live(i)) {
+                held.push(format!("size {}", path(ex, *i)));
+            }
+            for i in ex.complete_q.iter().filter(|i| live(i)) {
+                held.push(format!("cq {}", path(ex, *i)));
+            }
+            if let Some(i) = ex.hover.filter(|i| live(i)) {
+                held.push(format!("hover {}", path(ex, i)));
+            }
+            held.sort();
+            (rows, sel, open, held)
+        }
+        let (mut ex, _schema, _tables) = sample();
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut rnd = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n.max(1) as u64) as usize
+        };
+        let mut compacted = 0usize;
+        for round in 0..1000usize {
+            let live: Vec<usize> = (0..ex.nodes.len())
+                .filter(|&i| !matches!(ex.nodes[i].kind, Kind::Tomb))
+                .collect();
+            let parents: Vec<usize> = live
+                .iter()
+                .copied()
+                .filter(|&i| matches!(ex.nodes[i].kind, Kind::Folder { .. } | Kind::Object(_)))
+                .collect();
+            let p = parents[rnd(parents.len())];
+            let is_folder = matches!(ex.nodes[p].kind, Kind::Folder { .. });
+            let depth = ex.depth_of(p) + 1;
+            let mut names: Vec<String> = (0..rnd(6)).map(|_| format!("N{}", rnd(12))).collect();
+            names.sort();
+            names.dedup();
+            let kids: Vec<Node> = names.iter().map(|n| node(obj(n), depth)).collect();
+            match rnd(7) {
+                0 | 1 if is_folder => ex.set_children(p, kids),
+                2 | 3 if is_folder => ex.diff_children(p, kids),
+                0..=3 => {
+                    let sub = sub_of(&ex, p, SubKind::Columns);
+                    ex.set_children(p, vec![sub]);
+                }
+                4 => {
+                    let x = live[rnd(live.len())];
+                    ex.selected = Some(x);
+                    let y = live[rnd(live.len())];
+                    ex.nodes[y].expanded = rnd(2) == 0;
+                }
+                _ => {
+                    let x = live[rnd(live.len())];
+                    match rnd(7) {
+                        0 => {
+                            ex.soft.insert(x);
+                        }
+                        1 => ex.fresh.push((x, 1)),
+                        2 => {
+                            ex.missing_at.insert(x, Instant::now());
+                        }
+                        3 => ex.set_err(x, format!("e{round}")),
+                        4 => ex.size_want.push((x, "HR".into())),
+                        5 => ex.complete_q.push_back(x),
+                        _ => ex.hover = Some(x),
+                    }
+                }
+            }
+            if round % 5 == 4 {
+                let before = snap(&ex);
+                let counted = ex
+                    .nodes
+                    .iter()
+                    .skip(1)
+                    .filter(|n| matches!(n.kind, Kind::Tomb))
+                    .count();
+                assert_eq!(ex.tombs, counted, "round {round}: 떼어 낸 자리 수");
+                let gone = ex.compact_nodes();
+                assert_eq!(gone, counted, "round {round}");
+                compacted += gone;
+                assert_eq!(snap(&ex), before, "round {round}: 압축 전후가 다르다");
+                assert_eq!(ex.dangling_refs(), 0, "round {round}");
+                assert!(ex.nodes.iter().all(|n| !matches!(n.kind, Kind::Tomb)));
+                for i in 0..ex.nodes.len() {
+                    for &c in &ex.nodes[i].children {
+                        assert_eq!(ex.parent_of(c), Some(i), "round {round}: 부모 링크");
+                    }
+                    if let Some(o) = ex.object_info(i) {
+                        assert_eq!(o.schema, "HR", "round {round}: 조립한 스키마");
+                    }
+                }
+            }
+        }
+        assert!(compacted > 100, "압축이 거의 일어나지 않았다({compacted})");
     }
 
     /// ★ 10-11 Linux 전수 E2: 현재 스키마 전환이 연달아 셋 와도 조용한 재읽기 요청은 겹치지 않는다(진행 중이면 "한 번 더"만 예약 ·
