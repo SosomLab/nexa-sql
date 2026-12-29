@@ -104,6 +104,9 @@ struct Card {
     /// 마지막 페인트에서 정해진 카드 사각형(히트 테스트).
     /// 종속 조건 불충족으로 잠김(부모 설정을 먼저 바꿔야 한다 · `DEPENDS`).
     locked: bool,
+    /// ★ T-186: 종속으로 잠겼을 때의 사유 한 줄("○○ 설정 때문에 잠김" · ○○ = 막은 부모의 라벨) — `apply_deps`가 잠금이 바뀔 때만
+    ///   만든다(그리기는 글자만 찍는다 · 매 프레임 `format!` 없음). 향상 모드 강제값 안내가 있는 카드는 그 줄이 먼저다.
+    lock_hint: Option<String>,
     rect: Rect,
     /// 검색 모드에서 카테고리 표시.
     show_cat: bool,
@@ -965,6 +968,7 @@ impl PrefsWin {
                     group: Self::key_group(sn.entry.key),
                     error: None,
                     locked: false,
+                    lock_hint: None,
                     default_below: false,
                     copy: crate::copybtn::CopyBtn::new(),
                 }
@@ -988,8 +992,18 @@ impl PrefsWin {
         let boost = parent_val("perf.boost") == "on";
         for c in &mut self.cards {
             // ★ 연쇄 잠금(docs/110 §4-3): 조상 중 하나라도 조건을 못 채우면 잠김(`refresh`와 같은 함수 하나).
+            let by = nsql_settings::locked_by(c.entry.key, &parent_val);
+            let boosted = boost && nsql_settings::perf::boost_value(c.entry.key).is_some();
+            // 사유 줄: 종속으로 잠긴 카드만(향상 모드 강제값 안내가 있으면 그쪽이 먼저 · 읽기 전용 정보는 사유가 없다).
+            let hint = by
+                .filter(|_| !boosted && !nsql_settings::is_info(c.entry.key))
+                .and_then(nsql_settings::entry)
+                .map(|p| tf(nsql_i18n::area::PrefsMsg::LockedBy.into(), &[t(p.label)]));
+            if c.lock_hint != hint {
+                c.lock_hint = hint;
+            }
             c.locked = nsql_settings::locked_by_chain(c.entry.key, &parent_val)
-                || (boost && nsql_settings::perf::boost_value(c.entry.key).is_some())
+                || boosted
                 // 읽기 전용 정보(자동 탐지 결과 · 파생 경로)는 늘 잠근다.
                 || nsql_settings::is_info(c.entry.key);
             // ★ 잠금을 **컨트롤에도** 건다(사용자 09-21: 자동 탐지 방식인데 폴더 칸에 글자가 들어갔다 — 잠금이 마우스 사건만
@@ -1179,6 +1193,12 @@ impl PrefsWin {
             .iter()
             .map(|c| format!("{}\n", c.entry.key))
             .collect();
+        // T-186: 종속으로 잠긴 카드의 사유 줄(있는 카드만 · 키 줄은 종전 그대로라 줄 대조 판정은 불변).
+        for c in &self.cards {
+            if let Some(h) = &c.lock_hint {
+                out.push_str(&format!("lock {} by={h}\n", c.entry.key));
+            }
+        }
         if let Some(n) = &self.note {
             out.push_str(&format!("note={n}\n"));
         }
@@ -2386,7 +2406,7 @@ impl PrefsWin {
                 wrap_us += tw.elapsed().as_micros();
                 let boost_hint =
                     c.locked && boost_on && nsql_settings::perf::boost_value(c.entry.key).is_some();
-                let mut extra = if c.error.is_some() || boost_hint {
+                let mut extra = if c.error.is_some() || boost_hint || c.lock_hint.is_some() {
                     th_txt
                 } else {
                     0
@@ -2636,6 +2656,10 @@ impl PrefsWin {
                     if let Some(v) = nsql_settings::perf::boost_value(c.entry.key) {
                         dc.text(tx, ty, clip, &tf(Msg::PrefsBoostLocked, &[v]), th.accent);
                     }
+                }
+                // 종속 잠금의 사유(T-186 · 잠긴 카드 · 설명 아래 한 줄 · 흐린 글자).
+                if let Some(h) = &c.lock_hint {
+                    dc.text(tx, ty, clip, h, th.text_dim);
                 }
                 // 기본값 표시 — 컨트롤 오른쪽 끝 · 안 들어가면 설명 아래 한 줄(사용자 09-17 "is used instead 줄 밑에").
                 let dv = tf(Msg::LblDefaultValue, &[c.entry.default]);

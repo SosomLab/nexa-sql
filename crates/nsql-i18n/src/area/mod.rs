@@ -17,6 +17,7 @@ mod edit_now;
 mod explorer_filter;
 mod grid_filter;
 mod pathvars;
+mod prefs;
 mod run_vars;
 mod runwatch;
 mod search_cap;
@@ -35,6 +36,7 @@ pub use edit_now::EditNowMsg;
 pub use explorer_filter::ExplorerFilterMsg;
 pub use grid_filter::GridFilterMsg;
 pub use pathvars::PathVarsMsg;
+pub use prefs::PrefsMsg;
 pub use run_vars::RunVarsMsg;
 pub use runwatch::RunWatchMsg;
 pub use search_cap::SearchCapMsg;
@@ -69,6 +71,7 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
         ExplorerFilterMsg::ROWS,
     ),
     (SetWindowMsg::AREA, "set_window", SetWindowMsg::ROWS),
+    (PrefsMsg::AREA, "prefs", PrefsMsg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

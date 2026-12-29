@@ -9395,7 +9395,12 @@ pub const CATEGORY_TREE: &[(Msg, &[Msg])] = &[
             Msg::CatCli,
         ],
     ),
-    (Msg::GrpDataEditor, &[Msg::CatGrid, Msg::CatGridFilter]),
+    // ★ 결과 조회(`CatFetch` · 10-09 신설)는 트리에 빠져 있어 설정 창 트리로는 닿지 않고 CLI 목록에서는 그룹 없이 맨 끝에 나왔다
+    //   (T-186 · 12-29) → 결과 그리드 그룹 끝에. 시험 `every_category_is_in_the_tree`가 다시 빠지는 것을 막는다.
+    (
+        Msg::GrpDataEditor,
+        &[Msg::CatGrid, Msg::CatGridFilter, Msg::CatFetch],
+    ),
     // ★ AI 어시스턴트(docs/110 · 사용자 11-12 "트리 어디에 모여 있나" → 트리에 없었다 · 검색으로만 닿던 것).
     (Msg::GrpAi, &[Msg::CatAi]),
     // DBMS별 종속 설정(사용자 09-21): 클라이언트 자동 탐지/직접 지정 + 읽기 전용 파생 정보 · 그 DBMS에만 뜻이 있는 키.
@@ -10080,25 +10085,27 @@ pub fn dependency(child: &str) -> Option<(&'static str, Dep)> {
 #[must_use]
 pub fn locked_by_chain(key: &str, value_of: &dyn Fn(&str) -> String) -> bool {
     // 구현 전 설정은 종속과 무관하게 늘 잠긴다.
-    if is_pending(key) {
-        return true;
-    }
+    is_pending(key) || locked_by(key, value_of).is_some()
+}
+
+/// ★ 잠근 **부모 키**(T-186 · 12-29 · 설정 창의 "○○ 때문에 잠김" 한 줄): [`locked_by_chain`]과 같은 사슬을 걸어 조건을 못 채운
+/// 첫 조상을 돌려준다 — 종속으로 잠기지 않았으면(구현 전 잠금 포함) None. 순수 함수.
+#[must_use]
+pub fn locked_by(key: &str, value_of: &dyn Fn(&str) -> String) -> Option<&'static str> {
     let mut cur = key;
     for _ in 0..8 {
-        let Some((parent, dep)) = dependency(cur) else {
-            return false;
-        };
+        let (parent, dep) = dependency(cur)?;
         if !dep.satisfied(&value_of(parent)) {
-            return true;
+            return Some(parent);
         }
         // ★ 부정 조건(`Eq("off")` · `Ne`)은 "부모가 꺼졌을 때 쓰이는" 자식 — 부모 자신의 잠김을 물려받지 않는다(145차 10-27 ·
         //   종전엔 `tabs.close_select`가 `tabs.history=off`일 때 사슬로 잠겨 정작 쓰이는 때 못 바꿨다).
         if matches!(dep, Dep::Ne(_) | Dep::Eq("off")) {
-            return false;
+            return None;
         }
         cur = parent;
     }
-    false
+    None
 }
 
 pub const HIDDEN: &[&str] = &[
@@ -10996,6 +11003,78 @@ impl Settings {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    /// T-186(12-29): 레지스트리의 **모든 분류**가 `CATEGORY_TREE`에 있다 — 빠지면 설정 창 트리로는 닿지 않고(검색으로만)
+    /// `config list`에서 그룹 없이 맨 끝에 나온다(`CatFetch`가 10-09 신설 뒤 그렇게 남아 있었다).
+    #[test]
+    fn every_category_is_in_the_tree() {
+        let mut missing: Vec<String> = Vec::new();
+        for e in REGISTRY {
+            if group_of(e.cat).is_none() {
+                let name = format!("{:?}", e.cat);
+                if !missing.contains(&name) {
+                    missing.push(name);
+                }
+            }
+        }
+        assert!(missing.is_empty(), "트리에 없는 분류: {missing:?}");
+        assert_eq!(group_of(Msg::CatFetch), Some(Msg::GrpDataEditor));
+        // 한 분류는 트리에 한 번만.
+        let mut seen: Vec<Msg> = Vec::new();
+        for (_, cats) in CATEGORY_TREE {
+            for c in *cats {
+                assert!(!seen.contains(c), "트리에 두 번: {c:?}");
+                seen.push(*c);
+            }
+        }
+    }
+
+    /// T-186(12-29): `locked_by` = 조건을 못 채운 첫 조상 키 · `locked_by_chain`과 늘 같은 판정(구현 전 잠금만 예외 = None).
+    #[test]
+    fn locked_by_names_the_blocking_parent() {
+        let vals = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| -> String {
+                pairs
+                    .iter()
+                    .find(|(pk, _)| *pk == k)
+                    .map(|(_, v)| (*v).to_string())
+                    .unwrap_or_else(|| entry(k).map(|e| e.default.to_string()).unwrap_or_default())
+            }
+        };
+        // 직접 부모가 막음.
+        let v = vals(&[("oracle.driver", "oci"), ("oracle.client_mode", "auto")]);
+        assert_eq!(
+            locked_by("oracle.client_dir", &v),
+            Some("oracle.client_mode")
+        );
+        // 부모는 조건을 채웠지만 조상이 막음 = 조상 키.
+        let v = vals(&[("oracle.driver", "thin"), ("oracle.client_mode", "manual")]);
+        assert_eq!(locked_by("oracle.client_dir", &v), Some("oracle.driver"));
+        // 안 잠김 · 종속 없는 키.
+        let v = vals(&[("oracle.driver", "oci"), ("oracle.client_mode", "manual")]);
+        assert_eq!(locked_by("oracle.client_dir", &v), None);
+        assert_eq!(locked_by("ui.lang", &v), None);
+        // 표 전체: 두 함수의 판정이 같다(기본값 · 전부 off 두 벌).
+        for all_off in [false, true] {
+            let v = move |k: &str| -> String {
+                if all_off {
+                    "off".to_string()
+                } else {
+                    entry(k).map(|e| e.default.to_string()).unwrap_or_default()
+                }
+            };
+            for (child, _, _) in DEPENDS {
+                if is_pending(child) {
+                    continue;
+                }
+                assert_eq!(
+                    locked_by(child, &v).is_some(),
+                    locked_by_chain(child, &v),
+                    "{child} (all_off={all_off})"
+                );
+            }
+        }
+    }
+
     /// ★ 145차(10-27): 종속 표 건전성 — 자식·부모 키가 레지스트리에 있다 · 자식은 한 번만 · 자기 자신/순환 없음(깊이 8 안에 끝) ·
     /// `intel.alias_style`은 `intel.insert_alias`가 꺼지면 잠기고 `intel.enabled`가 꺼지면 사슬로도 잠긴다 · `Ne` 조건.
     #[test]
