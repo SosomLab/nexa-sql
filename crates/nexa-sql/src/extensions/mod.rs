@@ -1031,6 +1031,7 @@ impl Registry {
         json: &str,
         disabled: &[String],
         doc: Option<&dyn Fn() -> DocSnap>,
+        fuel: i64,
     ) -> usize {
         let mut n = 0;
         let mut snap: Option<DocSnap> = None;
@@ -1047,6 +1048,7 @@ impl Registry {
                     (true, Some(f)) => Some(snap.get_or_insert_with(f).clone()),
                     _ => None,
                 };
+                w.set_event_fuel(fuel);
                 w.dispatch_event(json, given);
                 n += 1;
             }

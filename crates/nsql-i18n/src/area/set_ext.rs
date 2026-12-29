@@ -12,6 +12,11 @@ crate::area_msgs! {
             "Skipped in this document: it is too large for the extension's event handler (execution budget used up) · close and reopen the document to try again",
             "이 문서에서는 건너뜁니다: 확장의 사건 처리기가 다루기에 너무 큽니다(실행 한도를 다 씀) · 문서를 닫았다 다시 열면 다시 시도합니다"
         ],
+        LblExtEventFuel => ["Extension event budget (fuel)", "확장 사건 실행 한도(연료)"],
+        DescExtEventFuel => [
+            "How much work an extension's event handler may do per event (WebAssembly fuel) · raise it when an extension reports that a document is too large · raising it also raises the time one event may take (50 ms at the default, up to 500 ms) · applies to documents opened afterwards",
+            "확장의 사건 처리기가 사건 한 번에 할 수 있는 일의 양(WebAssembly 연료) · 확장이 문서가 너무 크다고 알리면 올린다 · 값을 올리면 사건 하나가 쓸 수 있는 시간도 같이 늘어난다(기본 50 ms · 최대 500 ms) · 그 뒤에 연 문서부터 적용"
+        ],
         LblExtDecorationMax => ["Decorations per extension (ranges)", "확장당 장식 수(범위)"],
         DescExtDecorationMax => [
             "The most ranges one extension may mark in one document, all of its layers together · requests beyond it keep only the first ranges",

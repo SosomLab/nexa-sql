@@ -1435,6 +1435,18 @@ pub const REGISTRY: &[Entry] = &[
         },
         default: "5000",
     },
+    // ★ 확장 사건 처리기 한 번의 실행 한도(T-587 · D-611 ④ · 39 §3): 큰 문서에서 장식이 건너뛰어질 때 올린다.
+    Entry {
+        key: "extensions.event_fuel",
+        cat: Msg::CatExtManager,
+        label: nsql_i18n::area::SetExtMsg::LblExtEventFuel.msg(),
+        desc: nsql_i18n::area::SetExtMsg::DescExtEventFuel.msg(),
+        kind: SettingKind::Int {
+            min: 1_000_000,
+            max: 200_000_000,
+        },
+        default: "20000000",
+    },
     Entry {
         key: "extensions.disabled",
         cat: Msg::CatExtManager,

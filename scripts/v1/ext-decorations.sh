@@ -69,5 +69,14 @@ expect "h-no-layers" "$V1_OUT/xd-h.txt" "layers=0 spans=0"
 expect_eq "h-fuel-line-once" "$(grep -c 'fuel consumed' "$V1_OUT/xd-log5.txt" 2>/dev/null)" "1"
 expect_not "h-breaker-not-tripped" "$V1_OUT/xd-log5.txt" "disabled after"
 expect_not "5-no-panic" "$V1_OUT/xd-5.stderr" "panicked"
+# ── i(T-587 · D-611 ④): 상한을 올리면(설정 `extensions.event_fuel` 10배 = 시간 상한도 500 ms) 같은 5,000줄 문서에서 장식이 산다.
+home "extensions.event_debounce_ms=200" "extensions.event_fuel=200000000"
+v1_gui xd-6 "@after:1500:open:$W/xd-big.sql,@after:4500:status.dump:$W/xd-i-status.txt,@after:4700:editor.deco.dump:$W/xd-i.txt,\
+@after:4900:log.dump:$W/xd-log6.txt,@after:5200:file.exit,@after:5700:toolbar.pick:project.exit_skip" 30
+expect "i-layers-alive" "$V1_OUT/xd-i.txt" "highlight-todo:todo|Fill|warn|"
+expect_not "i-no-skip-notice" "$V1_OUT/xd-i-status.txt" "Skipped in this document"
+expect_not "i-no-fuel-line" "$V1_OUT/xd-log6.txt" "fuel consumed"
+expect_not "i-no-time-limit" "$V1_OUT/xd-log6.txt" "time limit"
+expect_not "6-no-panic" "$V1_OUT/xd-6.stderr" "panicked"
 rm -rf "$DEV"
 v1_done

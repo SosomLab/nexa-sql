@@ -43,7 +43,24 @@ const BREAKER_LIMIT: u32 = 3;
 /// ★ 길 A(154차) 상한: 확장 전용 상태 JSON · 호출당 편집 요청 수·바이트 · 본문 읽기 1회 상한.
 const STORAGE_CAP: usize = 64 * 1024;
 /// ★ 사건 배달(154차-b): 처리기 한 번의 연료·시간 — 키 입력 경로에 얹히므로 짧게.
+///   ★ 연료 상한은 설정 `extensions.event_fuel`(T-587 · D-611 ④) — 이 값이 기본이고 호스트가 `set_event_fuel`로 넣는다.
 const EVENT_FUEL: u64 = 20_000_000;
+/// 사건 연료 상한의 허용 범위(설정 레지스트리의 범위와 같다 · 설정을 거치지 않은 값도 여기서 조인다).
+const EVENT_FUEL_MIN: u64 = 1_000_000;
+const EVENT_FUEL_MAX: u64 = 200_000_000;
+/// 사건 시간 상한의 끝(연료를 가장 크게 올렸을 때 · 사건 하나가 UI를 붙잡을 수 있는 최대).
+const EVENT_TIMEOUT_MAX_MS: u64 = 500;
+
+/// 사건 연료 상한 → 그 호출의 시간 상한(ms) · 순수. 연료에 비례(기본 연료 = `EVENT_TIMEOUT_MS`) · 기본보다 내려도 시간은
+///   그대로(하한) · 10배에서 `EVENT_TIMEOUT_MAX_MS`(상한). 연료만 올리면 다음 벽이 시간이라 둘을 한 쌍으로 움직인다(D-611 ④).
+pub(crate) fn event_timeout_ms(fuel: u64) -> u64 {
+    (EVENT_TIMEOUT_MS * fuel / EVENT_FUEL).clamp(EVENT_TIMEOUT_MS, EVENT_TIMEOUT_MAX_MS)
+}
+
+/// 설정 값 → 사건 연료 상한(범위 밖 · 음수는 가장 가까운 끝으로) · 순수.
+pub(crate) fn event_fuel_limit(v: i64) -> u64 {
+    (v.max(0) as u64).clamp(EVENT_FUEL_MIN, EVENT_FUEL_MAX)
+}
 
 /// 호출 오류가 연료 소진인가(wasmi `all fuel consumed by WebAssembly` · 호스트 과금 `out of fuel (host charge)`) · 순수.
 fn fuel_ran_out(err: &str) -> bool {
@@ -540,6 +557,8 @@ pub(crate) struct WasmExtension {
     ///   이 확장의 사건을 더 보내지 않는다(글자 입력마다 연료 상한까지 태우지 않게 · 39 §3). 풀리는 때 = 그 문서의 닫힘 사건 ·
     ///   확장을 다시 불러올 때(새 인스턴스). 문서가 줄어들어도 저절로 되살리지 않는다.
     fuel_told: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// ★ 사건 처리기 한 번의 연료 상한(설정 `extensions.event_fuel` · 기본 `EVENT_FUEL`).
+    event_fuel: Cell<u64>,
     storage: std::cell::RefCell<Option<Option<String>>>,
     /// 전용 상태 파일의 뿌리(호스트가 `set_storage_root`로 넣는다 · None = storage 없음 = 시험·개발 폴더 로드).
     storage_root: std::cell::RefCell<Option<std::path::PathBuf>>,
@@ -780,6 +799,7 @@ impl WasmExtension {
             edit_ops: std::cell::RefCell::new(Vec::new()),
             status: std::cell::RefCell::new(None),
             fuel_told: std::cell::RefCell::new(std::collections::HashSet::new()),
+            event_fuel: Cell::new(EVENT_FUEL),
             storage: std::cell::RefCell::new(None),
             storage_root: std::cell::RefCell::new(None),
             call_settings: std::cell::RefCell::new(Vec::new()),
@@ -1086,6 +1106,12 @@ impl WasmExtension {
 
     /// ★ 사건 배달(154차-b): `nx_ext_event(JSON)` → 처리 여부. 사건 처리기가 낸 편집·파일·설정 요청은 **버린다**(관찰 전용 · 로그 한 줄).
     ///   예외 = **장식 요청**(docs/131 · 본문을 바꾸지 않는다)은 큐에 남는다 · `doc` = 그 사건 동안 읽을 본문 스냅샷(호스트가 정한 때만).
+    /// ★ 사건 연료 상한을 바꾼다(설정 값 그대로 · 범위는 `event_fuel_limit`이 조인다). 이미 건너뛰기로 한 문서는 풀지 않는다
+    ///   (닫았다 다시 열면 새 상한으로 다시 시도한다).
+    pub(crate) fn set_event_fuel(&self, v: i64) {
+        self.event_fuel.set(event_fuel_limit(v));
+    }
+
     pub(crate) fn dispatch_event(&self, json: &str, doc: Option<Snapshot>) -> bool {
         // ★ 연료 소진으로 건너뛰는 문서(T-587): 닫힘 사건이면 표식을 풀고 보낸다 · 그 밖의 사건은 보내지 않는다(호출 0).
         let doc_id = event_doc(json);
@@ -1102,8 +1128,8 @@ impl WasmExtension {
             "nx_ext_event",
             Some(json),
             false,
-            EVENT_FUEL,
-            EVENT_TIMEOUT_MS,
+            self.event_fuel.get(),
+            event_timeout_ms(self.event_fuel.get()),
         );
         // ★ 연료 소진(T-587): 조용히 끝내지 않는다 — 그 문서에서 처음이면 상태줄 요청 칸에 안내를 넣는다(로그 줄은 call_limited가 남긴다).
         //   차단기에는 세지 않는다 — 확장 결함이 아니라 문서 크기 탓이고, 한 문서 때문에 모든 문서에서 꺼지면 안 된다(명령 쪽 소진 ·
@@ -1717,6 +1743,33 @@ mod tests {
             None,
         );
         assert!(ext.dispatch_event(&ev(7), Some(snap_of("-- TODO a\n"))));
+        // ★ 상한을 올리면(설정 `extensions.event_fuel` · D-611 ④) 같은 큰 문서가 돈다 — 새 문서 id(건너뛰기 표식 없음)로.
+        //   기본 상한으로 소진되는 가장 작은 쪽 문서(2,500줄은 기본으로 돈다 · 12-28 실측)를 골라 시간 상한에 걸리지 않게 한다.
+        let mid = "select col_a, col_b from some_table where x = 1; -- TODO big\n".repeat(3_500);
+        assert!(!ext.dispatch_event(&ev(19), Some(snap_of(&mid))));
+        assert!(ext.take_status().is_some(), "기본 상한에서는 소진");
+        let _ = ext.take_decos(); // 앞 사건이 남긴 요청을 비운다
+        ext.set_event_fuel(200_000_000);
+        let ok20 = ext.dispatch_event(&ev(20), Some(snap_of(&mid)));
+        assert!(ok20, "{:?}", ext.notes.borrow().last());
+        assert_eq!(ext.take_decos().len(), 2);
+        assert!(ext.take_status().is_none());
+        // 다시 기본으로 내리면 새 문서에서 다시 소진된다(값이 실제 상한으로 쓰인다).
+        ext.set_event_fuel(EVENT_FUEL as i64);
+        assert!(!ext.dispatch_event(&ev(21), Some(snap_of(&mid))));
+        assert!(ext.take_status().is_some());
+        // 시간 상한 = 연료에 비례 · 기본값에서는 종전과 같다(50 ms) · 기본 미만 = 50 · 10배 = 500 · 그 위는 없다.
+        assert_eq!((EVENT_FUEL, EVENT_TIMEOUT_MS), (20_000_000, 50));
+        assert_eq!(event_timeout_ms(EVENT_FUEL), 50);
+        assert_eq!(event_timeout_ms(EVENT_FUEL_MIN), 50);
+        assert_eq!(event_timeout_ms(40_000_000), 100);
+        assert_eq!(event_timeout_ms(EVENT_FUEL_MAX), 500);
+        assert_eq!(event_timeout_ms(u64::MAX / 100), 500);
+        // 범위 조임 · 순수.
+        assert_eq!(event_fuel_limit(0), EVENT_FUEL_MIN);
+        assert_eq!(event_fuel_limit(-5), EVENT_FUEL_MIN);
+        assert_eq!(event_fuel_limit(i64::MAX), EVENT_FUEL_MAX);
+        assert_eq!(event_fuel_limit(20_000_000), EVENT_FUEL);
         // 순수 함수.
         assert!(fuel_ran_out(
             "nx_ext_event: all fuel consumed by WebAssembly"

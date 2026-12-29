@@ -620,6 +620,7 @@ impl App {
                 json,
                 &disabled,
                 if give { Some(&snap) } else { None },
+                self.settings.int("extensions.event_fuel"),
             )
         };
         if n > 0 {
