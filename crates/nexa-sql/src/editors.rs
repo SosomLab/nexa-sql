@@ -210,6 +210,8 @@ pub(crate) struct Editors {
     ruler_color: Option<nexa_ctl::theme::Color>,
     ruler_alpha: f32,
     occurrence_hl: bool,
+    /// 동일 출현 바늘의 한도(글자 수 상한 · 여러 줄 선택 허용 · `editor.occurrence_max_chars` · `editor.highlight_selection`).
+    occ_limits: (usize, bool),
     occ_style: nexa_ctl::OccurrenceStyle,
     /// 객체 링크 밑줄 스타일(정상, 미확인 · 설정 `objlink.line_*`/`bad_*` · 전 탭).
     link_style: (nexa_ctl::LinkStyle, nexa_ctl::LinkStyle),
@@ -420,6 +422,7 @@ impl Editors {
             ruler_color: None,
             ruler_alpha: 0.25,
             occurrence_hl: true,
+            occ_limits: (500, true),
             occ_style: nexa_ctl::OccurrenceStyle::default(),
             link_style: (
                 nexa_ctl::LinkStyle::default(),
@@ -585,6 +588,7 @@ impl Editors {
         tb.set_rulers_visible(self.rulers_show);
         tb.set_ruler_style(self.ruler_color, self.ruler_alpha);
         tb.set_occurrence_highlight(self.occurrence_hl);
+        tb.set_occurrence_limits(self.occ_limits.0, self.occ_limits.1);
         tb.set_occurrence_style(self.occ_style);
         tb.set_link_styles(self.link_style.0, self.link_style.1);
         tb.set_auto_indent(self.auto_indent.0, self.auto_indent.1.clone());
@@ -724,6 +728,14 @@ impl Editors {
             changed |= b.set_link_styles(ok, bad);
         }
         changed
+    }
+
+    /// 동일 출현 바늘의 한도를 전 버퍼에(큰 파일 · 성능 향상 모드에서 끄는 것은 `set_occurrence_highlight` 쪽 그대로).
+    pub(crate) fn set_occurrence_limits(&mut self, max_chars: usize, multiline: bool) {
+        self.occ_limits = (max_chars, multiline);
+        for b in &mut self.bufs {
+            b.set_occurrence_limits(max_chars, multiline);
+        }
     }
 
     /// 동일 출현 상자 스타일(설정 `editor.occurrence_*` · 전 탭).

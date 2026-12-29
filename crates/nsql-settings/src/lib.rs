@@ -732,6 +732,12 @@ const INDENT_RULES_OPTS: &[(&str, Msg)] = &[
     ("none", Msg::ValIndentNone),
 ];
 
+/// 동일 출현 강조의 범위(T-593): 끔 · 한 줄 선택만 · 여러 줄 선택까지.
+const HL_SEL_OPTS: &[(&str, Msg)] = &[
+    ("off", nsql_i18n::area::SetEditorMsg::ValHlOff.msg()),
+    ("line", nsql_i18n::area::SetEditorMsg::ValHlLine.msg()),
+    ("multiline", nsql_i18n::area::SetEditorMsg::ValHlMulti.msg()),
+];
 const OCC_SHAPES: &[(&str, Msg)] = &[("rect", Msg::ValOccRect), ("round", Msg::ValOccRound)];
 /// 열(블록) 선택 마우스 조합(사용자 09-17): auto = OS 규칙(Windows Alt+Shift+좌드래그 · macOS Option+좌드래그 · Linux Sublime = Shift+우드래그).
 const COLUMN_SELECT: &[(&str, Msg)] = &[
@@ -1305,8 +1311,9 @@ pub const REGISTRY: &[Entry] = &[
         cat: Msg::CatEditor,
         label: Msg::LblHighlightSel,
         desc: Msg::DescHighlightSel,
-        kind: SettingKind::Bool,
-        default: "on",
+        // 종전 Bool(on/off) → 범위 선택(T-593): 옛 값 on = multiline([`VALUE_ALIASES`] · 파일은 다시 쓰지 않는다).
+        kind: SettingKind::Choice(HL_SEL_OPTS),
+        default: "multiline",
     },
     // 줄 변경 표시(사용자 09-17): 저장 기준선 대비 수정(warn)·추가(ok)·삭제 쐐기(danger)를 줄번호 오른쪽 띠에. 향상 모드는 끈다.
     Entry {
@@ -2124,6 +2131,15 @@ pub const REGISTRY: &[Entry] = &[
         desc: Msg::DescOccFillColor,
         kind: SettingKind::Text,
         default: "",
+    },
+    // 동일 출현 바늘의 상한(T-593 · 종전 고정 200자): 선택이 이 글자 수 이하일 때만 찾는다(매 프레임 비용의 상한 · 39 §3).
+    Entry {
+        key: "editor.occurrence_max_chars",
+        cat: Msg::CatEditor,
+        label: nsql_i18n::area::SetEditorMsg::LblOccMaxChars.msg(),
+        desc: nsql_i18n::area::SetEditorMsg::DescOccMaxChars.msg(),
+        kind: SettingKind::Int { min: 1, max: 5000 },
+        default: "500",
     },
     Entry {
         key: "editor.whitespace",
@@ -9185,6 +9201,44 @@ pub fn project_allowed(key: &str) -> bool {
 }
 
 #[cfg(test)]
+mod value_alias_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::{entry, normalize_entry, Dep, DEPENDS};
+
+    /// T-593: `editor.highlight_selection` 이 Bool → 선택형이 된 뒤에도 옛 파일의 on/off(true/false)가 읽힌다 · 새 값 셋 ·
+    /// 모르는 값은 거절 · 종속 항목은 off 일 때만 잠긴다.
+    #[test]
+    fn highlight_selection_reads_old_bool_values() {
+        let e = entry("editor.highlight_selection").unwrap();
+        for (old, new) in [
+            ("on", "multiline"),
+            ("TRUE", "multiline"),
+            ("off", "off"),
+            ("false", "off"),
+        ] {
+            assert_eq!(normalize_entry(e, old).as_deref(), Some(new), "{old}");
+        }
+        for v in ["off", "line", "multiline"] {
+            assert_eq!(normalize_entry(e, v).as_deref(), Some(v));
+        }
+        assert_eq!(normalize_entry(e, "maybe"), None);
+        assert_eq!(e.default, "multiline");
+        let deps: Vec<Dep> = DEPENDS
+            .iter()
+            .filter(|(_, parent, _)| *parent == "editor.highlight_selection")
+            .map(|(_, _, d)| *d)
+            .collect();
+        assert!(deps.len() >= 6);
+        assert!(deps
+            .iter()
+            .all(|d| d.satisfied("line") && d.satisfied("multiline") && !d.satisfied("off")));
+        let m = entry("editor.occurrence_max_chars").unwrap();
+        assert_eq!(normalize_entry(m, "500").as_deref(), Some("500"));
+        assert_eq!(normalize_entry(m, "5001"), None);
+    }
+}
+
+#[cfg(test)]
 mod format_preset_tests {
     use super::*;
 
@@ -9842,27 +9896,32 @@ pub const DEPENDS: &[(&str, &str, Dep)] = &[
     (
         "editor.occurrence_shape",
         "editor.highlight_selection",
-        Dep::On,
+        Dep::Ne("off"),
     ),
     (
         "editor.occurrence_line_color",
         "editor.highlight_selection",
-        Dep::On,
+        Dep::Ne("off"),
     ),
     (
         "editor.occurrence_line_width",
         "editor.highlight_selection",
-        Dep::On,
+        Dep::Ne("off"),
     ),
     (
         "editor.occurrence_fill_color",
         "editor.highlight_selection",
-        Dep::On,
+        Dep::Ne("off"),
+    ),
+    (
+        "editor.occurrence_max_chars",
+        "editor.highlight_selection",
+        Dep::Ne("off"),
     ),
     (
         "editor.max_occurrences",
         "editor.highlight_selection",
-        Dep::On,
+        Dep::Ne("off"),
     ),
     (
         "editor.whitespace_chars",
@@ -10486,6 +10545,28 @@ pub fn allowed(kind: SettingKind) -> String {
     }
 }
 
+/// 값 별칭(키 · 옛 값 · 새 값) — 항목의 종류가 바뀌어 옛 파일의 값이 새 선택지에 없을 때 읽는 쪽에서 받아 준다(파일은 그대로).
+pub const VALUE_ALIASES: &[(&str, &str, &str)] = &[
+    ("editor.highlight_selection", "on", "multiline"),
+    ("editor.highlight_selection", "true", "multiline"),
+    ("editor.highlight_selection", "yes", "multiline"),
+    ("editor.highlight_selection", "1", "multiline"),
+    ("editor.highlight_selection", "false", "off"),
+    ("editor.highlight_selection", "no", "off"),
+    ("editor.highlight_selection", "0", "off"),
+];
+
+/// [`normalize`] + 값 별칭([`VALUE_ALIASES`]) — 키를 아는 자리(파일 읽기 · 설정 쓰기)는 이것을 쓴다.
+#[must_use]
+pub fn normalize_entry(e: &Entry, raw: &str) -> Option<String> {
+    let v = raw.trim();
+    let aliased = VALUE_ALIASES
+        .iter()
+        .find(|(k, old, _)| *k == e.key && old.eq_ignore_ascii_case(v))
+        .map_or(v, |(_, _, new)| *new);
+    normalize(e.kind, aliased)
+}
+
 /// 값 검증 → 정규화된 저장 표현. 실패 = `None`.
 #[must_use]
 pub fn normalize(kind: SettingKind, raw: &str) -> Option<String> {
@@ -10639,7 +10720,7 @@ impl Settings {
             match entry(&k) {
                 Some(e) => {
                     seen.push(k.clone());
-                    if let Some(n) = normalize(e.kind, &v) {
+                    if let Some(n) = normalize_entry(e, &v) {
                         // 옛 기본값 그대로 저장돼 있던 값은 "기본값 유지"로 본다(기본값이 바뀌면 따라간다).
                         let old_default =
                             OLD_DEFAULTS.iter().any(|(key, old)| *key == k && *old == n);
@@ -10704,7 +10785,7 @@ impl Settings {
                 continue;
             }
             let v = if k == 1 { v } else { scale_raw(&v, k) };
-            if let Some(n) = normalize(e.kind, &v) {
+            if let Some(n) = normalize_entry(e, &v) {
                 let def = default_of(e.key).unwrap_or(e.default);
                 if n != def {
                     self.values.insert(new.to_string(), n);
@@ -10784,7 +10865,7 @@ impl Settings {
                 "read-only".to_string(),
             ));
         }
-        let n = normalize(e.kind, raw).ok_or_else(|| {
+        let n = normalize_entry(e, raw).ok_or_else(|| {
             SetError::InvalidValue(key.to_string(), raw.to_string(), allowed(e.kind))
         })?;
         let before = self.get(key).map(str::to_string);
@@ -10802,7 +10883,7 @@ impl Settings {
             let ck = canonical_key(&k);
             match entry(ck) {
                 Some(e) => {
-                    if let Some(n) = normalize(e.kind, &v) {
+                    if let Some(n) = normalize_entry(e, &v) {
                         if n != default_of(e.key).unwrap_or(e.default) {
                             self.values.insert(e.key.to_string(), n);
                         }
@@ -10899,7 +10980,7 @@ impl Settings {
                 "not available yet".to_string(),
             ));
         }
-        let n = normalize(e.kind, raw).ok_or_else(|| {
+        let n = normalize_entry(e, raw).ok_or_else(|| {
             SetError::InvalidValue(key.to_string(), raw.to_string(), allowed(e.kind))
         })?;
         // 기본값과 같으면 줄을 지운다. 화면 언어는 기본값이 `system`(OS를 따름)이라 `ko`·`en`을 고르면 OS 언어와 같아도

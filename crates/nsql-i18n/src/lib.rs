@@ -7589,7 +7589,7 @@ impl Msg {
             Msg::LblRulerAlpha => ["Column guide opacity (%)", "컬럼 구분선 투명도(%)"],
             Msg::DescRulerAlpha => ["Opacity of the guide lines (100 = solid). Lower = fainter", "안내선 불투명도(100 = 불투명). 낮을수록 흐리게"],
             Msg::LblHighlightSel => ["Highlight other occurrences of the selection", "선택한 글의 다른 출현 강조"],
-            Msg::DescHighlightSel => ["Outline every other occurrence of the selected text (one line · up to 200 chars) like Sublime Text; selected occurrences stay filled", "선택한 글(한 줄 · 200자 이하)과 같은 다른 출현을 외곽선으로(Sublime Text) · 선택된 출현은 채움 그대로"],
+            Msg::DescHighlightSel => ["Outline every other occurrence of the selected text like Sublime Text (single-line selections only, or multi-line blocks too · up to the length limit below); selected occurrences stay filled", "선택한 글과 같은 다른 출현을 외곽선으로(Sublime Text · 한 줄 선택만 또는 여러 줄 블록까지 · 아래 글자 수 상한 이하) · 선택된 출현은 채움 그대로"],
             Msg::LblOccShape => ["Occurrence box shape", "동일 출현 상자 모양"],
             Msg::LblDiffMarks => ["Line change marks", "줄 변경 표시"],
             Msg::DescDiffMarks => ["Since the last save: modified lines (amber), added lines (green), deleted-above wedge (red) in the gutter band right of the line numbers. File tabs only. Boost mode turns it off.", "마지막 저장 이후 수정 줄(호박)·추가 줄(초록)·위쪽 삭제 쐐기(빨강)를 줄번호 오른쪽 띠에. 파일 탭만. 실행 속도 향상 모드는 끕니다."],

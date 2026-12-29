@@ -176,7 +176,17 @@ impl App {
         // `#RRGGBBAA`의 AA가 있으면 별도 불투명도 설정보다 우선(색 창이 알파를 함께 저장 · 09-17).
         let alpha = hex_alpha
             .unwrap_or(self.settings.int("editor.ruler_alpha").clamp(5, 100) as f32 / 100.0);
-        let occ = self.settings.flag("editor.highlight_selection");
+        // 동일 출현 강조(T-593): off · line(한 줄 선택만) · multiline — 실효 값(성능 향상 모드는 off).
+        let mode = self
+            .settings
+            .effective("editor.highlight_selection")
+            .unwrap_or("multiline");
+        let occ = mode != "off";
+        let max = self
+            .settings
+            .int("editor.occurrence_max_chars")
+            .clamp(1, 5000) as usize;
+        self.editors.set_occurrence_limits(max, mode == "multiline");
         self.editors.set_ruler_style(show, color, alpha, occ);
     }
 
@@ -1147,7 +1157,8 @@ impl App {
             "editor.rulers_show"
             | "editor.ruler_color"
             | "editor.ruler_alpha"
-            | "editor.highlight_selection" => self.apply_ruler_style(),
+            | "editor.highlight_selection"
+            | "editor.occurrence_max_chars" => self.apply_ruler_style(),
             k if k.starts_with("editor.occurrence_") => self.apply_occurrence_style(),
             "editor.tab_accent_color" => self.apply_tab_accent(),
             "ui.font_face" => {
