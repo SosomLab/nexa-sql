@@ -1447,12 +1447,28 @@ pub fn dictionary(s: &mut dyn Session) -> Result<Vec<ObjectInfo>, DbError> {
     // Oracle은 질의 둘로(09-23 실측: `ALL_SYNONYMS`가 수 초 — 메타 워커 큐를 막아 컬럼 로딩이 늦어졌다): ① `ALL_VIEWS`(접근 가능한
     //   사전 뷰만) ② `V$FIXED_TABLE`(V$/GV$ 이름 · SELECT ANY DICTIONARY·SELECT_CATALOG_ROLE이 없으면 실패 = 그 계정은 V$도 못 읽는다 → 건너뜀).
     if s.dialect() == Dialect::Oracle {
+        // 질의마다 걸린 시간을 남긴다(300 ms 이상만 · T-594 — 사전 한 요청이 수십 초일 때 셋 가운데 어느 질의인지 보려고).
+        let mut nth = 0;
         return oracle_dictionary(&mut |sql| {
-            Ok(query(s, sql)?
-                .rows
-                .iter()
-                .map(|r| col(r, 0))
-                .collect::<Vec<String>>())
+            nth += 1;
+            let t0 = std::time::Instant::now();
+            let r = query(s, sql);
+            let ms = t0.elapsed().as_millis();
+            if ms >= 300 {
+                let what = if sql.contains("v$fixed_table") {
+                    "v$fixed_table"
+                } else if sql.contains("'PACKAGE'") {
+                    "sys packages"
+                } else {
+                    "sys views"
+                };
+                let rows = r.as_ref().map_or(0, |x| x.rows.len());
+                eprintln!(
+                    "[meta] dictionary query {nth} ({what}) took {ms} ms · rows {rows} · ok {}",
+                    r.is_ok()
+                );
+            }
+            Ok(r?.rows.iter().map(|r| col(r, 0)).collect::<Vec<String>>())
         });
     }
     let sql = match s.dialect() {
