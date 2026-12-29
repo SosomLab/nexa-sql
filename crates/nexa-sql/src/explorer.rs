@@ -552,6 +552,8 @@ enum Req {
     UseDb {
         gen: u64,
         db: String,
+        /// DB 전환 세대(`Explorer::db_epoch`) — 바뀌면 스레드가 줄 선 저장소 요청(옛 DB 것)을 버리고 응답 표식을 올린다.
+        epoch: u32,
     },
     /// ★ 객체 용량(사용자 09-30) — 한 스키마·종류의 객체별 바이트(백그라운드 메타 세션 · 폴더가 읽힐 때 한 번).
     Sizes {
@@ -938,6 +940,11 @@ enum Resp {
         col: Option<ColumnInfo>,
         r: Result<Vec<nsql_catalog::DetailSection>, String>,
     },
+    /// ★ DB 전환 세대를 실은 저장소 응답([`stamp_db`]) — `epoch` 이 지금과 다르면 버린다.
+    InDb {
+        epoch: u32,
+        inner: Box<Resp>,
+    },
     Comments {
         gen: u64,
         owner: ObjectInfo,
@@ -1033,9 +1040,24 @@ pub(crate) enum DetailTarget {
 }
 
 impl DetailTarget {
+    /// 다른 DB 의 객체(101 Databases 층 · `db` 가 있다)는 열쇠 끝에 DB 를 붙인다(T-275 D1.d) — 종전엔 두 DB 의 같은 이름이
+    /// 한 열쇠였다. 끝에 붙이므로 무효화 판정(`l3_key_hit` = 앞부분 `스키마.이름`)은 그대로다.
+    fn db_tail(&self) -> String {
+        let db = match self {
+            DetailTarget::Object(o) => &o.db,
+            DetailTarget::Column { owner, .. } | DetailTarget::Item { owner, .. } => &owner.db,
+            DetailTarget::Schema(_) => return String::new(),
+        };
+        if !db.is_empty() {
+            format!("@{}", db.to_lowercase())
+        } else {
+            String::new()
+        }
+    }
+
     /// 같은 대상 판정용 열쇠.
     pub(crate) fn key(&self) -> String {
-        match self {
+        let head = match self {
             DetailTarget::Object(o) => format!("o:{}.{}:{:?}", o.schema, o.name, o.kind),
             DetailTarget::Column { owner, col } => {
                 format!("c:{}.{}.{}", owner.schema, owner.name, col.name)
@@ -1043,8 +1065,9 @@ impl DetailTarget {
             DetailTarget::Item { owner, sub, item } => {
                 format!("i:{}.{}:{:?}:{}", owner.schema, owner.name, sub, item.name)
             }
-            DetailTarget::Schema(s) => format!("s:{s}"),
-        }
+            DetailTarget::Schema(s) => return format!("s:{s}"),
+        };
+        head + &self.db_tail()
     }
 }
 
@@ -1329,6 +1352,12 @@ pub(crate) struct Explorer {
     /// L1 디스크 캐시 파일(접속 자격 열쇠의 해시 · 85 §9) · 이번 접속에 저장했는가.
     cache_path: Option<std::path::PathBuf>,
     cache_saved: bool,
+    /// 디스크 캐시 열쇠의 재료(접속 열쇠 · 접속 때의 DB)와 지금 열쇠([`disk_key`]).
+    cache_id: String,
+    cache_db: String,
+    cache_key: String,
+    /// ★ DB 전환 세대(T-275 D1.b): SQL Server 에서 현재 DB 가 바뀌어 메타를 바꿀 때마다 +1 · 접속 세대가 바뀌면 0.
+    db_epoch: u32,
     /// ★ 부분 폴더 완성 큐(84 §4) — 인덱스가 올린 폴더의 전체 목록을 보이는 순서로 하나씩.
     complete_q: VecDeque<usize>,
     completing: Option<usize>,
@@ -1659,6 +1688,8 @@ pub(crate) static SYNTH_INPUT: std::sync::atomic::AtomicBool =
 fn req_prio(r: &Req) -> u8 {
     match r {
         Req::Open { .. } | Req::Prepare { .. } | Req::Close | Req::Suspend => 0,
+        // ★ DB 전환은 맨 앞(T-275 D1.a): 종전 기본 2 라 같이 쌓인 스키마 목록 · 급한 컬럼(1)이 **옛 DB** 에서 먼저 돌았다.
+        Req::UseDb { .. } => 0,
         Req::Schemas { .. }
         | Req::Objects { .. }
         | Req::Columns { .. }
@@ -1785,6 +1816,8 @@ fn meta_thread(
 ) {
     let mut session: Option<Box<dyn Session>> = None;
     let mut cur_gen = 0u64;
+    // DB 전환 세대(`Req::UseDb` 가 올린다 · 새 접속이면 0) — 저장소 응답에 실어 보낸다([`stamp_db`]).
+    let mut db_epoch = 0u32;
     let mut guard = MetaGuard::new();
     let call_cap = |guard: &mut MetaGuard| if bg { 0 } else { guard.cfg().3 };
     // ★ 101 §4: 메타 세션의 DB 전환 — 기준 DB(연결의 현재 DB) · 메타 세션이 지금 서 있는 DB.
@@ -1918,6 +1951,7 @@ fn meta_thread(
             } => {
                 session = None;
                 cur_gen = gen;
+                db_epoch = 0;
                 // 일회성 비밀번호는 재개용 스펙에 넣지 않는다(이 칸은 유휴 회수도 하지 않는다 — `Explorer::one_time`).
                 resume = Some(if once {
                     let mut keep = spec.clone();
@@ -1979,6 +2013,7 @@ fn meta_thread(
             Req::Prepare { gen, spec } => {
                 session = None;
                 cur_gen = gen;
+                db_epoch = 0;
                 resume = Some(spec);
                 l1_names.clear();
                 l1_comments.clear();
@@ -2135,9 +2170,14 @@ fn meta_thread(
                 });
                 Resp::Databases { gen, node, r }
             }
-            Req::UseDb { gen, db } => {
+            Req::UseDb { gen, db, epoch } => {
                 if gen != cur_gen {
                     continue;
+                }
+                if epoch != db_epoch {
+                    db_epoch = epoch;
+                    // 줄 선 저장소 요청은 옛 DB 를 보고 보낸 것(인자 요청은 옛 저장소의 id 를 든다) — 새 DB 에서 돌리지 않는다.
+                    pending.retain(|r| !is_store_req(r));
                 }
                 base_db = Some(db);
                 // 이름·코멘트 사본은 DB의 것(10-15) — 현재 DB가 바뀌면 버린다(UI는 `set_current_db`가 인덱스를 무효화해 다시 읽는다).
@@ -2622,7 +2662,7 @@ fn meta_thread(
                 }
             );
         }
-        if tx.send(resp).is_err() {
+        if tx.send(stamp_db(resp, db_epoch)).is_err() {
             break;
         }
         wake();
@@ -2731,6 +2771,49 @@ fn search_hits(
         }
     }
     out
+}
+
+/// 메타 저장소(현재 DB 의 버킷 · 컬럼 · 상세 · 인자 · 스키마 코멘트)로 들어가는 요청인가 — DB 가 바뀌면 줄 선 것은 버린다.
+fn is_store_req(r: &Req) -> bool {
+    matches!(
+        r,
+        Req::ObjectsMeta { .. }
+            | Req::ColumnsMeta { .. }
+            | Req::DetailMeta { .. }
+            | Req::Args { .. }
+            | Req::SchemaComments { .. }
+    )
+}
+
+/// ★ 저장소 응답에 "질의가 돈 때의 DB 전환 세대"를 싣는다(T-275 D1.b) — `USE` 는 세대(gen)를 올리지 않아 옛 DB 의 늦은 응답
+/// (열쇠 `dbo`)이 새 DB 버킷에 들어갈 수 있었다. 받는 쪽(`drain`)이 지금 세대와 다르면 버린다. 노드 응답은 싣지 않는다.
+fn stamp_db(resp: Resp, epoch: u32) -> Resp {
+    if matches!(
+        resp,
+        Resp::ObjectsMeta { .. }
+            | Resp::ColumnsMeta { .. }
+            | Resp::DetailMeta { .. }
+            | Resp::Args { .. }
+            | Resp::SchemaComments { .. }
+    ) {
+        Resp::InDb {
+            epoch,
+            inner: Box::new(resp),
+        }
+    } else {
+        resp
+    }
+}
+
+/// L1 디스크 캐시의 파일 열쇠(T-275 D1.e): 접속 때의 DB 면 접속 열쇠 그대로(종전 파일 유지) · `USE` 로 옮긴 DB 는 그 이름을 더한다
+/// (D-250 "디스크 키에 DB 포함"을 전환 뒤에도 — 종전엔 A 의 파일을 B 에서 읽고 썼다).
+fn disk_key(conn_key: &str, conn_db: &str, cur_db: Option<&str>) -> String {
+    match cur_db {
+        Some(db) if !db.eq_ignore_ascii_case(conn_db) => {
+            format!("{conn_key}\u{1f}use={}", db.to_lowercase())
+        }
+        _ => conn_key.to_string(),
+    }
 }
 
 /// 진단용(`NSQL_TRACE_META`): 응답의 결과 상태 한 조각.
@@ -3159,6 +3242,10 @@ impl Explorer {
             desc_comments: HashMap::new(),
             cache_path: None,
             cache_saved: false,
+            cache_id: String::new(),
+            cache_db: String::new(),
+            cache_key: String::new(),
+            db_epoch: 0,
             complete_q: VecDeque::new(),
             completing: None,
             batching: false,
@@ -4026,6 +4113,7 @@ impl Explorer {
         self.suspended = false;
         self.gen += 1;
         self.node_reqs = 0;
+        self.db_epoch = 0;
         self.detail_cache.clear();
         self.pending_cols.clear();
         self.missing_cols.clear();
@@ -4081,6 +4169,7 @@ impl Explorer {
         self.last_used = Instant::now();
         self.gen += 1;
         self.node_reqs = 0;
+        self.db_epoch = 0;
         // 세대가 바뀌면 진행 중이던 소스 요청은 워커가 답 없이 버린다 → 여기서 접는다(표식이 달렸으면 호스트에 알림 · 검토 11-23).
         self.source_abandon();
         self.detail_cache.clear();
@@ -4105,8 +4194,11 @@ impl Explorer {
             }
         };
         self.reset_tree();
+        self.cache_id = crate::worker::cred_id(spec, Dialect::Oracle);
+        self.cache_db = spec.database.clone().unwrap_or_default();
+        self.cache_key = self.cache_id.clone();
         self.cache_path = if self.index_cfg.disk_cache {
-            crate::metacache::path_for(&crate::worker::cred_id(spec, Dialect::Oracle))
+            crate::metacache::path_for(&self.cache_key)
         } else {
             None
         };
@@ -4137,6 +4229,7 @@ impl Explorer {
         self.suspended = false;
         self.gen += 1;
         self.node_reqs = 0;
+        self.db_epoch = 0;
         self.detail_cache.clear();
         self.pending_cols.clear();
         self.missing_cols.clear();
@@ -4907,6 +5000,16 @@ impl Explorer {
     pub(crate) fn drain(&mut self) -> bool {
         let mut changed = false;
         while let Ok(resp) = self.rx.try_recv() {
+            // ★ 옛 DB 에서 돈 저장소 응답은 버린다(T-275 D1.b · 기다리던 표식은 전환 때 이미 걷었다).
+            let resp = match resp {
+                Resp::InDb { epoch, inner } => {
+                    if epoch != self.db_epoch {
+                        continue;
+                    }
+                    *inner
+                }
+                r => r,
+            };
             // 저장소만 바뀌는 응답은 화면 변경으로 세지 않는다(`meta_only_changed` · 위 필드 주석).
             if matches!(resp, Resp::ColumnsMeta { .. } | Resp::DictMeta { .. }) {
                 self.meta_only_changed = true;
@@ -5707,6 +5810,8 @@ impl Explorer {
                         Err(_) => self.meta.reset_args(id),
                     }
                 }
+                // 위에서 풀었다(겹쳐 싣지 않는다).
+                Resp::InDb { .. } => {}
                 Resp::DictMeta { gen, r } => {
                     if gen != self.gen {
                         continue;
@@ -6815,10 +6920,21 @@ impl Explorer {
         self.index_invalidate();
         self.desc_comments.clear();
         self.desc_comments_done.clear();
+        // 메타를 통째로 바꾸는 전환(SQL Server · 아래 갈래)이면 전환 세대를 올린다 — 스레드가 같은 값을 받아 응답에 싣는다.
+        let swap = !self.offline
+            && self.dialect == Some(Dialect::Mssql)
+            && self
+                .nodes
+                .first()
+                .is_some_and(|n| n.state == LoadState::Loaded);
+        if swap {
+            self.db_epoch += 1;
+        }
         for tx in [&self.tx, &self.tx_bg] {
             let _ = tx.send(Req::UseDb {
                 gen: self.gen,
                 db: db.to_string(),
+                epoch: self.db_epoch,
             });
         }
         if self.offline {
@@ -6856,6 +6972,23 @@ impl Explorer {
             self.server_schema = None;
             self.intel_buckets.clear();
             self.index_reset();
+            // ★ 옛 DB 의 것을 기다리거나 든 표식을 걷는다(T-275 D1.c · 워머 상한 `warm_sent` 는 DB 마다 새로 ·
+            //   워머 큐는 옛 저장소의 id) · 상세 캐시는 현재 DB 의 객체가 DB 이름 없이 들어 있다(D1.d).
+            self.warm_q.clear();
+            self.warm_inflight = None;
+            self.warm_sent = 0;
+            self.comment_q.clear();
+            self.comment_inflight = None;
+            self.pending_cols.clear();
+            self.missing_cols.clear();
+            self.watermarks.clear();
+            self.detail_cache.clear();
+            // 디스크 캐시 = 현재 DB 의 파일로(D1.e).
+            self.cache_key = disk_key(&self.cache_id, &self.cache_db, Some(db));
+            self.cache_path = (self.index_cfg.disk_cache && !self.cache_id.is_empty())
+                .then(|| crate::metacache::path_for(&self.cache_key))
+                .flatten();
+            self.cache_saved = false;
             self.node_reqs += 1;
             let _ = self.tx.send(Req::Schemas {
                 gen: self.gen,
@@ -8017,6 +8150,7 @@ impl Explorer {
     pub(crate) fn rebind(&mut self, spec: &ConnectSpec) {
         self.gen += 1;
         self.node_reqs = 0;
+        self.db_epoch = 0;
         self.detail_cache.clear();
         self.pending_cols.clear();
         self.missing_cols.clear();
@@ -12064,6 +12198,162 @@ mod refresh_tests {
         assert_eq!(ex.dangling_refs(), 0);
     }
 
+    fn mssql_sample() -> (Explorer, mpsc::Sender<Resp>) {
+        let (mut ex, _schema, _tables) = sample();
+        ex.dialect = Some(Dialect::Mssql);
+        ex.current_db = Some("APPDB_A".into());
+        let (tx, rx) = mpsc::channel::<Resp>();
+        ex.rx = rx;
+        (ex, tx)
+    }
+
+    fn tbl(db: &str, name: &str) -> ObjectInfo {
+        ObjectInfo {
+            db: db.into(),
+            schema: "dbo".into(),
+            name: name.into(),
+            kind: ObjectKind::Table,
+            status: String::new(),
+            modified: String::new(),
+            extra: String::new(),
+        }
+    }
+
+    fn has_obj(ex: &Explorer, name: &str) -> bool {
+        ex.meta
+            .snapshot()
+            .lookup(&ex.meta.names, Some("dbo"), name)
+            .is_some()
+    }
+
+    /// T-275 D1.a: DB 전환은 스키마 목록 · 급한 컬럼보다 먼저 돈다(종전 = 뒤 → 옛 DB 에서 먼저 돌았다).
+    #[test]
+    fn use_db_runs_before_catalog_requests() {
+        let (ex, _tx) = mssql_sample();
+        let use_db = Req::UseDb {
+            gen: 0,
+            db: "APPDB_B".into(),
+            epoch: 1,
+        };
+        let schemas = Req::Schemas {
+            gen: 0,
+            node: 0,
+            opts: ex.schema_opts,
+        };
+        assert!(req_prio(&use_db) < req_prio(&schemas));
+        assert_eq!(req_prio(&use_db), req_prio(&Req::Close));
+    }
+
+    /// T-275 D1.b: 옛 DB 에서 돈 저장소 응답(같은 열쇠 `dbo`)은 전환 뒤의 저장소에 들어가지 않는다 · 새 DB 의 응답은 들어간다 ·
+    /// 줄 선 저장소 요청은 전환 때 버릴 대상이다.
+    #[test]
+    fn late_meta_response_from_old_db_is_dropped() {
+        let (mut ex, tx) = mssql_sample();
+        let old = ex.db_epoch;
+        ex.set_current_db("APPDB_B");
+        let late = |name: &str, epoch: u32, gen: u64| {
+            stamp_db(
+                Resp::ObjectsMeta {
+                    gen,
+                    schema: "dbo".into(),
+                    kind: ObjectKind::Table,
+                    r: Ok(vec![tbl("", name)]),
+                },
+                epoch,
+            )
+        };
+        let _ = tx.send(late("T_OLD", old, ex.gen));
+        ex.drain();
+        assert!(
+            !has_obj(&ex, "T_OLD"),
+            "옛 DB 의 늦은 응답이 새 DB 버킷에 들어갔다"
+        );
+        let _ = tx.send(late("T_NEW", ex.db_epoch, ex.gen));
+        ex.drain();
+        assert!(has_obj(&ex, "T_NEW"));
+        assert!(is_store_req(&Req::DetailMeta {
+            gen: 0,
+            schema: "dbo".into(),
+            table: "T1".into(),
+        }));
+        assert!(!is_store_req(&Req::Schemas {
+            gen: 0,
+            node: 0,
+            opts: ex.schema_opts,
+        }));
+    }
+
+    /// T-275 D1.c · D1.e · D4: 전환 때 옛 DB 의 워머 · 코멘트 · 컬럼 대기 표식이 걷히고(상한은 DB 마다 새로) 디스크 캐시 열쇠가
+    /// 현재 DB 것으로 바뀐다(되돌아오면 접속 때 열쇠) · **같은 DB 로의 전환은 아무것도 하지 않는다**(대소문자만 달라도).
+    #[test]
+    fn db_switch_clears_old_db_marks_and_rekeys_disk_cache() {
+        let (mut ex, _tx) = mssql_sample();
+        ex.cache_id = "k".into();
+        ex.cache_db = "APPDB_A".into();
+        ex.cache_key = "k".into();
+        ex.meta_load_objects("dbo", ObjectKind::Table, &[tbl("", "T1")]);
+        let id = ex
+            .meta
+            .snapshot()
+            .lookup(&ex.meta.names, Some("dbo"), "T1")
+            .unwrap();
+        let mark = |ex: &mut Explorer| {
+            ex.warm_q.push_back(id);
+            ex.warm_inflight = Some(id);
+            ex.warm_sent = 200;
+            ex.comment_q.push_back("dbo".into());
+            ex.comment_inflight = Some("dbo".into());
+            ex.pending_cols.push(("dbo".into(), "T1".into(), true));
+            ex.missing_cols.insert("dbo.T1".into());
+            ex.watermarks.insert("dbo".into(), "1".into());
+            ex.cache_saved = true;
+        };
+        // D4: 같은 DB = 무동작.
+        mark(&mut ex);
+        let epoch = ex.db_epoch;
+        ex.set_current_db("appdb_a");
+        assert!(has_obj(&ex, "T1"), "같은 DB 로의 전환이 메타를 비웠다");
+        assert_eq!(
+            (ex.db_epoch, ex.warm_sent, ex.cache_saved),
+            (epoch, 200, true)
+        );
+        // 다른 DB.
+        ex.set_current_db("APPDB_B");
+        assert!(!has_obj(&ex, "T1"));
+        assert_eq!(ex.db_epoch, epoch + 1);
+        assert!(
+            ex.warm_q.is_empty()
+                && ex.warm_inflight.is_none()
+                && ex.warm_sent == 0
+                && ex.comment_q.is_empty()
+                && ex.comment_inflight.is_none()
+                && ex.pending_cols.is_empty()
+                && ex.missing_cols.is_empty()
+                && ex.watermarks.is_empty(),
+            "옛 DB 의 표식이 남았다"
+        );
+        assert_ne!(ex.cache_key, "k", "디스크 캐시 열쇠가 접속 때 DB 그대로다");
+        assert!(!ex.cache_saved);
+        ex.set_current_db("APPDB_A");
+        assert_eq!(ex.cache_key, "k");
+        assert_ne!(
+            disk_key("k", "APPDB_A", Some("APPDB_B")),
+            disk_key("k", "APPDB_A", Some("APPDB_C"))
+        );
+    }
+
+    /// T-275 D1.d: 상세 캐시 열쇠 — 두 DB 의 같은 `스키마.이름` 은 다른 열쇠(전환 없이도 Databases 층에서 난다) ·
+    /// 무효화 판정은 그대로 맞는다.
+    #[test]
+    fn detail_key_separates_same_name_in_two_dbs() {
+        let a = DetailTarget::Object(tbl("APPDB_A", "T1")).key();
+        let b = DetailTarget::Object(tbl("APPDB_B", "T1")).key();
+        assert_ne!(a, b);
+        assert!(nsql_run::meta::l3_key_hit(&a, Some("dbo"), Some("T1")));
+        assert!(!nsql_run::meta::l3_key_hit(&a, Some("dbo"), Some("T")));
+        assert_eq!(DetailTarget::Object(tbl("", "T1")).key(), "o:dbo.T1:Table");
+    }
+
     /// ★ 필드 수 가드(T-184 S3): `Explorer` 에 필드를 더하면 이 시험이 깨진다 — 새 필드가 **노드 인덱스**를 들면 `remap_refs` 에
     /// 더하고(또는 압축 때 비우고 `reset_tree` 에서도 비운 뒤) 아래 수를 고친다. 인덱스를 들지 않으면 수만 고친다.
     #[test]
@@ -12089,7 +12379,7 @@ mod refresh_tests {
             })
             .count();
         assert_eq!(
-            n, 140,
+            n, 144,
             "Explorer 필드 수가 바뀌었다 — remap_refs 를 검토하고 수를 고친다"
         );
     }
