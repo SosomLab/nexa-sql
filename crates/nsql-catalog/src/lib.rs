@@ -772,7 +772,15 @@ thread_local! {
 fn index_kind(dialect: Dialect, ty: &str) -> Option<ObjectKind> {
     use ObjectKind::*;
     Some(match dialect {
-        Dialect::Oracle => *kinds_for(dialect).iter().find(|k| oracle_type(**k) == ty)?,
+        Dialect::Oracle => match ty {
+            // ★ T-209 구멍 1(12-29): 한 종류 문자를 두 폴더가 나눠 쓰는 둘은 **폴더 질의가 실제로 그 이름을 돌려주는 쪽**으로 —
+            //   종전엔 `kinds_for` 순서의 첫 종류(SchemaTrigger · Job)로 가서, 폴더 완성 디프가 일치를 지웠다(검색 일치 0).
+            //   `TRIGGER` = 대다수가 표·뷰 트리거(스키마·DB 트리거는 이름 인덱스로 가를 수 없다 — 그 폴더를 읽어야 검색된다) ·
+            //   `JOB` = 스케줄러 작업(DBMS_JOB 작업은 `ALL_OBJECTS` 에 없다).
+            "TRIGGER" => Trigger,
+            "JOB" => SchedulerJob,
+            _ => *kinds_for(dialect).iter().find(|k| oracle_type(**k) == ty)?,
+        },
         Dialect::Mssql => match ty {
             "U" => Table,
             "V" => View,
@@ -6374,5 +6382,28 @@ mod tests {
             None
         );
         assert_eq!(f(Dialect::Mssql, "SELECT 1"), None);
+    }
+
+    /// T-209 구멍 1: Oracle 이름 인덱스의 `TRIGGER` · `JOB` 은 폴더 질의가 그 이름을 돌려주는 종류로 간다(표 트리거 ·
+    /// 스케줄러 작업) — 아니면 검색 일치를 폴더 완성 디프가 지운다. 그 밖의 종류 문자는 종전대로.
+    #[test]
+    fn oracle_index_kinds_match_the_folder_that_lists_them() {
+        assert_eq!(
+            index_kind(Dialect::Oracle, "TRIGGER"),
+            Some(ObjectKind::Trigger)
+        );
+        assert_eq!(
+            index_kind(Dialect::Oracle, "JOB"),
+            Some(ObjectKind::SchedulerJob)
+        );
+        assert_eq!(
+            index_kind(Dialect::Oracle, "TABLE"),
+            Some(ObjectKind::Table)
+        );
+        assert_eq!(
+            index_kind(Dialect::Oracle, "PROGRAM"),
+            Some(ObjectKind::SchedulerProgram)
+        );
+        assert_eq!(index_kind(Dialect::Oracle, "LOB"), None);
     }
 }

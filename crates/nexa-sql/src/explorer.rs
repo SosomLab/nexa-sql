@@ -598,6 +598,11 @@ enum Req {
     SearchStop {
         gen: u64,
     },
+    /// ★ 오프라인 칸의 검색(T-209 구멍 2 · 12-29): `go_offline` 이 새로 띄운 스레드에 세대를 알리고 **검색 전용**으로 돌린다 —
+    /// 이 뒤로는 이름 심기 · 검색 판정만 받고(질의 0) 그 밖의 요청은 버린다(종전처럼 · 세션이 없다). `Open`/`Prepare` 가 푼다.
+    Offline {
+        gen: u64,
+    },
     /// 디스크 캐시의 이름을 스레드 사본에 심는다(85 §9 · 서버가 이미 준 스키마는 건너뜀).
     NamesSeed {
         gen: u64,
@@ -1332,6 +1337,12 @@ pub(crate) struct Explorer {
     index_q: VecDeque<String>,
     index_inflight: Option<String>,
     index_truncated: bool,
+    /// 이름 인덱스를 읽지 못한 단위와 오류(T-209 구멍 4 · 앞 8개만) — 헤더 "인덱스 실패 n" · 진단 줄. `index_reset` 이 비운다.
+    index_errs: Vec<(String, String)>,
+    /// 지금 검색어의 일치가 상한(`explorer.index_hits_max`)에서 잘렸는가(T-209 구멍 5 · 묶음 하나라도 상한을 채웠다).
+    hits_capped: bool,
+    /// 검색을 보내고 답(`Resp::Hits`)을 기다리는 중(T-209 구멍 3) = (세대, 검색어 세대, 보낸 시각) — 그 사이의 일치 0 은 확정이 아니다.
+    hits_wait: Option<(u64, u64, Instant)>,
     index_cfg: IndexCfg,
     /// 마지막 인덱스 응답 시각(L1 간격 기준).
     index_last_at: Option<Instant>,
@@ -1665,6 +1676,7 @@ fn req_label(r: &Req) -> String {
         Req::DbSizes { .. } => "db-sizes".into(),
         Req::Search { .. } => "search".into(),
         Req::SearchStop { .. } => "search-stop".into(),
+        Req::Offline { .. } => "offline".into(),
         Req::SchemaComments { .. } => "schema-comments".into(),
         Req::NamesUpdate { schema, kind, .. } => format!("names-update {schema} {kind:?}"),
         Req::NamesSeed { schema, .. } => format!("names-seed {schema}"),
@@ -1702,6 +1714,7 @@ fn req_prio(r: &Req) -> u8 {
         Req::Open { .. } | Req::Prepare { .. } | Req::Close | Req::Suspend => 0,
         // ★ DB 전환은 맨 앞(T-275 D1.a): 종전 기본 2 라 같이 쌓인 스키마 목록 · 급한 컬럼(1)이 **옛 DB** 에서 먼저 돌았다.
         Req::UseDb { .. } => 0,
+        Req::Offline { .. } => 0,
         Req::Schemas { .. }
         | Req::Objects { .. }
         | Req::Columns { .. }
@@ -1846,6 +1859,8 @@ fn meta_thread(
     // ★ 설명 포함 검색(10-15): 이 스레드가 읽은 스키마 코멘트 사본(스키마 → 소문자 이름 → 코멘트) — `Req::SchemaComments`마다 쌓이고 세대가 바뀌면 비운다.
     let mut l1_comments: HashMap<String, HashMap<String, String>> = HashMap::new();
     let mut search: Option<LiveSearch> = None;
+    // 오프라인 칸의 검색 전용 상태(T-209 구멍 2 · `Req::Offline`).
+    let mut offline_only = false;
     loop {
         if pending.is_empty() {
             match rx.recv() {
@@ -1862,6 +1877,23 @@ fn meta_thread(
         let Some(req) = pending.remove(pick) else {
             break;
         };
+        // 오프라인 칸 = 세션이 없다: 이름 사본 · 검색 판정 말고는 답하지 않는다(세대가 맞아도 "접속 안 됨" 오류를 만들지 않게).
+        if offline_only
+            && !matches!(
+                req,
+                Req::Open { .. }
+                    | Req::Prepare { .. }
+                    | Req::Close
+                    | Req::Suspend
+                    | Req::Offline { .. }
+                    | Req::Search { .. }
+                    | Req::SearchStop { .. }
+                    | Req::NamesSeed { .. }
+                    | Req::NamesUpdate { .. }
+            )
+        {
+            continue;
+        }
         // 유휴로 닫혀 있었으면 카탈로그 요청 앞에서 다시 연다(사용자 동작 1회당 1접속 · 26 §8).
         if session.is_none()
             && !matches!(
@@ -1967,6 +1999,7 @@ fn meta_thread(
                 session = None;
                 cur_gen = gen;
                 db_epoch = 0;
+                offline_only = false;
                 // 일회성 비밀번호는 재개용 스펙에 넣지 않는다(이 칸은 유휴 회수도 하지 않는다 — `Explorer::one_time`).
                 resume = Some(if once {
                     let mut keep = spec.clone();
@@ -2029,6 +2062,7 @@ fn meta_thread(
                 session = None;
                 cur_gen = gen;
                 db_epoch = 0;
+                offline_only = false;
                 resume = Some(spec);
                 // 옛 접속의 기준 DB 를 새 접속에 쓰지 않는다(T-275 D3 · 이 스레드는 `Open` 을 받지 않아 `UseDb` 로만 배운다).
                 base_db = None;
@@ -2072,6 +2106,16 @@ fn meta_thread(
                 if gen == cur_gen {
                     search = None;
                 }
+                continue;
+            }
+            Req::Offline { gen } => {
+                session = None;
+                resume = None;
+                cur_gen = gen;
+                offline_only = true;
+                l1_names.clear();
+                l1_comments.clear();
+                search = None;
                 continue;
             }
             Req::NamesSeed { gen, schema, list } => {
@@ -2743,6 +2787,10 @@ fn unit_parts(key: &str) -> (String, Option<String>) {
     }
 }
 
+/// 검색 답을 기다리는 상한(T-209 구멍 3): 판정은 질의 없는 ms 단위 일이라 이 안에 오지 않으면 스레드가 답하지 못하는 것으로 보고
+/// "진행 중"을 푼다(영영 바쁨 = 호스트의 빠른 타이머가 계속 도는 것을 막는 안전판 · 사용자 설정 대상 아님).
+const HITS_WAIT_MAX: Duration = Duration::from_secs(3);
+
 fn search_hits(
     names: &HashMap<String, Vec<nsql_catalog::NameEntry>>,
     comments: &HashMap<String, HashMap<String, String>>,
@@ -3279,6 +3327,9 @@ impl Explorer {
             index_q: VecDeque::new(),
             index_inflight: None,
             index_truncated: false,
+            index_errs: Vec::new(),
+            hits_capped: false,
+            hits_wait: None,
             index_cfg: IndexCfg::default(),
             index_last_at: None,
             warm_q: VecDeque::new(),
@@ -4252,6 +4303,53 @@ impl Explorer {
         self.completing = None;
         self.complete_q.clear();
         self.loading_since.clear();
+        self.seed_offline_names();
+    }
+
+    /// ★ 오프라인 칸의 검색(T-209 구멍 2 · 12-29): 새로 띄운 스레드는 이름 사본이 비고 세대도 모른다 → 읽어 둔 이름(L1 =
+    /// `MetaStore`)을 다시 심고 검색 전용으로 돌린다(질의 0 · 접속 0) — 종전엔 오프라인 칸의 검색이 트리에 올라온 노드만 봤다.
+    /// 단위 열쇠 = 온라인 때와 같다(스키마 · SSMS 는 현재 DB 하나). 검색 중이면 같은 검색어를 다시 보낸다.
+    fn seed_offline_names(&mut self) {
+        let _ = self.tx_bg.send(Req::Offline { gen: self.gen });
+        let snap = self.meta.snapshot();
+        let mut by: HashMap<String, Vec<nsql_catalog::NameEntry>> = HashMap::new();
+        let db_unit = if self.ssms_mode() {
+            self.current_db.as_deref().map(|d| index_key("", Some(d)))
+        } else {
+            None
+        };
+        for ((sc, kind), b) in &snap.buckets {
+            let schema = self.meta.names.get(*sc);
+            if schema.is_empty() || !b.coverage.has_list() {
+                continue;
+            }
+            let unit = match (&db_unit, self.ssms_mode()) {
+                (Some(u), _) => u.clone(),
+                (None, true) => continue,
+                (None, false) => schema.to_string(),
+            };
+            let list = by.entry(unit).or_default();
+            for id in &b.objs {
+                if let Some(o) = snap.objs.get(id.0 as usize) {
+                    list.push(nsql_catalog::NameEntry {
+                        schema: schema.to_string(),
+                        kind: *kind,
+                        name: self.meta.names.get(o.name).to_string(),
+                        extra: String::new(),
+                    });
+                }
+            }
+        }
+        for (schema, list) in by {
+            let _ = self.tx_bg.send(Req::NamesSeed {
+                gen: self.gen,
+                schema,
+                list,
+            });
+        }
+        if self.filter.is_some() {
+            self.send_search();
+        }
     }
 
     /// 유휴 회수 — 한동안 메타 요청이 없었으면 메타 세션만 닫는다(트리·세대 유지 · 다음 요청 때 자동 재개).
@@ -5398,8 +5496,14 @@ impl Explorer {
                                 self.save_cache();
                             }
                         }
-                        // 실패한 단위 = 트리에 읽힌 것만 검색 대상(다음 무효화 때 다시).
-                        Err(_) => {
+                        // 실패한 단위 = 트리에 읽힌 것만 검색 대상(다음 무효화 때 다시) — "일치 0"과 구별되게 남긴다
+                        //   (T-209 구멍 4 · 헤더 "인덱스 실패 n" · 진단 줄 `index_err`).
+                        Err(e) => {
+                            if self.index_errs.len() < 8
+                                && !self.index_errs.iter().any(|(k, _)| *k == key)
+                            {
+                                self.index_errs.push((key.clone(), e));
+                            }
                             self.index_done.insert(key);
                         }
                     }
@@ -5554,8 +5658,13 @@ impl Explorer {
                     if gen != self.gen || rev != self.filter_rev || self.filter.is_none() {
                         continue;
                     }
+                    // 이 검색어의 답이 왔다(구멍 3) · 묶음이 상한을 채웠으면 잘린 것(구멍 5 · 묶음 = 단위 하나 또는 전체).
+                    self.hits_wait = None;
                     let t0 = Instant::now();
                     let n = hits.len();
+                    if n >= self.index_cfg.hits_max.max(1) {
+                        self.hits_capped = true;
+                    }
                     let added = self.materialize_hits(&hits);
                     let t1 = Instant::now();
                     // 새 노드가 없으면 다시 거를 것도 없다(입력마다 두 번 걸리던 refilter 하나 절감).
@@ -8810,6 +8919,8 @@ impl Explorer {
         let t0 = Instant::now();
         self.filter = m.filter(|m| !m.is_empty());
         self.filter_rev += 1;
+        self.hits_capped = false;
+        self.hits_wait = None;
         if self.filter.is_some() {
             // ★ 84 §1 세 단계: ① 선별(인덱스 · 스키마 순차) → ② 일치를 부분 노드로 즉시 → ③ 그 폴더들을 순차 완성.
             //   판정은 스레드가(85 §6 · `Req::Search` → `Resp::Hits`) — UI는 일치만 받아 노드로 올린다.
@@ -8904,7 +9015,7 @@ impl Explorer {
     /// 진단 한 줄(기동 명령 `explorer.stat` · 09-25): 스키마 수 · L1 완료 수 · 진행 중 · 큐 · 완성 · 일치 · 검색 중.
     pub(crate) fn stat_line(&self) -> String {
         format!(
-            "schemas={} l1_done={} inflight={:?} index_q={} completing={:?} complete_q={} hits={} busy={} warm_q={} warm_inflight={:?} offline={} root={:?} filter={} details={} desc={} comment_q={} comment_inflight={:?} desc_done={} db_epoch={} db_keep={} db_parked={} db_restored={} db_schemas_ms={} db_bucket_ms={}",
+            "schemas={} l1_done={} inflight={:?} index_q={} completing={:?} complete_q={} hits={} busy={} warm_q={} warm_inflight={:?} offline={} root={:?} filter={} details={} desc={} comment_q={} comment_inflight={:?} desc_done={} db_epoch={} db_keep={} db_parked={} db_restored={} db_schemas_ms={} db_bucket_ms={} hits_capped={} index_failed={} index_err={}",
             self.schema_names().len(),
             self.index_done.len(),
             self.index_inflight,
@@ -8932,21 +9043,53 @@ impl Explorer {
                 .map_or_else(|| "-".to_string(), |v| v.to_string()),
             self.db_trace
                 .bucket_ms
-                .map_or_else(|| "-".to_string(), |v| v.to_string())
+                .map_or_else(|| "-".to_string(), |v| v.to_string()),
+            u8::from(self.hits_capped()),
+            self.index_errs.len(),
+            // 마지막 칸 = 첫 오류(단위: 원문 · 줄바꿈은 공백으로) — 글에 공백이 있어 맨 끝에 둔다.
+            self.index_errs.first().map_or_else(
+                || "-".to_string(),
+                |(k, e)| format!("{k}: {}", e.replace(['\r', '\n'], " "))
+            )
         )
     }
 
     /// 검색이 아직 진행 중인가(인덱스 읽기·완성 큐 중 하나라도) — 필터 틀의 진행 표시용(84 §8).
     pub(crate) fn search_busy(&self) -> bool {
         self.filter.is_some()
-            && !self.offline
-            && (self.index_inflight.is_some()
+            && (self.hits_waiting()
+                || (!self.offline
+                    && (self.index_inflight.is_some()
                 || !self.index_q.is_empty()
                 || self.completing.is_some()
                 || !self.complete_q.is_empty()
                 // 설명 포함(10-15) = 코멘트 읽기도 검색의 일부(진행 표시).
                 || (self.index_cfg.search_desc
-                    && (self.comment_inflight.is_some() || !self.comment_q.is_empty())))
+                    && (self.comment_inflight.is_some() || !self.comment_q.is_empty())))))
+    }
+
+    /// 보낸 검색의 답을 아직 못 받았는가(T-209 구멍 3 · 오프라인 칸도 같다 = 검색 전용 스레드가 답한다). 세대 · 검색어가 바뀌었으면
+    /// 옛 기다림은 뜻이 없고, 스레드가 답하지 못하는 경우(요청을 버림 · 죽음)에 매달리지 않게 [`HITS_WAIT_MAX`] 뒤에는 접는다.
+    fn hits_waiting(&self) -> bool {
+        self.hits_wait.is_some_and(|(g, r, at)| {
+            g == self.gen && r == self.filter_rev && at.elapsed() < HITS_WAIT_MAX
+        })
+    }
+
+    /// 이름 인덱스를 읽지 못한 단위 수(헤더 안내용 · T-209 구멍 4).
+    pub(crate) fn index_failed(&self) -> usize {
+        self.index_errs.len()
+    }
+
+    /// 일치가 상한에서 잘렸는가(헤더 안내용 · T-209 구멍 5).
+    pub(crate) fn hits_capped(&self) -> bool {
+        self.filter.is_some() && self.hits_capped
+    }
+
+    /// 루트를 아직 읽지 못했는가(읽는 중 · 접속 오류) — 그런 칸의 일치 0 은 확정이 아니라 서버 헤더를 접지 않는다(T-209 구멍 3 ·
+    /// 접으면 오류 행이 가려진다). 접속한 적 없는 빈 칸 · 오프라인 칸(읽어 둔 트리가 전부)은 해당 없음.
+    pub(crate) fn root_unread(&self) -> bool {
+        !self.conn_desc.is_empty() && !self.offline && self.nodes[0].state != LoadState::Loaded
     }
 
     /// 인덱스가 상한에서 잘렸는가(헤더 안내용).
@@ -9692,6 +9835,7 @@ impl Explorer {
         self.index_q.clear();
         self.index_inflight = None;
         self.index_truncated = false;
+        self.index_errs.clear();
     }
 
     /// 인덱스 무효화(스키마 목록·메타 갱신·설정 변경 뒤) — 검색 중이면 바로 다시 채우기 시작하고 **검색 요청도 다시 보낸다**
@@ -9716,6 +9860,8 @@ impl Explorer {
             desc: self.index_cfg.search_desc,
             scope: self.search_scope(),
         });
+        // 답이 올 때까지 "진행 중"(구멍 3) — 보내기에 실패해도 상한(`HITS_WAIT_MAX`) 뒤에는 풀린다.
+        self.hits_wait = Some((self.gen, self.filter_rev, Instant::now()));
     }
 
     /// ★ 인덱스·코멘트 단위(10-15 · T-351 · 설정 `explorer.search_scope`): 비SSMS = 스키마(현재 스키마 먼저 · 현재 범위면 현재 스키마만) ·
@@ -12834,7 +12980,7 @@ mod refresh_tests {
             })
             .count();
         assert_eq!(
-            n, 149,
+            n, 152,
             "Explorer 필드 수가 바뀌었다 — remap_refs 를 검토하고 수를 고친다"
         );
     }
@@ -13276,6 +13422,152 @@ mod refresh_tests {
         assert!(!ex.nodes[views].expanded);
         assert!(ex.complete_q.is_empty());
         assert_eq!(ex.label(views).0, "Views (3)");
+    }
+
+    /// T-209 구멍 3: 검색을 보낸 뒤 답(`Resp::Hits`)이 오기 전까지는 "진행 중"이다 — 아니면 서버 헤더가 그 사이의 일치 0 을
+    /// 확정으로 보고 접는다. 답이 오면 풀리고, 검색어가 바뀌면 옛 기다림은 세지 않는다.
+    #[test]
+    fn search_stays_busy_until_hits_arrive() {
+        let (mut ex, _schema, _tables) = sample();
+        let (tx, rx) = mpsc::channel();
+        ex.rx = rx;
+        ex.index_done.insert("HR".into());
+        ex.apply_filter(Some(crate::filterbar::Matcher::plain("v_b")));
+        assert_eq!(ex.filter_hits(), 0);
+        assert!(ex.search_busy(), "답을 기다리는 동안은 진행 중");
+        // 옛 검색어의 답은 기다림을 풀지 않는다.
+        tx.send(Resp::Hits {
+            gen: ex.gen,
+            rev: ex.filter_rev - 1,
+            hits: Vec::new(),
+        })
+        .unwrap();
+        ex.drain();
+        assert!(ex.search_busy());
+        tx.send(Resp::Hits {
+            gen: ex.gen,
+            rev: ex.filter_rev,
+            hits: Vec::new(),
+        })
+        .unwrap();
+        ex.drain();
+        assert!(!ex.search_busy(), "답이 오면 끝");
+        // 필터를 지우면 기다림도 없다.
+        ex.apply_filter(Some(crate::filterbar::Matcher::plain("zz")));
+        assert!(ex.search_busy());
+        ex.apply_filter(None);
+        assert!(!ex.search_busy());
+    }
+
+    /// T-209 구멍 4: 인덱스 읽기가 실패한 단위는 "끝남 · 일치 0"과 구별된다 — 실패 수와 첫 오류가 남고, 인덱스를 다시 읽으면 지워진다.
+    #[test]
+    fn index_failure_is_reported_not_shown_as_no_match() {
+        let (mut ex, _schema, _tables) = sample();
+        let (tx, rx) = mpsc::channel();
+        ex.rx = rx;
+        ex.apply_filter(Some(crate::filterbar::Matcher::plain("zzz")));
+        for _ in 0..2 {
+            tx.send(Resp::Index {
+                gen: ex.gen,
+                schema: "HR".into(),
+                db: None,
+                r: Err("ORA-00942: table or view\ndoes not exist".into()),
+            })
+            .unwrap();
+        }
+        ex.drain();
+        assert!(ex.index_done.contains("HR"), "다시 묻지 않게 완료로는 센다");
+        assert_eq!(ex.index_failed(), 1, "같은 단위는 한 번만");
+        let s = ex.stat_line();
+        assert!(
+            s.contains("index_failed=1")
+                && s.ends_with("index_err=HR: ORA-00942: table or view does not exist"),
+            "{s}"
+        );
+        ex.index_invalidate();
+        assert_eq!(ex.index_failed(), 0);
+    }
+
+    /// T-209 구멍 5: 일치 묶음이 상한(`explorer.index_hits_max`)을 채우면 잘렸다고 알린다 — 검색어를 바꾸면 다시 센다.
+    #[test]
+    fn hit_limit_is_flagged() {
+        let (mut ex, _schema, _tables) = sample();
+        let (tx, rx) = mpsc::channel();
+        ex.rx = rx;
+        ex.index_cfg.hits_max = 2;
+        ex.apply_filter(Some(crate::filterbar::Matcher::plain("t")));
+        let hit = |n: &str| {
+            (
+                String::new(),
+                "HR".to_string(),
+                ObjectKind::Table,
+                n.to_string(),
+            )
+        };
+        tx.send(Resp::Hits {
+            gen: ex.gen,
+            rev: ex.filter_rev,
+            hits: vec![hit("T_X1")],
+        })
+        .unwrap();
+        ex.drain();
+        assert!(!ex.hits_capped(), "상한 아래");
+        tx.send(Resp::Hits {
+            gen: ex.gen,
+            rev: ex.filter_rev,
+            hits: vec![hit("T_X2"), hit("T_X3")],
+        })
+        .unwrap();
+        ex.drain();
+        assert!(ex.hits_capped());
+        assert!(ex.stat_line().contains("hits_capped=1"));
+        ex.apply_filter(Some(crate::filterbar::Matcher::plain("tx")));
+        assert!(!ex.hits_capped(), "새 검색어는 처음부터");
+    }
+
+    /// T-209 구멍 2: 오프라인으로 가면 읽어 둔 이름(L1)을 새 스레드에 다시 심는다 — 스키마마다 한 묶음 · 검색 전용 표식이 먼저 ·
+    /// 검색 중이면 같은 검색어를 다시 보낸다(접속 · 질의 0).
+    #[test]
+    fn going_offline_reseeds_the_names_that_were_read() {
+        let (mut ex, _schema, _tables) = sample();
+        ex.conn_desc = "hr@db".into();
+        ex.meta.load_names(
+            "HR",
+            &[ObjectKind::Table, ObjectKind::View],
+            &[(ObjectKind::View, "V_B1".into())],
+            1,
+        );
+        ex.apply_filter(Some(crate::filterbar::Matcher::plain("v_b")));
+        ex.go_offline();
+        assert!(ex.is_offline());
+        // 새 스레드 대신 받는 쪽을 끼워 보낸 것을 본다.
+        let (tx, rx) = mpsc::channel();
+        ex.tx_bg = tx;
+        ex.seed_offline_names();
+        let got: Vec<Req> = rx.try_iter().collect();
+        assert!(matches!(got.first(), Some(Req::Offline { gen }) if *gen == ex.gen));
+        let seeded: Vec<&String> = got
+            .iter()
+            .filter_map(|r| match r {
+                Req::NamesSeed { schema, list, .. }
+                    if list
+                        .iter()
+                        .any(|e| e.name == "V_B1" && e.kind == ObjectKind::View) =>
+                {
+                    Some(schema)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seeded, [&"HR".to_string()]);
+        assert!(
+            matches!(got.last(), Some(Req::Search { gen, rev, .. }) if *gen == ex.gen && *rev == ex.filter_rev),
+            "검색어를 다시 보낸다"
+        );
+        assert!(
+            ex.search_busy(),
+            "오프라인 칸도 답을 기다리는 동안은 진행 중"
+        );
     }
 
     /// 실행한 DDL → 그 폴더만: 읽어 둔 폴더 = 요청 1 · 안 읽은 폴더 = 0(펼칠 때 새로 읽는다) · ALTER = 읽어 둔 객체의 컬럼만 ·

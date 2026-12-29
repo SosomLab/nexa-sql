@@ -935,7 +935,8 @@ impl ExplorerSet {
         });
         let busy = members.iter().any(|&i| {
             let ex = &self.panes[i].ex;
-            ex.index_progress().is_some() || ex.search_busy()
+            // 루트를 못 읽은 칸(읽는 중 · 접속 오류)의 0 은 확정이 아니다 — 접으면 오류 행이 가려진다(T-209 구멍 3).
+            ex.index_progress().is_some() || ex.search_busy() || ex.root_unread()
         });
         let hits = members
             .iter()
@@ -1733,6 +1734,26 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
             }
             if members.iter().any(|&i| self.panes[i].ex.index_truncated()) {
                 sub = format!("{sub} · {}", t(Msg::ExpIndexCapped));
+            }
+            // ★ T-209 구멍 4 · 5(12-29): 이름 인덱스를 읽지 못한 단위가 있거나 일치가 상한에서 잘렸으면 "일치 n"이 전부가 아니다.
+            let failed: usize = members
+                .iter()
+                .map(|&i| self.panes[i].ex.index_failed())
+                .sum();
+            if failed > 0 {
+                sub = format!(
+                    "{sub} · {}",
+                    tf(
+                        nsql_i18n::area::ExplorerFilterMsg::HdrIndexFailed.msg(),
+                        &[&failed.to_string()]
+                    )
+                );
+            }
+            if members.iter().any(|&i| self.panes[i].ex.hits_capped()) {
+                sub = format!(
+                    "{sub} · {}",
+                    t(nsql_i18n::area::ExplorerFilterMsg::HdrHitsCapped.msg())
+                );
             }
         }
         sub
@@ -3047,6 +3068,19 @@ mod tests {
             "인덱싱 · 검색 진행 중의 0 은 확정이 아니다"
         );
         assert!(!group_folded(true, true, false, 1), "일치가 있으면 펴짐");
+    }
+
+    /// T-209 구멍 3: 루트를 아직 읽지 못한(읽는 중 · 접속 오류) 서버는 일치 0 이 확정이 아니다 — 접으면 오류 행이 가려진다.
+    #[test]
+    fn group_with_unread_root_is_not_folded() {
+        let mut set = ExplorerSet::new(Arc::new(|| {}), true);
+        set.connect(&spec("s1", "D1", "u"), "p", false, false);
+        set.set_filter_text("zzz");
+        let d = set.dump_headers();
+        assert!(
+            !d.contains("|folded"),
+            "루트를 읽지 못한 서버가 접혔다: {d}"
+        );
     }
 
     /// T-264 S1: 수집 계정 = 실제로 메타를 읽은 계정. 자격 재결합(읽던 계정이 끊겨 남은 계정으로 다시 엶) 뒤에는 저장소에
