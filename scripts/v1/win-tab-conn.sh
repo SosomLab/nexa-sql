@@ -5,6 +5,10 @@
 #   판정 = ① 한 바퀴 + 1 = 처음 정지 ② Shift+Tab = 거꾸로 ③ 매번 켜진 링 ≤ 1 ④ 바깥 정지가 화면 순으로 이어지고 폼의 칸은 한 덩어리
 #          ⑤ 폼을 접으면 폼의 칸이 고리에서 빠진다(조건부 정지) ⑥ 상단 버튼에서 Enter/Space = 그 버튼(New = 폼 펼침 · Details = 접음)
 #          ⑦ 폼 첫 포커스 = 보이는 칸(f6245fad) ⑧ 패닉 0.   헤드리스 · 격리 홈 · SQLite 프로필 · 입력 주입 0.
+#   2단계(12-29): 폼 안의 정지 = 입력 칸(종전 순서 그대로) + 버튼 · 콤보 · 체크(화면 자리 순 · 보이고 활성인 것).
+#   판정 = ⑨ 입력 칸끼리의 순서 불변 ⑩ 컨트롤 정지가 고리에 있다 ⑪ 비밀번호 칸 → Tab = 컨트롤 · 가린 칸 안내 대상이 아님
+#          ⑫ 컨트롤에서 Space = 체크 토글 · ↓/Enter = 콤보 열기 · Enter = 고르기 · Esc = 목록만 닫음(폼 · 창 그대로)
+#          ⑬ 마우스로 컨트롤을 누른 뒤 포커스 = 누르기 전 입력 칸(링 하나) · 눌러 연 콤보는 열린 동안만 포커스.
 . "$(dirname "$0")/../lib/v1.sh"
 mkdir -p "$V1_OUT"; W=$(v1_m "$V1_OUT"); rm -f "$V1_OUT"/wtc-*.txt
 v1_home en
@@ -49,7 +53,19 @@ cycle() { local tag=$1 i x
 }
 # ── 폼을 펼친 상태(저장된 프로필 편집)
 cmd="@after:1500:conn.toggle,@after:2500:conn.edit:lite"; t=4000
-cycle open; OPEN_FLD=$FLD
+cycle open; OPEN_FLD=$FLD; OPEN_ROT=$ROT
+FIELDS_ONLY=""; CTLS_ONLY=""
+for x in $OPEN_FLD; do case " quick name host port ssh sshkey database schema user password " in *" $x "*) FIELDS_ONLY="$FIELDS_ONLY $x";; *) CTLS_ONLY="$CTLS_ONLY $x";; esac; done
+#   입력 칸끼리는 종전 순서(1단계 관찰: database user password … quick name) = quick 부터 읽으면 아래 차례.
+rotq=""; seenq=0; for x in $FIELDS_ONLY $FIELDS_ONLY; do [ "$x" = quick ] && seenq=$((seenq + 1)); [ $seenq = 1 ] && rotq="$rotq $x"; done
+expect_eq open-field-order-unchanged "$(echo $rotq)" "quick name database user password"
+expect_eq open-control-stops-in-cycle "$(for x in quickbtn dialect env vars test connect save; do case " $CTLS_ONLY " in *" $x "*) printf 1;; *) printf 0;; esac; done)" "1111111"
+expect_eq open-hidden-controls-skipped "$(case " $CTLS_ONLY " in *" sshbtn "*|*" role "*) echo shown;; *) echo skipped;; esac)" "skipped"
+#   비밀번호 칸 → Tab: 다음 정지는 컨트롤이고 가린 칸(입력 언어 안내 대상)이 아니다
+pw=-1; for i in $(seq 0 $((N - 1))); do [ "$(fo open-f$i)" = "password 1" ] && pw=$i && break; done
+nx=$(set -- $(fo open-f$((pw + 1))); echo ${1:-?})
+expect_eq open-after-password-is-a-control "$([ $pw -ge 0 ] && case " $CTLS_ONLY " in *" $nx "*) echo ctl;; *) echo "$nx";; esac)" "ctl"
+expect_eq open-hidden-box-follows-password "$(st open-f$pw hidden)→$(st open-f$((pw + 1)) hidden)" "true→false"
 expect_eq open-first-focus-visible-field "$FIRST" "database"
 expect_eq open-form-fields-in-cycle "$([ $(echo $OPEN_FLD | wc -w) -ge 2 ] && echo yes) $(case " $OPEN_FLD " in *" database "*) echo database;; esac)" "yes database"
 expect_eq open-no-hidden-host-port "$(case " $OPEN_FLD " in *" host "*|*" port "*) echo shown;; *) echo hidden;; esac)" "hidden"
@@ -73,4 +89,29 @@ cmd="@after:1500:conn.toggle"; t=4000; cur=$FIRST
 goto new; K space; Z 400; D s-1
 fin; go space
 expect_eq key-space-on-new-opens-form "$(st s-1 detail)" "true"
+# ── 2단계: 폼 컨트롤의 키 · 마우스 뒤
+cur=database
+goto() { local arr=($OPEN_ROT) n a=-1 b=-1 i; n=${#arr[@]}; for i in "${!arr[@]}"; do [ "${arr[$i]}" = "$cur" ] && a=$i; [ "${arr[$i]}" = "$1" ] && b=$i; done
+  [ $a -ge 0 ] && [ $b -ge 0 ] || { v1_failmsg "goto2-$1" "정지 없음($cur → $1)"; return; }
+  for i in $(seq 1 $(( (b - a + n) % n ))); do T; done; cur=$1; }
+CL() { _a "win.click:conn:$1" 200; }
+cmd="@after:1500:conn.toggle,@after:2500:conn.edit:lite"; t=4000
+D p-0
+goto savepw; D p-c0; K space; D p-c1
+goto env; D p-e0; K down; D p-e1; K down; K enter; D p-e2; K enter; D p-e3; K esc; D p-e4
+CL user; cur=user; D m-1
+CL savepw; D m-2
+CL env; D m-3; CL env; D m-4
+goto connect; CL database; cur=database; D m-5
+fin; go form
+expect_eq form-check-is-a-stop "$(fo p-c0)" "savepw 1"
+expect_eq form-space-toggles-check "$([ "$(st p-c0 savepw)" != "$(st p-c1 savepw)" ] && echo flip) $(fo p-c1)" "flip savepw 1"
+expect_eq form-combo-down-opens "$(st p-e1 open) $(fo p-e1)" "env env 1"
+expect_eq form-combo-enter-picks "$(st p-e2 open) $([ "$(st p-e0 env)" != "$(st p-e2 env)" ] && echo changed) $(fo p-e2)" "none changed env 1"
+expect_eq form-combo-enter-opens-esc-closes-list-only "$(st p-e3 open)→$(st p-e4 open) $(st p-e4 detail) $(fo p-e4)" "env→none true env 1"
+expect_eq form-mouse-click-input "$(fo m-1)" "user 1"
+expect_eq form-mouse-check-returns-to-input "$([ "$(st m-1 savepw)" != "$(st m-2 savepw)" ] && echo flip) $(fo m-2)" "flip user 1"
+expect_eq form-mouse-open-combo-one-ring "$(st m-3 open) $(fo m-3)" "env env 1"
+expect_eq form-mouse-closed-combo-returns-to-input "$(st m-4 open) $(fo m-4)" "none user 1"
+expect_eq form-mouse-input-after-keyboard-button "$(fo m-5)" "database 1"
 v1_done

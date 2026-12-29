@@ -84,6 +84,19 @@ pub(crate) enum TabOut {
     Left,
 }
 
+/// 폼의 Tab 정지 하나(T-239 3단계 2) — 입력 칸이거나 입력 칸이 아닌 컨트롤(`own_focus` 의 번호).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stop {
+    Field(Field),
+    Ctl(usize),
+}
+
+/// 입력 칸 아닌 컨트롤의 이름(번호 = `own_focus` · `ctl_hit` 의 차례 · 포커스 덤프용).
+const CTL_NAMES: [&str; 12] = [
+    "dialect", "savepw", "test", "connect", "save", "env", "quickbtn", "vars", "sshbtn",
+    "readonly", "nopw", "role",
+];
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Field {
     /// 간략 접속 문자열 칸(폼 맨 위 · 저장본·필수 판정 밖 · Enter = 간략 접속).
@@ -174,6 +187,12 @@ pub(crate) struct ConnectPanel {
     /// 복사 버튼 누름(놓을 때 동작 · 사용자 10-09).
     copy_armed: bool,
     field_focus: Option<Field>,
+    /// 포커스된 입력 칸 아닌 컨트롤(번호) — `field_focus` 가 `Some` 이면 늘 `None`(포커스는 [`Self::set_stop`] 하나로만 바꾼다).
+    ctl_focus: Option<usize>,
+    /// 마지막으로 포커스였던 입력 칸 — 마우스로 컨트롤을 누른 뒤 여기로 돌아온다(T-239 R7).
+    last_field: Option<Field>,
+    /// 마우스로 연 콤보가 닫히면 돌아갈 입력 칸(열린 동안만 콤보가 포커스).
+    mouse_prev: Option<Option<Field>>,
     /// 동작(Test/Connect/Save)을 눌렀을 때 비어 있던 필수 칸 — 경고 띠 · 채우면 즉시 해제(22 §10).
     warn: Vec<Field>,
     /// 방언 콤보가 바꾼 기본 포트(사용자가 손대지 않은 포트 칸만 따라간다).
@@ -550,6 +569,9 @@ impl ConnectPanel {
             copy: crate::copybtn::CopyBtn::new(),
             copy_armed: false,
             field_focus: None,
+            ctl_focus: None,
+            last_field: None,
+            mouse_prev: None,
             warn: Vec::new(),
             auto_port: None,
             snap: FormSnap::default(),
@@ -626,13 +648,10 @@ impl ConnectPanel {
         }
         self.ssh_open = open;
         if open {
-            self.field_focus = Some(Field::Ssh);
+            self.set_stop(Some(Stop::Field(Field::Ssh)));
         } else if matches!(self.field_focus, Some(Field::Ssh | Field::SshKey)) {
-            self.field_focus = Some(if self.file_based() {
-                Field::Database
-            } else {
-                Field::Host
-            });
+            let f = self.home_field();
+            self.set_stop(Some(Stop::Field(f)));
         }
         self.sync_ssh_btn();
         self.layout_inner();
@@ -689,12 +708,8 @@ impl ConnectPanel {
         if self.visible_fields().contains(&f) {
             return;
         }
-        self.field_focus = Some(if self.file_based() {
-            Field::Database
-        } else {
-            Field::Host
-        });
-        self.sync_focus();
+        let f = self.home_field();
+        self.set_stop(Some(Stop::Field(f)));
     }
 
     /// 저장소에서 읽은 스펙으로 폼을 채운다.
@@ -1292,14 +1307,17 @@ impl ConnectPanel {
 
     pub(crate) fn set_focused(&mut self, on: bool) {
         self.focused = on;
-        if on && self.field_focus.is_none() {
-            self.field_focus = Some(Field::Name);
+        if on && self.field_focus.is_none() && self.ctl_focus.is_none() {
+            self.set_stop(Some(Stop::Field(Field::Name)));
+        }
+        if !on && self.ctl_focus.is_some() {
+            // 패널이 포커스를 잃으면 버튼·콤보·체크박스 링도 전부 꺼진다(포커스 규칙 — CLAUDE.md §3) — 돌아오면 마지막 입력 칸으로.
+            let f = self
+                .last_field
+                .filter(|f| self.visible_fields().contains(f));
+            self.set_stop(f.map(Stop::Field));
         }
         self.sync_focus();
-        if !on {
-            // 패널이 포커스를 잃으면 버튼·콤보·체크박스 링도 전부 꺼진다(포커스 규칙 — CLAUDE.md §3).
-            self.own_focus(None);
-        }
     }
 
     /// ★ 포커스 규칙(사용자 09-14 · CLAUDE.md §3): 한 창엔 포커스 링이 **정확히 하나 이하**.
@@ -1421,12 +1439,190 @@ impl ConnectPanel {
 
     pub(crate) fn focus_host(&mut self) {
         self.focused = true;
-        self.field_focus = Some(if self.file_based() {
+        let f = self.home_field();
+        self.set_stop(Some(Stop::Field(f)));
+    }
+
+    /// 방언의 첫 접속 칸(파일 방언 = Database · 그 밖 = Host).
+    fn home_field(&self) -> Field {
+        if self.file_based() {
             Field::Database
         } else {
             Field::Host
-        });
+        }
+    }
+
+    /// ★ 포커스를 바꾸는 **하나뿐인 길**(T-239 3단계 2) — 입력 칸이면 컨트롤 링 전부 끔 · 컨트롤이면 입력 칸 포커스 없음 · `None` = 둘 다 없음.
+    /// 불변식: `field_focus` 가 `Some` 이면 포커스된 컨트롤 0 · 포커스된 컨트롤은 1 이하.
+    fn set_stop(&mut self, stop: Option<Stop>) {
+        match stop {
+            Some(Stop::Field(f)) => {
+                self.field_focus = Some(f);
+                self.last_field = Some(f);
+                self.ctl_focus = None;
+            }
+            Some(Stop::Ctl(i)) => {
+                self.field_focus = None;
+                self.ctl_focus = Some(i);
+            }
+            None => {
+                self.field_focus = None;
+                self.ctl_focus = None;
+            }
+        }
+        let ring = if self.focused { self.ctl_focus } else { None };
+        self.own_focus(ring);
         self.sync_focus();
+        debug_assert!(self.focus_invariant());
+    }
+
+    /// 지금 정지.
+    fn stop(&self) -> Option<Stop> {
+        self.field_focus
+            .map(Stop::Field)
+            .or(self.ctl_focus.map(Stop::Ctl))
+    }
+
+    /// 켜진 컨트롤 링 수(12개 가운데).
+    fn ctl_rings(&self) -> usize {
+        [
+            self.dialect.is_focused(),
+            self.save_pw.is_focused(),
+            self.test_btn.is_focused(),
+            self.connect_btn.is_focused(),
+            self.save_btn.is_focused(),
+            self.env.is_focused(),
+            self.quick_btn.is_focused(),
+            self.vars_btn.is_focused(),
+            self.ssh_btn.is_focused(),
+            self.read_only.is_focused(),
+            self.no_pw.is_focused(),
+            self.role.is_focused(),
+        ]
+        .iter()
+        .filter(|f| **f)
+        .count()
+    }
+
+    fn focus_invariant(&self) -> bool {
+        let rings = self.ctl_rings();
+        rings <= 1
+            && !(self.field_focus.is_some() && (rings > 0 || self.ctl_focus.is_some()))
+            && (self.ctl_focus.is_some() || rings == 0)
+    }
+
+    /// 컨트롤 `i` 가 지금 Tab 으로 갈 수 있는가(자리를 받았고 활성 — 숨긴 SSH 버튼 · 역할 콤보 · 테스트 중 잠긴 Test/Connect 는 빠진다) + 자리.
+    fn ctl_spot(&self, i: usize) -> Option<Rect> {
+        use crate::winhost::TabStop;
+        let (live, r) = match i {
+            0 => (self.dialect.tab_live(), self.dialect.bounds()),
+            1 => (self.save_pw.tab_live(), self.save_pw.bounds()),
+            2 => (self.test_btn.tab_live(), self.test_btn.bounds()),
+            3 => (self.connect_btn.tab_live(), self.connect_btn.bounds()),
+            4 => (self.save_btn.tab_live(), self.save_btn.bounds()),
+            5 => (self.env.tab_live(), self.env.bounds()),
+            6 => (self.quick_btn.tab_live(), self.quick_btn.bounds()),
+            7 => (self.vars_btn.tab_live(), self.vars_btn.bounds()),
+            8 => (self.ssh_btn.tab_live(), self.ssh_btn.bounds()),
+            9 => (self.read_only.tab_live(), self.read_only.bounds()),
+            10 => (self.no_pw.tab_live(), self.no_pw.bounds()),
+            11 => (self.role.tab_live(), self.role.bounds()),
+            _ => return None,
+        };
+        live.then_some(r)
+    }
+
+    /// 폼의 Tab 정지(화면 자리 순 · T-239 R2): 입력 칸은 종전 순서(`visible_fields`) 그대로 두고, 그 사이에 컨트롤을 자리((y, x))대로 끼운다.
+    fn stops(&self) -> Vec<Stop> {
+        let mut ctls: Vec<(i32, i32, usize)> = (0..CTL_NAMES.len())
+            .filter_map(|i| self.ctl_spot(i).map(|r| (r.y, r.x, i)))
+            .collect();
+        ctls.sort();
+        let mut out = Vec::new();
+        let mut k = 0;
+        for f in self.visible_fields() {
+            let b = self.textbox_ref(f).bounds();
+            while k < ctls.len() && (ctls[k].0, ctls[k].1) < (b.y, b.x) {
+                out.push(Stop::Ctl(ctls[k].2));
+                k += 1;
+            }
+            out.push(Stop::Field(f));
+        }
+        out.extend(ctls[k..].iter().map(|c| Stop::Ctl(c.2)));
+        out
+    }
+
+    /// 컨트롤 `i` 에 사건 하나.
+    fn ctl_event(&mut self, i: usize, ev: &InputEvent, inv: &mut Invalidations) {
+        match i {
+            0 => self.dialect.on_event(ev, inv),
+            1 => self.save_pw.on_event(ev, inv),
+            2 => self.test_btn.on_event(ev, inv),
+            3 => self.connect_btn.on_event(ev, inv),
+            4 => self.save_btn.on_event(ev, inv),
+            5 => self.env.on_event(ev, inv),
+            6 => self.quick_btn.on_event(ev, inv),
+            7 => self.vars_btn.on_event(ev, inv),
+            8 => self.ssh_btn.on_event(ev, inv),
+            9 => self.read_only.on_event(ev, inv),
+            10 => self.no_pw.on_event(ev, inv),
+            11 => self.role.on_event(ev, inv),
+            _ => {}
+        }
+    }
+
+    /// 컨트롤이 사건을 받은 뒤의 뒤처리 — **마우스 · 키 공용**(T-239 R6): 콤보 변경 · 버튼 클릭을 폼 동작으로.
+    fn after_controls(&mut self, inv: &mut Invalidations) -> Option<PanelAction> {
+        if let Some(a) = self.after_combo() {
+            return Some(a);
+        }
+        if self.test_btn.take_clicked() {
+            return self.act_test();
+        }
+        if self.connect_btn.take_clicked() {
+            return self.act_connect();
+        }
+        if self.save_btn.take_clicked() {
+            return self.act_save();
+        }
+        if self.quick_btn.take_clicked() {
+            return self.act_quick();
+        }
+        if self.vars_btn.take_clicked() {
+            return Some(PanelAction::EditVars);
+        }
+        if self.ssh_btn.take_clicked() {
+            let open = !self.ssh_open;
+            self.set_ssh_open(open);
+            inv.push(self.bounds);
+        }
+        None
+    }
+
+    /// 열린 콤보(모달)가 사건을 받은 뒤 — 마우스로 열었던 콤보가 닫혔으면 누르기 전 입력 칸으로 돌아간다.
+    fn after_modal_combo(&mut self) -> Option<PanelAction> {
+        if !self.popup_open() {
+            if let Some(prev) = self.mouse_prev.take() {
+                let f = prev.filter(|f| self.visible_fields().contains(f));
+                self.set_stop(f.map(Stop::Field));
+            }
+        }
+        self.after_combo()
+    }
+
+    /// 자체 시험: 정지 이름의 클릭 자리(가운데) — 입력 칸은 `Field` 이름 소문자 · 컨트롤은 [`CTL_NAMES`].
+    pub(crate) fn test_stop_point(&self, name: &str) -> Option<(i32, i32)> {
+        let r = match CTL_NAMES.iter().position(|n| *n == name) {
+            Some(i) => self.ctl_spot(i)?,
+            None => {
+                let f = self
+                    .visible_fields()
+                    .into_iter()
+                    .find(|f| format!("{f:?}").to_lowercase() == name)?;
+                self.textbox_ref(f).bounds()
+            }
+        };
+        (r.w > 0 && r.h > 0).then_some((r.x + r.w / 2, r.y + r.h / 2))
     }
 
     /// Tab 순서 = 폼 순서(10-01): Database가 마지막 줄로 간 방언은 Tab 순서도 비밀번호 뒤.
@@ -1452,51 +1648,70 @@ impl ConnectPanel {
         let n = FIELDS
             .iter()
             .filter(|f| self.textbox_ref(**f).is_focused())
-            .count();
-        let name = self
-            .field_focus
-            .map_or("none".to_string(), |f| format!("{f:?}").to_lowercase());
+            .count()
+            + self.ctl_rings();
+        let name = match self.stop() {
+            Some(Stop::Field(f)) => format!("{f:?}").to_lowercase(),
+            Some(Stop::Ctl(i)) => CTL_NAMES.get(i).copied().unwrap_or("?").to_string(),
+            None => "none".to_string(),
+        };
         format!("focus={name} focused={n}\n")
+    }
+
+    /// 자체 시험: 폼 상태 한 줄(체크 셋 · 열린 콤보 · SSH 펼침 · 방언).
+    pub(crate) fn state_dump(&self) -> String {
+        let open = if self.dialect.is_open() {
+            "dialect"
+        } else if self.env.is_open() {
+            "env"
+        } else if self.role.is_open() {
+            "role"
+        } else {
+            "none"
+        };
+        format!(
+            "open={open} savepw={} readonly={} nopw={} ssh={} dialect={} env={}",
+            self.save_pw.is_checked(),
+            self.read_only.is_checked(),
+            self.no_pw.is_checked(),
+            self.ssh_open,
+            self.dialect.value(),
+            self.env.value(),
+        )
     }
 
     /// 창의 Tab 고리에서 부른다(T-239 3단계): 폼 안에서 다음(앞) 칸으로 — 끝 칸에서 더 가면 `Left`(창이 바깥 정지로 옮긴다 · 포커스는 그대로).
     pub(crate) fn tab(&mut self, back: bool) -> TabOut {
-        let vis = self.visible_fields();
-        let cur = self
-            .field_focus
-            .and_then(|f| vis.iter().position(|x| *x == f));
+        let stops = self.stops();
+        let cur = self.stop().and_then(|c| stops.iter().position(|x| *x == c));
         let at_edge = match cur {
             Some(i) if back => i == 0,
-            Some(i) => i + 1 == vis.len(),
-            None => vis.is_empty(),
+            Some(i) => i + 1 == stops.len(),
+            None => stops.is_empty(),
         };
         if at_edge {
             return TabOut::Left;
         }
-        self.focus_next(back);
+        if let Some(j) = nexa_ctl::focus::tab_next(cur, stops.len(), back) {
+            self.set_stop(Some(stops[j]));
+        }
         TabOut::Stayed
     }
 
-    /// 창의 Tab 고리가 폼으로 들어올 때 — 첫 칸(Shift+Tab 이면 끝 칸).
+    /// 창의 Tab 고리가 폼으로 들어올 때 — 첫 정지(Shift+Tab 이면 끝 정지).
     pub(crate) fn focus_edge(&mut self, last: bool) {
-        let vis = self.visible_fields();
-        let f = if last { vis.last() } else { vis.first() };
-        if let Some(f) = f {
-            self.field_focus = Some(*f);
-            self.sync_focus();
+        let stops = self.stops();
+        let s = if last { stops.last() } else { stops.first() };
+        if let Some(s) = s {
+            self.set_stop(Some(*s));
         }
     }
 
+    /// 폼 안에서 한 칸(창의 고리를 거치지 않는 길 = 모달 상태의 종전 경로) — 같은 정지 표를 돌고 끝에서는 폼 안에서 되돈다.
     fn focus_next(&mut self, back: bool) {
-        let vis = self.visible_fields();
-        let cur = self
-            .field_focus
-            .and_then(|f| vis.iter().position(|x| *x == f));
-        let Some(j) = nexa_ctl::focus::tab_next(cur, vis.len(), back) else {
-            return;
-        };
-        self.field_focus = Some(vis[j]);
-        self.sync_focus();
+        if self.tab(back) == TabOut::Left {
+            self.focus_edge(back);
+        }
     }
 
     pub(crate) fn popup_open(&self) -> bool {
@@ -1595,17 +1810,29 @@ impl ConnectPanel {
         inv: &mut Invalidations,
     ) -> Option<PanelAction> {
         // 열린 콤보가 있으면 그것이 먼저(모달).
+        //   Space 는 글자 사건으로 온다 → 키로 맞춰 준다(열린 목록의 Space = 고르기 · T-239 R3).
+        let spaced;
+        let ev = if self.popup_open() && matches!(ev, InputEvent::Char { c: ' ', .. }) {
+            spaced = InputEvent::Key {
+                key: Key::Space,
+                shift: false,
+                primary: false,
+            };
+            &spaced
+        } else {
+            ev
+        };
         if self.dialect.is_open() {
             self.dialect.on_event(ev, inv);
-            return self.after_combo();
+            return self.after_modal_combo();
         }
         if self.env.is_open() {
             self.env.on_event(ev, inv);
-            return self.after_combo();
+            return self.after_modal_combo();
         }
         if self.role.is_open() {
             self.role.on_event(ev, inv);
-            return self.after_combo();
+            return self.after_modal_combo();
         }
         // 상태 메시지 스크롤(휠 · 썸 드래그) — 넘칠 때만 소비.
         if matches!(
@@ -1646,15 +1873,17 @@ impl ConnectPanel {
                     hit = Some(f);
                 }
             }
-            if hit.is_some() {
-                self.field_focus = hit;
+            if let Some(f) = hit {
                 self.focused = true;
-                self.sync_focus();
-            } else if self.ctl_hit(p).is_some() {
-                self.field_focus = None;
-                self.sync_focus();
+                self.set_stop(Some(Stop::Field(f)));
             }
+            // 컨트롤을 누른 경우의 포커스는 아래(컨트롤이 사건을 받은 뒤)에서 정한다.
         }
+        // 컨트롤 위의 누름은 포커스 입력란에 보내지 않는다(입력란 밖 누름이 캐럿 · 선택을 건드리지 않게).
+        let on_ctl = match *ev {
+            InputEvent::MouseDown { x, y, .. } => self.ctl_hit(Point { x, y }).is_some(),
+            _ => false,
+        };
         // 마우스 사건은 포커스 입력란(드래그 선택 · 우클릭 메뉴)에도 — 버튼·콤보·체크박스보다 먼저.
         if matches!(
             ev,
@@ -1662,7 +1891,8 @@ impl ConnectPanel {
                 | InputEvent::MouseUp { .. }
                 | InputEvent::MouseMove { .. }
                 | InputEvent::RightDown { .. }
-        ) {
+        ) && !on_ctl
+        {
             if let Some(f) = self.field_focus {
                 let tb = self.textbox(f);
                 tb.on_event(ev, inv);
@@ -1722,33 +1952,45 @@ impl ConnectPanel {
             if self.ssh_btn.bounds().w > 0 {
                 self.ssh_btn.on_event(ev, inv);
             }
-            // 포커스 링은 하나만 — 방금 눌린 컨트롤만 켠다(텍스트박스면 전부 끈다).
+            // ★ 마우스 뒤 정리(T-239 R7): 컨트롤을 눌렀으면 그 컨트롤에 포커스를 남기지 않고 마지막 입력 칸으로 돌아간다 —
+            //   눌러서 **열린 콤보**만 열린 동안 포커스를 갖고(링 하나) 닫히면 돌아간다(`after_modal_combo`).
             if let InputEvent::MouseDown { x, y, .. } = *ev {
-                let hit = self.ctl_hit(Point { x, y });
-                self.own_focus(hit);
+                if let Some(i) = self.ctl_hit(Point { x, y }) {
+                    let back = self
+                        .last_field
+                        .filter(|f| self.visible_fields().contains(f));
+                    if self.popup_open() {
+                        self.mouse_prev = Some(back);
+                        self.set_stop(Some(Stop::Ctl(i)));
+                    } else {
+                        self.set_stop(back.map(Stop::Field));
+                    }
+                }
             }
-            if let Some(a) = self.after_combo() {
-                return Some(a);
-            }
-            if self.test_btn.take_clicked() {
-                return self.act_test();
-            }
-            if self.connect_btn.take_clicked() {
-                return self.act_connect();
-            }
-            if self.save_btn.take_clicked() {
-                return self.act_save();
-            }
-            if self.quick_btn.take_clicked() {
-                return self.act_quick();
-            }
-            if self.vars_btn.take_clicked() {
-                return Some(PanelAction::EditVars);
-            }
-            if self.ssh_btn.take_clicked() {
-                let open = !self.ssh_open;
-                self.set_ssh_open(open);
-                inv.push(self.bounds);
+            return self.after_controls(inv);
+        }
+        // 입력 칸 아닌 정지에 포커스(T-239 R3): Enter/Space/화살표 = 그 컨트롤 → 공용 뒤처리 · 그 밖의 글자는 버린다(Tab 은 아래로).
+        if let Some(i) = self.ctl_focus.filter(|_| self.focused) {
+            let tab = matches!(
+                ev,
+                InputEvent::Char { c: '\t', .. } | InputEvent::Key { key: Key::Tab, .. }
+            );
+            if !tab {
+                if let Some(key) = crate::winhost::stop_key(ev) {
+                    if matches!(
+                        key,
+                        Key::Enter | Key::Space | Key::Up | Key::Down | Key::Left | Key::Right
+                    ) {
+                        let ke = InputEvent::Key {
+                            key,
+                            shift: false,
+                            primary: false,
+                        };
+                        self.ctl_event(i, &ke, inv);
+                        inv.push(self.bounds);
+                        return self.after_controls(inv);
+                    }
+                }
                 return None;
             }
         }
@@ -1830,9 +2072,8 @@ impl ConnectPanel {
             Msg::StRequiredFields,
             &[&names.join(", ")],
         )));
-        self.field_focus = Some(missing[0]);
         self.focused = true;
-        self.sync_focus();
+        self.set_stop(Some(Stop::Field(missing[0])));
         self.warn = missing;
         false
     }
@@ -1963,9 +2204,8 @@ impl ConnectPanel {
         let text = self.quick.text();
         if text.trim().is_empty() {
             self.set_state(ConnState::Failed(t(Msg::ErrQuickEmpty).into()));
-            self.field_focus = Some(Field::Quick);
             self.focused = true;
-            self.sync_focus();
+            self.set_stop(Some(Stop::Field(Field::Quick)));
             return None;
         }
         match ConnectSpec::parse(&text) {
@@ -2834,26 +3074,30 @@ mod dirty_tests {
         );
         p.set_ssh_open(false);
         // Tab · Shift+Tab(T-239): 끝에서 돌아가고 Shift+Tab은 거꾸로 — 앞으로 한 번 + 뒤로 한 번 = 제자리.
+        //   (2단계부터 한 바퀴 = 입력 칸 + 자리를 받은 컨트롤 · 입력 칸끼리의 순서는 `form_stops_keep_field_order_and_one_focus`).
         let vis = p.visible_fields();
-        p.field_focus = Some(vis[0]);
+        let stops = p.stops();
+        p.set_stop(Some(stops[0]));
         p.focus_next(true);
-        assert_eq!(p.field_focus, vis.last().copied());
+        assert_eq!(p.stop(), stops.last().copied());
         p.focus_next(false);
-        assert_eq!(p.field_focus, Some(vis[0]));
+        assert_eq!(p.stop(), Some(stops[0]));
         p.focus_next(false);
-        assert_eq!(p.field_focus, Some(vis[1]));
-        // 창의 Tab 고리(T-239 3단계): 끝(앞) 칸에서는 `Left`(포커스 그대로) · 그 밖에는 폼 안에서 옮긴다 · 들어올 때는 첫/끝 칸.
+        assert_eq!(p.stop(), Some(stops[1]));
+        // 창의 Tab 고리(T-239 3단계): 끝(앞) 정지에서는 `Left`(포커스 그대로) · 그 밖에는 폼 안에서 옮긴다 · 들어올 때는 첫/끝 정지
+        //   (2단계부터 정지 = 입력 칸 + 자리를 받은 컨트롤).
+        let stops = p.stops();
         p.focus_edge(true);
-        assert_eq!(p.field_focus, vis.last().copied());
+        assert_eq!(p.stop(), stops.last().copied());
         assert_eq!(p.tab(false), TabOut::Left);
-        assert_eq!(p.field_focus, vis.last().copied());
+        assert_eq!(p.stop(), stops.last().copied());
         assert_eq!(p.tab(true), TabOut::Stayed);
-        assert_eq!(p.field_focus, Some(vis[vis.len() - 2]));
+        assert_eq!(p.stop(), Some(stops[stops.len() - 2]));
         p.focus_edge(false);
-        assert_eq!(p.field_focus, Some(vis[0]));
+        assert_eq!(p.stop(), Some(stops[0]));
         assert_eq!(p.tab(true), TabOut::Left);
         assert_eq!(p.tab(false), TabOut::Stayed);
-        assert_eq!(p.field_focus, Some(vis[1]));
+        assert_eq!(p.stop(), Some(stops[1]));
         let mut inv = Invalidations::default();
         p.route(
             &InputEvent::Key {
@@ -3006,5 +3250,112 @@ mod tests {
         p.fill("y", &spec, Vec::new());
         assert_eq!(p.dialect.selected_value(), "oracle");
         assert_eq!(p.build_spec().expect("spec").driver, None);
+    }
+
+    /// T-239 3단계 2: 폼의 Tab 정지 = 입력 칸(종전 순서 그대로) 사이에 컨트롤이 화면 자리 순으로 · 포커스 불변식
+    /// (`field_focus` 가 있으면 켜진 컨트롤 0 · 켜진 컨트롤은 1 이하)이 한 바퀴 내내 · 마우스 누름 뒤에도 지켜진다.
+    #[test]
+    fn form_stops_keep_field_order_and_one_focus() {
+        let mut p = ConnectPanel::new(vec![Dialect::Oracle, Dialect::Sqlite]);
+        p.set_bounds(Rect::new(0, 0, 292, 700), 1.0);
+        p.set_focused(true);
+        let stops = p.stops();
+        let fields: Vec<Field> = stops
+            .iter()
+            .filter_map(|s| match s {
+                Stop::Field(f) => Some(*f),
+                Stop::Ctl(_) => None,
+            })
+            .collect();
+        assert_eq!(
+            fields,
+            p.visible_fields(),
+            "입력 칸 순서는 종전 그대로(부분열)"
+        );
+        let ctls: Vec<&str> = stops
+            .iter()
+            .filter_map(|s| match s {
+                Stop::Ctl(i) => Some(CTL_NAMES[*i]),
+                Stop::Field(_) => None,
+            })
+            .collect();
+        for want in [
+            "quickbtn", "dialect", "role", "env", "vars", "test", "connect", "save",
+        ] {
+            assert!(ctls.contains(&want), "{want} 가 정지에 없다: {ctls:?}");
+        }
+        // 화면 순: 간략 접속 버튼은 Quick 칸 바로 뒤 · 아래 버튼 셋은 맨 끝.
+        assert_eq!(stops[0], Stop::Field(Field::Quick));
+        assert_eq!(stops[1], Stop::Ctl(6));
+        let tail: Vec<Stop> = stops[stops.len() - 3..].to_vec();
+        assert!(
+            tail.iter().all(|s| matches!(s, Stop::Ctl(2..=4))),
+            "{tail:?}"
+        );
+        // 한 바퀴: 매 정지에서 불변식 · 끝에서 Left.
+        p.focus_edge(false);
+        let mut seen = vec![p.stop()];
+        while p.tab(false) == TabOut::Stayed {
+            assert!(p.focus_invariant());
+            match p.stop() {
+                Some(Stop::Ctl(_)) => {
+                    assert!(p.field_focus.is_none());
+                    assert!(p.focused_textbox().is_none());
+                    assert_eq!(p.ctl_rings(), 1);
+                }
+                Some(Stop::Field(_)) => assert_eq!(p.ctl_rings(), 0),
+                None => panic!("정지 없음"),
+            }
+            seen.push(p.stop());
+            assert!(seen.len() <= stops.len(), "끝나지 않는다");
+        }
+        assert_eq!(seen.len(), stops.len());
+        // 비밀번호 칸을 떠나 컨트롤에 서면 "가린 칸 포커스"가 아니다(창의 입력 언어 안내가 꺼지는 근거).
+        p.set_stop(Some(Stop::Field(Field::Password)));
+        assert!(p.password_focused());
+        assert_eq!(p.tab(false), TabOut::Stayed);
+        assert!(matches!(p.stop(), Some(Stop::Ctl(_))));
+        assert!(!p.password_focused());
+        // 컨트롤에서 Space = 그 체크(글자 사건으로 와도) · Enter 는 접속으로 새지 않는다.
+        let mut inv = Invalidations::default();
+        let at = p.stop();
+        let before = (
+            p.read_only.is_checked(),
+            p.save_pw.is_checked(),
+            p.no_pw.is_checked(),
+        );
+        assert!(p
+            .route(&InputEvent::Char { c: ' ', now_ms: 0 }, &mut inv)
+            .is_none());
+        let after = (
+            p.read_only.is_checked(),
+            p.save_pw.is_checked(),
+            p.no_pw.is_checked(),
+        );
+        assert_ne!(before, after, "체크가 바뀌지 않았다(정지 {at:?})");
+        assert_eq!(p.stop(), at);
+        // 마우스로 체크를 누르면 포커스는 마지막 입력 칸으로 돌아간다(링 하나).
+        p.set_stop(Some(Stop::Field(Field::User)));
+        let r = p.save_pw.bounds();
+        let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+        p.route(
+            &InputEvent::MouseDown {
+                x,
+                y,
+                shift: false,
+                primary: false,
+            },
+            &mut inv,
+        );
+        p.route(&InputEvent::MouseUp { x, y }, &mut inv);
+        assert_eq!(p.stop(), Some(Stop::Field(Field::User)));
+        assert!(p.focus_invariant());
+        assert_eq!(p.ctl_rings(), 0);
+        // 패널이 포커스를 잃으면 컨트롤 링도 꺼지고, 돌아오면 입력 칸.
+        p.set_stop(Some(Stop::Ctl(4)));
+        p.set_focused(false);
+        assert_eq!(p.ctl_rings(), 0);
+        p.set_focused(true);
+        assert!(matches!(p.stop(), Some(Stop::Field(_))));
     }
 }

@@ -153,6 +153,14 @@ impl App {
                         let n = self.import_test_action(a);
                         format!("win.click import {stop} action={n}")
                     }
+                    "conn" => {
+                        let acts = self.conn_win.test_click(stop.trim());
+                        let n = acts.len();
+                        for a in acts {
+                            self.handle_conn_win_action(a);
+                        }
+                        format!("win.click conn {stop} actions={n}")
+                    }
                     "findobj" => match self.findobj_win.test_stop_point(stop.trim()) {
                         Some((x, y)) => {
                             self.findobj_synth_click(x, y);

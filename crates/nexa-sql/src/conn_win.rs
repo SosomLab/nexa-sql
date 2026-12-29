@@ -1706,10 +1706,36 @@ impl ConnWin {
             "space" => InputEvent::Char { c: ' ', now_ms: 0 },
             "down" => k(CtlKey::Down),
             "up" => k(CtlKey::Up),
+            // Esc = 창의 Esc 갈래와 같은 순서: 폼의 콤보가 열려 있으면 그쪽이 먼저(목록만 닫힘) · 아니면 창 몫(여기서는 하지 않는다).
+            "esc" if self.panel.popup_open() => k(CtlKey::Escape),
             _ => return Vec::new(),
         };
         let mut out = Vec::new();
         self.route(ev, &mut out);
+        out
+    }
+
+    /// 자체 시험(T-239 3단계 2): 폼의 정지 하나를 클릭(창의 마우스 길 `route` 그대로 · OS 입력 아님).
+    pub(crate) fn test_click(&mut self, stop: &str) -> Vec<ConnWinAction> {
+        // 헤드리스에서는 창을 그리지 않아 폼 펼침 애니메이션이 진행되지 않는다(진행 = 그리기 시작) → 여기서 끝까지 돌리고 자리를 다시 잡는다.
+        while self.advance() {}
+        self.layout();
+        let mut out = Vec::new();
+        let Some((x, y)) = self.panel.test_stop_point(stop) else {
+            return out;
+        };
+        self.cursor = (x, y);
+        self.route(InputEvent::MouseMove { x, y }, &mut out);
+        self.route(
+            InputEvent::MouseDown {
+                x,
+                y,
+                shift: false,
+                primary: false,
+            },
+            &mut out,
+        );
+        self.route(InputEvent::MouseUp { x, y }, &mut out);
         out
     }
 
@@ -1742,11 +1768,13 @@ impl ConnWin {
         let n =
             pn + usize::from(self.filter.is_focused()) + btns.iter().filter(|(_, f)| *f).count();
         format!(
-            "focus={name} focused={n}\nstate detail={} sel={} shown={} armed={}\n",
+            "focus={name} focused={n}\nstate detail={} sel={} shown={} armed={} hidden={} {}\n",
             self.detail_open(),
             self.sel.map_or(-1, |s| s as i64),
             self.shown.len(),
             self.del_arm.is_some(),
+            self.hidden_box().is_some(),
+            self.panel.state_dump(),
         )
     }
 
