@@ -5693,15 +5693,29 @@ impl Explorer {
                     match r {
                         Ok(list) => {
                             // 컬럼 폴더의 주인(관계)만 메타에(83 §1 — 인덱스 컬럼은 `SubItems` 길).
+                            // ★ 메타 저장소는 **현재 DB** 의 것이다(T-275): 다른 DB 의 노드(SSMS 골격의 Databases 층)에서 온 컬럼을
+                            //   넣으면 현재 DB 의 같은 `스키마.이름` 표를 덮는다(완성 · 카드가 남의 컬럼을 보인다 · 다시 읽지도 않는다).
+                            //   바로 위 `Resp::Objects` 의 `is_cur` 와 같은 판정 — 트리 노드에는 그대로 붙인다.
                             let owner = match &self.full(node) {
-                                NodeKind::Object(o) => Some((o.schema.clone(), o.name.clone())),
-                                NodeKind::Sub { owner, .. } if owner.kind.is_relation() => {
-                                    Some((owner.schema.clone(), owner.name.clone()))
+                                NodeKind::Object(o) => {
+                                    Some((o.db.clone(), o.schema.clone(), o.name.clone()))
                                 }
+                                NodeKind::Sub { owner, .. } if owner.kind.is_relation() => Some((
+                                    owner.db.clone(),
+                                    owner.schema.clone(),
+                                    owner.name.clone(),
+                                )),
                                 _ => None,
                             };
-                            if let Some((s, n)) = owner {
-                                self.meta_set_columns(&s, &n, &list);
+                            if let Some((d, s, n)) = owner {
+                                let is_cur = d.is_empty()
+                                    || self
+                                        .current_db
+                                        .as_deref()
+                                        .is_some_and(|c| c.eq_ignore_ascii_case(&d));
+                                if is_cur {
+                                    self.meta_set_columns(&s, &n, &list);
+                                }
                             }
                             let depth = self.depth_of(node) + 1;
                             let kids: Vec<Node> = list
@@ -12508,6 +12522,58 @@ mod refresh_tests {
         assert!(nsql_run::meta::l3_key_hit(&a, Some("dbo"), Some("T1")));
         assert!(!nsql_run::meta::l3_key_hit(&a, Some("dbo"), Some("T")));
         assert_eq!(DetailTarget::Object(tbl("", "T1")).key(), "o:dbo.T1:Table");
+    }
+
+    /// T-275: 다른 DB 의 노드에서 펼친 컬럼은 트리에만 붙고 현재 DB 의 메타(같은 `dbo.T`)를 덮지 않는다 · 현재 DB 의
+    /// 노드 것은 들어간다(종전 = DB 를 보지 않고 넣었다).
+    #[test]
+    fn columns_of_other_db_node_do_not_overwrite_current_meta() {
+        let (mut ex, tx) = mssql_sample();
+        let col = |name: &str| ColumnInfo {
+            name: name.into(),
+            data_type: "int".into(),
+            nullable: true,
+            position: 1,
+            default: String::new(),
+        };
+        let cached = |ex: &Explorer| -> Vec<String> {
+            ex.columns_cached(Some("dbo"), "T")
+                .unwrap_or_default()
+                .into_iter()
+                .map(|c| c.name)
+                .collect()
+        };
+        ex.meta_load_objects("dbo", ObjectKind::Table, &[tbl("", "T")]);
+        ex.meta_set_columns("dbo", "T", &[col("A_COL")]);
+        assert_eq!(cached(&ex), ["A_COL"]);
+        let columns_node = |ex: &mut Explorer, db: &str| -> usize {
+            ex.set_children(0, vec![node(NodeKind::Object(tbl(db, "T")), 1)]);
+            let t = ex.nodes[0].children[0];
+            let sub = sub_of(ex, t, SubKind::Columns);
+            ex.set_children(t, vec![sub]);
+            ex.nodes[t].children[0]
+        };
+        let b = columns_node(&mut ex, "APPDB_B");
+        let _ = tx.send(Resp::Columns {
+            gen: ex.gen,
+            node: b,
+            r: Ok(vec![col("B_COL")]),
+        });
+        ex.drain();
+        assert_eq!(ex.nodes[b].children.len(), 1, "트리 노드에는 붙는다");
+        assert_eq!(
+            cached(&ex),
+            ["A_COL"],
+            "다른 DB 의 컬럼이 현재 DB 메타를 덮었다"
+        );
+        let a = columns_node(&mut ex, "appdb_a");
+        let _ = tx.send(Resp::Columns {
+            gen: ex.gen,
+            node: a,
+            r: Ok(vec![col("A_NEW")]),
+        });
+        ex.drain();
+        assert_eq!(cached(&ex), ["A_NEW"]);
     }
 
     fn dbo_cov(ex: &Explorer, kind: ObjectKind) -> Option<nsql_run::meta::Coverage> {
