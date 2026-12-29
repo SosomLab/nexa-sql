@@ -87,7 +87,7 @@ expect_eq k-cleared-offers-all "$(hv k3 act)/$(hv k3 like)" "all/k29"
 #     "u_" = `u_…` 5개만(`ux…` 는 빠짐 = `_` 가 한 글자 와일드카드로 읽히지 않음).
 #   n 서버로 못 보내는 검색어 = 잘린 목록에서도 누를 것 없음(act=none · like=-): 한글 낱말 · 구조 질의 꼴(size>1) · 한글이 섞인 낱말 둘 · 눌러도 그대로.
 #     (이 팝업의 검색 상자에는 정규식 · 대소문자 · 낱말 옵션 버튼이 없다 = 옵션 판정 대상 없음.)
-#   o 서버 읽기 실패 때 직전 목록 유지 = SQLite 로는 길 없음(읽는 중인 표를 다른 접속이 못 지움 · `conn.disconnect` 뒤에도 값 읽기는 성공) → 실서버 h 가 표 삭제로 본다.
+#   o 서버 읽기 실패 때 직전 목록 유지 = SQLite 로는 길 없음(읽는 중인 표를 다른 접속이 못 지움 · `conn.disconnect` 뒤에도 값 읽기는 성공) → 실서버 i 의 Oracle 갈래에서(표 삭제 · 아래 o).
 printf '%s\n' "CREATE TABLE wc AS SELECT id, CASE id % 100 WHEN 0 THEN 'p%' || ((id / 100) % 5) WHEN 1 THEN 'u_' || ((id / 100) % 5) WHEN 2 THEN 'ux' || ((id / 100) % 5) ELSE 'v' || (id % 300) END AS s FROM t;" | "$V1_NSQL" run -c lite --no-prompt - >/dev/null 2>&1
 printf 'SELECT id, s FROM wc ORDER BY id;\n' > "$V1_OUT/vp-wc.sql"
 cfg grid.filter_server_values_max 30
@@ -161,6 +161,21 @@ for d in oracle mssql postgres; do
     expect_eq "h-back-to-local(앞 src=$(hv h0 src))" "$(hv h src)" "local"
     if grep -qiE 'error|fail|ORA-' "$V1_OUT/vp-h-st.txt" 2>/dev/null; then v1_pass h-status-error; else v1_failmsg h-status-error "상태줄 = '$(head -c 160 "$V1_OUT/vp-h-st.txt" 2>/dev/null)' · DROP = $(grep -c 'ORA-' "$V1_OUT/vp-h-drop.txt") 오류"; fi
     expect_eq h-session-usable "$(gv h-after rows)" "1"
+    # o — 서버 목록을 받은 **뒤의** 실패(12-30): 상한 10 → 서버 읽기(capped) → "49" 를 서버로 = src=server like=49 → 다른 접속이 표를 DROP →
+    #     다른 검색어 "4" 로 서버 읽기 = 실패 → 직전 목록 그대로(src · like · 값 수 불변) + 상태줄 오류 · 패닉 0 · 이어서 다른 조회 OK.
+    cfg grid.filter_server_values_max 10
+    printf '%s\n' "CREATE TABLE ${T}H AS SELECT LEVEL AS id, MOD(LEVEL, 200) AS n, MOD(LEVEL, 50) AS c50 FROM dual CONNECT BY LEVEL <= 5000;" | "$V1_NSQL" run -c "$P" --no-prompt - >/dev/null 2>&1
+    printf 'SELECT id, n, c50 FROM %sH ORDER BY id;\n' "$T" > "$V1_OUT/vp-o.sql"
+    v1_gui o "open:$W/vp-o.sql,${C}@after:1500:run.all,${C}@after:8200:grid.funnel:2,${C}@after:8500:grid.vpick.server,${C}@after:13000:grid.vpick:49,${C}@after:13300:grid.vpick.server,${C}@after:18000:grid.vpick.dump:$W/vp-o0.txt,${C}@after:26000:grid.vpick:4,${C}@after:26300:grid.vpick.dump:$W/vp-o1.txt,${C}@after:26500:grid.vpick.server,${C}@after:31500:grid.vpick.dump:$W/vp-o2.txt,${C}@after:31600:status.dump:$W/vp-o-st.txt,${C}@after:31800:open:$W/vp-h2.sql,${C}@after:32800:run.all,${C}@after:36500:grid.dump:$W/vp-o-after.txt,$(X 37000)" 70 "$P" &
+    op=$!; for k in $(seq 1 250); do [ -s "$V1_OUT/vp-o0.txt" ] && break; sleep 0.1; done
+    printf 'DROP TABLE %sH PURGE;\n' "$T" | "$V1_NSQL" run -c "$P" --no-prompt - > "$V1_OUT/vp-o-drop.txt" 2>&1; wait $op
+    expect_not o-no-panic "$V1_OUT/o.stderr" "panicked"
+    expect_eq o-before-server-list "$(hv o0 src)/$(hv o0 like)" "server/49"
+    expect_eq o-other-word-offers-server "$(hv o1 act)" "search"
+    expect_eq "o-failed-read-keeps-previous-list(DROP 오류 $(grep -c 'ORA-' "$V1_OUT/vp-o-drop.txt"))" "$(hv o2 src)/$(hv o2 like)/$(hv o2 visible | cut -d/ -f2)" "$(hv o0 src)/$(hv o0 like)/$(hv o0 visible | cut -d/ -f2)"
+    if grep -qiE 'error|fail|ORA-' "$V1_OUT/vp-o-st.txt" 2>/dev/null; then v1_pass o-status-error; else v1_failmsg o-status-error "상태줄 = '$(head -c 160 "$V1_OUT/vp-o-st.txt" 2>/dev/null)'"; fi
+    expect_eq o-session-usable "$(gv o-after rows)" "1"
+    printf 'DROP TABLE %sH PURGE;\n' "$T" | "$V1_NSQL" run -c "$P" --no-prompt - >/dev/null 2>&1   # 장면이 중간에 죽어도 남지 않게(이미 없으면 오류뿐)
   fi
   expect_not "i$d-no-panic" "$V1_OUT/i$d.stderr" "panicked"
   expect_eq "i$d-b-server-200(상태줄 $(head -c 120 "$V1_OUT/vp-i$d-st.txt" 2>/dev/null | tr '\n' ' '))" "$(hv i$d-b src)/$(nvals i$d-b)" "server/200"
