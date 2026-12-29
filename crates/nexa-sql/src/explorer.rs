@@ -268,6 +268,58 @@ impl Default for IndexCfg {
     }
 }
 
+/// 트리 바이트 진단 한 벌(T-184 S0 · [`Explorer::tree_stat`]) — 바이트는 전부 대략(문자열 = 용량 · 할당자 머리 제외).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TreeStat {
+    /// 살아 있는(뿌리에서 닿는) 노드 수.
+    pub live: usize,
+    /// 떼어 낸(어느 `children` 에도 없는) 노드 수.
+    pub detached: usize,
+    /// 노드 배열(`size_of::<Node>() × 용량`) + `children` 배열.
+    pub node_bytes: usize,
+    /// 살아 있는 노드의 문자열 힙(주인 사본 제외).
+    pub str_live: usize,
+    /// 떼어 낸 노드의 문자열 힙(주인 사본 포함).
+    pub str_detached: usize,
+    /// 살아 있는 `Sub` 노드가 든 주인(`ObjectInfo`) 사본.
+    pub owner_copies: usize,
+    /// 소문자 라벨 사본(`lower_labels`).
+    pub lower: usize,
+}
+
+impl TreeStat {
+    pub(crate) fn add(&mut self, o: &TreeStat) {
+        self.live += o.live;
+        self.detached += o.detached;
+        self.node_bytes += o.node_bytes;
+        self.str_live += o.str_live;
+        self.str_detached += o.str_detached;
+        self.owner_copies += o.owner_copies;
+        self.lower += o.lower;
+    }
+
+    /// 트리 합(바이트).
+    pub(crate) fn total(&self) -> usize {
+        self.node_bytes + self.str_live + self.str_detached + self.owner_copies + self.lower
+    }
+
+    /// `mem.dump` 줄들.
+    pub(crate) fn dump(&self) -> String {
+        format!(
+            "Tree={}\nTreeNodes={}\nTreeNodeBytes={}\nTreeStrings={}\nTreeDetachedNodes={}\nTreeDetached={}\nTreeOwnerCopies={}\nTreeLower={}\nTreeNodeSize={}\n",
+            self.total(),
+            self.live,
+            self.node_bytes,
+            self.str_live,
+            self.detached,
+            self.str_detached,
+            self.owner_copies,
+            self.lower,
+            std::mem::size_of::<Node>(),
+        )
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Node {
     kind: NodeKind,
@@ -3959,6 +4011,71 @@ impl Explorer {
                 .map(|i| i.rgba.len())
                 .sum::<usize>();
         acc.add(Cat::Icons, icons as u64);
+    }
+
+    /// ★ 트리 바이트 진단(T-184 S0 · `mem.dump` 의 `Tree*` 줄): 노드 배열 · 문자열 힙 · 주인 사본 · 소문자 라벨 사본.
+    /// 살아 있는 노드 = 뿌리에서 `children` 으로 닿는 것 · 떼어 낸 노드 = 그 밖(자리는 남아 있다).
+    pub(crate) fn tree_stat(&self) -> TreeStat {
+        fn obj_heap(o: &ObjectInfo) -> usize {
+            o.db.capacity()
+                + o.schema.capacity()
+                + o.name.capacity()
+                + o.status.capacity()
+                + o.modified.capacity()
+                + o.extra.capacity()
+        }
+        let mut live = vec![false; self.nodes.len()];
+        let mut stack = vec![0usize];
+        while let Some(i) = stack.pop() {
+            if i < live.len() && !live[i] {
+                live[i] = true;
+                stack.extend(self.nodes[i].children.iter().copied());
+            }
+        }
+        let mut st = TreeStat {
+            node_bytes: self.nodes.capacity() * std::mem::size_of::<Node>(),
+            ..TreeStat::default()
+        };
+        for (i, n) in self.nodes.iter().enumerate() {
+            st.node_bytes += n.children.capacity() * std::mem::size_of::<usize>();
+            let (mut strs, mut owner) = match &n.kind {
+                NodeKind::Root => (0, 0),
+                NodeKind::Schema(s) | NodeKind::Database(s) => (s.capacity(), 0),
+                NodeKind::Folder { schema, .. } => (schema.capacity(), 0),
+                NodeKind::Object(o) => (obj_heap(o), 0),
+                NodeKind::Column(c) => (
+                    c.name.capacity() + c.data_type.capacity() + c.default.capacity(),
+                    0,
+                ),
+                NodeKind::Sub { owner, .. } => {
+                    (0, std::mem::size_of::<ObjectInfo>() + obj_heap(owner))
+                }
+                NodeKind::Item(it) => (
+                    it.name.capacity() + it.detail.capacity() + it.status.capacity(),
+                    0,
+                ),
+                NodeKind::Group { db, .. } => (db.as_ref().map_or(0, String::capacity), 0),
+            };
+            if let LoadState::Error(e) = &n.state {
+                strs += e.capacity();
+            }
+            if live[i] {
+                st.live += 1;
+                st.str_live += strs;
+            } else {
+                st.detached += 1;
+                st.str_detached += strs + owner;
+                owner = 0;
+            }
+            st.owner_copies += owner;
+        }
+        st.lower = self.lower_labels.capacity() * std::mem::size_of::<Option<Box<str>>>()
+            + self
+                .lower_labels
+                .iter()
+                .map(|l| l.as_ref().map_or(0, |s| s.len()))
+                .sum::<usize>();
+        st
     }
 
     /// ★ 자동 완성이 청한 **종류 하나** 적재(사용자 10-09 "ALTER TABLE 자료형 팝업에서 선택 불가"): 종전 [`Self::request_objects`]는
@@ -10073,6 +10190,11 @@ impl Explorer {
             "refresh" => {
                 self.selected = Some(i);
                 self.refresh_selected(false);
+            }
+            // 자체 시험용(T-184 S0): Shift+F5 와 같은 길(캐시를 버리고 새로) — 메뉴에는 없다.
+            "refresh_hard" => {
+                self.selected = Some(i);
+                self.refresh_selected(true);
             }
             "sizes" => {
                 if matches!(

@@ -2919,6 +2919,17 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
     }
 }
 
+impl ExplorerSet {
+    /// 트리 바이트 진단(T-184 S0) — 전 칸의 합.
+    pub(crate) fn tree_stat(&self) -> crate::explorer::TreeStat {
+        let mut st = crate::explorer::TreeStat::default();
+        for p in &self.panes {
+            st.add(&p.ex.tree_stat());
+        }
+        st
+    }
+}
+
 /// 메모리 맵 보고(docs/80): 서버 칸마다 메타·아이콘 캐시.
 impl crate::memstat::MemSource for ExplorerSet {
     fn mem_report(&self, acc: &mut crate::memstat::Acc) {

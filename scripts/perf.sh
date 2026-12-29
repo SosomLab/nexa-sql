@@ -6,7 +6,7 @@
 # 사용:
 #   scripts/perf.sh --level quick          # 크기 · 기동 · 2 MB 열기 · 10만 행(조회 구간 + 메모리 4시점) · CLI wall  (≈ 10분 + 첫 Release 빌드)
 #   scripts/perf.sh --level full           # quick + 큰 파일(6 · 20 · 65 MB) · 누수 주기 · 빌드 시간(증분 · 전체 --timings)
-#   옵션: --no-build(있는 Release lite를 그대로 쓴다) · --only <단계,…>(size,startup,scenario,palette,deco,type,longtype,memory,cli,build) ·
+#   옵션: --no-build(있는 Release lite를 그대로 쓴다) · --only <단계,…>(size,startup,scenario,palette,deco,type,longtype,memory,tree,cli,build) ·
 #         --update-baseline(이번 값으로 기준선을 쓴다) · --runs <N>(기동 반복 · 기본 quick 5 / full 10 · Windows 15) · --out <폴더> ·
 #         --lite-dir <폴더>(그 폴더의 nexa-sql · nsql · SQLite 확장을 잰다 = 프로필 변형 비교 · 빌드 안 함)
 # 원칙:
@@ -544,9 +544,34 @@ s_longtype() {
   return $rc
 }
 
+#   탐색기 트리 바이트(T-184 S0 · full 수준 · `--only tree`): SQLite 격리 DB 에 표 20,000개 → 스키마 · Tables 폴더 펼침 → 앱 안
+#   `mem.dump` 의 `Tree*` 줄(노드 배열 + 문자열 힙 · explorer.rs `tree_stat`). 바이트는 구조에서 나오는 값이라 실행마다 같다(눈금 무관).
+s_tree() {
+  local S="$DATA/tree20k.sql" P="$HOME_DIR/tree20k.sqlite" O="$OUT" f="$OUT/tree20k.txt" k b
+  [ -f "$S" ] || awk 'BEGIN { print "BEGIN;"; for (i = 0; i < 20000; i++) printf "CREATE TABLE tbl_perf_%05d (id INTEGER PRIMARY KEY, name TEXT, amount REAL);\n", i; print "COMMIT;" }' > "$S"
+  rm -f "$P"
+  "$NSQL" conn add Tree20k "sqlite:$P" -d sqlite --no-prompt >/dev/null 2>&1
+  "$NSQL" run -c Tree20k --no-prompt "$S" >/dev/null 2>&1 || { echo "tree: 표 20,000개 만들기 실패"; return 1; }
+  #   이어서 Tables 폴더를 하드 새로 고침(Shift+F5 와 같은 길 = 시험용 `refresh_hard`) 5번 → 떼어 낸 자리가 얼마나 남는가.
+  local cmd="@connected:@after:2500:explorer.expand:main,@connected:@after:5000:explorer.expand:Tables,@connected:@after:16000:mem.dump:$f" t=16500 i
+  for i in 1 2 3 4 5; do cmd="$cmd,@connected:@after:$t:explorer.select:Tables,@connected:@after:$((t + 300)):explorer.pick:refresh_hard"; t=$((t + 6000)); done
+  run_app tree20k $((t / 1000 + 8)) "$cmd,@connected:@after:$t:mem.dump:$OUT/tree20k-r5.txt" Tree20k
+  [ -f "$f" ] || { echo "tree: mem.dump 없음"; return 1; }
+  b=$(grep -m1 -E '^TreeNodes=' "$f" | cut -d= -f2); num "${b:-}" && m mem.tree20k.nodes "$b" count
+  [ "${b:-0}" -ge 20000 ] 2>/dev/null || { echo "tree: 노드 수가 모자란다(${b:-없음}) — 폴더가 펼쳐지지 않았다"; return 1; }
+  for k in Tree:tree20k_mb TreeNodeBytes:tree20k.nodes_mb TreeStrings:tree20k.strings_mb Meta:tree20k.meta_mb; do
+    b=$(grep -m1 -E "^${k%%:*}=" "$f" | cut -d= -f2)
+    num "${b:-}" && m "mem.${k##*:}" "$(awk -v b="$b" 'BEGIN{printf "%.2f", b/1048576}')" MB
+  done
+  b=$(grep -m1 -E '^Tree=' "$OUT/tree20k-r5.txt" 2>/dev/null | cut -d= -f2)
+  num "${b:-}" && m mem.tree20k_refresh5_mb "$(awk -v b="$b" 'BEGIN{printf "%.2f", b/1048576}')" MB
+  b=$(grep -m1 -E '^TreeDetachedNodes=' "$OUT/tree20k-r5.txt" 2>/dev/null | cut -d= -f2); num "${b:-}" && m mem.tree20k_refresh5.detached "$b" count
+  return 0
+}
+
 # ── 단계 실행기(verify.sh와 같은 꼴: 실패해도 끝까지 · 단계 로그 · 작업판) ───────────────────────────
 PLAN=(release drivers prep); want size && PLAN+=(size); want startup && PLAN+=(startup); want scenario && PLAN+=(scenario)
-want palette && PLAN+=(palette); want deco && PLAN+=(deco); want type && PLAN+=(type); { [ -n "$ONLY" ] && want longtype; } && PLAN+=(longtype); want memory && PLAN+=(memory); want cli && PLAN+=(cli); { [ "$LEVEL" = full ] && want build; } && PLAN+=(build)
+want palette && PLAN+=(palette); want deco && PLAN+=(deco); want type && PLAN+=(type); { [ -n "$ONLY" ] && want longtype; } && PLAN+=(longtype); want memory && PLAN+=(memory); { [ "$LEVEL" = full ] && want tree; } && PLAN+=(tree); want cli && PLAN+=(cli); { [ "$LEVEL" = full ] && want build; } && PLAN+=(build)
 printf '# perf %s · level=%s · os=%s · %s · %s%s ·%s\n\n| 단계 | 결과 | 초 |\n|---|---|---|\n' "$STAMP" "$LEVEL" "$OS" "$MODE" "$COMMIT" "$([ "$DIRTY" -gt 0 ] && echo "+dirty")" "${NOTE:- quiet}" > "$SUM"
 STEPN=0; READY=1
 step() {
@@ -626,11 +651,11 @@ fi
   #   ★ `--only`로 일부 단계만 돌려도 **그 단계에 속한 지표**는 본다(12-05 — 종전에는 `--only`면 이 검사가 통째로 꺼져,
   #   `--only build`에서 탐침이 깨진 `build.edit.i18n_add_s`가 조용히 빠졌다). 지표 → 단계 = 열쇠의 머리(`stage_of_key`).
   stage_of_key() { case "$1" in size.*) echo size;; start.*|mem.login.*|mem.conn.*) echo startup;; palette.*) echo palette;; deco.*) echo deco;; type.line2m*) echo longtype;; type.*) echo type;; open.*|mem.open*) echo scenario;;
-    mem.*|query.*) echo memory;; cli.*) echo cli;; build.*) echo build;; *) echo "";; esac; }
+    mem.tree20k*) echo tree;; mem.*|query.*) echo memory;; cli.*) echo cli;; build.*) echo build;; *) echo "";; esac; }
   if [ -f "$BASE" ]; then
     awk -F'\t' 'NR==FNR {seen[$1]=1; next} /^#/ {next} !($1 in seen) {print $1}' "$MET" "$BASE" | while read -r k; do
       if [ -n "$ONLY" ]; then st=$(stage_of_key "$k"); { [ -n "$st" ] && want "$st"; } || continue; fi
-      case "$LEVEL:$k" in quick:build.*|quick:open.6m*|quick:open.20m*|quick:open.65m*|quick:mem.open6m*|quick:mem.open20m*|quick:mem.open65m*|quick:mem.leak.*) continue;; esac
+      case "$LEVEL:$k" in quick:build.*|quick:open.6m*|quick:open.20m*|quick:open.65m*|quick:mem.open6m*|quick:mem.open20m*|quick:mem.open65m*|quick:mem.leak.*|quick:mem.tree20k*) continue;; esac
       printf '| %s | - | (기준선에 있음) | - | - | MISSING |\n' "$k"
     done
   fi

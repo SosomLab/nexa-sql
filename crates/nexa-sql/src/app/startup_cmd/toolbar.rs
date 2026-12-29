@@ -503,6 +503,8 @@ impl App {
             out.push_str(&format!(
                 "font.glyph_bytes={glyph_bytes}\nfont.adv_len={adv_len}\n"
             ));
+            // 탐색기 트리 진단(T-184 S0 · 위 분류에는 없다 = "기타"에 섞여 있다).
+            out.push_str(&self.explorer.tree_stat().dump());
             let _ = std::fs::write(path, out);
             return true;
         }
