@@ -9264,8 +9264,8 @@ impl Msg {
             Msg::ValWsAll => ["all", "전체"],
             Msg::LblWsChars => ["Whitespace glyphs", "공백 표시 글자"],
             Msg::DescWsChars => [
-                "Three characters: space, tab, line end ('_' = don't draw). Default ·→$",
-                "글자 3개: 공백 · 탭 · 줄끝('_' = 표시 안 함). 기본 ·→$",
+                "Three characters: space, tab, line end ('_' = don't draw). Default · → $",
+                "글자 3개: 공백 · 탭 · 줄끝('_' = 표시 안 함). 기본 · → $",
             ],
             Msg::LblWsColor => ["Whitespace color", "공백 표시 색"],
             Msg::DescWsColor => [
