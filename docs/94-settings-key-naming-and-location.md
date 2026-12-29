@@ -487,6 +487,16 @@
 
 명명 확인 = 기능 접두 `grid.` · 상한 = `<대상>_max`(같은 무리 `grid.filter_values_max` · `grid.filter_list_max`와 맞춤 · 6-x 규칙의 `max_<대상>`보다 무리 일관 우선) · 시간 값 없음 · 문구 = 영역 열거형 `area/grid_filter.rs`(D-581).
 
+### 6-52. 12-29 새 키 2 · 종류 변경 1(동일 출현 T-593 · DB 전환 보관 T-275 D3 · D-612 ② · [journal 12-29 §20 · §21](journal/2026-12-29.md))
+
+| 키 | 종류 | 기본 | 분류 | 뜻 |
+|---|---|---|---|---|
+| `editor.highlight_selection` | Bool → **Choice**(off · line · multiline) | multiline | Editor | 선택과 같은 글의 다른 출현 테두리 — line = 한 줄 선택만 · multiline = 여러 줄 블록까지 · 옛 값 on/true/yes/1 → multiline · false/no/0 → off(값 별칭 `VALUE_ALIASES` · 읽는 쪽에서 받는다 · 파일은 다시 쓰지 않는다) |
+| `editor.occurrence_max_chars` | Int(1~5000) | 500 | Editor(위 키에 종속 = off 면 잠김) | 선택이 이 글자 수 이하일 때만 다른 출현을 찾는다(종전 고정 200) |
+| `explorer.db_keep` | Int(0~16) | 4 | Explorer | SQL Server 에서 떠난 DB 의 객체 목록 보관 수 — 되돌아오면 바로 보이고 뒤에서 다시 읽는다 · 0 = 보관하지 않음(종전 = 비우고 다시) · 접속을 끊으면 버림 |
+
+명명 확인 = 기능 접두 `editor.` · `explorer.` · 상한 = `occurrence_max_chars`(같은 무리 `editor.occurrence_*`와 맞춤) · 개수 = `db_keep`(D-612 ② 의 이름 그대로) · 시간 값 없음 · 종류가 바뀐 키의 옛 값은 6-x "값 별칭"으로(키 이름은 그대로) · 문구 = 영역 열거형 `area/set_editor.rs` · `area/set_mssql.rs`(D-581).
+
 ### 6-3. 설정 창 규칙(구현)
 - 카드 순서 = **그룹 → 카테고리 → 접두 묶음(그 접두가 처음 등재된 자리 순) → 등재 순**(`display_order`) — 검색 결과도 같은 순.
 - 키 이름 오른쪽 **복사 버튼**(글꼴 높이 · 클릭 = 키 복사 → ✓ → `ui.copy_feedback_ms` 뒤 원복 · Shift/Ctrl(⌘)+클릭 = 보이는 설정 전부 `# 카테고리 › 라벨` + `키=값` 형식으로).
