@@ -523,6 +523,8 @@ pub(crate) struct Grid {
     filter_or: bool,
     /// 필터 오류(정규식 컴파일 실패 등 · 1회성).
     pending_error: Option<String>,
+    /// 값 목록의 서버 읽기 실패(T-284) — 필터 실패와 다른 문구로 알린다(필터는 그대로 걸려 있다).
+    pending_values_error: Option<String>,
     /// ★ 헤더 빗금 표식 위 hover(열, 시작 ms) — 머물면 적용된 술어 툴팁(사용자 09-29 "표식 위에 올렸을 때만").
     mark_hover: Option<(usize, u64)>,
     /// 마지막 그리기에서 기록한 표식 사각형(열 원본 번호, 화면 좌표).
@@ -806,6 +808,7 @@ impl Default for Grid {
             filter_ask_pending: false,
             filter_or: false,
             pending_error: None,
+            pending_values_error: None,
             mark_hover: None,
             mark_rects: Vec::new(),
             funnel_rects: Vec::new(),
@@ -4733,7 +4736,7 @@ impl Grid {
             }
             Err(e) => {
                 self.vpick.server_failed();
-                self.pending_error = Some(e);
+                self.pending_values_error = Some(e);
             }
         }
         self.dirty = true;
@@ -6757,6 +6760,11 @@ impl Grid {
     /// 그리드가 알릴 오류(정규식 오류 등 · 1회성 · 호스트가 상태줄로).
     pub(crate) fn take_error(&mut self) -> Option<String> {
         self.pending_error.take()
+    }
+
+    /// 값 목록의 서버 읽기 실패(한 번 꺼내면 비운다).
+    pub(crate) fn take_values_error(&mut self) -> Option<String> {
+        self.pending_values_error.take()
     }
 
     /// 열 `ci`의 유형 배지(캐시 · 결과당 한 번 계산 · 표본 = 앞 200행 · 방언별 규칙).
@@ -10971,7 +10979,8 @@ mod tests {
         let _ = g.take_distinct_run();
         g.distinct_done(0, Err("boom".into()));
         assert!(g.value_pick_mut().dump().contains("src=local"));
-        assert_eq!(g.take_error().as_deref(), Some("boom"));
+        assert_eq!(g.take_values_error().as_deref(), Some("boom"));
+        assert_eq!(g.take_error(), None, "필터 오류로는 알리지 않는다");
     }
 
     /// T-284 검색어 서버 전달(103 §3-3): 서버 목록이 상한에서 잘렸을 때 검색어를 치고 안내 줄을 누르면 그 낱말들이 `LIKE`로
@@ -11055,7 +11064,7 @@ mod tests {
             h.contains("src=capped:2") && h.contains("like=p5+x%"),
             "{h}"
         );
-        assert_eq!(g.take_error().as_deref(), Some("boom"));
+        assert_eq!(g.take_values_error().as_deref(), Some("boom"));
         // 잘리지 않은 전체 목록 = 로컬 검색이 정답(누를 것 없음) · 잘리지 않은 좁힌 목록은 더 좁히는 검색어까지.
         g.value_pick_mut().set_search("");
         assert!(g.value_pick_read_server());

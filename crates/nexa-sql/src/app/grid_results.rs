@@ -98,6 +98,13 @@ impl App {
                 self.redraw();
             }
         }
+        // 값 목록의 서버 읽기 실패 = 필터 실패와 다른 문구(필터는 그대로 · 팝업은 직전 목록 유지 · T-284).
+        if let Some(e) = self.grid.take_values_error() {
+            self.sess.status = tf(nsql_i18n::area::GridFilterMsg::StValuesError.into(), &[&e]);
+            self.log_win
+                .push(LogEntry::new(LogKind::Error, self.sess.status.clone()));
+            self.redraw();
+        }
         if let Some(e) = self.grid.take_error() {
             self.sess.status = tf(Msg::StFilterError, &[&e]);
             self.log_win

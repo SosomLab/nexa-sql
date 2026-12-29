@@ -33,6 +33,10 @@ crate::area_msgs! {
             "Not all values are listed - click to search the server for this text",
             "값이 전부가 아닙니다 - 누르면 이 글로 서버에서 찾습니다"
         ],
+        StValuesError => [
+            "Could not read values from the server: {0}",
+            "서버에서 값을 읽지 못했습니다: {0}"
+        ],
         VpickReadAll => [
             "Values matching an earlier search - click to read all from the server",
             "앞선 검색어로 읽은 값 - 누르면 서버에서 전부 읽습니다"

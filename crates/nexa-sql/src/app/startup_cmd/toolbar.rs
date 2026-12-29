@@ -431,6 +431,14 @@ impl App {
             if let Some(ids) = list_open {
                 out.push_str(&format!("tab.list.menu={}\n", ids.join(",")));
             }
+            // T-135: 동시 편집 중일 때만 한 줄 — 배치와 칸마다 `탭 인덱스:x,y,w,h`(줄 수 판정 불변).
+            if let Some((layout, panes)) = self.editors.split_state() {
+                let cells: Vec<String> = panes
+                    .iter()
+                    .map(|(i, r)| format!("{i}:{},{},{},{}", r.x, r.y, r.w, r.h))
+                    .collect();
+                out.push_str(&format!("split={layout} {}\n", cells.join(" ")));
+            }
             let _ = std::fs::write(path, out);
             return true;
         }

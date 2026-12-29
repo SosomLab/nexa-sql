@@ -3015,6 +3015,25 @@ impl Editors {
         self.body
     }
 
+    /// 자체 시험(`tabs.dump`)용: 동시 편집 중이면 (배치 이름, 칸마다 (탭 인덱스, 영역)) — 단일이면 None.
+    pub(crate) fn split_state(&self) -> Option<(&'static str, Vec<(usize, Rect)>)> {
+        if !self.is_split() {
+            return None;
+        }
+        let name = match self.split_layout {
+            SplitLayout::Columns => "columns",
+            SplitLayout::Rows => "rows",
+            SplitLayout::Grid => "grid",
+        };
+        Some((
+            name,
+            self.split
+                .iter()
+                .filter_map(|&i| self.bufs.get(i).map(|tb| (i, tb.bounds())))
+                .collect(),
+        ))
+    }
+
     /// 동시 편집 중인가(칸 2개 이상).
     pub(crate) fn is_split(&self) -> bool {
         self.split.len() >= 2
