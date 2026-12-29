@@ -124,8 +124,8 @@ Select a cell and choose right-click ▸ **View value** (or open the value windo
 |---|---|---|
 | Text (CLOB · TEXT · long strings) | Text (editable in place if the cell is editable) | **Apply to cell** (saving is ✓ Apply) · load from a file · save to a file · copy |
 | Binary (BLOB · BYTEA · varbinary) | Hex (hex dump) / Image (PNG · BMP · GIF preview) | Load from a file (the file goes into the cell as is · label `<file · n bytes>`) · save to a file (the bytes as they are) |
-| JPEG (baseline) | Preview (grayscale · YCbCr · subsampling · restart intervals) | Progressive JPEG shows a notice only |
-| Progressive JPEG/WebP | The format is recognized but there is no preview | Save to a file and view it there |
+| JPEG (baseline · progressive) | Preview (grayscale · YCbCr · subsampling · restart intervals) | CMYK · lossless · arithmetic-coded JPEG show a notice only |
+| WebP | The format is recognized but there is no preview | Save to a file and view it there |
 
 Values above the limit `grid.lob_view_max_mb` (16) are not decoded; only the first part is shown in hex. With `grid.lob_image_preview` off, binary values are always shown in hex. Text longer than 4,000 characters and binary values are bound as CLOB/BLOB types when saved (to avoid the Oracle VARCHAR2 4000 and SQL Server NVARCHAR(4000) limits).
 

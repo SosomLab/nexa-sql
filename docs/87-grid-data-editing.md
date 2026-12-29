@@ -137,7 +137,7 @@
 | 호스트 | `FilePurpose::CellValue` — 저장 = `value_bytes()`(이진 그대로 · 글은 UTF-8) · 열기 = `cell_load_file`(이진 열/UTF-8 아님 = 바이트 · 아니면 글) → 그리드 + 창 둘 다 갱신 | 설정 `grid.lob_view_max_mb`(16) · `grid.lob_image_preview`(on) · 기동 명령 `cellview.open:<행>;<열>` · `cellview.mode:` · `cellview.dump:` · `cellview.save:` · `grid.edit.load:<행>;<열>;<파일>` |
 | 시험 | nexa-gfx 디코더 10(inflate 4 · image 6) · grid `blob_cell_binds_bytes_and_text_replaces_it` · gridedit_sql `datetime_bind_type_by_dialect` · **E2E ⑩**(PNG 값 창 `mode=Image kind=PNG 3x2` · 저장 = 원본 동일 · Hex 전환 · BMP 파일 넣기 → 서버 BLOB 70 bytes `424D` · 5,000자 글 → 서버 5000) | 페치 규칙의 "잘라 온 LOB 재조회"는 우리 드라이버가 본문 전체를 가져와 해당 없음(상한은 창 표시에만) |
 
-남음 = 프로그레시브 JPEG(기저는 §242 자체 디코더 ✅ · Adam7 ✅) · CLOB 편집 상자의 큰 파일 모드(59) · 이미지 확대/축소·저장 형식 변환.
+남음 = CLOB 편집 상자의 큰 파일 모드(59) · 이미지 확대/축소·저장 형식 변환. ✅ 프로그레시브 JPEG(12-30 · T-237 · nexa-ui 12cb870 · nexa-sql 879599f8 — SOF2 를 거절하지 않고 푼다 = 스캔 여러 번을 계수 버퍼에 쌓아 끝에 IDCT · DC 첫/정제 · AC 첫/정제 · EOB 런 · 비인터리브 스캔 · DRI · 기저 경로는 그대로 · 시험 = 같은 그림의 기저/프로그레시브 쌍 다섯이 픽셀 단위로 같음 · 장면 `cellview-jpeg`) · 기저는 §242 자체 디코더 ✅ · Adam7 ✅.
 
 ### 5-2. 값 보기 바로 열기 = Shift+Enter · Shift+더블클릭(10-12 · 사용자 결정 · 121차)
 
