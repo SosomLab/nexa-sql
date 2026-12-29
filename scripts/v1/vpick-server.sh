@@ -81,6 +81,38 @@ expect_eq k-capped-first "$(hv k0 src)/$(hv k0 like)" "capped:20/-"
 expect_eq k-search-offers-server "$(hv k1 act)" "search"
 expect_eq k-pushed-search "$(hv k2 src)/$(hv k2 like)/$(hv k2 act)/$(nvals k2)/$(vals k2 | grep -vc 'k29')" "server/k29/none/$DK/0"
 expect_eq k-cleared-offers-all "$(hv k3 act)/$(hv k3 like)" "all/k29"
+# l · m · n — T-284 "확인하지 못한 것" 메우기(12-30). 상한 30 · 글 열 · 누를 때만 서버로.
+#   l 낱말 둘(공백 = AND): "k2 9" → act=search → 누름 = like=k2+9 · 값 수 = 서버 COUNT(두 LIKE 의 AND) · 값마다 두 낱말을 모두 포함.
+#   m 와일드카드 글자: 표 wc(값에 `%` 든 것 5 · `_` 든 것 5 · 그 자리에 x 인 것 5 · 나머지 v…) → "%" = `%` 를 글자 그대로 포함하는 5개만(전부가 아님) ·
+#     "u_" = `u_…` 5개만(`ux…` 는 빠짐 = `_` 가 한 글자 와일드카드로 읽히지 않음).
+#   n 서버로 못 보내는 검색어 = 잘린 목록에서도 누를 것 없음(act=none · like=-): 한글 낱말 · 구조 질의 꼴(size>1) · 한글이 섞인 낱말 둘 · 눌러도 그대로.
+#     (이 팝업의 검색 상자에는 정규식 · 대소문자 · 낱말 옵션 버튼이 없다 = 옵션 판정 대상 없음.)
+#   o 서버 읽기 실패 때 직전 목록 유지 = SQLite 로는 길 없음(읽는 중인 표를 다른 접속이 못 지움 · `conn.disconnect` 뒤에도 값 읽기는 성공) → 실서버 h 가 표 삭제로 본다.
+printf '%s\n' "CREATE TABLE wc AS SELECT id, CASE id % 100 WHEN 0 THEN 'p%' || ((id / 100) % 5) WHEN 1 THEN 'u_' || ((id / 100) % 5) WHEN 2 THEN 'ux' || ((id / 100) % 5) ELSE 'v' || (id % 300) END AS s FROM t;" | "$V1_NSQL" run -c lite --no-prompt - >/dev/null 2>&1
+printf 'SELECT id, s FROM wc ORDER BY id;\n' > "$V1_OUT/vp-wc.sql"
+cfg grid.filter_server_values_max 30
+DL=$(printf 'SELECT COUNT(DISTINCT s) FROM t WHERE s LIKE \x27%%k2%%\x27 AND s LIKE \x27%%9%%\x27;\n' | cli lite)
+DP=$(printf 'SELECT COUNT(DISTINCT s) FROM wc WHERE instr(s, \x27%%\x27) > 0;\n' | cli lite)
+DU=$(printf 'SELECT COUNT(DISTINCT s) FROM wc WHERE instr(s, \x27u_\x27) > 0;\n' | cli lite)
+LP="open:$W/vp-t.sql,${C}@after:1500:run.all,${C}@after:3500:grid.funnel:2,${C}@after:3800:grid.vpick.server"
+v1_gui l "$LP,${C}@after:6000:grid.vpick:k2 9,${C}@after:6300:grid.vpick.dump:$W/vp-l1.txt,${C}@after:6500:grid.vpick.server,${C}@after:8800:grid.vpick.dump:$W/vp-l2.txt,$(X 9300)" 30 lite
+expect_not l-no-panic "$V1_OUT/l.stderr" "panicked"
+expect_eq l-two-words-offer-server "$(hv l1 src)/$(hv l1 act)" "capped:30/search"
+expect_eq l-two-words-pushed-and "$(hv l2 src)/$(hv l2 like)/$(hv l2 act)/$(nvals l2)/$(vals l2 | grep -c 'k2.*9\|9.*k2')" "server/k2+9/none/$DL/$DL"
+v1_gui m "open:$W/vp-wc.sql,${C}@after:1500:run.all,${C}@after:3500:grid.funnel:1,${C}@after:3800:grid.vpick.server,${C}@after:6000:grid.vpick.dump:$W/vp-m0.txt,${C}@after:6200:grid.vpick:%,${C}@after:6500:grid.vpick.dump:$W/vp-m1.txt,${C}@after:6700:grid.vpick.server,${C}@after:9000:grid.vpick.dump:$W/vp-m2.txt,${C}@after:9200:grid.vpick:u_,${C}@after:9500:grid.vpick.dump:$W/vp-m3.txt,${C}@after:9700:grid.vpick.server,${C}@after:12000:grid.vpick.dump:$W/vp-m4.txt,$(X 12500)" 35 lite
+expect_not m-no-panic "$V1_OUT/m.stderr" "panicked"
+expect_eq m-setup-counts "$DP/$DU" "5/5"
+expect_eq m-capped-first "$(hv m0 src)/$(hv m1 act)" "capped:30/search"
+expect_eq m-percent-is-literal "$(hv m2 src)/$(hv m2 like)/$(nvals m2)/$(vals m2 | grep -c '%')" "server/%/$DP/$DP"
+expect_eq m-underscore-offers-again "$(hv m3 act)" "search"
+expect_eq m-underscore-is-literal "$(hv m4 src)/$(hv m4 like)/$(nvals m4)/$(vals m4 | grep -c 'u_')/$(vals m4 | grep -c 'ux')" "server/u_/$DU/$DU/0"
+v1_gui n "$LP,${C}@after:6000:grid.vpick:가,${C}@after:6300:grid.vpick.dump:$W/vp-n1.txt,${C}@after:6500:grid.vpick.server,${C}@after:8000:grid.vpick.dump:$W/vp-n1s.txt,${C}@after:8200:grid.vpick:size>1,${C}@after:8500:grid.vpick.dump:$W/vp-n2.txt,${C}@after:8700:grid.vpick:k1 가,${C}@after:9000:grid.vpick.dump:$W/vp-n3.txt,$(X 9500)" 30 lite
+expect_not n-no-panic "$V1_OUT/n.stderr" "panicked"
+expect_eq n-hangul-word-local-only "$(hv n1 src)/$(hv n1 act)/$(hv n1 like)" "capped:30/none/-"
+expect_eq n-press-does-nothing "$(hv n1s src)/$(hv n1s act)/$(hv n1s like)" "capped:30/none/-"
+expect_eq n-structured-query-local-only "$(hv n2 act)/$(hv n2 like)" "none/-"
+expect_eq n-mixed-hangul-word-local-only "$(hv n3 act)/$(hv n3 like)" "none/-"
+cfg grid.filter_server_values_max 1000
 # j — 큰 결과의 값 목록은 시간 예산만큼씩 이어 만든다(T-284 ②③ · 설정 grid.filter_values_budget_ms · 12-29): 20만 행 · 전부 다른 값 · 예산 1 ms →
 #     여는 바로 그 순간 = `built=n/N`(n < N) · 잠시 뒤 = `built=done` 이고 값 수 = 서버가 센 고유 수(한 번에 만든 것과 같다) · 검색도 다 만든 목록에서.
 printf '%s\n' "CREATE TABLE big AS WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r WHERE i < 200000) SELECT i AS id, 'name_' || printf('%011d', i) AS s FROM r;" | "$V1_NSQL" run -c lite --no-prompt - >/dev/null 2>&1
