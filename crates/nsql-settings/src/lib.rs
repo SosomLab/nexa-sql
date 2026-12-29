@@ -732,6 +732,15 @@ const INDENT_RULES_OPTS: &[(&str, Msg)] = &[
     ("none", Msg::ValIndentNone),
 ];
 
+/// 동시 편집 칸 배치(T-135): 열(종전) · 행(위아래) · 격자(두 행).
+const SPLIT_LAYOUT_OPTS: &[(&str, Msg)] = &[
+    (
+        "columns",
+        nsql_i18n::area::SetEditorMsg::ValSplitColumns.msg(),
+    ),
+    ("rows", nsql_i18n::area::SetEditorMsg::ValSplitRows.msg()),
+    ("grid", nsql_i18n::area::SetEditorMsg::ValSplitGrid.msg()),
+];
 /// 동일 출현 강조의 범위(T-593): 끔 · 한 줄 선택만 · 여러 줄 선택까지.
 const HL_SEL_OPTS: &[(&str, Msg)] = &[
     ("off", nsql_i18n::area::SetEditorMsg::ValHlOff.msg()),
@@ -4053,6 +4062,15 @@ pub const REGISTRY: &[Entry] = &[
         desc: Msg::DescEditorSplitMax,
         kind: SettingKind::Int { min: 1, max: 4 },
         default: "3",
+    },
+    // ★ T-135: 동시 편집 칸을 놓는 방식 — 기본 = 열(종전 동작 그대로).
+    Entry {
+        key: "editor.split_layout",
+        cat: Msg::CatEditor,
+        label: nsql_i18n::area::SetEditorMsg::LblSplitLayout.msg(),
+        desc: nsql_i18n::area::SetEditorMsg::DescSplitLayout.msg(),
+        kind: SettingKind::Choice(SPLIT_LAYOUT_OPTS),
+        default: "columns",
     },
     Entry {
         key: "editor.minimap_width",

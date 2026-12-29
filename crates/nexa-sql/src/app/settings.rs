@@ -288,6 +288,11 @@ impl App {
             .set_minimap_git(self.settings.flag("editor.minimap_git"));
         self.editors
             .set_split_max(self.settings.int("editor.split_max"));
+        self.editors.set_split_layout(
+            self.settings
+                .get("editor.split_layout")
+                .unwrap_or("columns"),
+        );
         let (color, alpha) = color_alpha_setting(&self.settings, "editor.minimap_box_color");
         self.editors
             .set_minimap_box(color, alpha, self.settings.flag("editor.minimap_border"));
@@ -1074,6 +1079,7 @@ impl App {
             }
             "editor.minimap"
             | "editor.split_max"
+            | "editor.split_layout"
             | "editor.minimap_width"
             | "editor.minimap_min_cols"
             | "editor.minimap_scale"

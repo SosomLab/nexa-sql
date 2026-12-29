@@ -154,6 +154,8 @@ pub(crate) struct Editors {
     /// 미니맵만 끈다. 탭 바에서 Shift = 연속 · Ctrl(⌘) = 개별 · 수식키 없는 클릭 = 그 탭 단일 모드. 상한 `editor.split_max`.
     split: Vec<usize>,
     split_max: usize,
+    /// ★ T-135: 칸을 놓는 방식(`editor.split_layout` · 기본 = 열).
+    split_layout: SplitLayout,
     /// 본문 전체 영역(탭 줄·띠 아래) — 동시 편집 때 칸들의 합집합.
     body: Rect,
     /// ★ 본문 오른쪽 예약 폭(AI 분할 창 · 사용자 11-11 "탭 안쪽 우측") — 탭 줄은 전체 폭 · 본문만 그만큼 좁다.
@@ -393,6 +395,7 @@ impl Editors {
             top_inset: 0,
             split: Vec::new(),
             split_max: 3,
+            split_layout: SplitLayout::Columns,
             body: Rect::new(0, 0, 0, 0),
             side_reserve: 0,
             view_tabs: std::collections::HashMap::new(),
@@ -2991,7 +2994,7 @@ impl Editors {
         let gap = (self.scale.round() as i32).max(1);
         for (i, tb) in self.bufs.iter_mut().enumerate() {
             let r = match split.iter().position(|&s| s == i) {
-                Some(k) if n >= 2 => split_column(ed, k, n, gap),
+                Some(k) if n >= 2 => split_cell(ed, k, n, gap, self.split_layout),
                 _ => ed,
             };
             tb.set_bounds(r, inv);
@@ -3015,6 +3018,16 @@ impl Editors {
     /// 동시 편집 중인가(칸 2개 이상).
     pub(crate) fn is_split(&self) -> bool {
         self.split.len() >= 2
+    }
+
+    /// 칸 배치(`editor.split_layout` = columns | rows | grid · 모르는 값 = 열) — 바뀌면 다시 배치.
+    pub(crate) fn set_split_layout(&mut self, v: &str) {
+        let l = SplitLayout::parse(v);
+        if self.split_layout != l {
+            self.split_layout = l;
+            let mut inv = Invalidations::default();
+            self.layout(&mut inv);
+        }
     }
 
     pub(crate) fn set_split_max(&mut self, n: i64) {
@@ -3088,12 +3101,16 @@ impl Editors {
         let body = self.body;
         let gap = (self.scale.round() as i32).max(1);
         let idxs = self.split.clone();
-        for (k, &i) in idxs.iter().enumerate() {
+        for &i in &idxs {
             if let Some(tb) = self.bufs.get_mut(i) {
                 tb.paint(dc, th);
-                if k + 1 < idxs.len() {
-                    let r = tb.bounds();
-                    dc.fill_rect(Rect::new(r.right(), body.y, gap, body.h), th.border);
+                // 칸 사이 구분선: 본문 안쪽에 있는 오른쪽 · 아래쪽 가장자리에만(배치 방식과 무관 · T-135).
+                let r = tb.bounds();
+                if r.right() < body.right() {
+                    dc.fill_rect(Rect::new(r.right(), r.y, gap, r.h), th.border);
+                }
+                if r.y + r.h < body.y + body.h {
+                    dc.fill_rect(Rect::new(r.x, r.y + r.h, r.w + gap, gap), th.border);
                 }
             }
         }
@@ -4042,6 +4059,58 @@ mod load_tab_tests {
     }
 }
 
+/// 동시 편집 칸을 놓는 방식(T-135 · `editor.split_layout`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SplitLayout {
+    /// 열 — 좌우로 나란히(종전).
+    Columns,
+    /// 행 — 위에서 아래로.
+    Rows,
+    /// 격자 — 두 행(앞 절반이 윗줄 · 나머지가 아랫줄 · 줄마다 폭을 고르게).
+    Grid,
+}
+
+impl SplitLayout {
+    fn parse(v: &str) -> Self {
+        match v {
+            "rows" => SplitLayout::Rows,
+            "grid" => SplitLayout::Grid,
+            _ => SplitLayout::Columns,
+        }
+    }
+}
+
+/// 동시 편집 칸 `k`(0..n)의 영역(순수) — 배치 방식에 따라 [`split_column`] · [`split_row`]를 조합한다.
+/// 격자 = 윗줄 `ceil(n/2)` 칸 · 아랫줄 나머지(n = 2 → 위아래 · 3 → 위 둘 + 아래 하나(전체 폭) · 4 → 2×2).
+fn split_cell(body: Rect, k: usize, n: usize, gap: i32, layout: SplitLayout) -> Rect {
+    match layout {
+        SplitLayout::Columns => split_column(body, k, n, gap),
+        SplitLayout::Rows => split_row(body, k, n, gap),
+        SplitLayout::Grid => {
+            if n < 2 {
+                return body;
+            }
+            let top = n.div_ceil(2);
+            let (row, col, cols) = if k < top {
+                (0, k, top)
+            } else {
+                (1, k - top, n - top)
+            };
+            split_column(split_row(body, row, 2, gap), col, cols, gap)
+        }
+    }
+}
+
+/// 칸 `k`(0..n)의 영역 — 높이를 n등분(마지막 칸이 나머지) · 칸 사이 `gap` px 구분선.
+fn split_row(body: Rect, k: usize, n: usize, gap: i32) -> Rect {
+    let n = n.max(1) as i32;
+    let k = k as i32;
+    let h = (body.h - gap * (n - 1)) / n;
+    let y = body.y + k * (h + gap);
+    let height = if k == n - 1 { body.y + body.h - y } else { h };
+    Rect::new(body.x, y, body.w, height.max(0))
+}
+
 /// 동시 편집 칸 `k`(0..n)의 영역 — 폭을 n등분(마지막 칸이 나머지) · 칸 사이 `gap` px 구분선.
 fn split_column(body: Rect, k: usize, n: usize, gap: i32) -> Rect {
     let n = n.max(1) as i32;
@@ -4292,6 +4361,73 @@ mod split_tests {
         let warn2 = nexa_ctl::Color(0xC80000);
         ed.set_tab_line_colors([Some(warn2), Some(accent), Some(dim)]);
         assert_eq!(ed.tabs.tab_color(base), Some(warn2));
+    }
+
+    /// T-135 칸 배치: 어느 방식이든 칸들이 서로 겹치지 않고 · 본문 안에 있고 · 넓이의 합 + 구분선 = 본문(빈 구멍 0) ·
+    /// 열 = 종전 함수와 같다 · 행 = 전체 폭 · 격자 = n 2 → 위아래 · 3 → 위 둘 + 아래 전체 폭 · 4 → 2×2.
+    #[test]
+    fn split_cell_layouts_tile_the_body() {
+        let body = Rect::new(10, 20, 1003, 701);
+        let gap = 2;
+        for layout in [SplitLayout::Columns, SplitLayout::Rows, SplitLayout::Grid] {
+            for n in 2..=4usize {
+                let cells: Vec<Rect> = (0..n)
+                    .map(|k| split_cell(body, k, n, gap, layout))
+                    .collect();
+                for (a, ra) in cells.iter().enumerate() {
+                    assert!(ra.w > 0 && ra.h > 0, "{layout:?} {n} {a}");
+                    assert!(
+                        ra.x >= body.x
+                            && ra.y >= body.y
+                            && ra.right() <= body.right()
+                            && ra.y + ra.h <= body.y + body.h,
+                        "{layout:?} {n} {a}: 본문 밖"
+                    );
+                    for rb in cells.iter().skip(a + 1) {
+                        let apart = ra.right() + gap <= rb.x
+                            || rb.right() + gap <= ra.x
+                            || ra.y + ra.h + gap <= rb.y
+                            || rb.y + rb.h + gap <= ra.y;
+                        assert!(apart, "{layout:?} {n}: 칸이 겹치거나 구분선 자리가 없다");
+                    }
+                }
+                // 구분선 넓이 = 그리기 규칙과 같게(안쪽 오른쪽 가장자리 · 안쪽 아래 가장자리(+ 모서리)).
+                let mut area: i64 = 0;
+                for r in &cells {
+                    area += i64::from(r.w) * i64::from(r.h);
+                    if r.right() < body.right() {
+                        area += i64::from(gap) * i64::from(r.h);
+                    }
+                    if r.y + r.h < body.y + body.h {
+                        let w = (r.w + gap).min(body.right() - r.x);
+                        area += i64::from(w) * i64::from(gap);
+                    }
+                }
+                assert_eq!(
+                    area,
+                    i64::from(body.w) * i64::from(body.h),
+                    "{layout:?} {n}: 빈 구멍이나 겹침"
+                );
+            }
+        }
+        for n in 2..=4 {
+            for k in 0..n {
+                assert_eq!(
+                    split_cell(body, k, n, gap, SplitLayout::Columns),
+                    split_column(body, k, n, gap)
+                );
+                assert_eq!(split_cell(body, k, n, gap, SplitLayout::Rows).w, body.w);
+            }
+        }
+        let g = |k, n| split_cell(body, k, n, gap, SplitLayout::Grid);
+        assert_eq!(g(0, 2).w, body.w);
+        assert!(g(1, 2).y > g(0, 2).y, "둘 = 위아래");
+        assert_eq!((g(0, 3).y, g(1, 3).y), (body.y, body.y));
+        assert_eq!(g(2, 3).w, body.w, "셋째 = 아랫줄 전체 폭");
+        assert_eq!((g(2, 4).x, g(3, 4).y), (g(0, 4).x, g(2, 4).y), "넷 = 2×2");
+        assert_eq!(SplitLayout::parse("rows"), SplitLayout::Rows);
+        assert_eq!(SplitLayout::parse("grid"), SplitLayout::Grid);
+        assert_eq!(SplitLayout::parse("?"), SplitLayout::Columns);
     }
 
     /// MC/DC — 수식키 없음 · Ctrl 추가/제거/상한/활성 제거 · Shift 앞·뒤·상한 · 범위 밖.
