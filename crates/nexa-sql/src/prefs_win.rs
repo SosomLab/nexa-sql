@@ -2571,12 +2571,12 @@ impl PrefsWin {
                 y += ch + gap;
             }
             self.content_h = y + self.scroll - list.y;
-            // ★ T-278(10-30): `prefs.goto:<키>` — 배치가 끝나 좌표를 아는 지금 그 카드를 목록 맨 위로(숨긴 카드면 무시) · 다음 그리기 요청.
+            // ★ T-278(10-30): `prefs.goto:<키>` — 배치가 끝나 좌표를 아는 지금 그 카드를 목록 맨 위로(카드가 없으면 무시) · 다음 그리기 요청. 화면 밖 카드는 위에서 높이를 0 으로 적지만 y 는 그대로라 높이로 거르지 않는다(12-30 · 거르면 첫 화면 밖의 카드로 가지 못했다).
             if let Some(k) = self.pending_focus.take() {
                 if let Some(top) = self
                     .cards
                     .iter()
-                    .find(|c| c.entry.key == k && c.rect.h > 0)
+                    .find(|c| c.entry.key == k)
                     .map(|c| c.rect.y)
                 {
                     // 메서드 호출은 그리기 중 빌린 `surface`와 겹치므로 필드로 직접(클램프 = `clamp_scroll`과 같은 식).
