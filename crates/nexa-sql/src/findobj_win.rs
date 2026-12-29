@@ -178,6 +178,46 @@ enum Focus {
     List,
     /// 미리보기 줄 목록(10-16 · 키보드 ↑/↓ = 미리보기 줄 · Enter = 정식 열기).
     Preview,
+    // ── 입력 칸 · 목록이 아닌 Tab 정지(T-239 3단계 · 12-29) — 버튼 · 서버 콤보 · 체크 · 체크 묶음(정지 하나 + ←→) · 스위치.
+    Run,
+    Server,
+    AllDbs,
+    Targets,
+    Kinds,
+    Whats,
+    PreviewSw,
+    Open,
+    Reveal,
+    Close,
+}
+
+impl Focus {
+    /// Tab 한 바퀴 = **화면 자리 순**(위 → 아래 · 같은 줄은 왼쪽 → 오른쪽). 옛 순서 Query → Schema → Filter → List → Preview 는 그 안에 그대로.
+    const ORDER: [Focus; 15] = [
+        Focus::Query,
+        Focus::Run,
+        Focus::Server,
+        Focus::AllDbs,
+        Focus::Schema,
+        Focus::Targets,
+        Focus::Kinds,
+        Focus::Filter,
+        Focus::Whats,
+        Focus::List,
+        Focus::PreviewSw,
+        Focus::Preview,
+        Focus::Open,
+        Focus::Reveal,
+        Focus::Close,
+    ];
+
+    /// 입력 칸 · 목록이 아닌 정지인가(Enter/Space 가 그 컨트롤의 동작).
+    fn is_ctl(self) -> bool {
+        !matches!(
+            self,
+            Focus::Query | Focus::Schema | Focus::Filter | Focus::List | Focus::Preview
+        )
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -266,6 +306,14 @@ pub(crate) struct FindObjWin {
     list_rect: Rect,
     row_h: i32,
     focus: Focus,
+    /// 마지막 입력 칸 · 목록 포커스 — 마우스 뒤에는 입력 칸 아닌 정지의 포커스를 걷고 여기로 돌아온다(T-239 R7).
+    last_box: Focus,
+    /// 체크 묶음(대상 · 종류 · 일치)의 커서(묶음 = 정지 하나 · ←→ 로 옮긴다).
+    grp_cur: [usize; 3],
+    /// 서버 목록을 마우스로 열었다(닫히면 `last_box` 로 · 키보드로 연 것은 서버 정지에 남는다).
+    server_by_mouse: bool,
+    /// 자체 시험(`win.key:` · `win.click:`)이 돌려받은 마지막 동작 이름.
+    test_note: &'static str,
     last_click: Option<(usize, Instant)>,
     // 미리보기
     split: f32,
@@ -392,6 +440,10 @@ impl FindObjWin {
             list_rect: Rect::default(),
             row_h: 0,
             focus: Focus::Query,
+            last_box: Focus::Query,
+            grp_cur: [0; 3],
+            server_by_mouse: false,
+            test_note: "-",
             last_click: None,
             split: 0.6,
             splitter: Splitter::new(SplitAxis::Horizontal),
@@ -1333,9 +1385,218 @@ impl FindObjWin {
 
     fn own_focus(&mut self, f: Focus) {
         self.focus = f;
+        if !f.is_ctl() {
+            self.last_box = f;
+        }
         self.qbar.set_focused(f == Focus::Query);
         self.schema.set_focused(f == Focus::Schema);
         self.filter.set_focused(f == Focus::Filter);
+        // 입력 칸 아닌 정지 — 포커스 링은 창에 하나(묶음은 커서 체크 하나에만).
+        self.run_btn.set_focused(f == Focus::Run);
+        self.open_btn.set_focused(f == Focus::Open);
+        self.reveal_btn.set_focused(f == Focus::Reveal);
+        self.close_btn.set_focused(f == Focus::Close);
+        self.all_dbs.set_focused(f == Focus::AllDbs);
+        self.preview_sw.set_focused(f == Focus::PreviewSw);
+        let cur = self.grp_cur;
+        for (g, (grp, which)) in [
+            (&mut self.targets, Focus::Targets),
+            (&mut self.kinds, Focus::Kinds),
+            (&mut self.whats, Focus::Whats),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (i, cb) in grp.iter_mut().enumerate() {
+                cb.set_focused(f == which && i == cur[g]);
+            }
+        }
+        if f != Focus::Server && self.server.is_open() {
+            let mut inv = Invalidations::default();
+            self.server.close(&mut inv);
+            self.server.take_changed();
+        }
+        self.server.set_focused(f == Focus::Server);
+        if f != Focus::Server {
+            self.server_by_mouse = false;
+        }
+    }
+
+    /// 지금 Tab 으로 갈 수 있는 정지인가 — 입력 칸 · 목록은 늘(종전 그대로) · 미리보기는 줄이 있을 때 · 그 밖은 보이고 활성일 때.
+    fn stop_live(&self, f: Focus) -> bool {
+        use crate::winhost::TabStop;
+        let any = |g: &[Checkbox]| g.iter().any(|c| c.tab_live());
+        match f {
+            Focus::Query | Focus::Schema | Focus::Filter | Focus::List => true,
+            Focus::Preview => !self.pre_lines.is_empty(),
+            Focus::Run => self.run_btn.tab_live(),
+            Focus::Server => self.server.tab_live(),
+            Focus::AllDbs => self.all_dbs.tab_live(),
+            Focus::Targets => any(&self.targets),
+            Focus::Kinds => any(&self.kinds),
+            Focus::Whats => any(&self.whats),
+            Focus::PreviewSw => self.preview_sw.tab_live(),
+            Focus::Open => self.open_btn.tab_live(),
+            Focus::Reveal => self.reveal_btn.tab_live(),
+            Focus::Close => self.close_btn.tab_live(),
+        }
+    }
+
+    /// 마우스 뒤 정리(T-239 R7) — 입력 칸 아닌 정지에 있던 포커스는 마지막 입력 칸 · 목록으로(마우스로 연 서버 목록이 열려 있는 동안만 예외).
+    fn mouse_sweep(&mut self) {
+        let keep = self.focus == Focus::Server && self.server.is_open();
+        let f = if self.focus.is_ctl() && !keep {
+            self.last_box
+        } else {
+            self.focus
+        };
+        self.own_focus(f);
+        if keep {
+            self.server_by_mouse = true;
+        }
+    }
+
+    /// 묶음 번호(대상 0 · 종류 1 · 일치 2).
+    fn group_of(f: Focus) -> Option<usize> {
+        match f {
+            Focus::Targets => Some(0),
+            Focus::Kinds => Some(1),
+            Focus::Whats => Some(2),
+            _ => None,
+        }
+    }
+
+    /// 버튼이 눌린 뒤의 동작 — **마우스 · 키 공용**(T-239 R6). 번호 = `buttons()` 차례(검색/중지 · 편집기에서 열기 · 탐색기에서 보기 · 닫기).
+    fn clicked_action(&mut self, clicked: Option<usize>) -> Option<FoAction> {
+        match clicked {
+            Some(0) => Some(if self.running {
+                self.stop()
+            } else {
+                self.start()
+            }),
+            Some(1) => {
+                // [편집기에서 열기] = 정식 탭 · 선택한 미리보기 줄로 · 없으면 1행(사용자 10-16).
+                let i = self.sel_row()?;
+                let line = self
+                    .pre_sel
+                    .and_then(|k| self.pre_lines.get(k))
+                    .and_then(|l| l.no)
+                    .unwrap_or(1);
+                Some(self.activate(i, line))
+            }
+            Some(2) => {
+                let i = self.sel_row()?;
+                let member = self.sel_member();
+                let r = &self.rows[i];
+                Some(FoAction::Reveal {
+                    server: r.server.clone(),
+                    obj: r.obj(),
+                    member,
+                })
+            }
+            Some(3) => Some(self.close_requested()),
+            _ => None,
+        }
+    }
+
+    /// 입력 칸 아닌 정지(또는 열린 서버 목록)가 받는 키(T-239 R3 · R4 · R5) — 받았으면 `Some(동작)` · 아니면 `None`(종전 처리로).
+    /// Esc = 열린 서버 목록만 닫는다(Esc 사슬의 맨 앞) · 버튼 · 체크 · 스위치 = Enter/Space · 묶음 = ←→(↑↓) 로 커서 · Enter/Space 로 토글 ·
+    /// 서버 = Enter/Space/↓ 로 열고 열린 동안 ↑↓ · Enter/Space(토글).
+    fn stop_key(&mut self, key: nexa_ctl::Key) -> Option<FoAction> {
+        use nexa_ctl::Key as K;
+        let mut inv = Invalidations::default();
+        let ke = InputEvent::Key {
+            key,
+            shift: false,
+            primary: false,
+        };
+        if self.server.is_open() {
+            if !matches!(key, K::Escape | K::Enter | K::Space | K::Up | K::Down) {
+                return None;
+            }
+            self.server.set_focused(true);
+            self.server.on_event(&ke, &mut inv);
+            self.server.take_changed();
+            if !self.server.is_open() && self.server_by_mouse {
+                self.own_focus(self.last_box);
+            } else if self.focus != Focus::Server {
+                self.server.set_focused(false);
+            }
+            self.redraw();
+            return Some(FoAction::None);
+        }
+        if !self.focus.is_ctl() {
+            return None;
+        }
+        let act = matches!(key, K::Enter | K::Space);
+        let out = match self.focus {
+            Focus::Run | Focus::Open | Focus::Reveal | Focus::Close if act => {
+                let mut clicked = None;
+                for (k, b) in self.buttons().into_iter().enumerate() {
+                    if b.is_focused() {
+                        b.on_event(&ke, &mut inv);
+                    }
+                    if b.take_clicked() {
+                        clicked = Some(k);
+                    }
+                }
+                self.clicked_action(clicked).unwrap_or(FoAction::None)
+            }
+            Focus::Server if matches!(key, K::Enter | K::Space | K::Down) => {
+                self.server.on_event(&ke, &mut inv);
+                self.server.take_changed();
+                FoAction::None
+            }
+            Focus::AllDbs if act => {
+                self.all_dbs.on_event(&ke, &mut inv);
+                let _ = self.all_dbs.take_toggled();
+                FoAction::None
+            }
+            Focus::PreviewSw if act => {
+                self.preview_sw.on_event(&ke, &mut inv);
+                match self.preview_sw.take_toggled() {
+                    Some(on) => FoAction::PreviewClick(on),
+                    None => FoAction::None,
+                }
+            }
+            f @ (Focus::Targets | Focus::Kinds | Focus::Whats) => {
+                let g = Self::group_of(f).unwrap_or(0);
+                let n = match g {
+                    0 => self.targets.len(),
+                    1 => self.kinds.len(),
+                    _ => self.whats.len(),
+                };
+                if n == 0 {
+                    return None;
+                }
+                match key {
+                    K::Left | K::Up => {
+                        self.grp_cur[g] = self.grp_cur[g].min(n - 1).saturating_sub(1)
+                    }
+                    K::Right | K::Down => self.grp_cur[g] = (self.grp_cur[g] + 1).min(n - 1),
+                    K::Enter | K::Space => {
+                        let i = self.grp_cur[g].min(n - 1);
+                        let cb = match g {
+                            0 => &mut self.targets[i],
+                            1 => &mut self.kinds[i],
+                            _ => &mut self.whats[i],
+                        };
+                        cb.set_focused(true);
+                        cb.on_event(&ke, &mut inv);
+                        let toggled = cb.take_toggled().is_some();
+                        if toggled && g == 2 {
+                            self.apply_view();
+                        }
+                    }
+                    _ => return None,
+                }
+                self.own_focus(f);
+                FoAction::None
+            }
+            _ => return None,
+        };
+        self.redraw();
+        Some(out)
     }
 
     fn focused_box(&mut self) -> Option<&mut TextBox> {
@@ -1343,7 +1604,7 @@ impl FindObjWin {
             Focus::Query => Some(self.qbar.tb_mut()),
             Focus::Schema => Some(&mut self.schema),
             Focus::Filter => Some(&mut self.filter),
-            Focus::List | Focus::Preview => None,
+            _ => None,
         }
     }
 
@@ -1798,6 +2059,8 @@ impl FindObjWin {
                 let up = matches!(e, InputEvent::MouseUp { .. });
                 if !up {
                     self.consumed = "none";
+                    // 마우스를 쓰면 입력 칸 아닌 정지의 포커스(키보드로 준 것)는 걷는다(T-239 R7).
+                    self.mouse_sweep();
                 }
                 // "미리보기" 스위치(머리글 왼쪽) — 토글되면 호스트에 알려 설정에 즉시 저장.
                 if up || self.preview_sw.bounds().contains(p) {
@@ -1842,6 +2105,7 @@ impl FindObjWin {
                         self.server.popup_rect().contains(p) || self.server.bounds().contains(p);
                     self.server.on_event(&e, &mut inv);
                     self.server.take_changed();
+                    self.mouse_sweep();
                     if inside || up || !self.passthrough {
                         if !up {
                             self.consumed = "server";
@@ -1897,6 +2161,11 @@ impl FindObjWin {
                 if up || self.server.bounds().contains(p) {
                     self.server.on_event(&e, &mut inv);
                     self.server.take_changed();
+                    // 마우스로 연 서버 목록 = 열린 동안만 그쪽이 포커스(링 하나) · 닫히면 마지막 입력 칸으로.
+                    if self.server.is_open() && self.focus != Focus::Server {
+                        self.own_focus(Focus::Server);
+                        self.server_by_mouse = true;
+                    }
                 }
                 let mut what_toggled = false;
                 let n_front = 1 + self.targets.len() + self.kinds.len();
@@ -1959,39 +2228,10 @@ impl FindObjWin {
                         }
                     }
                 }
+                self.mouse_sweep();
                 self.redraw();
-                match clicked {
-                    Some(0) => {
-                        return if self.running {
-                            self.stop()
-                        } else {
-                            self.start()
-                        };
-                    }
-                    Some(1) => {
-                        // [편집기에서 열기] = 정식 탭 · 선택한 미리보기 줄로 · 없으면 1행(사용자 10-16).
-                        if let Some(i) = self.sel_row() {
-                            let line = self
-                                .pre_sel
-                                .and_then(|k| self.pre_lines.get(k))
-                                .and_then(|l| l.no)
-                                .unwrap_or(1);
-                            return self.activate(i, line);
-                        }
-                    }
-                    Some(2) => {
-                        if let Some(i) = self.sel_row() {
-                            let member = self.sel_member();
-                            let r = &self.rows[i];
-                            return FoAction::Reveal {
-                                server: r.server.clone(),
-                                obj: r.obj(),
-                                member,
-                            };
-                        }
-                    }
-                    Some(3) => return self.close_requested(),
-                    _ => {}
+                if let Some(a) = self.clicked_action(clicked) {
+                    return a;
                 }
             }
             WindowEvent::MouseInput { state, button, .. }
@@ -2065,6 +2305,21 @@ impl FindObjWin {
                         self.clip(act);
                         return FoAction::None;
                     }
+                }
+                // 입력 칸 아닌 정지 · 열린 서버 목록이 먼저 받는다(T-239 · Esc 사슬의 맨 앞 = 열린 목록 닫기).
+                let sk = match kev.logical_key.as_ref() {
+                    Key::Named(NamedKey::Escape) => Some(nexa_ctl::Key::Escape),
+                    Key::Named(NamedKey::Enter) => Some(nexa_ctl::Key::Enter),
+                    Key::Named(NamedKey::Space) => Some(nexa_ctl::Key::Space),
+                    Key::Character(" ") => Some(nexa_ctl::Key::Space),
+                    Key::Named(NamedKey::ArrowLeft) => Some(nexa_ctl::Key::Left),
+                    Key::Named(NamedKey::ArrowRight) => Some(nexa_ctl::Key::Right),
+                    Key::Named(NamedKey::ArrowUp) => Some(nexa_ctl::Key::Up),
+                    Key::Named(NamedKey::ArrowDown) => Some(nexa_ctl::Key::Down),
+                    _ => None,
+                };
+                if let Some(a) = sk.and_then(|k| self.stop_key(k)) {
+                    return a;
                 }
                 match kev.logical_key.as_ref() {
                     Key::Named(NamedKey::Escape) => {
@@ -2629,10 +2884,10 @@ impl FindObjWin {
 
     /// Tab 이동(T-239 · 12-10): 순서 = 검색어 → 스키마 → 결과 필터 → 목록 → (미리보기가 있으면) 미리보기 · `back` = Shift+Tab(거꾸로).
     fn tab_focus(&mut self, back: bool) {
-        let mut order = vec![Focus::Query, Focus::Schema, Focus::Filter, Focus::List];
-        if !self.pre_lines.is_empty() {
-            order.push(Focus::Preview);
-        }
+        let order: Vec<Focus> = Focus::ORDER
+            .into_iter()
+            .filter(|f| self.stop_live(*f))
+            .collect();
         let cur = order.iter().position(|f| *f == self.focus);
         let next =
             nexa_ctl::focus::tab_next(cur, order.len(), back).map_or(Focus::Query, |i| order[i]);
@@ -2645,15 +2900,95 @@ impl FindObjWin {
     }
 
     pub(crate) fn focus_dump(&self) -> String {
-        let n = [
+        let bits = |g: &[Checkbox]| -> String {
+            g.iter()
+                .map(|c| if c.is_checked() { '1' } else { '0' })
+                .collect()
+        };
+        // 켜진 링 수 = 입력 칸 셋 + 버튼 넷 + 서버 + 체크 전부 + 스위치(창에 하나 이하여야 한다).
+        let mut n = [
             self.qbar.is_focused(),
             self.schema.is_focused(),
             self.filter.is_focused(),
+            self.run_btn.is_focused(),
+            self.open_btn.is_focused(),
+            self.reveal_btn.is_focused(),
+            self.close_btn.is_focused(),
+            self.server.is_focused(),
+            self.all_dbs.is_focused(),
+            self.preview_sw.is_focused(),
         ]
         .iter()
         .filter(|f| **f)
         .count();
-        format!("focus={:?} focused={n}\n", self.focus).to_lowercase()
+        n += self
+            .targets
+            .iter()
+            .chain(&self.kinds)
+            .chain(&self.whats)
+            .filter(|c| c.is_focused())
+            .count();
+        format!(
+            "{}state grp={},{},{} targets={} kinds={} whats={} alldbs={} server_open={} sw={} running={} note={}\n",
+            format!("focus={:?} focused={n}\n", self.focus).to_lowercase(),
+            self.grp_cur[0],
+            self.grp_cur[1],
+            self.grp_cur[2],
+            bits(&self.targets),
+            bits(&self.kinds),
+            bits(&self.whats),
+            self.all_dbs.is_checked(),
+            self.server.is_open(),
+            self.preview_sw.is_on(),
+            self.running,
+            self.test_note,
+        )
+    }
+
+    /// 자체 시험(T-239 3단계): 키 한 번 `left|right|up|down|enter|space|esc`(입력 칸 아닌 정지의 키 처리와 같은 함수 · OS 입력 아님).
+    /// 그 함수가 받지 않은 키는 `None`(종전 처리 몫 — 여기서는 흉내 내지 않는다).
+    pub(crate) fn test_key(&mut self, key: &str) -> Option<FoAction> {
+        let k = match key {
+            "left" => nexa_ctl::Key::Left,
+            "right" => nexa_ctl::Key::Right,
+            "up" => nexa_ctl::Key::Up,
+            "down" => nexa_ctl::Key::Down,
+            "enter" => nexa_ctl::Key::Enter,
+            "space" => nexa_ctl::Key::Space,
+            "esc" => nexa_ctl::Key::Escape,
+            _ => return None,
+        };
+        self.stop_key(k)
+    }
+
+    /// 자체 시험: 정지 이름(`focus=` 에 나오는 이름)의 클릭 자리(가운데 · 묶음 = 커서 체크).
+    pub(crate) fn test_stop_point(&self, stop: &str) -> Option<(i32, i32)> {
+        let grp = |g: usize, v: &[Checkbox]| {
+            v.get(self.grp_cur[g].min(v.len().saturating_sub(1)))
+                .map(|c| c.bounds())
+        };
+        let r = match stop {
+            "query" => self.qbar.bounds(),
+            "run" => self.run_btn.bounds(),
+            "server" => self.server.bounds(),
+            "alldbs" => self.all_dbs.bounds(),
+            "schema" => self.schema.bounds(),
+            "targets" => grp(0, &self.targets)?,
+            "kinds" => grp(1, &self.kinds)?,
+            "filter" => self.filter.bounds(),
+            "whats" => grp(2, &self.whats)?,
+            "list" => self.list_rect,
+            "previewsw" => self.preview_sw.bounds(),
+            "open" => self.open_btn.bounds(),
+            "reveal" => self.reveal_btn.bounds(),
+            "close" => self.close_btn.bounds(),
+            _ => return None,
+        };
+        (r.w > 0 && r.h > 0).then_some((r.x + r.w.min(40) / 2 + 4, r.y + r.h / 2))
+    }
+
+    pub(crate) fn set_test_note(&mut self, note: &'static str) {
+        self.test_note = note;
     }
 
     pub(crate) fn test_query(&mut self, spec: &str) -> FoAction {

@@ -58,7 +58,7 @@ PY
 # 결과는 파이썬이 PASS/FAIL 줄로 — v1 집계(_v1_fail)에 더한다
 _pyhere_find   # 아래 run은 하위 셸이라 여기서 한 번만 찾는다
 run() { local r; r=$(seq_run "$@"); echo "$r"; _v1_fail=$((_v1_fail + $(printf '%s\n' "$r" | grep -c '^FAIL'))); }
-run findobj findobj "${C}@after:1500:findobj.open" lite "$C" "query,schema,filter,list"
+# 객체 찾기 창 = 3단계(12-29)부터 모든 정지를 화면 순으로 돈다 — 한 바퀴 · 옛 순서(query → schema → filter → list) 부분열 판정은 `win-tab-findobj.sh`.
 # Import 창 = 3단계(12-29)부터 모든 정지를 화면 순으로 돈다 — 한 바퀴 · 옛 순서(null → table → batch → commit) 부분열 판정은 `win-tab-import.sh`.
 run txlog txlog "${C}@after:1500:view.txlog" lite "$C" "search,wrap,all,prev,tab"
 run license license "@after:1500:help.license" "" "" "name,email,copy,open,remove,close"

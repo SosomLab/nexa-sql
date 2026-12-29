@@ -115,6 +115,30 @@ impl App {
                         let n = self.import_test_action(a);
                         format!("win.key import {key} action={n}")
                     }
+                    "findobj" => {
+                        // 창 안에서 끝나지 않는 동작은 호스트의 같은 길로(닫기만 실행하지 않고 이름만).
+                        let n = match self.findobj_win.test_key(key.trim()) {
+                            None => "unhandled",
+                            Some(crate::findobj_win::FoAction::None) => "none",
+                            Some(crate::findobj_win::FoAction::Close) => "close",
+                            Some(a) => {
+                                let n = match &a {
+                                    crate::findobj_win::FoAction::Search(..) => "search",
+                                    crate::findobj_win::FoAction::Stop => "stop",
+                                    crate::findobj_win::FoAction::PreviewClick(_) => "previewclick",
+                                    crate::findobj_win::FoAction::OpenSource { .. } => "open",
+                                    crate::findobj_win::FoAction::Reveal { .. } => "reveal",
+                                    _ => "other",
+                                };
+                                if matches!(n, "search" | "stop" | "previewclick") {
+                                    self.findobj_action(a);
+                                }
+                                n
+                            }
+                        };
+                        self.findobj_win.set_test_note(n);
+                        format!("win.key findobj {key} action={n}")
+                    }
                     other => format!("win.key: unknown window {other}"),
                 };
             }
@@ -129,6 +153,13 @@ impl App {
                         let n = self.import_test_action(a);
                         format!("win.click import {stop} action={n}")
                     }
+                    "findobj" => match self.findobj_win.test_stop_point(stop.trim()) {
+                        Some((x, y)) => {
+                            self.findobj_synth_click(x, y);
+                            format!("win.click findobj {stop} at {x}/{y}")
+                        }
+                        None => format!("win.click findobj {stop} = no such stop"),
+                    },
                     other => format!("win.click: unknown window {other}"),
                 };
             }
