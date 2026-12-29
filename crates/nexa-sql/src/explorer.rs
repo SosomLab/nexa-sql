@@ -52,7 +52,156 @@ enum NodeKind {
         db: Option<String>,
         group: GroupKind,
     },
+    /// 떼어 낸 자리(T-184 S3) — 저장된 노드에서만 나온다(만들 때는 쓰지 않는다).
+    Tomb,
 }
+
+/// 객체 상태의 작은 꼴(T-184 S2) — 흔한 셋은 글 없이 · 그 밖은 [`ObjMore::status`] 에 원문.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ObjSt {
+    Blank,
+    Valid,
+    Invalid,
+    Other,
+}
+
+/// 객체 노드의 드문 값(T-184 S2) — 있는 것만 한 덩어리 글에 이어 붙인다(차례 = 상태 원문 · 수정 시각 · 부가 · DB · 스키마).
+/// `has` = 있는 것의 비트(없음과 빈 문자열을 가른다 — `db` · `schema` 는 조상에서 얻은 값과 **다를 때만** 들고, 빈 문자열일 수도 있다).
+#[derive(Clone, Debug)]
+struct ObjMore {
+    text: Box<str>,
+    /// 앞 네 조각의 끝 자리(다섯째는 글 끝까지).
+    ends: [u32; 4],
+    has: u8,
+}
+
+const M_STATUS: usize = 0;
+const M_MODIFIED: usize = 1;
+const M_EXTRA: usize = 2;
+const M_DB: usize = 3;
+const M_SCHEMA: usize = 4;
+
+impl ObjMore {
+    /// 다섯 조각(없으면 `None`)으로 만든다 — 전부 없으면 `None`.
+    fn build(parts: [Option<&str>; 5]) -> Option<Box<ObjMore>> {
+        if parts.iter().all(Option::is_none) {
+            return None;
+        }
+        let mut text = String::with_capacity(parts.iter().flatten().map(|p| p.len()).sum());
+        let (mut ends, mut has) = ([0u32; 4], 0u8);
+        for (k, p) in parts.iter().enumerate() {
+            if let Some(p) = p {
+                text.push_str(p);
+                has |= 1 << k;
+            }
+            if k < 4 {
+                ends[k] = u32::try_from(text.len()).unwrap_or(u32::MAX);
+            }
+        }
+        Some(Box::new(ObjMore {
+            text: text.into_boxed_str(),
+            ends,
+            has,
+        }))
+    }
+
+    fn get(&self, k: usize) -> Option<&str> {
+        if self.has & (1 << k) == 0 {
+            return None;
+        }
+        let a = if k == 0 { 0 } else { self.ends[k - 1] as usize };
+        let b = if k < 4 {
+            self.ends[k] as usize
+        } else {
+            self.text.len()
+        };
+        self.text.get(a..b)
+    }
+}
+
+/// 트리 전용 압축 객체(T-184 S2): 이름 · 종류 · 상태만 제자리에 — `ObjectInfo`(문자열 6개 = 152바이트)를 통째로 들지 않는다.
+/// 소속 DB · 스키마는 조상 노드에서 얻는다([`Explorer::inherit`]) · 조립 = [`Explorer::object_info`](종전 `ObjectInfo` 와 필드 단위로 같다).
+#[derive(Clone, Debug)]
+struct TreeObj {
+    name: Box<str>,
+    kind: ObjectKind,
+    st: ObjSt,
+    /// 부가가 이름과 같다(SQLite 표 = `tbl_name`) — 따로 들지 않는다.
+    extra_is_name: bool,
+    more: Option<Box<ObjMore>>,
+}
+
+impl TreeObj {
+    fn part(&self, k: usize) -> Option<&str> {
+        self.more.as_ref().and_then(|m| m.get(k))
+    }
+    fn status(&self) -> &str {
+        match self.st {
+            ObjSt::Blank => "",
+            ObjSt::Valid => "VALID",
+            ObjSt::Invalid => "INVALID",
+            ObjSt::Other => self.part(M_STATUS).unwrap_or(""),
+        }
+    }
+    fn modified(&self) -> &str {
+        self.part(M_MODIFIED).unwrap_or("")
+    }
+    fn extra(&self) -> &str {
+        if self.extra_is_name {
+            &self.name
+        } else {
+            self.part(M_EXTRA).unwrap_or("")
+        }
+    }
+    /// 힙 바이트(진단).
+    fn heap(&self) -> usize {
+        self.name.len()
+            + self
+                .more
+                .as_ref()
+                .map_or(0, |m| std::mem::size_of::<ObjMore>() + m.text.len())
+    }
+}
+
+/// 저장되는 노드 종류(T-184 S2) — [`NodeKind`](만들 때 · 읽을 때의 온전한 꼴)의 압축판. 오가는 길 = [`Explorer::pack`] · [`Explorer::full`].
+#[derive(Clone, Debug)]
+enum Kind {
+    Root,
+    Schema(Box<str>),
+    Folder {
+        schema: Box<str>,
+        kind: ObjectKind,
+    },
+    Object(TreeObj),
+    Column(Box<ColumnInfo>),
+    /// 주인은 들지 않는다 — 부모(객체 · 패키지 멤버 잎)에서 조립한다([`Explorer::sub_owner`]).
+    Sub(SubKind),
+    Item(Box<SubItem>),
+    Database(Box<str>),
+    Group {
+        db: Option<Box<str>>,
+        group: GroupKind,
+    },
+    /// 떼어 낸 자리 — 힙 0 · 어느 `children` 에도 없다.
+    Tomb,
+}
+
+/// 부모 없음(뿌리 · 떼어 낸 자리).
+const NO_PARENT: u32 = u32::MAX;
+
+/// 저장되는 노드(T-184 S2 · 72바이트 이하 — 종전 `Node` = 216). 만드는 쪽은 종전대로 [`Node`] 를 쓰고 붙일 때 바뀐다.
+#[derive(Clone, Debug)]
+struct Slot {
+    kind: Kind,
+    children: Vec<usize>,
+    state: LoadState,
+    parent: u32,
+    depth: u16,
+    expanded: bool,
+    expandable: bool,
+}
+
+const _: () = assert!(std::mem::size_of::<Slot>() <= 72);
 
 /// ★ SSMS 묶음 폴더 종류(101 §2) — 서버 수준(Databases · ServerObjects) · DB 수준(그 외).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,14 +356,15 @@ fn ssms_split_dbs(list: &[ObjectInfo], depth: usize) -> (Vec<Node>, Vec<Node>) {
     (user, sys)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LoadState {
     Idle,
     Loading,
     Loaded,
     /// ★ 부분(84 §3): 검색 인덱스가 올린 일치 객체만 든 폴더 — 전체 목록은 순차 완성 큐가(또는 사용자가 펼치면) 채운다.
     Partial,
-    Error(String),
+    /// 오류 — 글은 [`Explorer::err_text`] 에(노드를 작게 · T-184 S2).
+    Error,
 }
 
 /// ★ 검색 인덱스 설정 한 벌(`explorer.search_index` · `explorer.index_max` · `explorer.index_hits_max` · 84 §5).
@@ -315,7 +465,7 @@ impl TreeStat {
             self.str_detached,
             self.owner_copies,
             self.lower,
-            std::mem::size_of::<Node>(),
+            std::mem::size_of::<Slot>(),
         )
     }
 }
@@ -1076,7 +1226,11 @@ const INDENT: f32 = 14.0;
 const DBLCLICK_MS: u128 = 500;
 
 pub(crate) struct Explorer {
-    nodes: Vec<Node>,
+    nodes: Vec<Slot>,
+    /// 오류 상태 노드의 글(노드 → 글 · [`LoadState::Error`]).
+    err_text: HashMap<usize, String>,
+    /// 부모에서 조립한 주인과 **다른** 주인을 받은 하위 폴더의 주인(노드 → 주인 · 평소 비어 있다 — 안전 그물).
+    owner_over: HashMap<usize, Box<ObjectInfo>>,
     bounds: Rect,
     scale: f32,
     scroll: i32,
@@ -1372,10 +1526,28 @@ fn node_key(k: &NodeKind) -> String {
         NodeKind::Folder { schema, kind } => format!("f:{schema}:{kind:?}"),
         NodeKind::Object(o) => format!("o:{:?}:{}:{}", o.kind, o.name, o.extra),
         NodeKind::Column(c) => format!("c:{}", c.name),
-        NodeKind::Sub { owner, sub } => format!("sub:{}:{sub:?}", owner.name),
+        // 형제는 주인이 같다 → 하위 폴더 종류만(저장 꼴 `slot_key` 와 같은 글).
+        NodeKind::Sub { sub, .. } => format!("sub:{sub:?}"),
         NodeKind::Item(it) => format!("i:{:?}:{}", it.icon, it.name),
         NodeKind::Database(d) => format!("d:{d}"),
         NodeKind::Group { db, group } => format!("g:{}:{group:?}", db.as_deref().unwrap_or("")),
+        NodeKind::Tomb => "tomb".into(),
+    }
+}
+
+/// 저장 꼴의 디프 열쇠 — [`node_key`] 와 **같은 글**(조립 없이 · 시험 `slot_key_equals_node_key`).
+fn slot_key(k: &Kind) -> String {
+    match k {
+        Kind::Root => "root".into(),
+        Kind::Schema(s) => format!("s:{s}"),
+        Kind::Folder { schema, kind } => format!("f:{schema}:{kind:?}"),
+        Kind::Object(o) => format!("o:{:?}:{}:{}", o.kind, o.name, o.extra()),
+        Kind::Column(c) => format!("c:{}", c.name),
+        Kind::Sub(sub) => format!("sub:{sub:?}"),
+        Kind::Item(it) => format!("i:{:?}:{}", it.icon, it.name),
+        Kind::Database(d) => format!("d:{d}"),
+        Kind::Group { db, group } => format!("g:{}:{group:?}", db.as_deref().unwrap_or("")),
+        Kind::Tomb => "tomb".into(),
     }
 }
 
@@ -2851,6 +3023,8 @@ impl Explorer {
         let (tx, tx_bg, rx, meta_threads) = Self::spawn_meta(&wake);
         let mut e = Explorer {
             nodes: Vec::new(),
+            err_text: HashMap::new(),
+            owner_over: HashMap::new(),
             bounds: Rect::default(),
             scale: 1.0,
             scroll: 0,
@@ -3017,14 +3191,17 @@ impl Explorer {
         self.meta.clear();
         self.server_schema = None;
         self.intel_buckets.clear();
-        self.nodes = vec![Node {
-            kind: NodeKind::Root,
-            depth: 0,
+        self.nodes = vec![Slot {
+            kind: Kind::Root,
             children: Vec::new(),
+            state: LoadState::Idle,
+            parent: NO_PARENT,
+            depth: 0,
             expanded: false,
             expandable: false,
-            state: LoadState::Idle,
         }];
+        self.err_text.clear();
+        self.owner_over.clear();
         self.selected = None;
         self.hover = None;
         self.scroll = 0;
@@ -3083,10 +3260,12 @@ impl Explorer {
     }
 
     /// 행 오른쪽에 보일 용량 글(없으면 None): 객체 = 자기 값 · 폴더 = 그 종류 합 · 스키마 = 읽힌 종류(테이블·MV·인덱스) 합. 순수.
-    fn size_text(&self, n: &Node, parent: usize) -> Option<(String, usize, bool)> {
-        let Some(bytes) = self.size_bytes(n, parent) else {
+    fn size_text(&self, i: usize, parent: usize) -> Option<(String, usize, bool)> {
+        let n = &self.nodes[i];
+        let full = self.full(i);
+        let Some(bytes) = self.size_bytes(i, parent) else {
             // ★ 읽는 중(사용자 11-19): 값이 아직 없는 객체 행은 그 (스키마, 종류) 조회가 도는 동안 `…` — "없음"과 "아직"을 가른다.
-            if let (true, NodeKind::Object(o)) = (self.sizes_on, &n.kind) {
+            if let (true, NodeKind::Object(o)) = (self.sizes_on, &full) {
                 if Self::sizeable(o.kind)
                     && self
                         .sizes_pending
@@ -3100,7 +3279,8 @@ impl Explorer {
         };
         // ★ 부분 합 표시(사용자 09-30 "확인된 용량만 보여 주는 것을 표시"): 스키마 행 = 테이블·MV·인덱스 셋이 다 읽히지 않았으면
         //   `27G+`(더 있을 수 있음 · 흐린 색) · 셋 다 읽히면 `27G`(단위 색). 미리 읽지 않는다.
-        let partial = match &n.kind {
+        let _ = n;
+        let partial = match &full {
             // SSMS DB 노드(㉝-b · 사용자 10-02 "DB 용량이 우선"): 용량 확인 값이 없어 하위 합계를 보이는 동안은 늘 `+`
             //   (합계는 시스템 테이블·로그·빈 공간을 모르므로 DB 용량보다 작다) · 용량 확인 값이 있으면 그 값 = 확정(`+` 없음).
             NodeKind::Database(d) => Self::db_size_pick(self.db_file_size(d), self.db_used_sum(d))
@@ -3110,7 +3290,7 @@ impl Explorer {
                 let loaded = |k: ObjectKind| {
                     self.sizes_loaded.contains(&(schema.clone(), k))
                         || self.nodes.iter().any(|f| {
-                            matches!(&f.kind, NodeKind::Folder { schema: s, kind: kk } if s == schema && *kk == k)
+                            matches!(&f.kind, Kind::Folder { schema: s, kind: kk } if **s == *schema && *kk == k)
                                 && f.state == LoadState::Loaded
                                 && f.children.is_empty()
                         })
@@ -3129,7 +3309,8 @@ impl Explorer {
     }
 
     /// 노드의 용량(바이트 · 모르면 None) — 표시·필터 술어(`size>1G`) 공용.
-    fn size_bytes(&self, n: &Node, parent: usize) -> Option<u64> {
+    fn size_bytes(&self, i: usize, parent: usize) -> Option<u64> {
+        let n = &self.nodes[i];
         if !self.sizes_on || (self.sizes.is_empty() && self.db_sizes.is_empty()) {
             return None;
         }
@@ -3163,7 +3344,7 @@ impl Explorer {
                 .sum();
             any.then_some(sum)
         };
-        let bytes = match &n.kind {
+        let bytes = match &self.full(i) {
             NodeKind::Object(o) if Self::sizeable(o.kind) => {
                 let sk = if ssms {
                     format!("{}.{}", db_key(parent)?, o.schema)
@@ -3200,7 +3381,7 @@ impl Explorer {
                 parts.iter().sum()
             }
             // ★ 테이블 아래 Indexes 하위 폴더의 항목(사용자 09-30 "인덱스에도 용량") — 스키마 인덱스 용량 표에서.
-            NodeKind::Item(it) => match &self.nodes.get(parent)?.kind {
+            NodeKind::Item(it) => match &self.nodes.get(parent).map(|_| self.full(parent))? {
                 NodeKind::Sub { owner, sub } if *sub == SubKind::Indexes => {
                     let sk = if ssms {
                         format!("{}.{}", db_key(parent)?, owner.schema)
@@ -3226,7 +3407,7 @@ impl Explorer {
                     .children
                     .iter()
                     .filter_map(|&c| match &self.nodes.get(c)?.kind {
-                        NodeKind::Database(d) => self.db_sizes.get(d).map(|(a, b)| a + b),
+                        Kind::Database(d) => self.db_sizes.get(&**d).map(|(a, b)| a + b),
                         _ => None,
                     })
                     .inspect(|_| any = true)
@@ -3242,12 +3423,12 @@ impl Explorer {
     }
 
     /// 노드 종류 이름(`type:` 술어 · 소문자 · 객체 = `table` `view` `materializedview` … · 스키마 = `schema`).
-    fn kind_name(n: &Node) -> Option<String> {
+    fn kind_name(n: &Slot) -> Option<String> {
         Some(match &n.kind {
-            NodeKind::Schema(_) => "schema".to_string(),
-            NodeKind::Object(o) => format!("{:?}", o.kind).to_lowercase(),
-            NodeKind::Column(_) => "column".to_string(),
-            NodeKind::Item(it) => format!("{:?}", it.icon).to_lowercase(),
+            Kind::Schema(_) => "schema".to_string(),
+            Kind::Object(o) => format!("{:?}", o.kind).to_lowercase(),
+            Kind::Column(_) => "column".to_string(),
+            Kind::Item(it) => format!("{:?}", it.icon).to_lowercase(),
             _ => return None,
         })
     }
@@ -3362,7 +3543,8 @@ impl Explorer {
         );
         let (main, dim) = self.label(i);
         let n = &self.nodes[i];
-        let kind = match &n.kind {
+        let kind = match &self.full(i) {
+            NodeKind::Tomb => String::new(),
             NodeKind::Root => t(Msg::TipExplorerServer).to_string(),
             NodeKind::Schema(s) => format!("{} {s}", t(Msg::TipExplorerSchema)),
             // DB 노드 툴팁 = 이름 + (읽혔으면) 데이터·로그 파일 용량(10-01 ㉕).
@@ -3424,7 +3606,7 @@ impl Explorer {
             NodeKind::Item(_) => String::new(),
         };
         // ★ 객체 노드는 둘째 줄(`종류 · 스키마.이름 · 상태 · 수정일`)에 이름이 이미 들어 있어 첫 줄(이름만)을 뺀다(사용자 10-08).
-        let mut text = if matches!(n.kind, NodeKind::Object(_)) && !kind.is_empty() {
+        let mut text = if matches!(n.kind, Kind::Object(_)) && !kind.is_empty() {
             kind
         } else {
             let mut text = main;
@@ -3439,38 +3621,39 @@ impl Explorer {
             text
         };
         // 전용 세션 연결 행 = 툴팁에 탭 이름 목록(사용자 10-13 "연결된 탭의 이름은 툴팁에만").
-        if matches!(n.kind, NodeKind::Root) && !self.private_tabs.is_empty() {
+        if matches!(n.kind, Kind::Root) && !self.private_tabs.is_empty() {
             text.push('\n');
             text.push_str(&tf(
                 Msg::ExpPrivateTabList,
                 &[&self.private_tabs.join(", ")],
             ));
         }
-        if let LoadState::Error(e) = &n.state {
+        if let Some(e) = self.err_of(i) {
             text.push('\n');
             text.push_str(e);
         }
         Some((text, rect))
     }
 
-    fn icon_for(&self, n: &Node) -> Option<(IconKind, (u8, u8, u8))> {
+    fn icon_for(&self, n: &Slot) -> Option<(IconKind, (u8, u8, u8))> {
         Some(match &n.kind {
-            NodeKind::Root => (
+            Kind::Tomb => return None,
+            Kind::Root => (
                 IconKind::Dbms,
                 self.dialect
                     .map_or(IconKind::Dbms.color(), exp_icons::dbms_color),
             ),
-            NodeKind::Schema(_) => (IconKind::Schema, IconKind::Schema.color()),
-            NodeKind::Folder { .. } => (IconKind::Folder, IconKind::Folder.color()),
-            NodeKind::Database(_) => (IconKind::Schema, IconKind::Schema.color()),
-            NodeKind::Group { .. } => (IconKind::Folder, IconKind::Folder.color()),
-            NodeKind::Object(o) => {
+            Kind::Schema(_) => (IconKind::Schema, IconKind::Schema.color()),
+            Kind::Folder { .. } => (IconKind::Folder, IconKind::Folder.color()),
+            Kind::Database(_) => (IconKind::Schema, IconKind::Schema.color()),
+            Kind::Group { .. } => (IconKind::Folder, IconKind::Folder.color()),
+            Kind::Object(o) => {
                 let k = exp_icons::object_icon(o.kind);
                 (k, k.color())
             }
-            NodeKind::Column(_) => (IconKind::Column, IconKind::Column.color()),
-            NodeKind::Sub { .. } => (IconKind::Folder, IconKind::Folder.color()),
-            NodeKind::Item(it) => {
+            Kind::Column(_) => (IconKind::Column, IconKind::Column.color()),
+            Kind::Sub(_) => (IconKind::Folder, IconKind::Folder.color()),
+            Kind::Item(it) => {
                 let k = sub_icon_kind(it.icon);
                 (k, k.color())
             }
@@ -3496,7 +3679,7 @@ impl Explorer {
     }
 
     /// 폴더 개수 글자: 필터 중이면 "일치/전체"(사용자 09-25) · 아니면 전체.
-    fn count_label(&self, n: &Node) -> String {
+    fn count_label(&self, n: &Slot) -> String {
         // 부분 폴더(84 §3) = 전체 수를 아직 모른다 → "일치/?" · **지금 전체 목록을 읽는 중인 폴더**는 "?…"(T-220 · 84 §11 —
         // 기다리면 숫자로 바뀐다는 표시 · 접힌 채 큐에 없는 부분 폴더는 "?" 그대로 = 펼쳐야 읽는다).
         let total = if n.state == LoadState::Partial {
@@ -4016,14 +4199,6 @@ impl Explorer {
     /// ★ 트리 바이트 진단(T-184 S0 · `mem.dump` 의 `Tree*` 줄): 노드 배열 · 문자열 힙 · 주인 사본 · 소문자 라벨 사본.
     /// 살아 있는 노드 = 뿌리에서 `children` 으로 닿는 것 · 떼어 낸 노드 = 그 밖(자리는 남아 있다).
     pub(crate) fn tree_stat(&self) -> TreeStat {
-        fn obj_heap(o: &ObjectInfo) -> usize {
-            o.db.capacity()
-                + o.schema.capacity()
-                + o.name.capacity()
-                + o.status.capacity()
-                + o.modified.capacity()
-                + o.extra.capacity()
-        }
         let mut live = vec![false; self.nodes.len()];
         let mut stack = vec![0usize];
         while let Some(i) = stack.pop() {
@@ -4033,42 +4208,52 @@ impl Explorer {
             }
         }
         let mut st = TreeStat {
-            node_bytes: self.nodes.capacity() * std::mem::size_of::<Node>(),
+            node_bytes: self.nodes.capacity() * std::mem::size_of::<Slot>(),
             ..TreeStat::default()
         };
         for (i, n) in self.nodes.iter().enumerate() {
             st.node_bytes += n.children.capacity() * std::mem::size_of::<usize>();
-            let (mut strs, mut owner) = match &n.kind {
-                NodeKind::Root => (0, 0),
-                NodeKind::Schema(s) | NodeKind::Database(s) => (s.capacity(), 0),
-                NodeKind::Folder { schema, .. } => (schema.capacity(), 0),
-                NodeKind::Object(o) => (obj_heap(o), 0),
-                NodeKind::Column(c) => (
-                    c.name.capacity() + c.data_type.capacity() + c.default.capacity(),
-                    0,
-                ),
-                NodeKind::Sub { owner, .. } => {
-                    (0, std::mem::size_of::<ObjectInfo>() + obj_heap(owner))
+            let strs = match &n.kind {
+                Kind::Root | Kind::Sub(_) | Kind::Tomb => 0,
+                Kind::Schema(s) | Kind::Database(s) => s.len(),
+                Kind::Folder { schema, .. } => schema.len(),
+                Kind::Object(o) => o.heap(),
+                Kind::Column(c) => {
+                    std::mem::size_of::<ColumnInfo>()
+                        + c.name.capacity()
+                        + c.data_type.capacity()
+                        + c.default.capacity()
                 }
-                NodeKind::Item(it) => (
-                    it.name.capacity() + it.detail.capacity() + it.status.capacity(),
-                    0,
-                ),
-                NodeKind::Group { db, .. } => (db.as_ref().map_or(0, String::capacity), 0),
-            };
-            if let LoadState::Error(e) = &n.state {
-                strs += e.capacity();
-            }
+                Kind::Item(it) => {
+                    std::mem::size_of::<SubItem>()
+                        + it.name.capacity()
+                        + it.detail.capacity()
+                        + it.status.capacity()
+                }
+                Kind::Group { db, .. } => db.as_ref().map_or(0, |d| d.len()),
+            } + self.err_text.get(&i).map_or(0, String::capacity);
             if live[i] {
                 st.live += 1;
                 st.str_live += strs;
             } else {
                 st.detached += 1;
-                st.str_detached += strs + owner;
-                owner = 0;
+                st.str_detached += strs;
             }
-            st.owner_copies += owner;
         }
+        // 주인 사본 = 조립으로 못 맞춰 따로 든 것뿐(평소 0).
+        st.owner_copies = self
+            .owner_over
+            .values()
+            .map(|o| {
+                std::mem::size_of::<ObjectInfo>()
+                    + o.db.capacity()
+                    + o.schema.capacity()
+                    + o.name.capacity()
+                    + o.status.capacity()
+                    + o.modified.capacity()
+                    + o.extra.capacity()
+            })
+            .sum();
         st.lower = self.lower_labels.capacity() * std::mem::size_of::<Option<Box<str>>>()
             + self
                 .lower_labels
@@ -4722,7 +4907,7 @@ impl Explorer {
                             self.toggle(0);
                         }
                         Err(e) => {
-                            self.nodes[0].state = LoadState::Error(e);
+                            self.set_err(0, e);
                         }
                     }
                 }
@@ -4745,7 +4930,7 @@ impl Explorer {
                                 self.index_invalidate();
                                 self.seed_from_cache();
                             } else {
-                                let depth = self.nodes[node].depth + 1;
+                                let depth = self.depth_of(node) + 1;
                                 let kids: Vec<Node> = list
                                     .into_iter()
                                     .map(|s| Node {
@@ -4825,7 +5010,7 @@ impl Explorer {
                             // 완성(`USE` 뒤 · 10-01 ⑩)용 버킷 — 스키마 "" · 종류 Database.
                             self.meta_load_objects("", ObjectKind::Database, &list);
                             let soft = self.soft.remove(&node);
-                            let depth = self.nodes[node].depth + 1;
+                            let depth = self.depth_of(node) + 1;
                             // 루트 = 데이터베이스 · 보안(서버) · 서버 개체(10-01 ㉖ · SSMS 순서).
                             let root_kids = vec![
                                 group_node(None, GroupKind::Databases, depth),
@@ -5125,7 +5310,7 @@ impl Explorer {
                                     o
                                 })
                                 .collect();
-                            if let NodeKind::Folder { schema, kind } = &self.nodes[node].kind {
+                            if let NodeKind::Folder { schema, kind } = &self.full(node) {
                                 let (s, k) = (schema.clone(), *kind);
                                 if s.is_empty() && is_cur && self.ssms_mode() {
                                     // SSMS 골격 = 폴더가 모든 스키마 → 스키마별로 나눠 메타에(완성은 스키마 버킷).
@@ -5191,7 +5376,7 @@ impl Explorer {
                                     }
                                 }
                             }
-                            let depth = self.nodes[node].depth + 1;
+                            let depth = self.depth_of(node) + 1;
                             let dlg = self.dialect;
                             let kids: Vec<Node> = list
                                 .into_iter()
@@ -5230,7 +5415,7 @@ impl Explorer {
                     match r {
                         Ok(list) => {
                             // 컬럼 폴더의 주인(관계)만 메타에(83 §1 — 인덱스 컬럼은 `SubItems` 길).
-                            let owner = match &self.nodes[node].kind {
+                            let owner = match &self.full(node) {
                                 NodeKind::Object(o) => Some((o.schema.clone(), o.name.clone())),
                                 NodeKind::Sub { owner, .. } if owner.kind.is_relation() => {
                                     Some((owner.schema.clone(), owner.name.clone()))
@@ -5240,7 +5425,7 @@ impl Explorer {
                             if let Some((s, n)) = owner {
                                 self.meta_set_columns(&s, &n, &list);
                             }
-                            let depth = self.nodes[node].depth + 1;
+                            let depth = self.depth_of(node) + 1;
                             let kids: Vec<Node> = list
                                 .into_iter()
                                 .map(|c| Node {
@@ -5270,8 +5455,7 @@ impl Explorer {
                         continue;
                     }
                     // ★ 테이블의 Indexes 하위 폴더 = 그 스키마의 인덱스 용량을 한 번(이미 있으면 생략 · 사용자 09-30).
-                    if let (true, NodeKind::Sub { owner, sub }) =
-                        (self.sizes_on, &self.nodes[node].kind)
+                    if let (true, NodeKind::Sub { owner, sub }) = (self.sizes_on, &self.full(node))
                     {
                         // SSMS(㉕-c) = 그 DB 전체 인덱스 용량(키 `DB.`) · 그 밖 = 스키마.
                         let ssms = self.ssms_mode();
@@ -5308,10 +5492,10 @@ impl Explorer {
                     }
                     match r {
                         Ok(list) => {
-                            let depth = self.nodes[node].depth + 1;
+                            let depth = self.depth_of(node) + 1;
                             // ★ 패키지 멤버 잎(Procedures/Functions)은 Arguments 폴더를 가진다(사용자 09-29) · 연결된 서버의
                             //   카탈로그 잎은 Tables 폴더를 가진다(T-272 · 11-21).
-                            let expandable = match (&self.nodes[node].kind, self.dialect) {
+                            let expandable = match (&self.full(node), self.dialect) {
                                 (NodeKind::Sub { owner, sub }, Some(d)) => {
                                     matches!(
                                         owner.kind,
@@ -5649,8 +5833,8 @@ impl Explorer {
                 };
                 let want = name.trim_matches(|c| c == '"' || c == '`' || c == '[' || c == ']');
                 let found = f.children.iter().find_map(|&c| match &self.nodes[c].kind {
-                    NodeKind::Object(o) if o.name.eq_ignore_ascii_case(want) => {
-                        Some((o.schema.clone(), o.kind, o.name.clone()))
+                    Kind::Object(o) if o.name.eq_ignore_ascii_case(want) => {
+                        Some((self.obj_schema(c).to_string(), o.kind, o.name.to_string()))
                     }
                     _ => None,
                 });
@@ -5709,7 +5893,7 @@ impl Explorer {
 
     /// 노드가 펼쳐져 자식을 쓸 수 있는가 — 안 펼쳐졌으면 펼친다(로컬 = 즉시 · 서버 = 읽기 요청) · 읽는 중 = false(다음 응답에서).
     fn reveal_ready(&mut self, i: usize) -> Option<bool> {
-        if matches!(self.nodes[i].state, LoadState::Error(_)) {
+        if matches!(self.nodes[i].state, LoadState::Error) {
             return None;
         }
         if !self.nodes[i].expanded {
@@ -5744,7 +5928,7 @@ impl Explorer {
         let mut stack = vec![anchor];
         while let Some(n) = stack.pop() {
             for &c in &self.nodes[n].children.clone() {
-                match &self.nodes[c].kind {
+                match &self.full(c) {
                     NodeKind::Folder { kind: k, .. } if *k == kind => return Some(c),
                     NodeKind::Group { .. } => {
                         if self.nodes[c].children.is_empty() {
@@ -5812,12 +5996,12 @@ impl Explorer {
             let db = t.db.clone().or_else(|| self.current_db.clone());
             db.and_then(|d| {
                 (0..self.nodes.len()).find(|&i| {
-                    matches!(&self.nodes[i].kind, NodeKind::Database(n) if n.eq_ignore_ascii_case(&d))
+                    matches!(&self.nodes[i].kind, Kind::Database(n) if n.eq_ignore_ascii_case(&d))
                 })
             })
         } else {
             (0..self.nodes.len()).find(|&i| {
-                matches!(&self.nodes[i].kind, NodeKind::Schema(s) if s.eq_ignore_ascii_case(&t.schema))
+                matches!(&self.nodes[i].kind, Kind::Schema(s) if s.eq_ignore_ascii_case(&t.schema))
             })
         };
         // ★ 앵커가 없고 루트가 아직 읽히지 않았으면(재시작 뒤 접힌 연결 칸 · 사용자 10-01 ㉗-c EDU01) 루트부터 읽고 다음 응답에서 잇는다.
@@ -5863,9 +6047,9 @@ impl Explorer {
             self.nodes[f].children.len()
         ));
         let obj = self.nodes[f].children.iter().copied().find(|&c| {
-            matches!(&self.nodes[c].kind, NodeKind::Object(o)
+            matches!(&self.nodes[c].kind, Kind::Object(o)
                 if o.name.eq_ignore_ascii_case(&t.name)
-                    && (t.schema.is_empty() || o.schema.eq_ignore_ascii_case(&t.schema)))
+                    && (t.schema.is_empty() || self.obj_schema(c).eq_ignore_ascii_case(&t.schema)))
         });
         let Some(o) = obj else {
             self.reveal_fail(&t, "폴더 목록에 없음");
@@ -5888,7 +6072,7 @@ impl Explorer {
             .iter()
             .copied()
             .filter(|&c| {
-                matches!(&self.nodes[c].kind, NodeKind::Sub { sub, .. }
+                matches!(&self.full(c), NodeKind::Sub { sub, .. }
                 if matches!(
                     sub,
                     SubKind::Columns
@@ -5921,7 +6105,7 @@ impl Explorer {
                 .children
                 .iter()
                 .copied()
-                .find(|&c| match &self.nodes[c].kind {
+                .find(|&c| match &self.full(c) {
                     NodeKind::Item(it) => it.name.eq_ignore_ascii_case(&member),
                     NodeKind::Column(col) => col.name.eq_ignore_ascii_case(&member),
                     _ => false,
@@ -5946,9 +6130,9 @@ impl Explorer {
                 .clone()
                 .or_else(|| self.users.first().cloned());
             cur.and_then(|c| {
-                (0..self.nodes.len()).find(|&i| {
-                    matches!(&self.nodes[i].kind, NodeKind::Schema(s) if s.eq_ignore_ascii_case(&c))
-                })
+                (0..self.nodes.len()).find(
+                    |&i| matches!(&self.nodes[i].kind, Kind::Schema(s) if s.eq_ignore_ascii_case(&c)),
+                )
             })
         };
         let Some(i) = target else { return false };
@@ -5976,7 +6160,7 @@ impl Explorer {
         }
         let kids = self.nodes[0].children.clone();
         for i in kids {
-            if let NodeKind::Schema(s) = &self.nodes[i].kind {
+            if let NodeKind::Schema(s) = &self.full(i) {
                 if s.eq_ignore_ascii_case(&user) {
                     self.selected = Some(i);
                     self.toggle(i);
@@ -5992,8 +6176,8 @@ impl Explorer {
     fn sort_kids_natural(&self, ids: &mut [usize]) {
         let name_of = |i: usize| -> Option<&str> {
             match &self.nodes[i].kind {
-                NodeKind::Object(o) => Some(o.name.as_str()),
-                NodeKind::Database(d) => Some(d.as_str()),
+                Kind::Object(o) => Some(&*o.name),
+                Kind::Database(d) => Some(&**d),
                 _ => None,
             }
         };
@@ -6006,15 +6190,25 @@ impl Explorer {
     }
 
     fn set_children(&mut self, node: usize, kids: Vec<Node>) {
+        // 떼어 낸 자리로 온 늦은 응답 = 버린다(자식을 달지 않는다 · T-184 S3).
+        if matches!(self.nodes[node].kind, Kind::Tomb) {
+            return;
+        }
         // 옛 자식은 버린다(인덱스는 재사용하지 않는다 — 단순함 우선 · 노드 수는 수천 규모).
         let old: Vec<usize> = std::mem::take(&mut self.nodes[node].children);
         for o in old {
             self.detach(o);
         }
         let mut ids = Vec::with_capacity(kids.len());
+        let big = kids.len() >= 1024;
+        self.nodes.reserve(kids.len());
         for k in kids {
-            self.nodes.push(k);
-            ids.push(self.nodes.len() - 1);
+            ids.push(self.attach(node, k));
+        }
+        // 대량 적재 뒤 남는 용량(두 배씩 늘어 20,006 에 32,768칸)을 돌려준다 — 여유가 25 % 를 넘을 때만 · 작은 목록에서는 하지 않는다.
+        let len = self.nodes.len();
+        if big && self.nodes.capacity() > len + len / 4 {
+            self.nodes.shrink_to(len + len / 8);
         }
         self.sort_kids_natural(&mut ids);
         self.nodes[node].children = ids;
@@ -6029,10 +6223,13 @@ impl Explorer {
     /// **디프 반영**(docs/57 §2-2): 새 목록과 옛 자식을 열쇠(이름+종류)로 맞춘다 — 남는 노드는 **그대로**(펼침·자식·선택 보존) ·
     /// 새 노드는 새 목록의 자리에 · 사라진 노드만 뗀다(선택돼 있었으면 부모로). 새 노드는 잠깐 강조(선택은 옮기지 않는다).
     fn diff_children(&mut self, node: usize, kids: Vec<Node>) {
+        if matches!(self.nodes[node].kind, Kind::Tomb) {
+            return;
+        }
         let old: Vec<usize> = std::mem::take(&mut self.nodes[node].children);
         let mut by_key: HashMap<String, usize> = old
             .iter()
-            .map(|&i| (node_key(&self.nodes[i].kind), i))
+            .map(|&i| (slot_key(&self.nodes[i].kind), i))
             .collect();
         let until = self.now_hint + self.highlight_ms;
         let mut ids = Vec::with_capacity(kids.len());
@@ -6040,15 +6237,14 @@ impl Explorer {
             match by_key.remove(&node_key(&k.kind)) {
                 Some(i) => {
                     // 같은 객체 — 표시 정보(상태·형식)만 새 값으로 · 구조는 보존.
-                    self.nodes[i].kind = k.kind;
+                    self.repack(node, i, k.kind);
                     if let Some(c) = self.lower_labels.get_mut(i) {
                         *c = None;
                     }
                     ids.push(i);
                 }
                 None => {
-                    self.nodes.push(k);
-                    let i = self.nodes.len() - 1;
+                    let i = self.attach(node, k);
                     if self.highlight_ms > 0 && !old.is_empty() {
                         self.fresh.push((i, until));
                     }
@@ -6097,7 +6293,7 @@ impl Explorer {
             return false;
         }
         let gen = self.gen;
-        let req = match self.nodes[i].kind.clone() {
+        let req = match self.full(i) {
             NodeKind::Root => Req::Schemas {
                 gen,
                 node: i,
@@ -6145,9 +6341,251 @@ impl Explorer {
         n
     }
 
-    /// 노드의 부모(노드는 부모를 들고 있지 않다 — 드문 동작이라 훑어 찾는다).
+    // ── 압축 노드 ↔ 온전한 꼴(T-184 S2) ─────────────────────────────────────────────────────────────
+
+    /// 부모(없으면 `None` — 뿌리 · 떼어 낸 자리).
     fn parent_of(&self, i: usize) -> Option<usize> {
-        self.nodes.iter().position(|n| n.children.contains(&i))
+        let p = self.nodes.get(i)?.parent;
+        (p != NO_PARENT).then_some(p as usize)
+    }
+
+    /// 조상에서 얻는 `(DB, 스키마)` — `from` 부터 위로: 스키마 = 가장 가까운 스키마 노드 · 스키마가 적힌 종류 폴더 /
+    /// DB = 가장 가까운 데이터베이스 노드 · DB 가 적힌 묶음. 없으면 빈 문자열. 객체는 이 값과 **다를 때만** 자기 값을 든다.
+    fn inherit(&self, from: Option<usize>) -> (&str, &str) {
+        let (mut db, mut sc): (Option<&str>, Option<&str>) = (None, None);
+        let mut cur = from;
+        while let Some(i) = cur {
+            let n = &self.nodes[i];
+            match &n.kind {
+                Kind::Schema(s) => {
+                    sc.get_or_insert(s);
+                }
+                Kind::Folder { schema, .. } if !schema.is_empty() => {
+                    sc.get_or_insert(schema);
+                }
+                Kind::Database(d) => {
+                    db.get_or_insert(d);
+                }
+                Kind::Group { db: Some(d), .. } => {
+                    db.get_or_insert(d);
+                }
+                _ => {}
+            }
+            if db.is_some() && sc.is_some() {
+                break;
+            }
+            cur = (n.parent != NO_PARENT).then_some(n.parent as usize);
+        }
+        (db.unwrap_or(""), sc.unwrap_or(""))
+    }
+
+    /// 온전한 꼴 → 저장 꼴(부모 `parent` 아래에 붙일 때). `Sub` 의 주인 · `Tomb` 는 여기서 버린다(주인 = [`Self::attach`] 가 대조).
+    fn pack(&self, parent: Option<usize>, k: NodeKind) -> Kind {
+        match k {
+            NodeKind::Root => Kind::Root,
+            NodeKind::Schema(s) => Kind::Schema(s.into_boxed_str()),
+            NodeKind::Folder { schema, kind } => Kind::Folder {
+                schema: schema.into_boxed_str(),
+                kind,
+            },
+            NodeKind::Object(o) => {
+                let (db, sc) = self.inherit(parent);
+                let st = match o.status.as_str() {
+                    "" => ObjSt::Blank,
+                    "VALID" => ObjSt::Valid,
+                    "INVALID" => ObjSt::Invalid,
+                    _ => ObjSt::Other,
+                };
+                let extra_is_name = !o.extra.is_empty() && o.extra == o.name;
+                let more = ObjMore::build([
+                    (st == ObjSt::Other).then_some(o.status.as_str()),
+                    (!o.modified.is_empty()).then_some(o.modified.as_str()),
+                    (!o.extra.is_empty() && !extra_is_name).then_some(o.extra.as_str()),
+                    (o.db != db).then_some(o.db.as_str()),
+                    (o.schema != sc).then_some(o.schema.as_str()),
+                ]);
+                Kind::Object(TreeObj {
+                    name: o.name.into_boxed_str(),
+                    kind: o.kind,
+                    st,
+                    extra_is_name,
+                    more,
+                })
+            }
+            NodeKind::Column(c) => Kind::Column(Box::new(c)),
+            NodeKind::Sub { sub, .. } => Kind::Sub(sub),
+            NodeKind::Item(it) => Kind::Item(Box::new(it)),
+            NodeKind::Database(d) => Kind::Database(d.into_boxed_str()),
+            NodeKind::Group { db, group } => Kind::Group {
+                db: db.map(String::into_boxed_str),
+                group,
+            },
+            NodeKind::Tomb => Kind::Tomb,
+        }
+    }
+
+    /// 객체 노드의 소속 DB(자기 값 또는 조상) — 객체가 아니면 빈 문자열.
+    fn obj_db(&self, i: usize) -> &str {
+        match &self.nodes[i].kind {
+            Kind::Object(t) => match t.part(M_DB) {
+                Some(d) => d,
+                None => self.inherit(self.parent_of(i)).0,
+            },
+            _ => "",
+        }
+    }
+
+    /// 객체 노드의 스키마(자기 값 또는 조상) — 객체가 아니면 빈 문자열.
+    fn obj_schema(&self, i: usize) -> &str {
+        match &self.nodes[i].kind {
+            Kind::Object(t) => match t.part(M_SCHEMA) {
+                Some(s) => s,
+                None => self.inherit(self.parent_of(i)).1,
+            },
+            _ => "",
+        }
+    }
+
+    /// ★ 객체 노드 → 온전한 `ObjectInfo`(조립) — DROP · 소스 열기 · 복사 · 끌기 · 상세가 쓰는 이름은 전부 여기를 지난다.
+    /// 만들 때 받은 `ObjectInfo` 와 필드 단위로 같다([`Self::attach`] 가 디버그에서 대조).
+    fn object_info(&self, i: usize) -> Option<ObjectInfo> {
+        let Kind::Object(t) = &self.nodes.get(i)?.kind else {
+            return None;
+        };
+        Some(ObjectInfo {
+            db: self.obj_db(i).to_string(),
+            schema: self.obj_schema(i).to_string(),
+            name: t.name.to_string(),
+            kind: t.kind,
+            status: t.status().to_string(),
+            modified: t.modified().to_string(),
+            extra: t.extra().to_string(),
+        })
+    }
+
+    /// ★ 하위 폴더(`Sub`)의 주인 — 부모가 객체면 그 객체 · 패키지 멤버 잎이면 `패키지.멤버`(조립). 못 찾으면 `None`(요청을 보내지 않는다).
+    fn sub_owner(&self, i: usize) -> Option<ObjectInfo> {
+        if !matches!(self.nodes.get(i)?.kind, Kind::Sub(_)) {
+            return None;
+        }
+        if let Some(o) = self.owner_over.get(&i) {
+            return Some((**o).clone());
+        }
+        let p = self.parent_of(i)?;
+        match &self.nodes[p].kind {
+            Kind::Object(_) => self.object_info(p),
+            Kind::Item(it) => {
+                let gp = self.parent_of(p)?;
+                let Kind::Sub(gsub) = self.nodes[gp].kind else {
+                    return None;
+                };
+                let go = self.sub_owner(gp)?;
+                nsql_catalog::member_object(&go, gsub, it)
+            }
+            _ => None,
+        }
+    }
+
+    /// 저장 꼴 → 온전한 꼴(복제 · 조립) — 읽는 쪽 대부분이 쓴다. 주인을 못 찾는 하위 폴더 · 떼어 낸 자리 = `Tomb`(아무 갈래에도 안 걸린다).
+    fn full(&self, i: usize) -> NodeKind {
+        match &self.nodes[i].kind {
+            Kind::Root => NodeKind::Root,
+            Kind::Schema(s) => NodeKind::Schema(s.to_string()),
+            Kind::Folder { schema, kind } => NodeKind::Folder {
+                schema: schema.to_string(),
+                kind: *kind,
+            },
+            Kind::Object(_) => self.object_info(i).map_or(NodeKind::Tomb, NodeKind::Object),
+            Kind::Column(c) => NodeKind::Column((**c).clone()),
+            Kind::Sub(sub) => match self.sub_owner(i) {
+                Some(o) => NodeKind::Sub {
+                    owner: Box::new(o),
+                    sub: *sub,
+                },
+                None => NodeKind::Tomb,
+            },
+            Kind::Item(it) => NodeKind::Item((**it).clone()),
+            Kind::Database(d) => NodeKind::Database(d.to_string()),
+            Kind::Group { db, group } => NodeKind::Group {
+                db: db.as_ref().map(|d| d.to_string()),
+                group: *group,
+            },
+            Kind::Tomb => NodeKind::Tomb,
+        }
+    }
+
+    /// 만든 노드를 부모 아래 자리에 넣는다(자식 목록에 잇는 것은 부르는 쪽) — 저장 꼴로 바꾸고 부모 링크를 단다.
+    fn attach(&mut self, parent: usize, n: Node) -> usize {
+        assert!(
+            self.nodes.len() < NO_PARENT as usize,
+            "explorer tree too large"
+        );
+        let owner = match &n.kind {
+            NodeKind::Sub { owner, .. } => Some(owner.clone()),
+            _ => None,
+        };
+        #[cfg(debug_assertions)]
+        let orig = match &n.kind {
+            NodeKind::Object(o) => Some(o.clone()),
+            _ => None,
+        };
+        let kind = self.pack(Some(parent), n.kind);
+        self.nodes.push(Slot {
+            kind,
+            children: n.children,
+            state: n.state,
+            parent: parent as u32,
+            depth: u16::try_from(n.depth).unwrap_or(u16::MAX),
+            expanded: n.expanded,
+            expandable: n.expandable,
+        });
+        let id = self.nodes.len() - 1;
+        if let Some(o) = owner {
+            if self.sub_owner(id).as_ref() != Some(&*o) {
+                self.owner_over.insert(id, o);
+            }
+        }
+        #[cfg(debug_assertions)]
+        if let Some(o) = orig {
+            debug_assert_eq!(self.object_info(id).as_ref(), Some(&o));
+        }
+        id
+    }
+
+    /// 깊이(만드는 쪽 단위 = usize).
+    fn depth_of(&self, i: usize) -> usize {
+        usize::from(self.nodes[i].depth)
+    }
+
+    /// 있는 노드 `i`(부모 `parent`)의 종류를 새 값으로(디프 — 구조는 그대로).
+    fn repack(&mut self, parent: usize, i: usize, k: NodeKind) {
+        let owner = match &k {
+            NodeKind::Sub { owner, .. } => Some(owner.clone()),
+            _ => None,
+        };
+        self.nodes[i].kind = self.pack(Some(parent), k);
+        self.owner_over.remove(&i);
+        if let Some(o) = owner {
+            if self.sub_owner(i).as_ref() != Some(&*o) {
+                self.owner_over.insert(i, o);
+            }
+        }
+    }
+
+    /// 오류 상태로(글은 옆 지도).
+    fn set_err(&mut self, i: usize, e: String) {
+        // 떼어 낸 자리로 온 늦은 오류 = 버린다.
+        if matches!(self.nodes[i].kind, Kind::Tomb) {
+            return;
+        }
+        self.nodes[i].state = LoadState::Error;
+        self.err_text.insert(i, e);
+    }
+
+    /// 오류 글(오류 상태일 때만).
+    fn err_of(&self, i: usize) -> Option<&str> {
+        (self.nodes[i].state == LoadState::Error)
+            .then(|| self.err_text.get(&i).map_or("", String::as_str))
     }
 
     /// ★ SSMS 골격인가(101 · D-246): SQL Server + 설정 `explorer.mssql_tree = ssms`.
@@ -6204,7 +6642,7 @@ impl Explorer {
     fn db_of(&self, i: usize) -> Option<String> {
         let mut cur = Some(i);
         while let Some(n) = cur {
-            match &self.nodes[n].kind {
+            match &self.full(n) {
                 NodeKind::Database(d) => return Some(d.clone()),
                 NodeKind::Group { db: Some(d), .. } => return Some(d.clone()),
                 NodeKind::Object(o) if !o.db.is_empty() => return Some(o.db.clone()),
@@ -6221,7 +6659,7 @@ impl Explorer {
         let cur = self.current_db.as_deref()?;
         let gi = self.nodes[0].children.iter().copied().find(|&c| {
             matches!(
-                self.nodes[c].kind,
+                self.full(c),
                 NodeKind::Group {
                     group: GroupKind::Databases,
                     ..
@@ -6231,7 +6669,7 @@ impl Explorer {
         let mut stack = vec![gi];
         while let Some(g) = stack.pop() {
             for &c in &self.nodes[g].children {
-                match &self.nodes[c].kind {
+                match &self.full(c) {
                     NodeKind::Database(d) if d.eq_ignore_ascii_case(cur) => return Some(c),
                     NodeKind::Group {
                         group: GroupKind::SystemDbs,
@@ -6248,28 +6686,28 @@ impl Explorer {
     fn db_node(&self, db: &str) -> Option<usize> {
         self.nodes
             .iter()
-            .position(|n| matches!(&n.kind, NodeKind::Database(d) if d.eq_ignore_ascii_case(db)))
+            .position(|n| matches!(&n.kind, Kind::Database(d) if d.eq_ignore_ascii_case(db)))
     }
 
     /// ★ SSMS 골격: `db`의 `kind` 폴더(검색 일치 삽입 · 101) — 묶음(프로그래밍 기능 …) 안까지 · 없으면 DB 노드의 자식을 만들어서 · T-351 = 현재 DB 아닌 DB도.
     fn ssms_folder_in(&mut self, db: &str, kind: ObjectKind) -> Option<usize> {
         let dbn = self.db_node(db)?;
         if self.nodes[dbn].children.is_empty() {
-            let NodeKind::Database(d) = self.nodes[dbn].kind.clone() else {
+            let NodeKind::Database(d) = self.full(dbn) else {
                 return None;
             };
-            let depth = self.nodes[dbn].depth + 1;
+            let depth = self.depth_of(dbn) + 1;
             let kids = ssms_db_children(&d, depth);
             self.set_children(dbn, kids);
         }
         let mut stack = vec![dbn];
         while let Some(n) = stack.pop() {
             for &c in &self.nodes[n].children.clone() {
-                match &self.nodes[c].kind {
+                match &self.full(c) {
                     NodeKind::Folder { kind: k, .. } if *k == kind => return Some(c),
                     NodeKind::Group { db, group } => {
                         if self.nodes[c].children.is_empty() {
-                            let depth = self.nodes[c].depth + 1;
+                            let depth = self.depth_of(c) + 1;
                             let kids = ssms_group_children(db.as_deref(), *group, depth);
                             self.set_children(c, kids);
                         }
@@ -6286,7 +6724,7 @@ impl Explorer {
     fn expand_current_db(&mut self) {
         let Some(gi) = self.nodes[0].children.iter().copied().find(|&c| {
             matches!(
-                self.nodes[c].kind,
+                self.full(c),
                 NodeKind::Group {
                     group: GroupKind::Databases,
                     ..
@@ -6496,7 +6934,7 @@ impl Explorer {
     fn schema_of(&self, i: usize) -> Option<String> {
         let mut cur = Some(i);
         while let Some(n) = cur {
-            match &self.nodes[n].kind {
+            match &self.full(n) {
                 NodeKind::Schema(s) => return Some(s.clone()),
                 NodeKind::Folder { schema, .. } => return Some(schema.clone()),
                 NodeKind::Object(o) => return Some(o.schema.clone()),
@@ -6576,7 +7014,7 @@ impl Explorer {
     pub(crate) fn refresh_selected(&mut self, hard: bool) {
         let picked = self.selected.unwrap_or(0);
         // 자식이 없는 노드(프로시저 같은 객체 · 컬럼)는 자기가 속한 목록을 다시 읽는다.
-        let leaf = match &self.nodes[picked].kind {
+        let leaf = match &self.full(picked) {
             NodeKind::Column(_) => true,
             NodeKind::Item(_) => !self.nodes[picked].expandable,
             NodeKind::Object(o) => self
@@ -6594,7 +7032,7 @@ impl Explorer {
         //   상태줄·경고 토스트. 접힌 노드는 펼치지 않고 읽어 둔 것만 버린다(다음에 펼치면 같은 안내가 나온다). 스키마 = 그 아래 폴더들.
         if self.offline {
             let msg = t(Msg::ExpOfflineRefresh).to_string();
-            let targets: Vec<usize> = match &self.nodes[i].kind {
+            let targets: Vec<usize> = match &self.full(i) {
                 NodeKind::Root => Vec::new(),
                 NodeKind::Schema(_) => self.nodes[i].children.clone(),
                 _ => vec![i],
@@ -6609,7 +7047,8 @@ impl Explorer {
                 }
                 // 안내 줄은 짧게("접속 안 됨" — 좁은 패널에서 잘리지 않게) · 긴 설명은 토스트·상태줄에.
                 self.nodes[n].state = if self.nodes[n].expanded {
-                    LoadState::Error(t(Msg::ExpNotConnected).to_string())
+                    self.err_text.insert(n, t(Msg::ExpNotConnected).to_string());
+                    LoadState::Error
                 } else {
                     LoadState::Idle
                 };
@@ -6621,7 +7060,7 @@ impl Explorer {
         let what = self.label(i).0;
         // ★ 메타(완성·툴팁 공용)도 같이 낡음 표시(79 §3 · T-187): 루트 = 전부 · 그 밖 = 그 스키마(버킷 Stale · 컬럼 Unknown · 목록은
         //   유지 → 다음 요청 때 다시 읽음). 트리 자체의 다시 읽기는 아래 종전 규칙.
-        match &self.nodes[i].kind {
+        match &self.full(i) {
             NodeKind::Root => {
                 let _ = self.meta.mark_stale(None);
                 let _ = self.meta.mark_columns_unknown(None);
@@ -6689,7 +7128,7 @@ impl Explorer {
         let kids = &self.nodes[0].children;
         let find = |name: &str| {
             kids.iter().copied().find(
-                |&i| matches!(&self.nodes[i].kind, NodeKind::Schema(s) if s.eq_ignore_ascii_case(name)),
+                |&i| matches!(&self.nodes[i].kind, Kind::Schema(s) if s.eq_ignore_ascii_case(name)),
             )
         };
         match schema {
@@ -6715,9 +7154,11 @@ impl Explorer {
     }
 
     fn folder_node(&self, schema_node: usize, kind: ObjectKind) -> Option<usize> {
-        self.nodes[schema_node].children.iter().copied().find(
-            |&i| matches!(&self.nodes[i].kind, NodeKind::Folder { kind: k, .. } if *k == kind),
-        )
+        self.nodes[schema_node]
+            .children
+            .iter()
+            .copied()
+            .find(|&i| matches!(&self.full(i), NodeKind::Folder { kind: k, .. } if *k == kind))
     }
 
     /// **실행한 DDL 반영**(docs/57 T1): 그 (스키마, 종류) 폴더 하나만 조용히 다시 읽는다. `default_schema` = 문장에 스키마가
@@ -6769,7 +7210,7 @@ impl Explorer {
         // 구조 변경(ALTER · COMMENT) = 그 객체가 펼쳐져(컬럼을 읽어) 있으면 컬럼만.
         if matches!(t.verb, DdlVerb::Alter | DdlVerb::Comment) {
             let obj = self.nodes[folder].children.iter().copied().find(
-                |&i| matches!(&self.nodes[i].kind, NodeKind::Object(o) if o.name.eq_ignore_ascii_case(&t.name)),
+                |&i| matches!(&self.nodes[i].kind, Kind::Object(o) if o.name.eq_ignore_ascii_case(&t.name)),
             );
             if let Some(o) = obj {
                 // 객체 아래 = 하위 폴더(83 §1) → 읽어 둔 폴더(컬럼·제약·인덱스 …)만 다시.
@@ -6796,14 +7237,14 @@ impl Explorer {
             Some(full) => {
                 let last = full.rsplit('.').next().unwrap_or(full);
                 for (i, n) in self.nodes.iter().enumerate() {
-                    let NodeKind::Folder { kind, .. } = &n.kind else {
+                    let Kind::Folder { kind, .. } = &n.kind else {
                         continue;
                     };
                     if !rel.contains(kind) || n.state != LoadState::Loaded {
                         continue;
                     }
                     let has = n.children.iter().any(
-                        |&c| matches!(&self.nodes[c].kind, NodeKind::Object(o) if o.name.eq_ignore_ascii_case(last)),
+                        |&c| matches!(&self.nodes[c].kind, Kind::Object(o) if o.name.eq_ignore_ascii_case(last)),
                     );
                     if has {
                         folders.push(i);
@@ -6866,7 +7307,7 @@ impl Explorer {
             }
             let has = loaded.iter().any(|&f| {
                 self.nodes[f].children.iter().any(
-                    |&c| matches!(&self.nodes[c].kind, NodeKind::Object(o) if o.name.eq_ignore_ascii_case(name)),
+                    |&c| matches!(&self.nodes[c].kind, Kind::Object(o) if o.name.eq_ignore_ascii_case(name)),
                 )
             });
             if has {
@@ -6902,7 +7343,7 @@ impl Explorer {
         let schemas: Vec<String> = self.nodes[0]
             .children
             .iter()
-            .filter_map(|&i| match &self.nodes[i].kind {
+            .filter_map(|&i| match &self.full(i) {
                 NodeKind::Schema(s)
                     if self.nodes[i]
                         .children
@@ -6954,7 +7395,18 @@ impl Explorer {
         for k in kids {
             self.detach(k);
         }
-        self.nodes[i].expanded = false;
+        // ★ 떼어 낸 자리(T-184 S3): 힙을 바로 돌려준다 · 자리는 그대로(유휴 때 `compact_nodes` 가 모은다).
+        let n = &mut self.nodes[i];
+        n.kind = Kind::Tomb;
+        n.parent = NO_PARENT;
+        n.state = LoadState::Idle;
+        n.expandable = false;
+        n.expanded = false;
+        self.err_text.remove(&i);
+        self.owner_over.remove(&i);
+        if let Some(c) = self.lower_labels.get_mut(i) {
+            *c = None;
+        }
         if self.selected == Some(i) {
             self.selected = None;
         }
@@ -6967,8 +7419,8 @@ impl Explorer {
     }
 
     fn set_error(&mut self, node: usize, e: String) {
-        self.nodes[node].state = LoadState::Error(e);
-        self.nodes[node].expanded = true;
+        self.set_err(node, e);
+        self.nodes[node].expanded = !matches!(self.nodes[node].kind, Kind::Tomb);
     }
 
     /// 펼침/접힘 · 처음 펼치면 로드 요청.
@@ -6999,8 +7451,8 @@ impl Explorer {
     fn load(&mut self, i: usize) {
         // 오프라인(이 서버에 붙은 세션 0) = 읽어 둔 것만 보여 준다 — 새로 읽으러 서버에 붙지 않는다(사용자가 끊은 서버).
         if self.offline {
-            if !matches!(self.nodes[i].kind, NodeKind::Schema(_)) {
-                self.nodes[i].state = LoadState::Error(t(Msg::ExpNotConnected).to_string());
+            if !matches!(self.full(i), NodeKind::Schema(_)) {
+                self.set_err(i, t(Msg::ExpNotConnected).to_string());
                 return;
             }
         } else {
@@ -7008,7 +7460,7 @@ impl Explorer {
             self.suspended = false;
         }
         let gen = self.gen;
-        match self.nodes[i].kind.clone() {
+        match self.full(i) {
             NodeKind::Root => {
                 self.nodes[i].state = LoadState::Loading;
                 self.loading_since.insert(i, self.now_hint);
@@ -7028,13 +7480,13 @@ impl Explorer {
             }
             // ★ 101: DB 노드·묶음 폴더 = 자식을 로컬로(서버 왕복 0) · 보안 ▸ 스키마만 서버에 묻는다.
             NodeKind::Database(d) => {
-                let depth = self.nodes[i].depth + 1;
+                let depth = self.depth_of(i) + 1;
                 let kids = ssms_db_children(&d, depth);
                 self.set_children(i, kids);
                 self.nodes[i].expanded = true;
             }
             NodeKind::Group { db, group } => {
-                let depth = self.nodes[i].depth + 1;
+                let depth = self.depth_of(i) + 1;
                 let kids = ssms_group_children(db.as_deref(), group, depth);
                 self.set_children(i, kids);
                 self.nodes[i].expanded = true;
@@ -7058,7 +7510,7 @@ impl Explorer {
                 if subs.is_empty() {
                     return;
                 }
-                let depth = self.nodes[i].depth + 1;
+                let depth = self.depth_of(i) + 1;
                 let owner = Box::new(o);
                 let kids: Vec<Node> = subs
                     .iter()
@@ -7102,7 +7554,7 @@ impl Explorer {
             NodeKind::Item(it) => {
                 let Some(d) = self.dialect else { return };
                 let Some(p) = self.parent_of(i) else { return };
-                let NodeKind::Sub { owner, sub } = &self.nodes[p].kind else {
+                let NodeKind::Sub { owner, sub } = &self.full(p) else {
                     return;
                 };
                 let Some(member) = nsql_catalog::member_object(owner, *sub, &it) else {
@@ -7112,7 +7564,7 @@ impl Explorer {
                 if subs.is_empty() {
                     return;
                 }
-                let depth = self.nodes[i].depth + 1;
+                let depth = self.depth_of(i) + 1;
                 let member = Box::new(member);
                 let kids: Vec<Node> = subs
                     .iter()
@@ -7147,7 +7599,7 @@ impl Explorer {
 
     /// 더블클릭/Enter — 테이블·뷰는 SELECT 템플릿 · 소스 있는 것은 소스 · 그 외는 펼침.
     fn activate(&mut self, i: usize) {
-        match self.nodes[i].kind.clone() {
+        match self.full(i) {
             NodeKind::Object(o) if o.kind.is_relation() => {
                 let Some(d) = self.dialect else { return };
                 self.actions.push(ExplorerAction::OpenSql {
@@ -7173,7 +7625,7 @@ impl Explorer {
     /// 잎 노드의 주인(객체 종류 · 하위 폴더) — 부모 `Sub` 노드에서.
     fn item_owner(&self, i: usize) -> Option<(ObjectKind, SubKind)> {
         let p = self.parent_of(i)?;
-        match &self.nodes[p].kind {
+        match &self.full(p) {
             NodeKind::Sub { owner, sub } => Some((owner.kind, *sub)),
             _ => None,
         }
@@ -7181,7 +7633,7 @@ impl Explorer {
 
     /// 우클릭 ▸ Generate SQL ▸ 항목(83 §3): 객체 = 그 객체 · 잎(제약·인덱스·트리거) = 주인 객체 + `(폴더, 이름)`.
     fn gen_pick(&mut self, i: usize, what: nsql_catalog::GenWhat) {
-        let spec = match &self.nodes[i].kind {
+        let spec = match &self.full(i) {
             NodeKind::Object(o) => GenSpec {
                 owner: o.clone(),
                 what,
@@ -7191,7 +7643,7 @@ impl Explorer {
             },
             NodeKind::Item(it) => {
                 let Some(p) = self.parent_of(i) else { return };
-                let NodeKind::Sub { owner, sub } = &self.nodes[p].kind else {
+                let NodeKind::Sub { owner, sub } = &self.full(p) else {
                     return;
                 };
                 GenSpec {
@@ -7240,21 +7692,17 @@ impl Explorer {
     /// ★ 전체 이름(사용자 10-10 · Shift + 이름 복사): 조각 = [`full_name_parts`] · 조각마다 `identq::quote`(`editor.quote_idents`).
     fn full_name_of(&self, i: usize) -> Option<String> {
         let d = self.dialect?;
-        let parent = self.parent_of(i).and_then(|p| match &self.nodes[p].kind {
+        let parent = self.parent_of(i).and_then(|p| match &self.full(p) {
             NodeKind::Sub { owner, sub } => Some(((**owner).clone(), *sub)),
             _ => None,
         });
-        let parts = full_name_parts(
-            d,
-            &self.nodes[i].kind,
-            parent.as_ref().map(|(o, s)| (o, *s)),
-        );
+        let parts = full_name_parts(d, &self.full(i), parent.as_ref().map(|(o, s)| (o, *s)));
         if parts.is_empty() {
             return None;
         }
         // 식별자 노드만 인용(폴더·묶음 라벨은 식별자가 아니다 · 10-15).
         let quote = matches!(
-            self.nodes[i].kind,
+            self.full(i),
             NodeKind::Object(_)
                 | NodeKind::Column(_)
                 | NodeKind::Item(_)
@@ -7278,7 +7726,7 @@ impl Explorer {
 
     /// 노드의 "이름"(이름 복사 · 끌기 칩 · 10-15): 식별자 노드 = `copy_name_of` · 그 밖(서버 · 폴더 · 묶음) = 행의 주 글자.
     fn name_of(&self, i: usize) -> Option<String> {
-        copy_name_of(&self.nodes[i].kind).or_else(|| {
+        copy_name_of(&self.full(i)).or_else(|| {
             let main = self.label(i).0;
             (!main.is_empty()).then_some(main)
         })
@@ -7314,7 +7762,7 @@ impl Explorer {
             }
         }
         let name = self.name_of(d.node)?;
-        let ident = copy_name_of(&self.nodes[d.node].kind).is_some();
+        let ident = copy_name_of(&self.full(d.node)).is_some();
         Some(match (self.dialect, ident) {
             (Some(dl), true) => crate::identq::quote(dl, &name, self.quote_always),
             _ => name,
@@ -7412,14 +7860,14 @@ impl Explorer {
     /// ★ 객체 상세 패널의 대상(86): 선택 노드 → 객체/컬럼(주인 포함)/잎(주인·하위 폴더 포함)/스키마.
     pub(crate) fn selected_target(&self) -> Option<DetailTarget> {
         let i = self.selected?;
-        let n = self.nodes.get(i)?;
-        match &n.kind {
+        self.nodes.get(i)?;
+        match &self.full(i) {
             NodeKind::Object(o) => Some(DetailTarget::Object(o.clone())),
             NodeKind::Schema(s) => Some(DetailTarget::Schema(s.clone())),
             NodeKind::Column(c) => {
                 let mut cur = self.parent_of(i);
                 while let Some(p) = cur {
-                    match &self.nodes[p].kind {
+                    match &self.full(p) {
                         NodeKind::Object(o) => {
                             return Some(DetailTarget::Column {
                                 owner: o.clone(),
@@ -7439,7 +7887,7 @@ impl Explorer {
             }
             NodeKind::Item(it) => {
                 let p = self.parent_of(i)?;
-                match &self.nodes[p].kind {
+                match &self.full(p) {
                     NodeKind::Sub { owner, sub } => Some(DetailTarget::Item {
                         owner: (**owner).clone(),
                         sub: *sub,
@@ -7586,7 +8034,7 @@ impl Explorer {
     fn invalidate_details_at(&mut self, i: usize) {
         let mut cur = Some(i);
         while let Some(n) = cur {
-            match &self.nodes[n].kind {
+            match &self.full(n) {
                 NodeKind::Root => {
                     self.invalidate_details(None, None);
                     return;
@@ -8054,7 +8502,7 @@ impl Explorer {
 
     /// ★ 설명 포함 검색(10-15 · 트리 쪽): 객체 노드의 설명(메타에 읽어 둔 스키마 코멘트 · 왕복 0)이 필터에 맞는가 — 관계 객체만(코멘트가 있는 종류).
     fn desc_matches(&self, m: &crate::filterbar::Matcher, i: usize) -> bool {
-        let NodeKind::Object(o) = &self.nodes[i].kind else {
+        let NodeKind::Object(o) = &self.full(i) else {
             return false;
         };
         // 열쇠 = 비SSMS `스키마`→이름 · SSMS `db:<DB>`(빈 db = 현재 DB)→`스키마.이름`(T-351).
@@ -8735,7 +9183,7 @@ impl Explorer {
             }
             if !self.index_cfg.scope_current {
                 for n in &self.nodes {
-                    if let NodeKind::Database(d) = &n.kind {
+                    if let Kind::Database(d) = &n.kind {
                         if !v
                             .iter()
                             .any(|k| unit_db(k).is_some_and(|x| x.eq_ignore_ascii_case(d)))
@@ -8769,7 +9217,7 @@ impl Explorer {
         let mut v: Vec<String> = self.nodes[0]
             .children
             .iter()
-            .filter_map(|&c| match &self.nodes[c].kind {
+            .filter_map(|&c| match &self.full(c) {
                 NodeKind::Schema(s) => Some(s.clone()),
                 _ => None,
             })
@@ -8838,12 +9286,12 @@ impl Explorer {
 
     /// 스키마 노드의 종류 폴더를 만든다(서버 왕복 0 · 펼침 상태는 그대로).
     fn make_folders(&mut self, i: usize) {
-        let NodeKind::Schema(schema) = self.nodes[i].kind.clone() else {
+        let NodeKind::Schema(schema) = self.full(i) else {
             return;
         };
         let Some(d) = self.dialect else { return };
         let was = self.nodes[i].expanded;
-        let depth = self.nodes[i].depth + 1;
+        let depth = self.depth_of(i) + 1;
         let kids: Vec<Node> = nsql_catalog::kinds_for_server(d, &self.server_info.version)
             .iter()
             .map(|k| Node {
@@ -8876,7 +9324,7 @@ impl Explorer {
         let schema_node: HashMap<String, usize> = self.nodes[0]
             .children
             .iter()
-            .filter_map(|&c| match &self.nodes[c].kind {
+            .filter_map(|&c| match &self.full(c) {
                 NodeKind::Schema(s) => Some((s.clone(), c)),
                 _ => None,
             })
@@ -8915,7 +9363,7 @@ impl Explorer {
                     self.make_folders(sn);
                 }
                 let Some(fi) = self.nodes[sn].children.iter().copied().find(
-                    |&c| matches!(&self.nodes[c].kind, NodeKind::Folder { kind: k, .. } if *k == kind),
+                    |&c| matches!(&self.full(c), NodeKind::Folder { kind: k, .. } if *k == kind),
                 ) else {
                     continue;
                 };
@@ -8929,7 +9377,7 @@ impl Explorer {
                     .children
                     .iter()
                     .filter_map(|&c| match &self.nodes[c].kind {
-                        NodeKind::Object(o) => Some(o.name.clone()),
+                        Kind::Object(o) => Some(o.name.to_string()),
                         _ => None,
                     })
                     .collect()
@@ -8937,7 +9385,7 @@ impl Explorer {
             if !set.insert(name.clone()) {
                 continue;
             }
-            let depth = self.nodes[fi].depth + 1;
+            let depth = self.depth_of(fi) + 1;
             let o = ObjectInfo {
                 // 101 규칙: 빈 db = 연결의 현재 DB · 다른 DB의 일치는 그 DB를 단다(요청·소스·상세가 그 DB로).
                 db: if ssms && !is_cur_db {
@@ -8952,15 +9400,17 @@ impl Explorer {
                 modified: String::new(),
                 extra: String::new(),
             };
-            self.nodes.push(Node {
-                expandable: !nsql_catalog::sub_kinds(d, kind).is_empty(),
-                kind: NodeKind::Object(o),
-                depth,
-                children: Vec::new(),
-                expanded: false,
-                state: LoadState::Idle,
-            });
-            let id = self.nodes.len() - 1;
+            let id = self.attach(
+                fi,
+                Node {
+                    expandable: !nsql_catalog::sub_kinds(d, kind).is_empty(),
+                    kind: NodeKind::Object(o),
+                    depth,
+                    children: Vec::new(),
+                    expanded: false,
+                    state: LoadState::Idle,
+                },
+            );
             self.nodes[fi].children.push(id);
             added += 1;
             if self.nodes[fi].state == LoadState::Idle {
@@ -8976,11 +9426,11 @@ impl Explorer {
             let mut kids = std::mem::take(&mut self.nodes[fi].children);
             kids.sort_by(|&a, &b| {
                 let na = match &self.nodes[a].kind {
-                    NodeKind::Object(o) => o.name.as_str(),
+                    Kind::Object(o) => &*o.name,
                     _ => "",
                 };
                 let nb = match &self.nodes[b].kind {
-                    NodeKind::Object(o) => o.name.as_str(),
+                    Kind::Object(o) => &*o.name,
                     _ => "",
                 };
                 // 자연 정렬 부품(전역 `ui.sort_natural` · 사용자 10-09): `DME_I30102 < DME_I301010`.
@@ -9012,7 +9462,7 @@ impl Explorer {
 
     /// 부분 폴더 하나의 전체 목록을 조용히(있는 노드 유지 · 디프) 요청한다.
     fn request_complete(&mut self, f: usize) {
-        let NodeKind::Folder { schema, kind } = self.nodes[f].kind.clone() else {
+        let NodeKind::Folder { schema, kind } = self.full(f) else {
             return;
         };
         if self.soft.contains(&f) {
@@ -9078,11 +9528,11 @@ impl Explorer {
             // 검색 대상 = 객체·컬럼·잎·스키마 이름(폴더·하위 폴더 라벨은 대상이 아니다 — "Tables"가 "b"에 걸리지 않게).
             let searchable = !matches!(
                 node.kind,
-                NodeKind::Root | NodeKind::Folder { .. } | NodeKind::Sub { .. }
+                Kind::Root | Kind::Folder { .. } | Kind::Sub(_) | Kind::Tomb
             )
                 // ★ `size` 술어가 있으면 스키마 행(= 합계)은 일치가 아니다 — 스키마가 걸리면 그 아래가 전부 보여 64K 테이블까지
                 //   나왔다(사용자 09-30 "필터 확인" · 회귀 시험 `size_filter_keeps_only_big_objects`).
-                && !(matches!(node.kind, NodeKind::Schema(_))
+                && !(matches!(node.kind, Kind::Schema(_))
                     && m.query().is_some_and(|q| q.has_key("size")));
             let direct = searchable && {
                 if self.lower_labels.len() <= i {
@@ -9091,10 +9541,10 @@ impl Explorer {
                 if self.lower_labels[i].is_none() {
                     // 이름은 종류에서 바로(라벨 조립 = 할당 여럿 · 09-25 실측 39 µs/노드) · 그 밖은 라벨.
                     let name: &str = match &self.nodes[i].kind {
-                        NodeKind::Schema(s) => s.as_str(),
-                        NodeKind::Object(o) => o.name.as_str(),
-                        NodeKind::Column(c) => c.name.as_str(),
-                        NodeKind::Item(it) => it.name.as_str(),
+                        Kind::Schema(s) => s,
+                        Kind::Object(o) => &o.name,
+                        Kind::Column(c) => c.name.as_str(),
+                        Kind::Item(it) => it.name.as_str(),
                         _ => "",
                     };
                     let lower = if name.is_empty() {
@@ -9112,7 +9562,7 @@ impl Explorer {
                     let facts = crate::filterbar::NodeFacts {
                         text: &text,
                         kind: kind.as_deref(),
-                        size: self.size_bytes(&self.nodes[i], parents[i].unwrap_or(0)),
+                        size: self.size_bytes(i, parents[i].unwrap_or(0)),
                         fields: &[],
                     };
                     m.matches_facts(&facts)
@@ -9168,7 +9618,7 @@ impl Explorer {
     }
 
     /// 필터 중 스키마/DB 노드 아래의 일치 객체 수(폴더들의 kept 자식 합 · 접힌 스키마도 개수는 보이게 · 사용자 10-08).
-    fn schema_hit_count(&self, n: &Node) -> usize {
+    fn schema_hit_count(&self, n: &Slot) -> usize {
         let Some(keep) = self.filter_keep.as_ref() else {
             return 0;
         };
@@ -9191,7 +9641,7 @@ impl Explorer {
             .filter(|&i| {
                 !matches!(
                     self.nodes[i].kind,
-                    NodeKind::Root | NodeKind::Folder { .. } | NodeKind::Sub { .. }
+                    Kind::Root | Kind::Folder { .. } | Kind::Sub(_) | Kind::Tomb
                 ) && self.label_hit(i).is_some()
             })
             .collect();
@@ -9246,10 +9696,13 @@ impl Explorer {
     }
 
     /// 상태 행(자식 자리)을 보일 노드인가 — 로딩은 펼침과 무관(접속 중 루트 포함) · 오류는 펼쳤을 때.
-    fn shows_status_row(n: &Node) -> bool {
+    fn shows_status_row(n: &Slot) -> bool {
+        if matches!(n.kind, Kind::Tomb) {
+            return false;
+        }
         match n.state {
             LoadState::Loading => true,
-            LoadState::Error(_) => n.expanded,
+            LoadState::Error => n.expanded,
             _ => false,
         }
     }
@@ -9379,11 +9832,11 @@ impl Explorer {
     /// 이 노드의 소스를 지금 읽는 중인가(더블클릭·"소스 열기" 뒤 답이 오기 전) — 행 오른쪽 끝에 점을 그린다.
     /// 사용자 11-24 "더블클릭이 안 열리는 것 같다 · 느리지만 열린다": 답이 오기까지 표시가 상태줄 한 줄뿐이라 안 된 줄 알고
     /// 다시 눌렀다.
-    fn source_busy(&self, n: &Node) -> bool {
+    fn source_busy(&self, n: &Slot) -> bool {
         self.source_pending
             && self.source_token == 0
-            && matches!(&n.kind, NodeKind::Object(o)
-                if o.name.eq_ignore_ascii_case(&self.source_name) && o.extra == self.source_extra)
+            && matches!(&n.kind, Kind::Object(o)
+                if o.name.eq_ignore_ascii_case(&self.source_name) && o.extra() == self.source_extra)
     }
 
     /// 호스트의 빠른 타이머(≈30ms)를 유지해야 하는가 — 스크롤바 · 호버 페이드 · 로딩 애니메이션.
@@ -9472,15 +9925,14 @@ impl Explorer {
                 };
                 let Some(i) = node else {
                     // 상태 행(⚠) 클릭 = 재시도.
-                    if matches!(self.nodes[parent].state, LoadState::Error(_)) {
+                    if matches!(self.nodes[parent].state, LoadState::Error) {
                         self.refresh(parent);
                     }
                     return true;
                 };
                 self.selected = Some(i);
                 let glyph_x = self.bounds.x - self.scroll_x
-                    + (((self.nodes[i].depth + self.base_depth()) as f32 * INDENT + 4.0)
-                        * self.scale)
+                    + (((self.depth_of(i) + self.base_depth()) as f32 * INDENT + 4.0) * self.scale)
                         .round() as i32;
                 let glyph_w = (16.0 * self.scale).round() as i32;
                 // ★ 누른 시각 = **OS가 사건을 만든 시각**(T-517 · 11-25): 종전 = 처리 시점의 `Instant::now()` → 첫 클릭의 처리
@@ -9553,7 +10005,7 @@ impl Explorer {
                     }
                     CtxItem::submenu("gen", t(Msg::MnGenSql), kids)
                 };
-                match &self.nodes[i].kind {
+                match &self.full(i) {
                     NodeKind::Object(o) => {
                         if o.kind.is_relation() {
                             items.push(CtxItem::item("select", t(Msg::ExpSelectRows)));
@@ -9796,12 +10248,12 @@ impl Explorer {
                             if self.nodes[i].expanded && self.nodes[i].expandable {
                                 self.toggle(i);
                             } else if let Some(p) = pos.and_then(|p| {
-                                let d = self.nodes[i].depth;
+                                let d = self.depth_of(i);
                                 rows[..p]
                                     .iter()
                                     .rev()
                                     .copied()
-                                    .find(|&r| self.nodes[r].depth < d)
+                                    .find(|&r| self.depth_of(r) < d)
                             }) {
                                 self.selected = Some(p);
                                 self.ensure_visible(p);
@@ -9852,13 +10304,13 @@ impl Explorer {
                 true
             }
             '\u{8}' => {
-                let d = self.nodes[i].depth;
+                let d = self.depth_of(i);
                 if let Some(p) = pos.and_then(|p| {
                     rows[..p]
                         .iter()
                         .rev()
                         .copied()
-                        .find(|&r| self.nodes[r].depth < d)
+                        .find(|&r| self.depth_of(r) < d)
                 }) {
                     self.selected = Some(p);
                     self.ensure_visible(p);
@@ -10036,23 +10488,23 @@ impl Explorer {
         let rows = self.visible_rows();
         let mut start = 0usize;
         let mut min_depth = 0usize;
-        let root_depth = rows.first().map(|&i| self.nodes[i].depth).unwrap_or(0);
+        let root_depth = rows.first().map(|&i| self.depth_of(i)).unwrap_or(0);
         if let Some(d) = db {
             let pos = rows.iter().position(
-                |&i| matches!(&self.nodes[i].kind, NodeKind::Database(n) if n.eq_ignore_ascii_case(d)),
+                |&i| matches!(&self.nodes[i].kind, Kind::Database(n) if n.eq_ignore_ascii_case(d)),
             )?;
             start = pos + 1;
-            min_depth = self.nodes[rows[pos]].depth + 1;
+            min_depth = self.depth_of(rows[pos]) + 1;
         }
         for (r, &i) in rows.iter().enumerate().skip(start) {
-            if db.is_some() && self.nodes[i].depth < min_depth {
+            if db.is_some() && self.depth_of(i) < min_depth {
                 break;
             }
-            if server_only && self.nodes[i].depth != root_depth + 1 {
+            if server_only && self.depth_of(i) != root_depth + 1 {
                 continue;
             }
             // 루트(연결 행 · 라벨 = 로그인/서비스 이름)는 라벨 펼침 대상이 아니다(SQL Server 로그인 `APPDB_MS` = DB 이름과 같아 DB 노드를 가렸다 · 10-01).
-            if matches!(self.nodes[i].kind, NodeKind::Root) {
+            if matches!(self.full(i), NodeKind::Root) {
                 continue;
             }
             let (l, _) = self.label(i);
@@ -10070,23 +10522,24 @@ impl Explorer {
         for i in self.visible_rows() {
             let n = &self.nodes[i];
             let tag = match &n.kind {
-                NodeKind::Root => "root".to_string(),
-                NodeKind::Schema(_) => "schema".into(),
-                NodeKind::Folder { .. } => "folder".into(),
-                NodeKind::Object(o) => {
-                    format!("object{}", if o.status == "INVALID" { "!" } else { "" })
+                Kind::Root => "root".to_string(),
+                Kind::Schema(_) => "schema".into(),
+                Kind::Folder { .. } => "folder".into(),
+                Kind::Object(o) => {
+                    format!("object{}", if o.st == ObjSt::Invalid { "!" } else { "" })
                 }
-                NodeKind::Column(_) => "column".into(),
-                NodeKind::Sub { .. } => "sub".into(),
-                NodeKind::Item(it) => format!("item:{:?}", it.icon),
-                NodeKind::Database(_) => "database".into(),
-                NodeKind::Group { group, .. } => format!("group:{group:?}"),
+                Kind::Column(_) => "column".into(),
+                Kind::Sub(_) => "sub".into(),
+                Kind::Item(it) => format!("item:{:?}", it.icon),
+                Kind::Database(_) => "database".into(),
+                Kind::Group { group, .. } => format!("group:{group:?}"),
+                Kind::Tomb => "tomb".into(),
             };
             let (label, sub) = self.label(i);
             // 끝 열 = 용량 글(없으면 빈 칸 · 10-01 ㉕ — 앞 열 위치는 그대로).
             let parent = self.parent_of(i).unwrap_or(i);
             let size = self
-                .size_text(n, parent)
+                .size_text(i, parent)
                 .map(|(s, _, _)| s)
                 .unwrap_or_default();
             out.push_str(&format!(
@@ -10125,17 +10578,17 @@ impl Explorer {
         match id {
             "select" => self.activate(i),
             // 🔧 뷰의 "소스 열기"가 행 조회(SELECT 템플릿)로 가던 결함(09-30): 관계형이라도 메뉴가 소스면 소스.
-            "source" => match self.nodes[i].kind.clone() {
+            "source" => match self.full(i) {
                 NodeKind::Object(o) if o.kind.has_source() => self.want_source(&o, o.kind),
                 _ => self.activate(i),
             },
             "body" => {
-                if let NodeKind::Object(o) = self.nodes[i].kind.clone() {
+                if let NodeKind::Object(o) = self.full(i) {
                     self.want_source(&o, ObjectKind::PackageBody);
                 }
             }
             "import" => {
-                if let NodeKind::Object(o) = self.nodes[i].kind.clone() {
+                if let NodeKind::Object(o) = self.full(i) {
                     self.actions.push(ExplorerAction::Import {
                         owner: o,
                         server: None,
@@ -10144,7 +10597,7 @@ impl Explorer {
             }
             "tbledit" => {
                 // 팔레트(`obj.edit_structure`)는 메뉴를 거치지 않고 여기로 온다 — 메뉴와 같은 판정으로 거른다(12-06 · 132 §3-1).
-                match self.nodes[i].kind.clone() {
+                match self.full(i) {
                     NodeKind::Object(o) if crate::app::tbledit::edit_entry(o.kind) => {
                         self.actions.push(ExplorerAction::EditTable {
                             owner: o,
@@ -10155,7 +10608,7 @@ impl Explorer {
                 }
             }
             "tblnew" => {
-                if let NodeKind::Folder { schema, .. } = self.nodes[i].kind.clone() {
+                if let NodeKind::Folder { schema, .. } = self.full(i) {
                     self.actions.push(ExplorerAction::NewTable {
                         schema,
                         server: None,
@@ -10163,7 +10616,7 @@ impl Explorer {
                 }
             }
             "seqnew" => {
-                if let NodeKind::Folder { schema, .. } = self.nodes[i].kind.clone() {
+                if let NodeKind::Folder { schema, .. } = self.full(i) {
                     self.actions.push(ExplorerAction::NewSequence {
                         schema,
                         server: None,
@@ -10171,7 +10624,7 @@ impl Explorer {
                 }
             }
             "import_new" => {
-                if let NodeKind::Schema(sch) = self.nodes[i].kind.clone() {
+                if let NodeKind::Schema(sch) = self.full(i) {
                     self.actions.push(ExplorerAction::ImportNew {
                         schema: sch,
                         server: None,
@@ -10179,7 +10632,7 @@ impl Explorer {
                 }
             }
             "drop" => {
-                if let NodeKind::Object(o) = self.nodes[i].kind.clone() {
+                if let NodeKind::Object(o) = self.full(i) {
                     self.actions.push(ExplorerAction::DropObject {
                         owner: o,
                         server: None,
@@ -10197,10 +10650,7 @@ impl Explorer {
                 self.refresh_selected(true);
             }
             "sizes" => {
-                if matches!(
-                    self.nodes[i].kind,
-                    NodeKind::Database(_) | NodeKind::Group { .. }
-                ) {
+                if matches!(self.full(i), NodeKind::Database(_) | NodeKind::Group { .. }) {
                     self.request_db_sizes();
                 } else if let Some(s) = self.schema_of(i) {
                     self.request_sizes(&s);
@@ -10208,7 +10658,7 @@ impl Explorer {
             }
             // ★ 메타(완성 캐시)만 새로 고침(79 §4): 루트 = 이 서버 전부 · 스키마 = 그 스키마.
             "refresh_meta" => {
-                let scope = match &self.nodes[i].kind {
+                let scope = match &self.full(i) {
                     NodeKind::Root => None,
                     _ => self.schema_of(i),
                 };
@@ -10241,7 +10691,8 @@ impl Explorer {
 
     fn label(&self, i: usize) -> (String, String) {
         let n = &self.nodes[i];
-        match &n.kind {
+        match &self.full(i) {
+            NodeKind::Tomb => (String::new(), String::new()),
             NodeKind::Root if self.grouped && !self.conn_desc.is_empty() => {
                 // 묶음 모드(docs/54 §9): 연결 행 = DB(서비스) · 흐리게 = 계정 · 프로필(· 오프라인).
                 // ★ 파일 방언(SQLite · 사용자 09-28 "파일 = 서버 1 · 연결 1 · 다른 서버와 같은 구조"): 헤더 = 파일 이름(서버) ·
@@ -10491,16 +10942,17 @@ impl Explorer {
             match node {
                 None => {
                     // 상태 행: 로딩 중 / 오류(클릭 = 재시도).
-                    let depth = self.nodes[*parent].depth + 1 + self.base_depth();
+                    let depth = self.depth_of(*parent) + 1 + self.base_depth();
                     let x = b.x - sx + ((depth as f32 * INDENT + 8.0) * s).round() as i32;
-                    match &self.nodes[*parent].state {
+                    match self.nodes[*parent].state {
                         LoadState::Loading => {
                             // "Loading" + 점 0~3개(300ms 단계) — 비동기 로드 중임이 보이게(nexa-dir2 · 사용자 09-15).
                             let base = t(Msg::ExpLoading).trim_end_matches('…');
                             let dots = ".".repeat((self.dots_step % 4) as usize);
                             dc.text(x, ty, rr, &format!("{base}{dots}"), th.text_dim);
                         }
-                        LoadState::Error(e) => {
+                        LoadState::Error => {
+                            let e = self.err_of(*parent).unwrap_or("");
                             let msg = format!("⚠ {}", e.lines().next().unwrap_or(""));
                             dc.text(x, ty, rr, &msg, th.warn);
                         }
@@ -10510,7 +10962,7 @@ impl Explorer {
                 Some(i) => {
                     let n = &self.nodes[*i];
                     // 용량 글(사용자 09-30) — 아래의 가변 차용(아이콘 캐시) 전에 미리.
-                    let size_txt = self.size_text(n, *parent);
+                    let size_txt = self.size_text(*i, *parent);
                     if self.selected == Some(*i) {
                         dc.fill_rect(
                             rr,
@@ -10536,8 +10988,8 @@ impl Explorer {
                         }
                     }
                     let gx = b.x - sx
-                        + (((n.depth + self.base_depth()) as f32 * INDENT + 4.0) * s).round()
-                            as i32;
+                        + (((usize::from(n.depth) + self.base_depth()) as f32 * INDENT + 4.0) * s)
+                            .round() as i32;
                     // 셰브론(nexa-dir2 파일 그리드와 같은 부품 · 사용자 09-15) — 읽어서 자식이 없으면 그리지 않는다.
                     let empty_loaded = n.state == LoadState::Loaded && n.children.is_empty();
                     // ★ 부분적으로 잘린 행(위로 반쯤 스크롤된 첫 행 · 상태줄에 걸린 마지막 행)도 셰브론·아이콘을 **클립해서** 그린다
@@ -10563,10 +11015,9 @@ impl Explorer {
                     // ★ 빈 자리 "접속 안 됨"(키 없는 칸의 루트 · 사용자 10-12 "연결됐을 때와 같은 위치"): 서버 헤더
                     //   (`paint_server_header`)와 **같은 기하** = 셰브론 자리 없이 왼쪽 여백 8 px · 아이콘 슬롯 1.35×sz · 간격 6.
                     // 루트 여부는 미리(아래 그리기 호출이 `self`를 가변 차용해 `n`을 뒤에서 다시 못 쓴다).
-                    let is_root = matches!(n.kind, NodeKind::Root);
-                    let placeholder = matches!(n.kind, NodeKind::Root)
-                        && !self.grouped
-                        && self.conn_desc.is_empty();
+                    let is_root = matches!(n.kind, Kind::Root);
+                    let placeholder =
+                        matches!(n.kind, Kind::Root) && !self.grouped && self.conn_desc.is_empty();
                     let mut x = if placeholder {
                         b.x - sx + (8.0 * s).round() as i32
                     } else {
@@ -10580,7 +11031,7 @@ impl Explorer {
                                 .max(8.0) as i32;
                             let dst = Rect::new(x, vcy - sz / 2, sz, sz);
                             let mut adv = sz;
-                            if matches!(n.kind, NodeKind::Root)
+                            if matches!(n.kind, Kind::Root)
                                 && !self.grouped
                                 && !self.conn_desc.is_empty()
                             {
@@ -10594,14 +11045,14 @@ impl Explorer {
                                 let img = self.brand_image(th.is_dark, dbms_icons::Src::Small, sz);
                                 dc.image_scaled(dst, &img, rr);
                                 adv = slot;
-                            } else if matches!(n.kind, NodeKind::Root) {
+                            } else if matches!(n.kind, Kind::Root) {
                                 // ★ 연결 행(묶음 모드) = 같은 DBMS의 작은 그림(20 px 원본 · 사용자 10-04).
                                 let img = self.brand_image(th.is_dark, dbms_icons::Src::Small, sz);
                                 dc.image_scaled(dst, &img, rr);
                             } else {
                                 // ★ 유효성 배지(83 §2 · DBeaver 관례): INVALID = 아이콘 오른쪽 아래 빨간 점(흰 테).
                                 let invalid =
-                                    matches!(&n.kind, NodeKind::Object(o) if o.status == "INVALID");
+                                    matches!(&n.kind, Kind::Object(o) if o.st == ObjSt::Invalid);
                                 let img = self.icon_image(k, rgb, sz);
                                 dc.image_scaled(dst, &img, rr);
                                 {
@@ -10621,16 +11072,16 @@ impl Explorer {
                             }
                             x += adv + (6.0 * s).round() as i32;
                         }
-                    } else if let NodeKind::Object(o) = &n.kind {
+                    } else if let Kind::Object(o) = &n.kind {
                         let cr = Rect::new(x, vcy - chip / 2, chip, chip);
-                        let color = if o.status == "INVALID" {
+                        let color = if o.st == ObjSt::Invalid {
                             th.danger
                         } else {
                             kind_color(o.kind, th)
                         };
                         dc.fill_round_rect(cr, 2, color);
                         x += chip + (6.0 * s).round() as i32;
-                    } else if let NodeKind::Column(_) | NodeKind::Item(_) = &n.kind {
+                    } else if let Kind::Column(_) | Kind::Item(_) = &n.kind {
                         let cr = Rect::new(x + 2, vcy - chip / 4, chip / 2, chip / 2);
                         dc.fill_round_rect(cr, 2, th.text_dim);
                         x += chip + (6.0 * s).round() as i32;
@@ -10820,7 +11271,7 @@ fn full_name_parts(
             v.push(t(group_msg(*group)).to_string());
             v
         }
-        NodeKind::Root => Vec::new(),
+        NodeKind::Root | NodeKind::Tomb => Vec::new(),
     }
 }
 
@@ -11110,7 +11561,7 @@ mod refresh_tests {
     /// 루트 → HR 스키마 → Tables(읽음: A·B·C) + Views(안 읽음) 한 벌.
     /// 객체 노드 아래 하위 폴더 노드(83 §1 · 시험용).
     fn sub_of(ex: &Explorer, obj: usize, sub: SubKind) -> Node {
-        let NodeKind::Object(o) = &ex.nodes[obj].kind else {
+        let NodeKind::Object(o) = &ex.full(obj) else {
             panic!("not an object");
         };
         node(
@@ -11118,7 +11569,7 @@ mod refresh_tests {
                 owner: Box::new(o.clone()),
                 sub,
             },
-            ex.nodes[obj].depth + 1,
+            ex.depth_of(obj) + 1,
         )
     }
 
@@ -11155,6 +11606,94 @@ mod refresh_tests {
             vec![node(obj("A"), 3), node(obj("B"), 3), node(obj("C"), 3)],
         );
         (ex, schema, tables)
+    }
+
+    /// T-184 S2 · S3: 압축 저장 ↔ 조립 — 붙인 객체의 `object_info` 가 넣은 `ObjectInfo` 와 필드 단위로 같다(조상에서 얻는 값 ·
+    /// 덮어쓰기 · 드문 값) · 하위 폴더의 주인 = 부모에서 조립(사본 0) · 떼어 낸 자리 = 빈 자리이고 늦은 응답이 아무것도 바꾸지 않는다.
+    #[test]
+    fn packed_objects_assemble_to_the_original_info() {
+        let (mut ex, _schema, tables) = sample();
+        let mk = |db: &str, schema: &str, name: &str, status: &str, modified: &str, extra: &str| {
+            ObjectInfo {
+                db: db.into(),
+                schema: schema.into(),
+                name: name.into(),
+                kind: ObjectKind::Table,
+                status: status.into(),
+                modified: modified.into(),
+                extra: extra.into(),
+            }
+        };
+        let cases = vec![
+            mk("", "HR", "A", "", "", ""),
+            mk("", "HR", "B", "VALID", "2026-01-01 10:00", ""),
+            mk("", "HR", "C", "INVALID", "", "(a int)"),
+            mk("", "HR", "D", "DISABLED", "x", "D"),
+            mk("", "", "E", "", "", ""),
+            mk("OTHERDB", "dbo", "F", "", "", "F2"),
+            mk("", "hr", "G", "", "", ""),
+            mk("", "HR", "한글", "valid", "", ""),
+        ];
+        ex.set_children(
+            tables,
+            cases
+                .iter()
+                .cloned()
+                .map(|o| node(NodeKind::Object(o), 3))
+                .collect(),
+        );
+        let kids = ex.nodes[tables].children.clone();
+        assert_eq!(kids.len(), cases.len());
+        let got: Vec<ObjectInfo> = kids.iter().filter_map(|&k| ex.object_info(k)).collect();
+        for o in &cases {
+            assert!(got.contains(o), "조립이 원본과 다르다: {o:?} · {got:?}");
+        }
+        let at = |name: &str| {
+            kids.iter()
+                .copied()
+                .find(|&k| matches!(&ex.nodes[k].kind, Kind::Object(t) if &*t.name == name))
+                .expect(name)
+        };
+        // 디프 열쇠: 저장 꼴에서 바로 만든 글 = 조립한 꼴의 글(전 노드).
+        for i in 0..ex.nodes.len() {
+            assert_eq!(
+                slot_key(&ex.nodes[i].kind),
+                node_key(&ex.full(i)),
+                "node {i}"
+            );
+        }
+        // 흔한 객체(조상과 같은 스키마 · 드문 값 없음) · 부가 = 이름 은 상자 없이.
+        assert!(matches!(&ex.nodes[at("A")].kind, Kind::Object(t) if t.more.is_none()));
+        assert!(
+            matches!(&ex.nodes[at("D")].kind, Kind::Object(t) if t.extra_is_name && t.extra() == "D")
+        );
+        assert!(std::mem::size_of::<Slot>() <= 72);
+        // 하위 폴더의 주인 = 부모에서 조립 · 따로 든 사본 0.
+        let f = at("F");
+        let sub_node = sub_of(&ex, f, SubKind::Columns);
+        ex.set_children(f, vec![sub_node]);
+        let sub = ex.nodes[f].children[0];
+        assert_eq!(ex.sub_owner(sub), ex.object_info(f));
+        assert_eq!(ex.sub_owner(sub).as_ref(), Some(&cases[5]));
+        assert!(ex.owner_over.is_empty());
+        assert_eq!(ex.parent_of(sub), Some(f));
+        // 떼어 낸 가지 = 빈 자리(힙 0 · 부모 없음) · 그 자리로 온 늦은 응답은 아무것도 바꾸지 않는다.
+        ex.set_children(tables, vec![node(obj("Z"), 3)]);
+        assert!(matches!(ex.nodes[f].kind, Kind::Tomb));
+        assert!(matches!(ex.nodes[sub].kind, Kind::Tomb));
+        assert_eq!(ex.parent_of(sub), None);
+        assert!(matches!(ex.full(sub), NodeKind::Tomb));
+        let n = ex.nodes.len();
+        ex.set_children(sub, vec![node(obj("LATE"), 5)]);
+        ex.diff_children(f, vec![node(obj("LATE"), 4)]);
+        ex.set_error(sub, "late".into());
+        assert_eq!(ex.nodes.len(), n, "떼어 낸 자리에 자식이 달렸다");
+        assert!(ex.nodes[sub].children.is_empty() && ex.nodes[f].children.is_empty());
+        assert_eq!(ex.nodes[sub].state, LoadState::Idle);
+        assert!(!ex.nodes[sub].expanded && ex.err_text.is_empty());
+        let st = ex.tree_stat();
+        assert_eq!(st.str_detached, 0, "떼어 낸 자리의 문자열이 남았다");
+        assert_eq!(st.owner_copies, 0);
     }
 
     /// ★ 10-11 Linux 전수 E2: 현재 스키마 전환이 연달아 셋 와도 조용한 재읽기 요청은 겹치지 않는다(진행 중이면 "한 번 더"만 예약 ·
@@ -11239,7 +11778,7 @@ mod refresh_tests {
         ex.apply_filter(Some(m));
         let keep = ex.filter_keep.clone().expect("keep-set");
         let kids = ex.nodes[tables].children.clone();
-        let name = |i: usize| match &ex.nodes[i].kind {
+        let name = |i: usize| match &ex.full(i) {
             NodeKind::Object(o) => o.name.clone(),
             _ => String::new(),
         };
@@ -11297,7 +11836,7 @@ mod refresh_tests {
             ex.nodes[b].expanded && ex.nodes[b].children.len() == 1,
             "펼침·자식 보존"
         );
-        assert!(matches!(&ex.nodes[kids[1]].kind, NodeKind::Object(o) if o.name == "AB"));
+        assert!(matches!(&ex.full(kids[1]), NodeKind::Object(o) if o.name == "AB"));
         assert_eq!(ex.fresh, vec![(kids[1], 3000)], "새 노드만 강조");
         assert_eq!(ex.selected, Some(tables), "사라진 선택 = 부모로");
         // 강조는 시간이 지나면 걷힌다.
@@ -11570,7 +12109,7 @@ mod refresh_tests {
         );
         // 펼쳐져 있는데 아직 못 읽은(오류) 폴더 = 새로 읽는다 · 펼침은 그대로.
         ex.nodes[views].expanded = true;
-        ex.nodes[views].state = LoadState::Error("x".into());
+        ex.set_err(views, "x".into());
         assert!(pick(&mut ex, views).is_empty());
         assert_eq!(ex.nodes[views].state, LoadState::Loading);
         assert!(ex.nodes[views].expanded);
@@ -11598,7 +12137,7 @@ mod refresh_tests {
         ex.refresh_selected(false);
         assert!(ex.soft.is_empty(), "서버로 가는 요청 없음");
         assert!(ex.nodes[tables].children.is_empty());
-        assert!(matches!(ex.nodes[tables].state, LoadState::Error(_)));
+        assert!(matches!(ex.nodes[tables].state, LoadState::Error));
         assert!(ex
             .take_actions()
             .iter()
@@ -11649,7 +12188,7 @@ mod refresh_tests {
         // 읽어 둔 폴더가 없으면(안 펼친 스키마) 모름 = 그대로.
         ex.nodes[tables].state = LoadState::Idle;
         let views = ex.nodes.iter().position(
-            |n| matches!(&n.kind, NodeKind::Folder { kind, .. } if *kind == ObjectKind::View),
+            |n| matches!(&n.kind, Kind::Folder { kind, .. } if *kind == ObjectKind::View),
         );
         if let Some(v) = views {
             ex.nodes[v].state = LoadState::Idle;
