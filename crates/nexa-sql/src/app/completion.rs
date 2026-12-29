@@ -187,7 +187,10 @@ impl App {
         let spec = self.sess.spec.clone();
         let dialect = Some(self.sess.dialect);
         let (names, snap) = self.explorer.meta_view(spec.as_ref());
-        let view = intel::MetaView { names, snap };
+        // ★ 이름을 풀 기준 = **이 탭 세션**의 현재 스키마(T-264 S2 · Ctrl 링크와 같은 규칙 `objlink_cur_schema`) — 저장소의 것은
+        //   메타 세션(칸을 함께 쓰는 다른 계정일 수 있다)의 현재 스키마다.
+        let cur = intel::MetaView::schema_sym(names, &snap, self.objlink_cur_schema().as_deref());
+        let view = intel::MetaView { names, snap, cur };
         // 접두 시작 글자의 좌표(바이트 → 글자 인덱스 → 마지막 그리기의 줄 배치) — 팝업이 타이핑 중 제자리에 있게(09-23).
         // `*` 펼치기의 쉼표 뒤 글자 = 활성 탭의 들여쓰기 단위(설정 "편집기 설정 따름" · 기본).
         let (_, spaces) = self.editors.indent();

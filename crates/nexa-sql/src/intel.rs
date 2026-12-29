@@ -142,6 +142,26 @@ impl IntelCfg {
 pub(crate) struct MetaView<'a> {
     pub names: &'a Interner,
     pub snap: Arc<Snapshot>,
+    /// ★ **편집기 세션**의 현재 스키마(T-264 S2 · 저장소에 있는 것만 · None = 모름 → 저장소의 것).
+    /// 저장소의 현재 스키마(`snap.current_schema`)는 **메타 세션**의 것이라, 한 칸을 다른 계정이 함께 쓰면 접두 없는 자리의
+    /// 후보가 남의 스키마에서 나오고 자기 스키마의 표는 나오지 않았다(Ctrl 링크는 09-30 에 같은 문제를 세션 스키마로 풀었다).
+    pub cur: Option<Sym>,
+}
+
+impl MetaView<'_> {
+    /// 이름을 풀 기준 스키마 = 편집기 세션의 것 → 모르면 메타 세션의 것.
+    fn cur(&self) -> Option<Sym> {
+        self.cur.or(self.snap.current_schema)
+    }
+
+    /// 세션의 현재 스키마 이름을 저장소의 스키마 목록에서 찾는다(대소문자 무시 · 목록에 없으면 None).
+    pub(crate) fn schema_sym(names: &Interner, snap: &Snapshot, name: Option<&str>) -> Option<Sym> {
+        let name = name.filter(|n| !n.is_empty())?;
+        snap.schemas
+            .iter()
+            .copied()
+            .find(|s| names.get(*s).eq_ignore_ascii_case(name))
+    }
 }
 
 /// 호스트에 되돌리는 요청 — 컬럼이 없어서 즉시 채워야 할 테이블(47 §4 "즉시 채움").
@@ -375,9 +395,9 @@ impl Intel {
                     ColState::Unknown => {
                         self.loading = true;
                         self.needs.push(NeedColumns {
-                            schema: schema.clone().or_else(|| {
-                                m.snap.current_schema.map(|s| m.names.get(s).to_string())
-                            }),
+                            schema: schema
+                                .clone()
+                                .or_else(|| m.cur().map(|s| m.names.get(s).to_string())),
                             table: table.clone(),
                             urgent: true,
                         });
@@ -786,7 +806,7 @@ impl Intel {
                         schema: a
                             .schema
                             .clone()
-                            .or_else(|| m.snap.current_schema.map(|s| m.names.get(s).to_string())),
+                            .or_else(|| m.cur().map(|s| m.names.get(s).to_string())),
                         table: a.table.clone(),
                         urgent: false,
                     });
@@ -1024,9 +1044,10 @@ impl Intel {
                         _ => {
                             self.loading = true;
                             self.needs.push(NeedColumns {
-                                schema: a.schema.clone().or_else(|| {
-                                    m.snap.current_schema.map(|s| m.names.get(s).to_string())
-                                }),
+                                schema: a
+                                    .schema
+                                    .clone()
+                                    .or_else(|| m.cur().map(|s| m.names.get(s).to_string())),
                                 table: a.table.clone(),
                                 urgent: true,
                             });
@@ -1275,7 +1296,7 @@ impl Intel {
             let (schema, name) = routine
                 .rsplit_once('.')
                 .map_or((None, routine), |(s, n)| (Some(s), n));
-            let cur = m.snap.current_schema.map(|s| m.names.get(s).to_string());
+            let cur = m.cur().map(|s| m.names.get(s).to_string());
             if let Some(id) = m
                 .snap
                 .lookup_resolvable_from(m.names, schema, cur.as_deref(), name)
@@ -1372,7 +1393,7 @@ impl Intel {
             ..
         } = *rq;
         if let Some(m) = meta {
-            if let Some(cur) = m.snap.current_schema {
+            if let Some(cur) = m.cur() {
                 // ★ 현재 스키마의 관계 객체 = 접두 없이 바로(사용자 09-23). 버킷이 아직 없으면 호스트에 채움을 요청하고
                 //   "불러오는 중"을 보인다 · 상한 없이 다 넣고 랭킹이 자른다(종전 = 이름순 앞 200개만 → `DMS_*`가 잘렸다).
                 //   ★ 뷰·구체화 뷰·시노님은 테이블과 같은 레이어 · 함수·패키지·프로시저는 낮은 레이어(`from_kinds` · 사용자 09-24).
@@ -1548,7 +1569,7 @@ impl Intel {
                     let (schema, name) = owner
                         .rsplit_once('.')
                         .map_or((None, owner), |(sc, n)| (Some(sc), n));
-                    let cur = m.snap.current_schema.map(|c| m.names.get(c).to_string());
+                    let cur = m.cur().map(|c| m.names.get(c).to_string());
                     let id = m
                         .snap
                         .lookup_resolvable_from(m.names, schema, cur.as_deref(), name)
@@ -1900,9 +1921,10 @@ impl Intel {
                         ColState::Unknown => {
                             self.loading = true;
                             self.needs.push(NeedColumns {
-                                schema: a.schema.clone().or_else(|| {
-                                    m.snap.current_schema.map(|s| m.names.get(s).to_string())
-                                }),
+                                schema: a
+                                    .schema
+                                    .clone()
+                                    .or_else(|| m.cur().map(|s| m.names.get(s).to_string())),
                                 table: a.table.clone(),
                                 urgent: true,
                             });
@@ -1977,7 +1999,7 @@ impl Intel {
         // ★ 사용자 정의 함수·패키지(사용자 10-09 "사용자 정의 함수 보완"): 식 자리에서 접두 없이 — 현재 스키마의 메타
         //   버킷(L1 이름)에서 · 없으면 채움 요청 · 레이어는 FROM 자리와 같은 `obj_cand`(함수·패키지 = 2).
         if let Some(m) = meta {
-            if let Some(cur) = m.snap.current_schema {
+            if let Some(cur) = m.cur() {
                 for kind in [ObjectKind::Function, ObjectKind::Package] {
                     if dialect.is_some_and(|d| !nsql_catalog::kinds_for(d).contains(&kind)) {
                         continue;
@@ -2522,7 +2544,7 @@ impl Intel {
                 }
             }
         }
-        if let Some(cur) = m.snap.current_schema {
+        if let Some(cur) = m.cur() {
             for kind in kinds {
                 if dialect.is_some_and(|d| !nsql_catalog::kinds_for(d).contains(&kind)) {
                     continue;
@@ -2551,7 +2573,7 @@ impl Intel {
         cands: &mut Vec<Cand>,
     ) {
         let kind = ObjectKind::DbLink;
-        let mut schemas: Vec<Sym> = m.snap.current_schema.into_iter().collect();
+        let mut schemas: Vec<Sym> = m.cur().into_iter().collect();
         match m.names.find("PUBLIC") {
             Some(p) => {
                 if !schemas.contains(&p) {
@@ -3500,6 +3522,56 @@ mod tests {
         }
     }
 
+    /// T-264 S2: 접두 없는 자리의 테이블 후보는 **편집기 세션의 현재 스키마**에서 나온다 — 메타 세션(다른 계정)의 현재
+    /// 스키마가 SCOTT 이어도 세션이 HR 이면 HR 의 표가 나온다 · 세션 스키마를 모르면(None) 종전대로 저장소의 것.
+    #[test]
+    fn unqualified_tables_come_from_the_session_schema() {
+        let host = Rect::new(0, 0, 800, 600);
+        let mut m = store();
+        m.load_bucket(
+            "HR",
+            ObjectKind::Table,
+            &[NewObj {
+                name: "JOBS".into(),
+                ..Default::default()
+            }],
+            1,
+        );
+        let snap = m.snapshot();
+        let hr = MetaView::schema_sym(&m.names, &snap, Some("hr"));
+        assert!(hr.is_some() && hr != snap.current_schema);
+        assert_eq!(MetaView::schema_sym(&m.names, &snap, Some("nope")), None);
+        assert_eq!(MetaView::schema_sym(&m.names, &snap, None), None);
+        let plain = |cur: Option<Sym>| -> Vec<String> {
+            let view = MetaView {
+                cur,
+                names: &m.names,
+                snap: m.snapshot(),
+            };
+            let mut it = Intel::new(cfg());
+            let doc = "SELECT * FROM ";
+            assert!(it.request(
+                1,
+                1,
+                doc,
+                doc.len(),
+                Some(Dialect::Oracle),
+                Some(&view),
+                Some(Point { x: 0, y: 0 }),
+                host,
+                1.0,
+                &|_| None
+            ));
+            it.cands.iter().map(|c| c.text.clone()).collect()
+        };
+        let mine = plain(hr);
+        assert!(mine.iter().any(|t| t == "JOBS"), "{mine:?}");
+        assert!(!mine.iter().any(|t| t == "EMP"), "{mine:?}");
+        let meta = plain(None);
+        assert!(meta.iter().any(|t| t == "EMP"), "{meta:?}");
+        assert!(!meta.iter().any(|t| t == "JOBS"), "{meta:?}");
+    }
+
     fn store() -> MetaStore {
         let mut m = MetaStore::new(1 << 24);
         m.set_schemas(&["SCOTT".into(), "HR".into()], Some("SCOTT"));
@@ -3586,6 +3658,7 @@ mod tests {
         let host = Rect::new(0, 0, 800, 600);
         let m = store();
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
@@ -3653,6 +3726,7 @@ mod tests {
             1,
         );
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
@@ -3716,6 +3790,7 @@ mod tests {
             1,
         );
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
@@ -3854,6 +3929,7 @@ mod tests {
             1,
         );
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
@@ -3870,6 +3946,7 @@ mod tests {
         //   영영 "불러오는 중" → 팝업 재조립 반복). 내장 자료형은 그대로 후보.
         let m2 = store();
         let view2 = MetaView {
+            cur: None,
             names: &m2.names,
             snap: m2.snapshot(),
         };
@@ -3893,6 +3970,7 @@ mod tests {
         let doc = "SELECT * FROM emp e JOIN dept d ON ";
         let ask = |it: &mut Intel, m: &MetaStore| {
             let view = MetaView {
+                cur: None,
                 names: &m.names,
                 snap: m.snapshot(),
             };
@@ -4098,6 +4176,7 @@ mod tests {
     fn peer_column_ranks_first_across_operator() {
         let m = store();
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
@@ -4154,6 +4233,7 @@ mod tests {
     fn selection_survives_a_refilter_request() {
         let m = store();
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
@@ -4209,6 +4289,7 @@ mod tests {
         let m = store();
         let snap = m.snapshot();
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap,
         };
@@ -4320,6 +4401,7 @@ mod tests {
         let m = store();
         let snap = m.snapshot();
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap,
         };
@@ -4592,6 +4674,7 @@ mod tests {
         c.max_items = 200;
         let mut it = Intel::new(c);
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
@@ -4659,6 +4742,7 @@ mod tests {
         c.max_items = 200;
         let mut it = Intel::new(c);
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
@@ -4730,6 +4814,7 @@ mod tests {
         c.card_settle_ms = 150;
         let mut it = Intel::new(c);
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
@@ -4821,6 +4906,7 @@ mod tests {
         let req = |it: &mut Intel, m: &MetaStore, doc: &str, caret: usize| {
             rev.set(rev.get() + 1);
             let view = MetaView {
+                cur: None,
                 names: &m.names,
                 snap: m.snapshot(),
             };
@@ -4969,6 +5055,7 @@ mod tests {
         let req = |it: &mut Intel, m: &MetaStore, doc: &str| -> bool {
             rev.set(rev.get() + 1);
             let view = MetaView {
+                cur: None,
                 names: &m.names,
                 snap: m.snapshot(),
             };
@@ -5111,6 +5198,7 @@ mod tests {
             1,
         );
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
@@ -5159,6 +5247,7 @@ mod tests {
         let m = store();
         let snap = m.snapshot();
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap,
         };
@@ -5240,6 +5329,7 @@ mod tests {
         let m = store();
         let snap = m.snapshot();
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap,
         };
@@ -5456,6 +5546,7 @@ mod tests {
         c.routines = true;
         let mut it = Intel::new(c);
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
@@ -5519,6 +5610,7 @@ mod tests {
         let req = |it: &mut Intel, m: &MetaStore, doc: &str| {
             rev.set(rev.get() + 1);
             let view = MetaView {
+                cur: None,
                 names: &m.names,
                 snap: m.snapshot(),
             };
@@ -5598,6 +5690,7 @@ mod tests {
         let req = |it: &mut Intel, m: &MetaStore, doc: &str| {
             rev.set(rev.get() + 1);
             let view = MetaView {
+                cur: None,
                 names: &m.names,
                 snap: m.snapshot(),
             };
@@ -5705,6 +5798,7 @@ mod tests {
     fn unqualified_columns_from_all_aliases_and_alt_plain() {
         let m = store();
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
@@ -5779,6 +5873,7 @@ mod tests {
     fn bare_single_table_columns_are_not_qualified() {
         let m = store();
         let view = MetaView {
+            cur: None,
             names: &m.names,
             snap: m.snapshot(),
         };
