@@ -1979,6 +1979,7 @@ fn main() {
             settings.flag("explorer.mssql_system_dbs"),
         );
         e.set_index_cfg(index_cfg_from(&settings));
+        e.set_db_keep(settings.int("explorer.db_keep").clamp(0, 16) as usize);
         e.set_share_catalog(settings.flag("explorer.share_catalog"));
         e.set_tooltip_delay(settings.int("ui.tooltip_delay_ms").max(0) as u128);
         // ★ 문법 참조 플러그인(nsql-script `grammar` · 09-24): 설정 폴더 `grammar/*.sqlg`가 내장 방언을 대신하거나 새 방언을 더한다.

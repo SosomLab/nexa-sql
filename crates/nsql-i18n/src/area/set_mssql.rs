@@ -15,5 +15,10 @@ crate::area_msgs! {
         ],
         ValTlsTrust => ["Trust the server certificate", "서버 인증서 신뢰"],
         ValTlsVerify => ["Verify the server certificate", "서버 인증서 검증"],
+        LblDbKeep => ["SQL Server: databases kept after switching", "SQL Server: 전환 뒤 보관할 데이터베이스 수"],
+        DescDbKeep => [
+            "After USE (or the unit menu) switches the database, the object lists of the databases you left are kept so that coming back shows them at once and refreshes them in the background · columns and details are read again on demand · 0 = keep nothing (clear and read again) · kept lists are dropped on disconnect",
+            "USE(또는 작업 단위 메뉴)로 데이터베이스를 바꾼 뒤, 떠난 데이터베이스의 객체 목록을 보관해 되돌아오면 바로 보이고 뒤에서 다시 읽습니다 · 컬럼 · 상세는 필요할 때 다시 읽음 · 0 = 보관하지 않음(비우고 다시 읽음) · 접속을 끊으면 보관분을 버림"
+        ],
     }
 }

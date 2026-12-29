@@ -682,6 +682,9 @@ impl App {
                     self.settings.flag("explorer.mssql_system_dbs"),
                 );
             }
+            "explorer.db_keep" => self
+                .explorer
+                .set_db_keep(self.settings.int("explorer.db_keep").clamp(0, 16) as usize),
             "explorer.search_index"
             | "explorer.search_desc"
             | "explorer.search_scope"

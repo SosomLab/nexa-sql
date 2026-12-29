@@ -1358,6 +1358,15 @@ pub(crate) struct Explorer {
     cache_key: String,
     /// ★ DB 전환 세대(T-275 D1.b): SQL Server 에서 현재 DB 가 바뀌어 메타를 바꿀 때마다 +1 · 접속 세대가 바뀌면 0.
     db_epoch: u32,
+    /// ★ DB별 저장소 보관함(T-275 D3 · D-612): SQL Server 에서 떠난 DB 의 메타 저장소(정규화한 것 = 목록만 · `MetaStore::park`).
+    /// 뒤쪽이 최근 · `db_keep` 개까지 · 되돌아오면 꺼내 즉시 쓰고 낡음(Stale)이라 다음 요청이 다시 읽는다. 노드 인덱스는 들지 않는다.
+    db_park: Vec<ParkedDb>,
+    /// 보관할 DB 수(`explorer.db_keep` · 0 = 보관하지 않음 = 종전처럼 비우고 다시).
+    db_keep: usize,
+    /// 지금 저장소의 내용이 `current_db` 의 것이라고 믿을 수 없다(루트를 읽는 중의 전환 · 자격 재결합) — 다음 전환 때 보관하지 않는다.
+    meta_tainted: bool,
+    /// DB 전환 계측(T-275 D2 · `explorer.stat` 과 `NSQL_TRACE_META`).
+    db_trace: DbTrace,
     /// ★ 부분 폴더 완성 큐(84 §4) — 인덱스가 올린 폴더의 전체 목록을 보이는 순서로 하나씩.
     complete_q: VecDeque<usize>,
     completing: Option<usize>,
@@ -1863,6 +1872,8 @@ fn meta_thread(
                 if reachable(spec, guard.cfg().0) {
                     if let Ok(Ok(s)) = catch_unwind(AssertUnwindSafe(|| open_meta(spec, default))) {
                         session = Some(s);
+                        // 새 세션은 접속 때의 DB 에 서 있다(T-275 D3) — 다음 `switch_db` 가 반드시 `USE` 하게.
+                        meta_db = None;
                         let call = call_cap(&mut guard);
                         apply_call_timeout(&mut session, call);
                     }
@@ -1927,6 +1938,7 @@ fn meta_thread(
                         match catch_unwind(AssertUnwindSafe(|| open_meta(spec, default))) {
                             Ok(Ok(s)) => {
                                 session = Some(s);
+                                meta_db = None;
                                 apply_call_timeout(&mut session, call);
                                 guard.suspect = false;
                             }
@@ -2015,6 +2027,9 @@ fn meta_thread(
                 cur_gen = gen;
                 db_epoch = 0;
                 resume = Some(spec);
+                // 옛 접속의 기준 DB 를 새 접속에 쓰지 않는다(T-275 D3 · 이 스레드는 `Open` 을 받지 않아 `UseDb` 로만 배운다).
+                base_db = None;
+                meta_db = None;
                 l1_names.clear();
                 l1_comments.clear();
                 search = None;
@@ -2479,6 +2494,7 @@ fn meta_thread(
                 if gen != cur_gen {
                     continue;
                 }
+                switch_db(&mut session, &mut meta_db, &base_db, None);
                 let r = with_session(&mut session, |s| nsql_catalog::dictionary(s).map_err(err_s));
                 Resp::DictMeta { gen, r }
             }
@@ -2486,6 +2502,8 @@ fn meta_thread(
                 if gen != cur_gen {
                     continue;
                 }
+                // ★ 현재 DB 에서 돈다(T-275 D3): `UseDb` 는 `USE` 를 미루므로, 전환 뒤 첫 요청이 상세면 옛 DB 에서 돌았다.
+                switch_db(&mut session, &mut meta_db, &base_db, None);
                 let r = with_session(&mut session, |s| {
                     nsql_catalog::table_detail(s, &schema, &table).map_err(err_s)
                 });
@@ -2611,6 +2629,7 @@ fn meta_thread(
                 if gen != cur_gen {
                     continue;
                 }
+                switch_db(&mut session, &mut meta_db, &base_db, None);
                 let r = with_session(&mut session, |s| Ok(watermark_query(s, &schemas)))
                     .unwrap_or_default();
                 Resp::Watermark { gen, r }
@@ -2773,6 +2792,22 @@ fn search_hits(
     out
 }
 
+/// 보관한 DB 하나(T-275 D3): 소문자 DB 이름 · 정규화한 저장소 · 그 DB 에서의 현재 스키마.
+struct ParkedDb {
+    db: String,
+    meta: nsql_run::meta::MetaStore,
+    server_schema: Option<String>,
+}
+
+/// DB 전환 계측(T-275 D2): 전환 시각에서 스키마 목록 도착 · 첫 버킷 적재까지의 ms(마지막 전환 것 · 없으면 None).
+#[derive(Default)]
+struct DbTrace {
+    at: Option<Instant>,
+    restored: bool,
+    schemas_ms: Option<u32>,
+    bucket_ms: Option<u32>,
+}
+
 /// 메타 저장소(현재 DB 의 버킷 · 컬럼 · 상세 · 인자 · 스키마 코멘트)로 들어가는 요청인가 — DB 가 바뀌면 줄 선 것은 버린다.
 fn is_store_req(r: &Req) -> bool {
     matches!(
@@ -2782,6 +2817,7 @@ fn is_store_req(r: &Req) -> bool {
             | Req::DetailMeta { .. }
             | Req::Args { .. }
             | Req::SchemaComments { .. }
+            | Req::Watermark { .. }
     )
 }
 
@@ -2795,6 +2831,7 @@ fn stamp_db(resp: Resp, epoch: u32) -> Resp {
             | Resp::DetailMeta { .. }
             | Resp::Args { .. }
             | Resp::SchemaComments { .. }
+            | Resp::Watermark { .. }
     ) {
         Resp::InDb {
             epoch,
@@ -3246,6 +3283,10 @@ impl Explorer {
             cache_db: String::new(),
             cache_key: String::new(),
             db_epoch: 0,
+            db_park: Vec::new(),
+            db_keep: 4,
+            meta_tainted: false,
+            db_trace: DbTrace::default(),
             complete_q: VecDeque::new(),
             completing: None,
             batching: false,
@@ -3287,6 +3328,9 @@ impl Explorer {
         self.watermarks.clear();
         self.wm_inflight = false;
         self.meta.clear();
+        self.db_park.clear();
+        self.meta_tainted = false;
+        self.db_trace = DbTrace::default();
         self.server_schema = None;
         self.intel_buckets.clear();
         self.nodes = vec![Slot {
@@ -4088,6 +4132,60 @@ impl Explorer {
     /// ★ T-121 (b)(10-30): 이 칸 메타의 대략 바이트(LRU 상한 판정).
     pub(crate) fn meta_bytes(&self) -> usize {
         self.meta.approx_bytes()
+            + self
+                .db_park
+                .iter()
+                .map(|p| p.meta.approx_bytes())
+                .sum::<usize>()
+    }
+
+    /// 보관할 DB 수(`explorer.db_keep` · T-275 D3) — 줄이면 오래된 것부터 버린다 · 0 = 보관하지 않는다.
+    pub(crate) fn set_db_keep(&mut self, n: usize) {
+        self.db_keep = n.min(16);
+        let over = self.db_park.len().saturating_sub(self.db_keep);
+        self.db_park.drain(..over);
+    }
+
+    /// 메타 세대(접속 세대 · DB 전환 세대) — 저장소의 `stamp` 는 저장소마다 0 부터라, 저장소를 통째로 바꾸는 전환을
+    /// 가르려면 이것을 함께 본다(T-275 D3 · Ctrl 링크 · 인라인 라벨 캐시의 열쇠).
+    pub(crate) fn meta_epoch(&self) -> (u64, u32) {
+        (self.gen, self.db_epoch)
+    }
+
+    /// ★ 저장소 교체(T-275 D3): 떠나는 DB(`prev`)의 저장소를 정규화해 보관함에 넣고, 가는 DB(`db`)의 것이 보관돼 있으면
+    /// 꺼낸다(없으면 빈 저장소). 반환 = 꺼냈는가. 내용을 믿을 수 없는 저장소(`meta_tainted`)는 보관하지 않고 버린다.
+    fn db_swap_store(&mut self, prev: Option<&str>, db: &str) -> bool {
+        let fresh = self.meta.new_like();
+        let mut old = std::mem::replace(&mut self.meta, fresh);
+        let old_schema = self.server_schema.take();
+        let tainted = std::mem::take(&mut self.meta_tainted);
+        if self.db_keep == 0 {
+            self.db_park.clear();
+            return false;
+        }
+        if let Some(p) = prev.filter(|p| !p.is_empty() && !tainted) {
+            let key = p.to_lowercase();
+            old.park();
+            self.db_park.retain(|e| e.db != key);
+            self.db_park.push(ParkedDb {
+                db: key,
+                meta: old,
+                server_schema: old_schema,
+            });
+        }
+        let key = db.to_lowercase();
+        let restored = match self.db_park.iter().position(|e| e.db == key) {
+            Some(i) => {
+                let e = self.db_park.remove(i);
+                self.meta = e.meta;
+                self.server_schema = e.server_schema;
+                true
+            }
+            None => false,
+        };
+        let over = self.db_park.len().saturating_sub(self.db_keep);
+        self.db_park.drain(..over);
+        restored
     }
 
     /// 마지막 사용 뒤 지난 초(LRU 순서).
@@ -4097,8 +4195,10 @@ impl Explorer {
 
     /// ★ T-121 (b): 메타 줄이기 — `hard = false` = 컬럼 층(L2)만 Unknown으로(이름·트리는 유지) · `true` = 메타 통째 비움(다음 접속 때 재적재).
     pub(crate) fn shrink_meta(&mut self, hard: bool) {
+        // 보관분은 컬럼 없이 목록만 든다 — 통째 비울 때만 함께 버린다.
         if hard {
             self.meta.clear();
+            self.db_park.clear();
         } else {
             let _ = self.meta.mark_columns_unknown(None);
         }
@@ -4114,6 +4214,7 @@ impl Explorer {
         self.gen += 1;
         self.node_reqs = 0;
         self.db_epoch = 0;
+        self.db_park.clear();
         self.detail_cache.clear();
         self.pending_cols.clear();
         self.missing_cols.clear();
@@ -4278,6 +4379,10 @@ impl Explorer {
         let current = pick_current_schema(list, server, &user);
         self.server_schema = current.clone();
         self.meta.set_schemas(list, current.as_deref());
+        if let (Some(t), None) = (self.db_trace.at, self.db_trace.schemas_ms) {
+            self.db_trace.schemas_ms =
+                Some(t.elapsed().as_millis().min(u128::from(u32::MAX)) as u32);
+        }
     }
 
     /// ★ 접속 직후 미리 읽기(`intel.preload` · 사용자 09-23 "기본 스키마는 접속 시 바로 메모리에"): 현재 스키마의 관계 객체
@@ -4305,7 +4410,16 @@ impl Explorer {
         use crate::memstat::Cat;
         // 3층(85 §5): L1 이름·목록 · L2 컬럼 · L3 상세.
         let (l1, l2, l3) = self.meta.layer_bytes();
-        acc.add(Cat::Meta, l1 as u64);
+        // 보관한 DB 의 저장소(T-275 D3 · 정규화돼 목록 층만 남는다)도 메타 몫.
+        let parked: usize = self
+            .db_park
+            .iter()
+            .map(|p| {
+                let (a, b, c) = p.meta.layer_bytes();
+                a + b + c
+            })
+            .sum();
+        acc.add(Cat::Meta, (l1 + parked) as u64);
         acc.add(Cat::MetaCols, l2 as u64);
         acc.add(Cat::MetaDetail, (l3 + self.detail_cache.bytes()) as u64);
         let icons: usize = self
@@ -4627,6 +4741,23 @@ impl Explorer {
     }
 
     fn meta_load_objects(&mut self, schema: &str, kind: ObjectKind, list: &[ObjectInfo]) {
+        // DB 전환 계측(T-275 D2): 전환 뒤 첫 버킷 적재(데이터베이스 목록 되심기 = 빈 스키마는 제외).
+        if let (Some(t), false) = (self.db_trace.at, schema.is_empty()) {
+            let ms = t.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
+            self.db_trace.bucket_ms = Some(ms);
+            self.db_trace.at = None;
+            if std::env::var_os("NSQL_TRACE_META").is_some() {
+                eprintln!(
+                    "[meta] db-switch {} restored={} schemas_ms={} first_bucket_ms={ms} parked={}",
+                    self.current_db.as_deref().unwrap_or(""),
+                    u8::from(self.db_trace.restored),
+                    self.db_trace
+                        .schemas_ms
+                        .map_or_else(|| "-".to_string(), |v| v.to_string()),
+                    self.db_park.len()
+                );
+            }
+        }
         let objs: Vec<nsql_run::meta::NewObj> = list
             .iter()
             .map(|o| nsql_run::meta::NewObj {
@@ -6914,7 +7045,7 @@ impl Explorer {
         {
             return;
         }
-        self.current_db = Some(db.to_string());
+        let prev = self.current_db.replace(db.to_string());
         self.lower_labels.clear();
         // 인덱스·코멘트는 DB의 것(10-15): 현재 DB가 바뀌면 버리고 검색 중이면 새 DB로 다시 읽는다(스레드 사본은 `UseDb`가 비운다).
         self.index_invalidate();
@@ -6938,6 +7069,7 @@ impl Explorer {
             });
         }
         if self.offline {
+            self.meta_tainted |= prev.is_some();
             return;
         }
         // ★ 루트를 아직 읽는 중(접속 직후 탭 단위 맞춤 `SetUnit` → `DbChanged` · 방언도 아직 모를 수 있다 · 10-01 ㉗-i): 표시 값만 두고
@@ -6947,6 +7079,8 @@ impl Explorer {
             || self.nodes.is_empty()
             || self.nodes[0].state != LoadState::Loaded
         {
+            // 이름만 바뀌고 저장소는 그대로다 — 알던 DB 에서 옮긴 것이면 내용과 이름이 어긋날 수 있어 다음 전환 때 보관하지 않는다(T-275 D3).
+            self.meta_tainted |= prev.is_some();
             return;
         }
         if self.dialect == Some(Dialect::Mssql) {
@@ -6965,11 +7099,18 @@ impl Explorer {
                     extra: String::new(),
                 })
                 .collect();
-            self.meta.clear();
+            // ★ 보관 · 꺼내기(T-275 D3 · D-612 = D-250 "비우고 다시" 개정): 떠나는 DB 의 저장소는 보관함으로, 되돌아온 DB 는
+            //   보관분을 꺼내 **목록을 즉시** 쓴다(낡음 표시라 아래 스키마 응답 뒤의 요청이 다시 읽는다 · 컬럼 · 상세는 비워 둔 것).
+            let restored = self.db_swap_store(prev.as_deref(), db);
+            self.db_trace = DbTrace {
+                at: Some(Instant::now()),
+                restored,
+                schemas_ms: None,
+                bucket_ms: None,
+            };
             if !dbs.is_empty() {
                 self.meta_load_objects("", ObjectKind::Database, &dbs);
             }
-            self.server_schema = None;
             self.intel_buckets.clear();
             self.index_reset();
             // ★ 옛 DB 의 것을 기다리거나 든 표식을 걷는다(T-275 D1.c · 워머 상한 `warm_sent` 는 DB 마다 새로 ·
@@ -6982,6 +7123,8 @@ impl Explorer {
             self.pending_cols.clear();
             self.missing_cols.clear();
             self.watermarks.clear();
+            // 옛 DB 의 폴링 응답은 전환 세대로 버려진다 — 기다리는 표식을 내려 새 DB 의 폴링이 막히지 않게(D3).
+            self.wm_inflight = false;
             self.detail_cache.clear();
             // 디스크 캐시 = 현재 DB 의 파일로(D1.e).
             self.cache_key = disk_key(&self.cache_id, &self.cache_db, Some(db));
@@ -8151,6 +8294,9 @@ impl Explorer {
         self.gen += 1;
         self.node_reqs = 0;
         self.db_epoch = 0;
+        // 다른 계정의 눈으로 본 보관분은 쓰지 않는다 · 재결합 뒤 `Opened` 가 현재 DB 를 접속 DB 로 되돌려도 저장소는 옮긴 DB 것(T-275 D3).
+        self.db_park.clear();
+        self.meta_tainted = true;
         self.detail_cache.clear();
         self.pending_cols.clear();
         self.missing_cols.clear();
@@ -8708,7 +8854,7 @@ impl Explorer {
     /// 진단 한 줄(기동 명령 `explorer.stat` · 09-25): 스키마 수 · L1 완료 수 · 진행 중 · 큐 · 완성 · 일치 · 검색 중.
     pub(crate) fn stat_line(&self) -> String {
         format!(
-            "schemas={} l1_done={} inflight={:?} index_q={} completing={:?} complete_q={} hits={} busy={} warm_q={} warm_inflight={:?} offline={} root={:?} filter={} details={} desc={} comment_q={} comment_inflight={:?} desc_done={}",
+            "schemas={} l1_done={} inflight={:?} index_q={} completing={:?} complete_q={} hits={} busy={} warm_q={} warm_inflight={:?} offline={} root={:?} filter={} details={} desc={} comment_q={} comment_inflight={:?} desc_done={} db_epoch={} db_keep={} db_parked={} db_restored={} db_schemas_ms={} db_bucket_ms={}",
             self.schema_names().len(),
             self.index_done.len(),
             self.index_inflight,
@@ -8726,7 +8872,17 @@ impl Explorer {
             self.index_cfg.search_desc,
             self.comment_q.len(),
             self.comment_inflight,
-            self.desc_comments_done.len()
+            self.desc_comments_done.len(),
+            self.db_epoch,
+            self.db_keep,
+            self.db_park.len(),
+            u8::from(self.db_trace.restored),
+            self.db_trace
+                .schemas_ms
+                .map_or_else(|| "-".to_string(), |v| v.to_string()),
+            self.db_trace
+                .bucket_ms
+                .map_or_else(|| "-".to_string(), |v| v.to_string())
         )
     }
 
@@ -12354,6 +12510,190 @@ mod refresh_tests {
         assert_eq!(DetailTarget::Object(tbl("", "T1")).key(), "o:dbo.T1:Table");
     }
 
+    fn dbo_cov(ex: &Explorer, kind: ObjectKind) -> Option<nsql_run::meta::Coverage> {
+        let dbo = ex.meta.names.find("dbo")?;
+        Some(ex.meta.snapshot().coverage(dbo, kind))
+    }
+
+    /// T-275 D3: 떠난 DB 의 목록은 보관되고, 되돌아오면 **응답 없이** 바로 있다(낡음 표시 = 다음 요청이 다시 읽는다) ·
+    /// 두 DB 의 객체는 섞이지 않는다 · 꺼낸 저장소는 그 뒤의 응답으로 갱신된다.
+    #[test]
+    fn db_switch_parks_the_store_and_restores_it_on_return() {
+        use nsql_run::meta::Coverage;
+        let (mut ex, tx) = mssql_sample();
+        ex.meta_load_objects("dbo", ObjectKind::Table, &[tbl("", "T_A")]);
+        ex.server_schema = Some("dbo".into());
+        ex.wm_inflight = true;
+        ex.set_current_db("APPDB_B");
+        assert!(!has_obj(&ex, "T_A"), "A 의 객체가 B 에 보인다");
+        assert!(
+            !ex.wm_inflight,
+            "옛 DB 의 폴링 표식이 남아 새 폴링을 막는다"
+        );
+        assert_eq!((ex.db_park.len(), ex.db_trace.restored), (1, false));
+        ex.meta_load_objects("dbo", ObjectKind::Table, &[tbl("", "T_B")]);
+        ex.set_current_db("appdb_a");
+        assert!(has_obj(&ex, "T_A"), "되돌아온 DB 의 목록이 바로 없다");
+        assert!(!has_obj(&ex, "T_B"), "B 의 객체가 A 에 섞였다");
+        assert!(ex.db_trace.restored);
+        assert_eq!(ex.server_schema.as_deref(), Some("dbo"));
+        assert!(
+            matches!(
+                dbo_cov(&ex, ObjectKind::Table),
+                Some(Coverage::Stale { n: 1, .. })
+            ),
+            "꺼낸 버킷은 낡음이어야 다시 읽힌다"
+        );
+        assert_eq!(
+            ex.db_park.iter().map(|p| p.db.as_str()).collect::<Vec<_>>(),
+            ["appdb_b"]
+        );
+        // 꺼낸 뒤의 응답(지금 세대)은 들어가고 낡음이 풀린다 · 옛 세대는 버려진다.
+        let resp = |name: &str, epoch: u32, gen: u64| {
+            stamp_db(
+                Resp::ObjectsMeta {
+                    gen,
+                    schema: "dbo".into(),
+                    kind: ObjectKind::Table,
+                    r: Ok(vec![tbl("", name)]),
+                },
+                epoch,
+            )
+        };
+        let _ = tx.send(resp("T_LATE_B", ex.db_epoch - 1, ex.gen));
+        let _ = tx.send(resp("T_A2", ex.db_epoch, ex.gen));
+        ex.drain();
+        assert!(!has_obj(&ex, "T_LATE_B") && has_obj(&ex, "T_A2"));
+        assert!(matches!(
+            dbo_cov(&ex, ObjectKind::Table),
+            Some(Coverage::Loaded { .. })
+        ));
+        // 늦은 워터마크 응답도 전환 세대로 가른다.
+        assert!(is_store_req(&Req::Watermark {
+            gen: 0,
+            schemas: Vec::new(),
+        }));
+    }
+
+    /// T-275 D3: 상한(`explorer.db_keep`) = 보관분 수 · 오래된 것부터 버린다 · 0 = 종전(비우고 다시) · 통째 비움 ·
+    /// 재접속 · 자격 재결합은 보관분을 버린다 · 내용을 믿을 수 없는 저장소(루트를 읽는 중의 전환)는 보관하지 않는다.
+    #[test]
+    fn db_park_is_bounded_and_dropped_when_it_cannot_be_trusted() {
+        let (mut ex, _tx) = mssql_sample();
+        ex.set_db_keep(2);
+        ex.meta_load_objects("dbo", ObjectKind::Table, &[tbl("", "T_A")]);
+        for db in ["APPDB_B", "APPDB_C", "APPDB_D"] {
+            ex.set_current_db(db);
+        }
+        assert_eq!(
+            ex.db_park.iter().map(|p| p.db.as_str()).collect::<Vec<_>>(),
+            ["appdb_b", "appdb_c"],
+            "가장 오래된 A 가 나가야 한다"
+        );
+        ex.set_current_db("APPDB_A");
+        assert!(!has_obj(&ex, "T_A") && !ex.db_trace.restored);
+        // 줄이면 바로 버린다 · 0 = 보관하지 않는다.
+        ex.set_db_keep(0);
+        assert!(ex.db_park.is_empty());
+        ex.meta_load_objects("dbo", ObjectKind::Table, &[tbl("", "T_A")]);
+        ex.set_current_db("APPDB_B");
+        ex.set_current_db("APPDB_A");
+        assert!(!has_obj(&ex, "T_A") && ex.db_park.is_empty());
+        // 루트를 읽는 중의 전환 = 이름만 바뀐다 → 그 저장소는 다음 전환 때 보관하지 않는다.
+        ex.set_db_keep(4);
+        ex.meta_load_objects("dbo", ObjectKind::Table, &[tbl("", "T_A")]);
+        ex.nodes[0].state = LoadState::Loading;
+        ex.set_current_db("APPDB_B");
+        assert!(ex.meta_tainted && has_obj(&ex, "T_A"));
+        ex.nodes[0].state = LoadState::Loaded;
+        ex.set_current_db("APPDB_C");
+        assert!(ex.db_park.is_empty() && !ex.meta_tainted && !has_obj(&ex, "T_A"));
+        // 통째 비움 · 트리 초기화(재접속)는 보관분도 버린다.
+        ex.set_current_db("APPDB_D");
+        assert_eq!(ex.db_park.len(), 1);
+        ex.shrink_meta(true);
+        assert!(ex.db_park.is_empty());
+        ex.set_current_db("APPDB_C");
+        assert_eq!(ex.db_park.len(), 1);
+        ex.reset_tree();
+        assert!(ex.db_park.is_empty());
+    }
+
+    /// T-275 D3 난수 대조(300회 · 고정 씨앗): 임의의 전환 · 적재 · 상한 변경 뒤, 지금 저장소에 보이는 객체가 단순 모델
+    /// (DB → 이름 목록 · 최근 순 보관)과 늘 같다 = 다른 DB 의 객체가 섞이지 않고 상한 밖의 것은 돌아오지 않는다.
+    #[test]
+    fn db_park_matches_simple_model_random() {
+        let (mut ex, _tx) = mssql_sample();
+        let dbs = [
+            "APPDB_A", "APPDB_B", "APPDB_C", "APPDB_D", "APPDB_E", "APPDB_F",
+        ];
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let mut keep = 4usize;
+        let mut cur = "APPDB_A".to_string();
+        let mut store: Vec<String> = Vec::new();
+        let mut parked: Vec<(String, Vec<String>)> = Vec::new();
+        let mut all: Vec<String> = Vec::new();
+        for step in 0..300 {
+            match next(10) {
+                0..=4 => {
+                    let db = dbs[next(dbs.len())];
+                    if db != cur {
+                        ex.set_current_db(db);
+                        let old = std::mem::take(&mut store);
+                        if keep > 0 {
+                            parked.retain(|(d, _)| *d != cur);
+                            parked.push((cur.clone(), old));
+                            if let Some(i) = parked.iter().position(|(d, _)| d == db) {
+                                store = parked.remove(i).1;
+                            }
+                            let over = parked.len().saturating_sub(keep);
+                            parked.drain(..over);
+                        } else {
+                            parked.clear();
+                        }
+                        cur = db.to_string();
+                    }
+                }
+                5..=8 => {
+                    let names: Vec<String> =
+                        (0..=next(3)).map(|i| format!("T{step}_{i}")).collect();
+                    let list: Vec<ObjectInfo> = names.iter().map(|n| tbl("", n)).collect();
+                    ex.meta_load_objects("dbo", ObjectKind::Table, &list);
+                    all.extend(names.iter().cloned());
+                    store = names;
+                }
+                _ => {
+                    keep = next(5);
+                    ex.set_db_keep(keep);
+                    let over = parked.len().saturating_sub(keep);
+                    parked.drain(..over);
+                }
+            }
+            for n in &all {
+                assert_eq!(
+                    has_obj(&ex, n),
+                    store.contains(n),
+                    "step {step}: {n} · 지금 DB {cur} · 보관 {:?}",
+                    parked.iter().map(|(d, _)| d.as_str()).collect::<Vec<_>>()
+                );
+            }
+            assert_eq!(
+                ex.db_park.iter().map(|p| p.db.clone()).collect::<Vec<_>>(),
+                parked
+                    .iter()
+                    .map(|(d, _)| d.to_lowercase())
+                    .collect::<Vec<_>>(),
+                "step {step}: 보관 순서"
+            );
+        }
+    }
+
     /// ★ 필드 수 가드(T-184 S3): `Explorer` 에 필드를 더하면 이 시험이 깨진다 — 새 필드가 **노드 인덱스**를 들면 `remap_refs` 에
     /// 더하고(또는 압축 때 비우고 `reset_tree` 에서도 비운 뒤) 아래 수를 고친다. 인덱스를 들지 않으면 수만 고친다.
     #[test]
@@ -12379,7 +12719,7 @@ mod refresh_tests {
             })
             .count();
         assert_eq!(
-            n, 144,
+            n, 148,
             "Explorer 필드 수가 바뀌었다 — remap_refs 를 검토하고 수를 고친다"
         );
     }

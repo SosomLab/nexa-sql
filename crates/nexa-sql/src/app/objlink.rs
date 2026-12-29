@@ -2137,11 +2137,14 @@ impl App {
         }
     }
 
-    /// 링크 판정의 세션 키(세션 id · 현재 스키마 · 계정 · 수집 계정) — 바뀌면 재판정.
+    /// 링크 판정의 세션 키(세션 id · 현재 스키마 · 계정 · 수집 계정 · 메타 세대) — 바뀌면 재판정.
+    /// 메타 세대(접속 · DB 전환)가 드는 까닭(T-275 D3): 저장소의 `stamp` 는 저장소마다 0 부터라, DB 를 바꿔 저장소가 통째로
+    /// 바뀌어도 두 저장소의 stamp 가 같으면 "그대로"로 판정했다(현재 스키마도 둘 다 `dbo`).
     fn objlink_sess_key(&self) -> String {
         let spec = self.sess.spec.as_ref();
+        let (gen, epoch) = self.explorer.meta_epoch(spec);
         format!(
-            "{}|{}|{}|{}",
+            "{}|{}|{}|{}|{gen}.{epoch}",
             self.sess.id,
             self.objlink_cur_schema().unwrap_or_default(),
             spec.and_then(|s| s.user.clone()).unwrap_or_default(),

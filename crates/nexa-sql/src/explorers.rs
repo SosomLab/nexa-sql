@@ -221,6 +221,8 @@ pub(crate) struct ExplorerSet {
     schema_opts: nsql_catalog::SchemaOpts,
     /// ★ 검색 인덱스 설정(84 §5 · 새 칸에도 준다).
     index_cfg: crate::explorer::IndexCfg,
+    /// 보관할 DB 수(`explorer.db_keep` · T-275 D3 · 새 칸에도).
+    db_keep: usize,
     /// 검색 일치 폴더 자동 펼침(`explorer.filter_expand` · 새 칸에도).
     filter_expand: bool,
     /// ★ 칸 단위(사용자 09-25 원복): 끔(기본) = **연결(계정)마다 칸·인텔리센스 분리**(권한이 달라 보이는 객체가 다르다) ·
@@ -281,6 +283,7 @@ impl ExplorerSet {
             dblclick_ms: 400,
             schema_opts: nsql_catalog::SchemaOpts::default(),
             index_cfg: crate::explorer::IndexCfg::default(),
+            db_keep: 4,
             filter_expand: false,
             share_catalog: false,
             private: Vec::new(),
@@ -322,6 +325,7 @@ impl ExplorerSet {
         ex.set_dblclick_ms(self.dblclick_ms);
         ex.set_schema_opts(self.schema_opts);
         ex.set_index_cfg(self.index_cfg);
+        ex.set_db_keep(self.db_keep);
         ex.set_filter_expand(self.filter_expand);
         // ★ 검색어가 있는 채로 서버가 추가되면 새 칸도 바로 검색 모드(사용자 09-25) — 스키마 목록이 오는 즉시 인덱스·부분 노드로 이어진다.
         if self.filter_on() && matches!(self.filter_scope, FilterScope::All) {
@@ -742,6 +746,20 @@ impl ExplorerSet {
         }
         self.sync_search_state();
         self.relayout();
+    }
+
+    /// 보관할 DB 수(`explorer.db_keep` · T-275 D3) — 전 칸에 · 뒤에 여는 칸에도.
+    pub(crate) fn set_db_keep(&mut self, n: usize) {
+        self.db_keep = n;
+        for p in &mut self.panes {
+            p.ex.set_db_keep(n);
+        }
+    }
+
+    /// 그 연결의 메타 칸의 메타 세대(접속 세대 · DB 전환 세대 · T-275 D3) — 칸이 없으면 (0, 0).
+    pub(crate) fn meta_epoch(&self, spec: Option<&ConnectSpec>) -> (u64, u32) {
+        let i = self.meta_pane(spec);
+        self.panes.get(i).map_or((0, 0), |p| p.ex.meta_epoch())
     }
 
     /// ★ 유휴 선적재 틱(84 §7 · 호스트 주기 호출) — 칸마다 한 걸음.

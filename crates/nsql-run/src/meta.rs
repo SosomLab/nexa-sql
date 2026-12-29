@@ -1307,6 +1307,57 @@ impl MetaStore {
         n
     }
 
+    /// ★ 보관용 정규화(T-275 D3 · DB 전환 때 떠나는 DB 의 저장소를 보관함에 넣기 직전): 되돌아왔을 때 **목록은 즉시**
+    /// 쓰이고 나머지는 다시 읽히게 만든다. `mark_stale` 만으로는 모자라다 — 컬럼 · 상세 · 인자 · 코멘트에는 낡음 상태가
+    /// 없어 옛 값이 남고, 보관 순간 `Loading` 이던 것은 응답이 전환 세대로 버려져 영영 "불러오는 중"이 되며, `Error` 는
+    /// 다시 청하는 조건에 없다. 규칙: `Loaded`/`Stale` → `Stale` · 목록을 든 `Loading`(갱신 중이던 것) → `Stale` ·
+    /// 빈 `Loading`/`Error` → `Missing` · `Names{upgrading}` → `Names` · 컬럼 · 상세 · 인자 · 코멘트 = 전부 비움.
+    /// 반환 = 목록이 남은 버킷 수.
+    pub fn park(&mut self) -> usize {
+        let mut s = self.edit();
+        let mut kept = 0;
+        for b in s.buckets.values_mut() {
+            let cov = match &b.coverage {
+                Coverage::Loaded { at, n } | Coverage::Stale { at, n } => {
+                    Coverage::Stale { at: *at, n: *n }
+                }
+                Coverage::Names { at, n, .. } => Coverage::Names {
+                    at: *at,
+                    n: *n,
+                    upgrading: false,
+                },
+                Coverage::Loading if !b.objs.is_empty() => Coverage::Stale {
+                    at: 0,
+                    n: b.objs.len(),
+                },
+                Coverage::Loading | Coverage::Error { .. } | Coverage::Missing => Coverage::Missing,
+            };
+            if cov.has_list() {
+                kept += 1;
+            }
+            if cov != b.coverage {
+                let mut nb = (**b).clone();
+                nb.coverage = cov;
+                *b = Arc::new(nb);
+            }
+        }
+        s.cols.fill(ColState::Unknown);
+        s.details.clear();
+        s.args.clear();
+        s.col_comments.clear();
+        s.comment_schemas.clear();
+        s.schema_comments.clear();
+        self.commit(s);
+        self.col_used.clear();
+        kept
+    }
+
+    /// 같은 상한의 빈 저장소(T-275 D3 · 통째 교체용 — `mem::take` 는 상한 0 인 저장소를 남겨 컬럼이 바로 내려간다).
+    #[must_use]
+    pub fn new_like(&self) -> MetaStore {
+        MetaStore::new(self.max_bytes)
+    }
+
     /// ★ 객체 **하나**의 컬럼·상세를 `Unknown`으로(테이블 새로 고침 · 10-21 사용자 "테이블 새로 고침 때 그 테이블 메타도 갱신") — 스키마
     /// 전체(`mark_columns_unknown`)와 달리 다른 객체는 건드리지 않는다. 코멘트는 [`Self::forget_comments`]가. 반환 = 비운 것이 있었는가.
     pub fn mark_object_unknown(&mut self, id: ObjId) -> bool {
@@ -1970,6 +2021,57 @@ mod tests {
             m.snapshot().coverage(hr, ObjectKind::Table),
             Coverage::Loaded { .. }
         ));
+    }
+
+    /// T-275 D3: 보관용 정규화 — 목록은 남고(Stale) 다시 읽히지 않을 상태(읽는 중 · 오류 · 컬럼)는 남지 않는다.
+    #[test]
+    fn park_keeps_lists_and_drops_states_that_would_never_reload() {
+        let mut m = MetaStore::new(1 << 20);
+        m.set_schemas(&["dbo".into()], Some("dbo"));
+        m.load_bucket("dbo", ObjectKind::Table, &[obj("T1", 1)], 1);
+        m.load_bucket("dbo", ObjectKind::View, &[obj("V1", 1)], 1);
+        // 뷰 = 갱신 중(목록을 든 Loading) · 프로시저 = 처음 읽는 중(빈 Loading).
+        m.mark_stale(Some("dbo"));
+        m.mark_loading("dbo", ObjectKind::View);
+        m.mark_loading("dbo", ObjectKind::Procedure);
+        let t1 = m
+            .snapshot()
+            .lookup(&m.names, Some("dbo"), "T1")
+            .expect("t1");
+        let v1 = m
+            .snapshot()
+            .lookup(&m.names, Some("dbo"), "V1")
+            .expect("v1");
+        m.set_columns(
+            t1,
+            &[NewCol {
+                name: "ID".into(),
+                data_type: "int".into(),
+                ..Default::default()
+            }],
+            1,
+        );
+        m.mark_columns_loading(v1);
+        assert_eq!(m.park(), 2, "목록이 남은 버킷 = 테이블 · 뷰");
+        let s = m.snapshot();
+        let dbo = m.names.find("dbo").expect("dbo");
+        assert!(matches!(
+            s.coverage(dbo, ObjectKind::Table),
+            Coverage::Stale { n: 1, .. }
+        ));
+        assert!(matches!(
+            s.coverage(dbo, ObjectKind::View),
+            Coverage::Stale { n: 1, .. }
+        ));
+        assert!(matches!(
+            s.coverage(dbo, ObjectKind::Procedure),
+            Coverage::Missing
+        ));
+        assert!(matches!(s.columns(t1), ColState::Unknown));
+        assert!(matches!(s.columns(v1), ColState::Unknown));
+        assert_eq!(s.prefix(&m.names, dbo, ObjectKind::Table, "t", 10).len(), 1);
+        // 상한은 물려받는다(통째 교체용).
+        assert_eq!(m.new_like().max_bytes, m.max_bytes);
     }
 
     fn obj(name: &str, modified: u64) -> NewObj {

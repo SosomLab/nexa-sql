@@ -3663,6 +3663,15 @@ pub const REGISTRY: &[Entry] = &[
         kind: SettingKind::Bool,
         default: "on",
     },
+    // ★ T-275 D3(D-612): SQL Server 에서 떠난 DB 의 객체 목록을 보관해 되돌아왔을 때 즉시 쓴다(0 = 보관하지 않음).
+    Entry {
+        key: "explorer.db_keep",
+        cat: Msg::CatExplorer,
+        label: nsql_i18n::area::SetMssqlMsg::LblDbKeep.msg(),
+        desc: nsql_i18n::area::SetMssqlMsg::DescDbKeep.msg(),
+        kind: SettingKind::Int { min: 0, max: 16 },
+        default: "4",
+    },
     Entry {
         key: "gen.compact",
         cat: Msg::CatExplorer,

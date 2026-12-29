@@ -837,7 +837,12 @@ impl App {
             self.sess.cur_schema = Some(db.clone());
         }
         if let Some(spec) = self.sess.spec.clone() {
+            let before = self.explorer.meta_epoch(Some(&spec));
             self.explorer.set_current_db(&spec, &db);
+            // 메타 저장소가 통째로 바뀌었다(T-275 D3) — 열려 있는 완성 팝업의 후보는 옛 저장소의 객체 id 를 든다 → 닫는다.
+            if self.explorer.meta_epoch(Some(&spec)) != before {
+                self.intel.close();
+            }
         }
         self.sess_ui_dirty = true;
     }

@@ -315,8 +315,10 @@ impl App {
             0
         };
         let stamp = self.explorer.meta_view(self.sess.spec.as_ref()).1.stamp;
+        // 메타 세대(T-275 D3): DB 전환으로 저장소가 통째로 바뀌면 두 저장소의 stamp 가 같을 수 있다.
+        let (gen, epoch) = self.explorer.meta_epoch(self.sess.spec.as_ref());
         let key = format!(
-            "{}|{}|{}|{:?}|{caret}|{stamp}|{}",
+            "{}|{}|{}|{:?}|{caret}|{stamp}.{gen}.{epoch}|{}",
             self.editors.active_id(),
             tb.rev(),
             self.link_primary(),
