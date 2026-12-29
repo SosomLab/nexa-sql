@@ -4,7 +4,8 @@
 #   `explorer.share_catalog=on`(한 칸 공유) — A 접속 → `connect:B` → 새 탭을 B 에 묶는다(`session.bind`).
 #   h  기본(hide): B 탭의 `SELECT * FROM <A 스키마>.<머리>` 후보에 A 의 표가 없다
 #   d  `intel.unverified_objects=dim`: 같은 자리에 A 의 표가 있고 그 줄에 "unverified" 표시
-#   s  B 탭의 접두 없는 자리(`SELECT * FROM <머리>`)에는 B 자기 스키마의 표가 나온다(S2)
+#   s  B 탭의 접두 없는 자리(`SELECT * FROM <머리>`)에는 B 자기 스키마의 표가 나온다(S2) — 메타 세션이 하나라 사전(dictionary) 요청이 끝난 뒤에야
+#      B 스키마 버킷이 읽힌다(12-29 실측 46초 · journal §26) → 접속 뒤 `I2A_WAIT_MS`(기본 72000) 에 본다.
 #   키·마우스 주입 0 · 격리 홈(프로필 사본 = 끝에 즉시 삭제) · 운영(PRD) 표식 프로필은 SKIP · 스키마 · 표 이름이 든 산출물은 지운다(판정 줄에는 글자 수만).
 . "$(dirname "$0")/../lib/v1.sh"
 v1_need_env NSQL_ORACLE_PROFILE NSQL_ORACLE_PROFILE2
@@ -28,8 +29,8 @@ one() { # $1 꼬리표 · $2 추가 설정 줄
   # 첫 호출이 버킷을 부르고 둘째 호출이 채워진 목록을 본다.
   v1_gui "i2a-$t" "$C:3000:connect:$PB,\
 $C:9000:open:$W/i2a-$t-a.sql,$C:9500:session.bind:$PB,$C:10000:editor.caret:end,$C:10300:intel.probe,$C:15000:editor.caret:end,$C:15300:intel.probe,$C:16800:intel.dump:$W/i2a-$t-ca.txt,\
-$C:17200:open:$W/i2a-$t-b.sql,$C:17700:session.bind:$PB,$C:18200:editor.caret:end,$C:18500:intel.probe,$C:23000:editor.caret:end,$C:23300:intel.probe,$C:24800:intel.dump:$W/i2a-$t-cb.txt,$C:25000:status.dump:$W/i2a-$t-st.txt,\
-$C:25400:file.exit,$C:25800:toolbar.pick:project.exit_skip" 50 "$PA"
+$C:17200:open:$W/i2a-$t-b.sql,$C:17700:session.bind:$PB,$C:18200:editor.caret:end,$C:18500:intel.probe,$C:${I2A_WAIT_MS:-72000}:editor.caret:end,$C:$(( ${I2A_WAIT_MS:-72000} + 300 )):intel.probe,$C:$(( ${I2A_WAIT_MS:-72000} + 3000 )):editor.caret:end,$C:$(( ${I2A_WAIT_MS:-72000} + 3300 )):intel.probe,$C:$(( ${I2A_WAIT_MS:-72000} + 4800 )):intel.dump:$W/i2a-$t-cb.txt,$C:$(( ${I2A_WAIT_MS:-72000} + 5000 )):status.dump:$W/i2a-$t-st.txt,\
+$C:$(( ${I2A_WAIT_MS:-72000} + 5400 )):file.exit,$C:$(( ${I2A_WAIT_MS:-72000} + 5800 )):toolbar.pick:project.exit_skip" $(( ${I2A_WAIT_MS:-72000} / 1000 + 30 )) "$PA"
   expect_not "$t-no-panic" "$V1_OUT/i2a-$t.stderr" "panicked"
   [ -f "$V1_OUT/i2a-$t-ca.txt" ] && [ -f "$V1_OUT/i2a-$t-cb.txt" ] || { v1_failmsg "$t-dumps" "후보 덤프가 없다(둘째 접속 또는 탭 묶기 실패)"; return 1; }
   NA=$(grep -ciF -- "|$TA|" "$V1_OUT/i2a-$t-ca.txt"); NU=$(grep -iF -- "|$TA|" "$V1_OUT/i2a-$t-ca.txt" | grep -ci "unverified")
