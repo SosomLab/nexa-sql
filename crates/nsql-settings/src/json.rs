@@ -4,7 +4,7 @@
 //! - 값 타입: `Int` → 숫자 · `Bool` → true/false · 그 외 → 문자열. `HIDDEN`(비노출)도 함께 내보낸다(`_comment`에 안내).
 //! - 가져오기: JSON에 **있는** 키만 적용(없는 키는 그대로) · 모르는 키·틀린 값은 보고만 하고 나머지는 적용.
 
-use crate::{entry, is_info, normalize, Entry, SettingKind, Settings, REGISTRY};
+use crate::{entry, is_info, normalize_entry, Entry, SettingKind, Settings, REGISTRY};
 use nsql_i18n::Msg;
 pub use nsql_json::{dump, parse, Json};
 use std::collections::BTreeMap;
@@ -196,7 +196,7 @@ impl Settings {
                 r.unknown.push(k);
                 continue;
             };
-            let Some(n) = normalize(e.kind, &raw) else {
+            let Some(n) = normalize_entry(e, &raw) else {
                 r.invalid.push((k, raw));
                 continue;
             };
@@ -245,6 +245,24 @@ mod tests {
 
     fn fresh() -> Settings {
         Settings::open(std::path::PathBuf::from("__json_test_nonexistent__.conf"))
+    }
+
+    /// T-593: 종류가 Bool → 선택형으로 바뀐 `editor.highlight_selection` — 옛 내보내기의 "on" 을 가져오면 multiline 이 된다
+    /// (값 별칭 · invalid 로 보고하지 않는다) · 모르는 값은 여전히 invalid.
+    #[test]
+    fn import_accepts_old_bool_value_of_highlight_selection() {
+        let k = "editor.highlight_selection";
+        let mut s = fresh();
+        s.set(k, "off").unwrap();
+        let r = s
+            .import_json(r#"{"editor":{"highlight_selection":"on"}}"#)
+            .unwrap();
+        assert!(r.invalid.is_empty(), "{:?}", r.invalid);
+        assert_eq!(s.get(k).unwrap_or("multiline"), "multiline");
+        let r = s
+            .import_json(r#"{"editor":{"highlight_selection":"maybe"}}"#)
+            .unwrap();
+        assert_eq!(r.invalid.len(), 1);
     }
 
     /// Portable 범위(10-24): 창 상태·정보 키·이 PC 흔적은 빠지고 일반 설정은 들어간다 · `_scope`는 가져올 때 무시.

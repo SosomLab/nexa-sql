@@ -1093,7 +1093,7 @@ impl App {
         let normalized = match value.map(str::trim).filter(|v| !v.is_empty()) {
             None => None,
             Some(v) => {
-                match nsql_settings::entry(key).and_then(|e| nsql_settings::normalize(e.kind, v)) {
+                match nsql_settings::entry(key).and_then(|e| nsql_settings::normalize_entry(e, v)) {
                     Some(n) => Some(n),
                     None => {
                         let allowed = nsql_settings::entry(key)
