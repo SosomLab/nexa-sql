@@ -134,7 +134,7 @@ Resp::Index ─► index[스키마] 교체(→ 85 §6로 대체: 메타 스레�
 - 단위: `cargo test -p nexa-sql filterbar`(`search_anim_tests` 둘 · §8-1) · `cargo test -p nexa-sql explorer` — `index_materializes_hits_into_unloaded_folders_and_completes`(안 읽은 폴더 → Partial `1/?` → 디프 완성 `2/3` → 해제 접힘·큐 비움) · 검색 이력 드롭다운 `dropdown_lists_filters_picks_and_leaves`(행 클릭 = 고르기 · 우클릭 = 즉시 감춤).
 - 실서버 CLI: `nsql cat -c <프로필> index` / `-s <스키마> index`(§3 표).
 - 다중 서버 시나리오 = 기동 명령 `connect:<프로필|접속 문자열>`(§206 · 접속 창 Connect와 같은 길) + `explorer.stat:<파일>`(§202 · 칸별 L1/큐/일치/busy).
-- ★ 장면(12-29) = `scripts/v1/explorer-search-unread.sh` — 아래 수동 덤프 절차를 판정으로 올린 것(SQLite 둘 · `explorer.filter_expand=on` · 11판정). 아래 d1 의 `Tables (1/3) Loaded / object dept` 는 10-08 부터 `explorer.filter_expand` 를 켰을 때의 모양이다(기본 = 자동 펼침 없음 → 스키마 줄 덧말 `2 matches` 만 보인다).
+- ★ 장면(12-29) = `scripts/v1/explorer-search-unread.sh` — 아래 수동 덤프 절차를 판정으로 올린 것(SQLite 둘 · `explorer.filter_expand=on` · 17판정 = 안 펼친 폴더의 일치 · 헤더 일치 수 · 답이 오기 전 접힘 0 · 오프라인 칸의 일치 · 일치 상한 안내 `matches capped`). 헤더 덧말(12-29 · 1dda8ff2) = `index failed n`(인덱스 읽기 실패 단위 수) · `matches capped`(일치 상한 `explorer.index_hits_max` 채움) · 진단 `explorer.stat` 끝 세 칸 `hits_capped= index_failed= index_err=`. 제약 = 스키마 · DB 트리거는 이름 인덱스(`ALL_OBJECTS` 의 종류 `TRIGGER`)로는 표 트리거와 가를 수 없어 **그 폴더(Schema Triggers)를 읽은 뒤에만** 검색된다 · DBMS_JOB 작업(Jobs 폴더)도 같다(`ALL_OBJECTS` 에 없다). 아래 d1 의 `Tables (1/3) Loaded / object dept` 는 10-08 부터 `explorer.filter_expand` 를 켰을 때의 모양이다(기본 = 자동 펼침 없음 → 스키마 줄 덧말 `2 matches` 만 보인다).
 - GUI(격리 `NSQL_HOME` + 데모 SQLite): `NSQL_STARTUP_CMD="@after:1800:explorer.dump:d0,@after:2000:explorer.filter:ept,@after:4500:explorer.dump:d1"` → d0 = `schema main Idle`(아무것도 안 펼침) · d1 = `Tables (1/3) Loaded / object dept` — 펼치지 않은 폴더의 객체가 검색으로 올라옴(§197).
 
 ## 11. 남은 것(T-220)

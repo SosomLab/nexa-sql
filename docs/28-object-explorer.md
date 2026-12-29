@@ -180,7 +180,7 @@ nexa-ctl `TreeControl`(파일 대화상자·설정 창 트리)도 ←/→는 같
 ### 7-3. 2차(T-209)
 - ✅ **안 읽은 객체까지 찾기 = §7-5(T-219 · 09-25 · 9ef00b6a · [84](84-explorer-search-index.md))로 구현** — 원안("메타 저장소 버킷에서 이름 일치를 세어 폴더에 '일치 N(안 읽음)'을 붙이고 클릭 시 읽기")은 쓰지 않았고, 이름 인덱스의 일치를 부분 폴더(`n/?`)로 바로 올린 뒤 순차 완성(`n/전체`)하는 방식이 됐다(12-29 정정 — 이 절이 갱신되지 않아 TODO 에 "남음"으로 넘어와 있었다). ✅ 서버별 범위 = 틀 오른쪽 "보이는 서버만" 토글(25088bf7 · `explorer.filter_scope`) · ✅ 일치 없는 서버 헤더 접기(1028909f · §7-4).
 - 장면 = `scripts/v1/explorer-search-unread.sh`(안 펼친 폴더 → 검색 → `Tables (1/3)` · 헤더 일치 수 · 지우면 접힘 = 11판정 · 12-29) · `explorer-fold` · `explorer-scope-toggle`.
-- **남음(12-29 재현 · journal 12-29 §27 · TODO T-209)** = 구멍 다섯: ① Oracle 표 트리거 · 스케줄러 작업이 인덱스에서 엉뚱한 폴더 종류로 가 일치가 사라진다 ② 오프라인 칸(`explorer.keep_offline`)은 안 읽은 객체를 못 찾는다 ③ 검색을 보낸 뒤 답이 오기 전 · 루트를 읽지 못한 서버가 "일치 0"으로 접힌다 ④ 인덱스 읽기 실패가 "일치 0"과 구별되지 않는다 ⑤ 일치 상한(`explorer.index_hits_max`) 잘림에 안내가 없다.
+- **✅ 구멍 다섯 고침(12-29 · 1dda8ff2 · journal 12-29 §27 재현 · §28 검증)**: ① Oracle 이름 인덱스의 `TRIGGER` → 표 트리거 폴더 · `JOB` → 스케줄러 작업 폴더 ② 오프라인 칸(`explorer.keep_offline`)도 읽어 둔 이름으로 안 읽은 객체를 찾는다(끊을 때 메타 저장소의 이름을 검색 스레드에 다시 심음) ③ 검색을 보낸 뒤 답이 올 때까지(상한 3초) · 루트를 아직 읽지 못한 서버는 접지 않는다 ④ 인덱스 읽기 실패 = 헤더 `index failed n`(진단 `explorer.stat` 의 `index_failed` · `index_err`) ⑤ 일치 상한(`explorer.index_hits_max`)을 채우면 헤더 `matches capped`(`hits_capped`). **남는 제약** = 스키마 · DB 트리거는 이름 인덱스(`ALL_OBJECTS` 의 종류 `TRIGGER`)로는 표 트리거와 가를 수 없어 **그 폴더(Schema Triggers)를 읽은 뒤에만** 검색된다 · DBMS_JOB 작업(Jobs 폴더)도 같다(`ALL_OBJECTS` 에 없다).
 
 ## 8. 객체 상세 패널(✅ §207 · [86](86-object-details-panel.md))
 - 탐색기 아래 독립 영역 · 유형별 섹션(속성·컬럼·제약/인덱스/트리거/인자·소스/DDL) · 읽기 전용 고정폭 본문(선택·복사·스크롤) · 머리 줄 ▾/▴ 축소·확장 · 복사 = 설명 / Shift = 종류-이름-설명 · View ▸ Object Details · `explorer.details*`.
