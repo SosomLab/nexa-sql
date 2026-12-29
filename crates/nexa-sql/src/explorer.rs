@@ -367,6 +367,16 @@ enum LoadState {
     Error,
 }
 
+/// 급한 세션으로 보낸 버킷 요청 하나(T-594) — 실패하면 배경 세션으로 넘길 때 쓴다.
+struct UrgentBucket {
+    gen: u64,
+    /// 질의에 쓰는 스키마 · DB(버킷 열쇠와 다를 수 있다 = SQL Server `DB.스키마`).
+    sc: String,
+    db: Option<String>,
+    /// 배경 세션에도 이미 줄 서 있는가(승격) — 그러면 넘기지 않고 그 답을 기다린다.
+    queued: bool,
+}
+
 /// ★ 검색 인덱스 설정 한 벌(`explorer.search_index` · `explorer.index_max` · `explorer.index_hits_max` · 84 §5).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct IndexCfg {
@@ -1343,6 +1353,10 @@ pub(crate) struct Explorer {
     hits_capped: bool,
     /// 검색을 보내고 답(`Resp::Hits`)을 기다리는 중(T-209 구멍 3) = (세대, 검색어 세대, 보낸 시각) — 그 사이의 일치 0 은 확정이 아니다.
     hits_wait: Option<(u64, u64, Instant)>,
+    /// ★ 완성이 **급한 세션**으로 보낸 버킷 요청(T-594 · 배경 세션의 긴 질의 뒤에 서지 않게): 열쇠 = (버킷 열쇠, 종류) ·
+    ///   값 = (세대, 질의 스키마, DB, 배경 세션에도 줄 서 있는가). 급한 세션이 실패하면(호출 상한) 배경 세션으로 한 번 넘긴다 ·
+    ///   답이 오면 지운다.
+    urgent_buckets: HashMap<(String, ObjectKind), UrgentBucket>,
     index_cfg: IndexCfg,
     /// 마지막 인덱스 응답 시각(L1 간격 기준).
     index_last_at: Option<Instant>,
@@ -3330,6 +3344,7 @@ impl Explorer {
             index_errs: Vec::new(),
             hits_capped: false,
             hits_wait: None,
+            urgent_buckets: HashMap::new(),
             index_cfg: IndexCfg::default(),
             index_last_at: None,
             warm_q: VecDeque::new(),
@@ -4628,25 +4643,6 @@ impl Explorer {
         if !nsql_catalog::kinds_for_server(d, &self.server_info.version).contains(&kind) {
             return;
         }
-        let snap = self.meta.snapshot();
-        let cov = self
-            .meta
-            .names
-            .find(schema)
-            .map_or(nsql_run::meta::Coverage::Missing, |s| {
-                snap.coverage(s, kind)
-            });
-        if !matches!(
-            cov,
-            nsql_run::meta::Coverage::Missing
-                | nsql_run::meta::Coverage::Stale { .. }
-                | nsql_run::meta::Coverage::Names {
-                    upgrading: false,
-                    ..
-                }
-        ) {
-            return;
-        }
         let (sc, db) = match (d == Dialect::Mssql)
             .then(|| self.split_db_key(schema))
             .flatten()
@@ -4654,14 +4650,10 @@ impl Explorer {
             Some((db, sc)) => (sc, Some(db)),
             None => (schema.to_string(), None),
         };
-        self.meta.mark_loading(schema, kind);
-        let _ = self.tx_bg.send(Req::ObjectsMeta {
-            gen: self.gen,
-            schema: sc,
-            kind,
-            db,
-            key: schema.to_string(),
-        });
+        // 팝업이 기다리는 요청 = 급한 세션(T-594).
+        if !self.send_bucket(schema, kind, sc, db, true, true) {
+            return;
+        }
         let is_current = self
             .server_schema
             .as_deref()
@@ -4678,23 +4670,110 @@ impl Explorer {
         self.suspended = false;
     }
 
-    /// ★ 자동 완성 즉시 채움 — 스키마 하나의 관계 객체(또는 `DICT_SCHEMA` = 사전 뷰). 이미 읽었거나 읽는 중이면 0 ·
-    /// 실패한 것은 다시 묻지 않는다(26 §8). 현재 스키마·사전이 아닌 스키마는 회수 대상으로 적어 둔다.
+    /// 버킷(열쇠 × 종류)의 지금 채움 상태 — 스냅숏은 여기서 놓는다(쥔 채 표시하면 스냅숏 전체가 복제된다).
+    fn bucket_cov(&self, key: &str, kind: ObjectKind) -> nsql_run::meta::Coverage {
+        let snap = self.meta.snapshot();
+        self.meta
+            .names
+            .find(key)
+            .map_or(nsql_run::meta::Coverage::Missing, |s| {
+                snap.coverage(s, kind)
+            })
+    }
+
+    /// ★ 버킷 요청 하나(T-594): 아직 없거나 낡았으면(`names_ok` = 이름 층도) "불러오는 중"으로 표시하고 보낸다 — `urgent` =
+    /// 급한 세션(팝업이 기다린다 · 호출 상한 있음) · 아니면 배경 세션(미리 읽기 · 상한 없음). **이미 읽는 중인데 급한 요청**이면
+    /// 배경에 줄 선 것을 급한 세션으로 한 번 더 보낸다(승격 · 세대당 버킷당 한 번 — 배경 세션이 긴 질의에 묶여 있어도 완성이 뜬다).
+    /// 반환 = 보냈는가.
+    fn send_bucket(
+        &mut self,
+        key: &str,
+        kind: ObjectKind,
+        sc: String,
+        db: Option<String>,
+        urgent: bool,
+        names_ok: bool,
+    ) -> bool {
+        use nsql_run::meta::Coverage;
+        let cov = self.bucket_cov(key, kind);
+        let fresh = match cov {
+            Coverage::Missing | Coverage::Stale { .. } => true,
+            Coverage::Names {
+                upgrading: false, ..
+            } => names_ok,
+            _ => false,
+        };
+        let slot = (key.to_string(), kind);
+        let promote = !fresh
+            && urgent
+            && matches!(
+                cov,
+                Coverage::Loading
+                    | Coverage::Names {
+                        upgrading: true,
+                        ..
+                    }
+            )
+            && !matches!(self.urgent_buckets.get(&slot), Some(u) if u.gen == self.gen);
+        if !fresh && !promote {
+            return false;
+        }
+        if fresh {
+            self.meta.mark_loading(key, kind);
+        }
+        let req = Req::ObjectsMeta {
+            gen: self.gen,
+            schema: sc.clone(),
+            kind,
+            db: db.clone(),
+            key: key.to_string(),
+        };
+        if urgent {
+            let gen = self.gen;
+            self.urgent_buckets.retain(|_, v| v.gen == gen);
+            self.urgent_buckets.insert(
+                slot,
+                UrgentBucket {
+                    gen,
+                    sc,
+                    db,
+                    queued: promote,
+                },
+            );
+            let _ = self.tx.send(req);
+        } else {
+            let _ = self.tx_bg.send(req);
+        }
+        true
+    }
+
+    /// ★ 사전(권한 반영 사전 뷰 · 한 요청이 수십 초 걸릴 수 있다)을 미뤄 둘 때(T-594): 이름 인덱스 선적재(L1)가 도는 접속에서는
+    /// L1 이 끝난 뒤에 읽는다(`arm_warm`) — 접속 직후에 보내면 배경 세션이 그 질의에 묶여 L1 · 미리 읽기가 전부 뒤에 선다.
+    /// 완성이 사전을 직접 청하면(급함) 미루지 않는다.
+    fn dict_hold(&self) -> bool {
+        let c = self.index_cfg;
+        c.on && c.prefetch
+            && !self.ssms_mode()
+            && !self.schema_names().is_empty()
+            && !self.l1_complete()
+    }
+
+    /// ★ 스키마 하나의 관계 객체(또는 `DICT_SCHEMA` = 사전 뷰)를 **배경 세션**으로(미리 읽기 · 워머 · 명시 갱신). 이미 읽었거나
+    /// 읽는 중이면 0 · 실패한 것은 다시 묻지 않는다(26 §8). 현재 스키마·사전이 아닌 스키마는 회수 대상으로 적어 둔다.
     pub(crate) fn request_objects(&mut self, schema: &str) {
+        self.request_objects_with(schema, false);
+    }
+
+    /// ★ 자동 완성 즉시 채움(T-594) — [`Self::request_objects`]와 같되 **급한 세션**으로(팝업이 기다린다 · 배경 세션의 사전 ·
+    /// 미리 읽기 뒤에 서지 않는다). 사전만은 늘 배경 세션(긴 질의가 트리 클릭을 막지 않게).
+    pub(crate) fn request_objects_urgent(&mut self, schema: &str) {
+        self.request_objects_with(schema, true);
+    }
+
+    fn request_objects_with(&mut self, schema: &str, urgent: bool) {
         let Some(d) = self.dialect else { return };
         if self.offline {
             return;
-        }
-        let snap = self.meta.snapshot();
-        fn cov(
-            names: &nsql_run::meta::Interner,
-            snap: &nsql_run::meta::Snapshot,
-            sc: &str,
-            k: ObjectKind,
-        ) -> nsql_run::meta::Coverage {
-            names
-                .find(sc)
-                .map_or(nsql_run::meta::Coverage::Missing, |s| snap.coverage(s, k))
         }
         // ★ SQL Server 3부 이름(10-01 ⑭): `DB.스키마` = 그 DB·스키마의 관계 객체(복합 열쇠 버킷 · 메타 세션이 `USE`로 따라감) ·
         //   `DB`(다른 DB 이름) = 그 DB의 스키마 목록(`(DB, Schema)` 버킷).
@@ -4705,38 +4784,21 @@ impl Explorer {
                     kinds.extend([ObjectKind::Function, ObjectKind::Procedure]);
                 }
                 for kind in kinds {
-                    if !matches!(
-                        cov(&self.meta.names, &snap, schema, kind),
-                        nsql_run::meta::Coverage::Missing | nsql_run::meta::Coverage::Stale { .. }
-                    ) {
-                        continue;
-                    }
-                    self.meta.mark_loading(schema, kind);
-                    let _ = self.tx_bg.send(Req::ObjectsMeta {
-                        gen: self.gen,
-                        schema: sc.clone(),
-                        kind,
-                        db: Some(db.clone()),
-                        key: schema.to_string(),
-                    });
+                    self.send_bucket(schema, kind, sc.clone(), Some(db.clone()), urgent, false);
                 }
                 self.last_used = Instant::now();
                 self.suspended = false;
                 return;
             }
             if self.is_other_db(schema) {
-                if matches!(
-                    cov(&self.meta.names, &snap, schema, ObjectKind::Schema),
-                    nsql_run::meta::Coverage::Missing | nsql_run::meta::Coverage::Stale { .. }
+                if self.send_bucket(
+                    schema,
+                    ObjectKind::Schema,
+                    String::new(),
+                    Some(schema.to_string()),
+                    urgent,
+                    false,
                 ) {
-                    self.meta.mark_loading(schema, ObjectKind::Schema);
-                    let _ = self.tx_bg.send(Req::ObjectsMeta {
-                        gen: self.gen,
-                        schema: String::new(),
-                        kind: ObjectKind::Schema,
-                        db: Some(schema.to_string()),
-                        key: schema.to_string(),
-                    });
                     self.last_used = Instant::now();
                     self.suspended = false;
                 }
@@ -4746,29 +4808,29 @@ impl Explorer {
         // ★ 빈 스키마 = 데이터베이스 버킷(10-01 ⑩ · `USE |` 완성 · SQL Server `sys.databases` · 그 밖 방언은 없음).
         if schema.is_empty() {
             if d == Dialect::Mssql
-                && matches!(
-                    cov(&self.meta.names, &snap, schema, ObjectKind::Database),
-                    nsql_run::meta::Coverage::Missing | nsql_run::meta::Coverage::Stale { .. }
+                && self.send_bucket(
+                    schema,
+                    ObjectKind::Database,
+                    String::new(),
+                    None,
+                    urgent,
+                    false,
                 )
             {
-                self.meta.mark_loading(schema, ObjectKind::Database);
                 self.last_used = Instant::now();
                 self.suspended = false;
-                let _ = self.tx_bg.send(Req::ObjectsMeta {
-                    gen: self.gen,
-                    schema: String::new(),
-                    kind: ObjectKind::Database,
-                    db: None,
-                    key: String::new(),
-                });
             }
             return;
         }
         if schema == nsql_catalog::DICT_SCHEMA {
             if !matches!(
-                cov(&self.meta.names, &snap, schema, ObjectKind::View),
+                self.bucket_cov(schema, ObjectKind::View),
                 nsql_run::meta::Coverage::Missing | nsql_run::meta::Coverage::Stale { .. }
             ) {
+                return;
+            }
+            // 미리 읽기가 보낸 사전은 L1 뒤로(표시도 하지 않는다 = `arm_warm` 이 다시 청한다 · T-594).
+            if !urgent && self.dict_hold() {
                 return;
             }
             self.meta.mark_loading(schema, ObjectKind::View);
@@ -4800,25 +4862,9 @@ impl Explorer {
             if !nsql_catalog::kinds_for_server(d, &self.server_info.version).contains(&kind) {
                 continue;
             }
-            if !matches!(
-                cov(&self.meta.names, &snap, schema, kind),
-                nsql_run::meta::Coverage::Missing
-                    | nsql_run::meta::Coverage::Stale { .. }
-                    | nsql_run::meta::Coverage::Names {
-                        upgrading: false,
-                        ..
-                    }
-            ) {
+            if !self.send_bucket(schema, kind, schema.to_string(), None, urgent, true) {
                 continue;
             }
-            self.meta.mark_loading(schema, kind);
-            let _ = self.tx_bg.send(Req::ObjectsMeta {
-                gen: self.gen,
-                schema: schema.to_string(),
-                kind,
-                db: None,
-                key: schema.to_string(),
-            });
             sent = true;
             if !is_current
                 && !self
@@ -5035,7 +5081,7 @@ impl Explorer {
                                 table.to_string(),
                                 urgent,
                             ));
-                            self.request_objects(&schema_name);
+                            self.request_objects_with(&schema_name, urgent);
                         }
                         return;
                     }
@@ -6005,6 +6051,7 @@ impl Explorer {
                     if gen != self.gen {
                         continue;
                     }
+                    let urgent = self.urgent_buckets.remove(&(schema.clone(), kind));
                     match r {
                         Ok(list) => {
                             self.meta_load_objects(&schema, kind, &list);
@@ -6019,7 +6066,35 @@ impl Explorer {
                                 self.enqueue_warm_columns(&schema, kind);
                             }
                         }
-                        Err(e) => self.meta.mark_error(&schema, kind, &e, Self::now_secs()),
+                        Err(e) => {
+                            // 같은 버킷을 두 세션이 읽을 수 있다(T-594 승격) — 다른 쪽 답이 이미 채웠으면 오류로 덮지 않는다.
+                            let loading = matches!(
+                                self.bucket_cov(&schema, kind),
+                                nsql_run::meta::Coverage::Loading
+                                    | nsql_run::meta::Coverage::Names {
+                                        upgrading: true,
+                                        ..
+                                    }
+                            );
+                            match urgent {
+                                // 급한 세션의 실패(호출 상한 등) = 배경 세션으로 한 번 넘긴다(상한 없음 · 이미 줄 서 있으면 그 답을 기다린다).
+                                Some(u) if loading && u.gen == self.gen => {
+                                    if !u.queued {
+                                        let _ = self.tx_bg.send(Req::ObjectsMeta {
+                                            gen,
+                                            schema: u.sc,
+                                            kind,
+                                            db: u.db,
+                                            key: schema.clone(),
+                                        });
+                                    }
+                                }
+                                _ if loading => {
+                                    self.meta.mark_error(&schema, kind, &e, Self::now_secs());
+                                }
+                                _ => {}
+                            }
+                        }
                     }
                 }
                 Resp::TableEdit {
@@ -12980,7 +13055,7 @@ mod refresh_tests {
             })
             .count();
         assert_eq!(
-            n, 152,
+            n, 153,
             "Explorer 필드 수가 바뀌었다 — remap_refs 를 검토하고 수를 고친다"
         );
     }
@@ -13568,6 +13643,118 @@ mod refresh_tests {
             ex.search_busy(),
             "오프라인 칸도 답을 기다리는 동안은 진행 중"
         );
+    }
+
+    /// T-594: 완성이 청한 버킷 = 급한 세션 · 미리 읽기 = 배경 세션 · 배경에서 읽는 중인 버킷을 완성이 청하면 급한 세션으로 한 번만
+    /// 더(승격) · 급한 세션이 실패하면 배경으로 한 번 넘기고 오류로 굳히지 않는다 · 배경까지 실패하면 오류.
+    #[test]
+    fn completion_bucket_requests_use_the_urgent_session() {
+        let (mut ex, _schema, _tables) = sample();
+        let (tx, rx) = mpsc::channel();
+        let (tx_bg, rx_bg) = mpsc::channel();
+        ex.tx = tx;
+        ex.tx_bg = tx_bg;
+        let kinds = |rx: &mpsc::Receiver<Req>| -> Vec<(String, ObjectKind)> {
+            rx.try_iter()
+                .filter_map(|r| match r {
+                    Req::ObjectsMeta { key, kind, .. } => Some((key, kind)),
+                    _ => None,
+                })
+                .collect()
+        };
+        // 미리 읽기 = 배경.
+        ex.request_objects("HR");
+        let bg = kinds(&rx_bg);
+        assert!(bg.contains(&("HR".to_string(), ObjectKind::Table)));
+        assert!(kinds(&rx).is_empty(), "미리 읽기는 급한 세션을 쓰지 않는다");
+        // 같은 버킷을 완성이 청하면 급한 세션으로 한 번(승격) · 다시 청해도 0.
+        ex.request_objects_urgent("HR");
+        let fg = kinds(&rx);
+        assert_eq!(fg.len(), bg.len(), "읽는 중인 버킷 전부를 승격");
+        assert!(kinds(&rx_bg).is_empty());
+        ex.request_objects_urgent("HR");
+        assert!(kinds(&rx).is_empty() && kinds(&rx_bg).is_empty());
+        // 처음부터 완성이 청한 스키마 = 급한 세션만.
+        ex.request_objects_urgent("SCOTT");
+        assert!(kinds(&rx).contains(&("SCOTT".to_string(), ObjectKind::Table)));
+        assert!(kinds(&rx_bg).is_empty());
+        // 급한 세션 실패 → 배경으로 한 번 · 읽는 중 유지.
+        let gen = ex.gen;
+        let fail = |ex: &mut Explorer| {
+            let (rtx, rrx) = mpsc::channel();
+            let _ = rtx.send(Resp::ObjectsMeta {
+                gen,
+                schema: "SCOTT".into(),
+                kind: ObjectKind::Table,
+                r: Err("call timeout".into()),
+            });
+            ex.rx = rrx;
+            ex.drain();
+        };
+        fail(&mut ex);
+        assert_eq!(
+            kinds(&rx_bg),
+            [("SCOTT".to_string(), ObjectKind::Table)],
+            "배경 세션으로 넘긴다"
+        );
+        assert_eq!(
+            ex.bucket_cov("SCOTT", ObjectKind::Table),
+            nsql_run::meta::Coverage::Loading
+        );
+        // 배경까지 실패 = 오류(다시 묻지 않는다).
+        fail(&mut ex);
+        assert!(kinds(&rx_bg).is_empty());
+        assert!(matches!(
+            ex.bucket_cov("SCOTT", ObjectKind::Table),
+            nsql_run::meta::Coverage::Error { .. }
+        ));
+        // 종류 지정 요청도 급한 세션.
+        ex.request_object_kind("HR", ObjectKind::Type);
+        assert_eq!(kinds(&rx), [("HR".to_string(), ObjectKind::Type)]);
+        assert!(kinds(&rx_bg).is_empty());
+    }
+
+    /// T-594: 이름 인덱스 선적재(L1)가 도는 접속에서 미리 읽기가 보낸 사전은 L1 이 끝날 때까지 미룬다(표시도 0) ·
+    /// 완성이 직접 청하면 바로(배경 세션) · L1 이 끝나면 미리 읽기도 보낸다.
+    #[test]
+    fn dictionary_preload_waits_for_the_name_index() {
+        let (mut ex, _schema, _tables) = sample();
+        let (tx, rx) = mpsc::channel();
+        let (tx_bg, rx_bg) = mpsc::channel();
+        ex.tx = tx;
+        ex.tx_bg = tx_bg;
+        ex.index_cfg.on = true;
+        ex.index_cfg.prefetch = true;
+        ex.index_done.clear();
+        let dict = |rx: &mpsc::Receiver<Req>| {
+            rx.try_iter()
+                .filter(|r| matches!(r, Req::DictMeta { .. }))
+                .count()
+        };
+        assert!(ex.dict_hold());
+        ex.request_objects(nsql_catalog::DICT_SCHEMA);
+        assert_eq!(dict(&rx_bg), 0, "L1 전에는 미룬다");
+        assert_eq!(
+            ex.bucket_cov(nsql_catalog::DICT_SCHEMA, ObjectKind::View),
+            nsql_run::meta::Coverage::Missing
+        );
+        // L1 완료 뒤 = 보낸다.
+        for s in ex.schema_names() {
+            ex.index_done.insert(s);
+        }
+        assert!(!ex.dict_hold());
+        ex.request_objects(nsql_catalog::DICT_SCHEMA);
+        assert_eq!(dict(&rx_bg), 1);
+        assert_eq!(dict(&rx), 0, "사전은 늘 배경 세션");
+        // 완성이 직접 청하면 L1 전에도 바로.
+        let (mut ex2, _s, _t) = sample();
+        let (tx2, rx2) = mpsc::channel();
+        ex2.tx_bg = tx2;
+        ex2.index_cfg.on = true;
+        ex2.index_cfg.prefetch = true;
+        ex2.index_done.clear();
+        ex2.request_objects_urgent(nsql_catalog::DICT_SCHEMA);
+        assert_eq!(dict(&rx2), 1);
     }
 
     /// 실행한 DDL → 그 폴더만: 읽어 둔 폴더 = 요청 1 · 안 읽은 폴더 = 0(펼칠 때 새로 읽는다) · ALTER = 읽어 둔 객체의 컬럼만 ·

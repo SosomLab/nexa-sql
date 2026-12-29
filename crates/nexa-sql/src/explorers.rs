@@ -1975,7 +1975,7 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
     /// 자동 완성 즉시 채움 — 스키마(또는 사전)의 관계 객체(09-23).
     pub(crate) fn request_objects(&mut self, spec: Option<&ConnectSpec>, schema: &str) {
         let i = self.meta_pane(spec);
-        self.panes[i].ex.request_objects(schema);
+        self.panes[i].ex.request_objects_urgent(schema);
     }
 
     /// 자동 완성이 청한 종류 하나(사용자 정의 타입 · 식 자리 함수·패키지 · 10-09).
