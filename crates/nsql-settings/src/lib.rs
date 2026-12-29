@@ -10546,8 +10546,90 @@ pub fn is_advanced(key: &str) -> bool {
     entry(key).is_some_and(|e| group_of(e.cat) == Some(Msg::GrpDbms))
 }
 
-/// ★ 카테고리 안 표시 순서(사용자 09-28 "그룹별 · 항목별 순서로 · 세션 관련 설정이 흩어지지 않게"): (트리 순서, 키 접두의 첫 등재 순, 등재 순).
-/// 같은 카테고리에 여러 접두(`session.` `tx.` `vars.` `run.` `db.`)가 섞여 있어도 접두끼리 모인다 · 접두 묶음의 순서 = 그 접두가 처음 나온 자리.
+/// 분류 안 순서 표(T-186) — 등재 순번마다 (순위, 종속 깊이). 한 번만 계산한다.
+/// 규칙: ① 뿌리(같은 분류 안에 부모가 없는 키)는 종전 순서 = 키 접두의 첫 등재 순 → 등재 순 ② **종속 설정은 같은 분류에 있는
+/// 부모 바로 아래**(형제끼리는 종전 순서 · 손자는 그 자식 아래) ③ 부모가 다른 분류에 있으면 뿌리로 본다.
+/// 부모 = [`DEPENDS`]의 첫 줄(= [`dependency`]) · 8단을 넘는 사슬(순환)은 끊어 뿌리로.
+fn order_table() -> &'static (Vec<usize>, Vec<u8>) {
+    static TABLE: std::sync::OnceLock<(Vec<usize>, Vec<u8>)> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let n = REGISTRY.len();
+        let prefix = |k: &'static str| k.split('.').next().unwrap_or(k);
+        // 종전 순서 열쇠 = (같은 분류 · 같은 접두의 첫 등재, 등재 순).
+        let old: Vec<(usize, usize)> = (0..n)
+            .map(|i| {
+                let e = &REGISTRY[i];
+                let p = prefix(e.key);
+                let first = REGISTRY
+                    .iter()
+                    .position(|x| x.cat == e.cat && prefix(x.key) == p)
+                    .unwrap_or(i);
+                (first, i)
+            })
+            .collect();
+        let parent: Vec<Option<usize>> = (0..n)
+            .map(|i| {
+                let e = &REGISTRY[i];
+                dependency(e.key)
+                    .and_then(|(p, _)| registry_pos(p))
+                    .filter(|&pi| pi != i && REGISTRY[pi].cat == e.cat)
+            })
+            .collect();
+        let mut depth = vec![0u8; n];
+        let mut cut = vec![false; n];
+        for i in 0..n {
+            let (mut d, mut cur) = (0u8, i);
+            while let Some(p) = parent[cur] {
+                d += 1;
+                cur = p;
+                if d > 8 {
+                    break;
+                }
+            }
+            if d > 8 {
+                cut[i] = true;
+            } else {
+                depth[i] = d;
+            }
+        }
+        let mut by_old: Vec<usize> = (0..n).collect();
+        by_old.sort_by_key(|&i| old[i]);
+        let mut kids: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut roots = Vec::new();
+        for &i in &by_old {
+            match parent[i].filter(|_| !cut[i]) {
+                Some(p) => kids[p].push(i),
+                None => roots.push(i),
+            }
+        }
+        // 순위는 1부터(0 = 동적 항목이 분류 맨 앞에 오게).
+        let mut rank = vec![usize::MAX; n];
+        let mut next = 1usize;
+        let mut stack = Vec::new();
+        for r in roots {
+            stack.push(r);
+            while let Some(x) = stack.pop() {
+                if rank[x] != usize::MAX {
+                    continue;
+                }
+                rank[x] = next;
+                next += 1;
+                stack.extend(kids[x].iter().rev().copied());
+            }
+        }
+        (rank, depth)
+    })
+}
+
+/// ★ 종속 깊이(T-186): 같은 분류 안의 부모 아래 몇 단인가(0 = 뿌리 · 부모가 다른 분류면 0) — 설정 창이 종속 카드를 들여 쓴다.
+#[must_use]
+pub fn depend_depth(key: &str) -> usize {
+    registry_pos(key).map_or(0, |i| usize::from(order_table().1[i]))
+}
+
+/// ★ 카테고리 안 표시 순서(사용자 09-28 "그룹별 · 항목별 순서로 · 세션 관련 설정이 흩어지지 않게" · T-186): (그룹, 분류, 분류 안 순위, 등재 순).
+/// 분류 안 순위 = 뿌리는 키 접두끼리 모이고(접두 묶음의 순서 = 그 접두가 처음 나온 자리 · 묶음 안은 등재 순) · **종속 설정은 같은
+/// 분류에 있는 부모 바로 아래**([`order_table`]). 설정 창과 `nsql config list` 가 이 함수 하나를 쓴다(두 곳의 순서가 같다).
 #[must_use]
 pub fn display_order(key: &str) -> (usize, usize, usize, usize) {
     let Some(idx) = registry_pos(key) else {
@@ -10560,12 +10642,7 @@ pub fn display_order(key: &str) -> (usize, usize, usize, usize) {
     };
     let e = &REGISTRY[idx];
     let (g, c) = tree_order(e.cat);
-    let prefix = key.split('.').next().unwrap_or(key);
-    let first = REGISTRY
-        .iter()
-        .position(|x| x.cat == e.cat && x.key.split('.').next().unwrap_or(x.key) == prefix)
-        .unwrap_or(idx);
-    (g, c, first, idx)
+    (g, c, order_table().0[idx], idx)
 }
 
 /// 허용 값 설명(오류 메시지·`config list`용).
@@ -11485,9 +11562,9 @@ mod tests {
             .map(|e| e.key)
             .collect();
         keys.sort_by_key(|k| display_order(k));
-        // 접두가 한 번 바뀌면 다시 돌아오지 않는다(= 접두 묶음이 연속).
+        // 접두가 한 번 바뀌면 다시 돌아오지 않는다(= 접두 묶음이 연속) — 뿌리끼리(종속 설정은 부모 아래로 간다 · T-186).
         let mut seen: Vec<&str> = Vec::new();
-        for k in &keys {
+        for k in keys.iter().filter(|k| depend_depth(k) == 0) {
             let p = k.split('.').next().unwrap_or(k);
             if seen.last() != Some(&p) {
                 assert!(!seen.contains(&p), "접두 {p}가 흩어졌다: {keys:?}");
@@ -11503,6 +11580,43 @@ mod tests {
             "그룹 순"
         );
         assert_eq!(display_order("nope").0, usize::MAX);
+    }
+
+    /// T-186: 분류마다 — 종속 설정은 같은 분류에 있는 부모 **바로 아래**(사이에 남의 키 0 · 부모보다 앞 0) · 순위는 겹치지 않는다 ·
+    /// 부모가 다른 분류면 깊이 0. 판정 = 정렬한 목록에서 깊이 d 인 키의 바로 앞쪽 "깊이 d-1" 키가 그 부모.
+    #[test]
+    fn dependents_sit_right_under_their_parent() {
+        let mut keys: Vec<&str> = REGISTRY.iter().map(|e| e.key).collect();
+        keys.sort_by_key(|k| display_order(k));
+        let mut uniq: Vec<_> = keys.iter().map(|k| display_order(k)).collect();
+        uniq.dedup();
+        assert_eq!(uniq.len(), keys.len(), "순서 열쇠가 겹친다");
+        let mut nested = 0;
+        for (i, k) in keys.iter().enumerate() {
+            let cat = entry(k).map(|e| e.cat);
+            let d = depend_depth(k);
+            let parent = dependency(k)
+                .map(|(p, _)| p)
+                .filter(|p| *p != *k && entry(p).map(|e| e.cat) == cat);
+            let Some(p) = parent else {
+                assert_eq!(d, 0, "{k}: 같은 분류에 부모가 없으면 뿌리");
+                continue;
+            };
+            assert!(d > 0, "{k}: 부모 {p} 아래여야 한다");
+            nested += 1;
+            // 앞으로 거슬러 가며 처음 만나는 "깊이 d-1" = 부모 · 그 사이는 전부 깊이 ≥ d(형제 · 그 자손).
+            let above = keys[..i]
+                .iter()
+                .rev()
+                .find(|x| depend_depth(x) < d)
+                .copied();
+            assert_eq!(above, Some(p), "{k}: 부모 {p} 바로 아래가 아니다");
+            assert_eq!(depend_depth(p) + 1, d, "{k}");
+        }
+        assert!(
+            nested > 100,
+            "종속 설정이 거의 없다({nested}) — 표를 못 읽었다"
+        );
     }
 
     /// 09-28 기본값: 서버 노드 연결 해제 = 항상 고르기(D-144) · 파일 검색 상한 = SSD 8 MB · 향상 모드 = HDD 2 MB · 옛 기본값이 파일에 있으면 새 기본값.

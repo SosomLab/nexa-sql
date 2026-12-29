@@ -107,6 +107,8 @@ struct Card {
     /// ★ T-186: 종속으로 잠겼을 때의 사유 한 줄("○○ 설정 때문에 잠김" · ○○ = 막은 부모의 라벨) — `apply_deps`가 잠금이 바뀔 때만
     ///   만든다(그리기는 글자만 찍는다 · 매 프레임 `format!` 없음). 향상 모드 강제값 안내가 있는 카드는 그 줄이 먼저다.
     lock_hint: Option<String>,
+    /// ★ T-186: 종속 깊이(같은 분류 안의 부모 아래 몇 단 · `nsql_settings::depend_depth`) — 제목을 그만큼 들여 쓴다(검색 결과는 0).
+    depth: u8,
     rect: Rect,
     /// 검색 모드에서 카테고리 표시.
     show_cat: bool,
@@ -969,6 +971,11 @@ impl PrefsWin {
                     error: None,
                     locked: false,
                     lock_hint: None,
+                    depth: if show_cat {
+                        0
+                    } else {
+                        nsql_settings::depend_depth(sn.entry.key).min(4) as u8
+                    },
                     default_below: false,
                     copy: crate::copybtn::CopyBtn::new(),
                 }
@@ -1198,6 +1205,10 @@ impl PrefsWin {
             if let Some(h) = &c.lock_hint {
                 out.push_str(&format!("lock {} by={h}\n", c.entry.key));
             }
+        }
+        // T-186: 들여 쓴 카드(깊이 > 0 만 · 키 줄은 그대로).
+        for c in self.cards.iter().filter(|c| c.depth > 0) {
+            out.push_str(&format!("indent {} {}\n", c.entry.key, c.depth));
         }
         if let Some(n) = &self.note {
             out.push_str(&format!("note={n}\n"));
@@ -2628,7 +2639,9 @@ impl PrefsWin {
                     (false, Some(g)) => format!("{g} › {}", t(c.entry.label)),
                     (false, None) => t(c.entry.label).to_string(),
                 };
-                dc.text(tx, ty, clip, &label, th.text);
+                // ★ T-186: 종속 설정은 부모 바로 아래에 오고 제목을 깊이만큼 들여 쓴다(컨트롤 · 설명 자리는 그대로).
+                let indent = (14.0 * s).round() as i32 * i32::from(c.depth);
+                dc.text(tx + indent, ty, clip, &label, th.text);
                 dc.select_font(FontSlot::Base, false);
                 // 키 이름: 고급 설정은 다른 글자색(강조색 · 사용자 09-28) · 오른쪽에 복사 버튼.
                 let key_w = dc.text_width(c.entry.key);
