@@ -378,6 +378,62 @@ impl MetaStore {
         self.commit(s);
     }
 
+    /// ★ 디프 짝짓기(T-184 M1) — 새 항목(`(이름, 소문자 이름, 부가)` · 응답 순서)마다 물려받을 옛 id(`None` = 새 id).
+    /// 종전 = 소문자 이름 하나에 id 하나라, 같은 소문자 이름의 객체 둘(PG 오버로드 = 부가가 다름 · 대소문자만 다른 이름)이 다시
+    /// 읽을 때 한 id 로 합쳐졌다(버킷에 같은 id 두 번 · 첫 오버로드 소실).
+    /// 규칙(결정적 · 같은 버킷 = 같은 종류 안에서만): ① (정확한 이름, 부가)가 같은 옛 id ② 남은 항목은 같은 소문자 이름의 아직 안 쓴
+    /// 옛 id 를 오름차순으로(정확한 이름이 같은 것 먼저 — L1 의 부가 없는 객체가 L2 에서 부가를 얻어도 id 유지) ③ 없으면 새 id.
+    /// 한 옛 id 는 한 번만 쓰인다 → 버킷에 같은 id 가 두 번 들어가지 않는다.
+    fn match_old(
+        names: &mut Interner,
+        objs: &[ObjEntry],
+        old: &[ObjId],
+        items: &[(Sym, Sym, Option<Sym>)],
+    ) -> Vec<Option<ObjId>> {
+        let mut sorted: Vec<ObjId> = old.to_vec();
+        sorted.sort_by_key(|i| i.0);
+        sorted.dedup();
+        let mut by_lower: HashMap<Sym, Vec<(ObjId, bool)>> = HashMap::with_capacity(sorted.len());
+        for id in sorted {
+            let n = objs[id.0 as usize].name;
+            by_lower
+                .entry(names.intern_lower(n))
+                .or_default()
+                .push((id, false));
+        }
+        let mut out: Vec<Option<ObjId>> = vec![None; items.len()];
+        for pass in 0..3 {
+            for (j, (name, lower, extra)) in items.iter().enumerate() {
+                if out[j].is_some() {
+                    continue;
+                }
+                let Some(cands) = by_lower.get_mut(lower) else {
+                    continue;
+                };
+                let hit = cands.iter_mut().find(|(id, used)| {
+                    let o = &objs[id.0 as usize];
+                    !*used
+                        && match pass {
+                            0 => o.name == *name && o.extra == *extra,
+                            1 => o.name == *name,
+                            _ => true,
+                        }
+                });
+                if let Some((id, used)) = hit {
+                    *used = true;
+                    out[j] = Some(*id);
+                }
+            }
+        }
+        out
+    }
+
+    /// 버킷 불변식(M1): 한 버킷에 같은 id 가 두 번 없다.
+    fn bucket_ids_unique(objs: &[ObjId]) -> bool {
+        let mut seen = std::collections::HashSet::with_capacity(objs.len());
+        objs.iter().all(|i| seen.insert(*i))
+    }
+
     /// ★ L1 이름 층 채움(85 §2): 스키마 하나의 (종류, 이름) 전부를 **한 번의 편집**으로 — `kinds`의 모든 종류에 버킷을 만들고
     /// (없는 종류 = 빈 버킷 `Names{n:0}` = 부정 캐시), 이미 `Loaded`/`Stale`/`Loading`인 버킷은 건드리지 않는다(내려가지 않음).
     /// 같은 이름의 기존 객체는 id를 유지(컬럼 그대로). 반환 = 새로 만든 객체 수.
@@ -421,26 +477,28 @@ impl MetaStore {
                 .get(&(sc, kind))
                 .map(|b| b.objs.clone())
                 .unwrap_or_default();
-            let mut old_by_lower: HashMap<Sym, ObjId> = HashMap::with_capacity(old.len());
-            for id in &old {
-                let n = s.objs[id.0 as usize].name;
-                old_by_lower.insert(self.names.intern_lower(n), *id);
-            }
-            let mut objs: Vec<ObjId> = Vec::new();
+            let items: Vec<(Sym, Sym, Option<Sym>)> = names
+                .iter()
+                .filter(|(k, _, _)| *k == kind)
+                .map(|(_, n, x)| {
+                    let name = self.names.intern(n);
+                    let extra = (!x.is_empty()).then(|| self.names.intern(x));
+                    (name, self.names.intern_lower(name), extra)
+                })
+                .collect();
+            let matched = Self::match_old(&mut self.names, &s.objs, &old, &items);
+            let mut objs: Vec<ObjId> = Vec::with_capacity(items.len());
             let mut seen: std::collections::HashSet<ObjId> = std::collections::HashSet::new();
-            for (k, n, x) in names.iter().filter(|(k, _, _)| *k == kind) {
-                let name = self.names.intern(n);
-                let extra = (!x.is_empty()).then(|| self.names.intern(x));
-                let lower = self.names.intern_lower(name);
-                let id = match old_by_lower.get(&lower) {
-                    Some(&id) => id,
+            for (&(name, _, extra), m) in items.iter().zip(matched) {
+                let id = match m {
+                    Some(id) => id,
                     None => {
                         added += 1;
                         let id = ObjId(s.objs.len() as u32);
                         s.objs.push(ObjEntry {
                             schema: sc,
                             name,
-                            kind: *k,
+                            kind,
                             status: ObjStatus::Unknown,
                             modified: None,
                             comment: None,
@@ -450,10 +508,10 @@ impl MetaStore {
                         id
                     }
                 };
-                if seen.insert(id) {
-                    objs.push(id);
-                }
+                seen.insert(id);
+                objs.push(id);
             }
+            debug_assert!(Self::bucket_ids_unique(&objs));
             for id in &old {
                 if !seen.contains(id) {
                     let key = self.names.lower_key(s.objs[id.0 as usize].name);
@@ -825,17 +883,19 @@ impl MetaStore {
             .get(&(sc, kind))
             .map(|b| b.objs.clone())
             .unwrap_or_default();
-        let mut old_by_lower: HashMap<Sym, ObjId> = HashMap::with_capacity(old.len());
-        for id in &old {
-            let n = s.objs[id.0 as usize].name;
-            old_by_lower.insert(self.names.intern_lower(n), *id);
-        }
+        let syms: Vec<(Sym, Sym, Option<Sym>)> = items
+            .iter()
+            .map(|it| {
+                let name = self.names.intern(&it.name);
+                let extra = it.extra.as_deref().map(|c| self.names.intern(c));
+                (name, self.names.intern_lower(name), extra)
+            })
+            .collect();
+        let matched = Self::match_old(&mut self.names, &s.objs, &old, &syms);
         let (mut added, mut changed, mut removed) = (0usize, 0usize, 0usize);
         let mut objs: Vec<ObjId> = Vec::with_capacity(items.len());
         let mut seen: std::collections::HashSet<ObjId> = std::collections::HashSet::new();
-        for it in items {
-            let name = self.names.intern(&it.name);
-            let lower = self.names.intern_lower(name);
+        for ((it, &(name, lower, extra)), m) in items.iter().zip(&syms).zip(matched) {
             let entry = ObjEntry {
                 schema: sc,
                 name,
@@ -850,10 +910,11 @@ impl MetaStore {
                         map.as_ref()
                             .and_then(|m| m.tables.get(&lower).copied().flatten())
                     }),
-                extra: it.extra.as_deref().map(|c| self.names.intern(c)),
+                extra,
             };
-            let id = match old_by_lower.get(&lower) {
-                Some(&id) => {
+            debug_assert_eq!(kind, entry.kind);
+            let id = match m {
+                Some(id) => {
                     let cur = &s.objs[id.0 as usize];
                     if *cur != entry {
                         changed += 1;
@@ -876,11 +937,16 @@ impl MetaStore {
             seen.insert(id);
             objs.push(id);
         }
+        debug_assert!(Self::bucket_ids_unique(&objs));
+        // 삭제분 = 짝지어지지 않은 옛 id. 정확 조회는 그 id 를 가리킬 때만 지운다(같은 소문자 이름의 다른 객체가 남아 있을 수 있다 ·
+        //   아래에서 남은 것 가운데 첫째로 다시 채운다).
         for id in &old {
             if !seen.contains(id) {
                 removed += 1;
                 let key = self.names.lower_key(s.objs[id.0 as usize].name);
-                s.exact.remove(&(sc, key));
+                if s.exact.get(&(sc, key)) == Some(id) {
+                    s.exact.remove(&(sc, key));
+                }
             }
         }
         // 소문자 정렬(접두 이진 탐색).
@@ -1912,6 +1978,181 @@ mod tests {
             modified: Some(modified),
             ..NewObj::default()
         }
+    }
+
+    /// M1(T-184): 같은 소문자 이름의 객체 둘(오버로드 = extra 가 다름 · 대소문자만 다른 이름)은 다시 읽어도 둘 다 살아 있어야 한다.
+    #[test]
+    fn same_lower_name_objects_survive_reload() {
+        let ov = |name: &str, ex: Option<&str>| NewObj {
+            name: name.into(),
+            extra: ex.map(str::to_string),
+            ..NewObj::default()
+        };
+        let cases: [(&str, Vec<NewObj>); 2] = [
+            (
+                "overload",
+                vec![ov("f", Some("(integer)")), ov("f", Some("(text)"))],
+            ),
+            ("case", vec![ov("Emp", None), ov("EMP", None)]),
+        ];
+        for (what, items) in cases {
+            let mut m = MetaStore::new(64 << 20);
+            m.set_schemas(&["public".into()], Some("public"));
+            let sc = m.snapshot().schemas[0];
+            let mut first: Vec<ObjId> = Vec::new();
+            for round in 0..3u64 {
+                m.load_bucket("public", ObjectKind::Function, &items, 10 + round);
+                let s = m.snapshot();
+                let b = &s.buckets[&(sc, ObjectKind::Function)];
+                let mut ids = b.objs.clone();
+                ids.sort_by_key(|i| i.0);
+                ids.dedup();
+                assert_eq!(ids.len(), 2, "{what} round {round}: 버킷의 id {:?}", b.objs);
+                let mut got: Vec<(String, Option<String>)> = b
+                    .objs
+                    .iter()
+                    .map(|i| {
+                        let o = s.object(*i).unwrap();
+                        (
+                            m.names.get(o.name).to_string(),
+                            o.extra.map(|e| m.names.get(e).to_string()),
+                        )
+                    })
+                    .collect();
+                got.sort();
+                let mut want: Vec<(String, Option<String>)> = items
+                    .iter()
+                    .map(|i| (i.name.clone(), i.extra.clone()))
+                    .collect();
+                want.sort();
+                assert_eq!(got, want, "{what} round {round}");
+                if round == 0 {
+                    first = ids;
+                } else {
+                    assert_eq!(ids, first, "{what} round {round}: id 가 바뀌었다");
+                }
+            }
+        }
+    }
+
+    /// M1 난수 대조(단순 모델 = 입력 목록 그대로): L1 → L2 → L2 … 300회 — 매번 버킷의 (이름, 부가) 다중집합 = 입력 ·
+    /// 같은 id 두 번 없음 · 살아 있는 id 는 한 버킷에만 · 입력이 직전과 같으면 id 배정도 같고 변경 0.
+    #[test]
+    fn diff_matches_simple_model_random() {
+        let pool = ["f", "F", "g", "Emp", "EMP", "h"];
+        let extras = [None, Some("(a)"), Some("(b)"), Some("(c)")];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let mut m = MetaStore::new(64 << 20);
+        m.set_schemas(&["public".into()], Some("public"));
+        let sc = m.snapshot().schemas[0];
+        let kind = ObjectKind::Function;
+        let mut prev: Option<(Vec<NewObj>, Vec<ObjId>)> = None;
+        for round in 0..300u64 {
+            let same = prev.is_some() && rnd(4) == 0;
+            let items: Vec<NewObj> = if same {
+                prev.as_ref().unwrap().0.clone()
+            } else {
+                let mut v = Vec::new();
+                for name in pool {
+                    let n = rnd(4) as usize; // 0~3 오버로드
+                    let start = rnd(4) as usize;
+                    for k in 0..n {
+                        v.push(NewObj {
+                            name: name.into(),
+                            extra: extras[(start + k) % 4].map(str::to_string),
+                            ..NewObj::default()
+                        });
+                    }
+                }
+                v.sort_by(|a, b| {
+                    (a.name.to_lowercase(), &a.extra).cmp(&(b.name.to_lowercase(), &b.extra))
+                });
+                v
+            };
+            let l1 = round == 0;
+            let changed = if l1 {
+                let names: Vec<(ObjectKind, String, String)> = items
+                    .iter()
+                    .map(|i| (kind, i.name.clone(), i.extra.clone().unwrap_or_default()))
+                    .collect();
+                m.load_names_x("public", &[kind, ObjectKind::Table], &names, 1);
+                0
+            } else {
+                m.load_bucket("public", kind, &items, 10 + round).1
+            };
+            let s = m.snapshot();
+            let b = &s.buckets[&(sc, kind)];
+            assert!(MetaStore::bucket_ids_unique(&b.objs), "round {round}");
+            let mut all: Vec<u32> = s
+                .buckets
+                .values()
+                .flat_map(|b| b.objs.iter().map(|i| i.0))
+                .collect();
+            let total = all.len();
+            all.sort_unstable();
+            all.dedup();
+            assert_eq!(all.len(), total, "round {round}: id 가 두 버킷에");
+            let mut got: Vec<(String, Option<String>)> = b
+                .objs
+                .iter()
+                .map(|i| {
+                    let o = s.object(*i).unwrap();
+                    (
+                        m.names.get(o.name).to_string(),
+                        o.extra.map(|e| m.names.get(e).to_string()),
+                    )
+                })
+                .collect();
+            got.sort();
+            let mut want: Vec<(String, Option<String>)> = items
+                .iter()
+                .map(|i| (i.name.clone(), i.extra.clone()))
+                .collect();
+            want.sort();
+            assert_eq!(got, want, "round {round}");
+            if same && !l1 && round > 1 {
+                assert_eq!(
+                    b.objs,
+                    prev.as_ref().unwrap().1,
+                    "round {round}: 같은 입력인데 id 배정이 달라졌다"
+                );
+                assert_eq!(changed, 0, "round {round}");
+            }
+            prev = Some((items, b.objs.clone()));
+        }
+    }
+
+    /// M1: L2 로 읽은 버킷(오버로드 둘)은 L1 이름 층을 다시 읽어도 줄지 않는다(L1 은 Loaded 버킷을 건드리지 않는다).
+    #[test]
+    fn names_reload_does_not_shrink_loaded_overloads() {
+        let mut m = MetaStore::new(64 << 20);
+        m.set_schemas(&["public".into()], Some("public"));
+        let sc = m.snapshot().schemas[0];
+        let ov = |ex: &str| NewObj {
+            name: "f".into(),
+            extra: Some(ex.into()),
+            ..NewObj::default()
+        };
+        m.load_bucket("public", ObjectKind::Function, &[ov("(a)"), ov("(b)")], 5);
+        let before = m.snapshot().buckets[&(sc, ObjectKind::Function)]
+            .objs
+            .clone();
+        m.load_names(
+            "public",
+            &[ObjectKind::Function],
+            &[(ObjectKind::Function, "f".into())],
+            6,
+        );
+        assert_eq!(
+            m.snapshot().buckets[&(sc, ObjectKind::Function)].objs,
+            before
+        );
     }
 
     /// 버킷 채움 → 접두/정확 조회 → 디프(변경·추가·삭제 · ObjId 유지 · 수정 시각 바뀌면 컬럼 Unknown).
