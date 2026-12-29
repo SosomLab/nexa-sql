@@ -7462,6 +7462,9 @@ impl Explorer {
 
     /// ★ 노드 인덱스를 든 **모든 보유처**를 한 곳에서 옮긴다(`f` = 옛 인덱스 → 새 인덱스 · `None` = 버린다). 압축과 디버그 검증
     /// ([`Self::dangling_refs`])이 같은 목록을 쓴다 — 보유처를 새로 만들면 **여기에** 더한다(노드 배열의 `children` · `parent` 포함).
+    /// ⚠ 검증은 **이 목록 안**만 본다 — 목록 밖 필드에 든 인덱스는 못 잡는다(그래서 시험 `explorer_field_count_guard` 가 필드 수를
+    /// 세어, 필드를 더하면 여기를 다시 보게 한다). 여기서 옮기지 않고 **비우는** 것 = `rows_cache`(화면 행 순서 사본 — 떼어 낸 행을
+    /// 빼면 아래 행이 당겨져 화면과 어긋난다 → 다시 그릴 때까지 `row_at` = None) · `hover_fade`(현재 hover 로 바로 맞춘다).
     fn remap_refs(&mut self, f: &dyn Fn(usize) -> Option<usize>) {
         fn set(s: &mut HashSet<usize>, f: &dyn Fn(usize) -> Option<usize>) {
             *s = s.iter().filter_map(|&i| f(i)).collect();
@@ -7502,17 +7505,6 @@ impl Explorer {
             .fresh
             .iter()
             .filter_map(|&(i, t)| f(i).map(|j| (j, t)))
-            .collect();
-        self.rows_cache = self
-            .rows_cache
-            .iter()
-            .filter_map(|&(n, p)| {
-                let p = f(p)?;
-                match n {
-                    Some(i) => f(i).map(|j| (Some(j), p)),
-                    None => Some((None, p)),
-                }
-            })
             .collect();
         self.drag = self
             .drag
@@ -7583,6 +7575,9 @@ impl Explorer {
         self.lower_labels.truncate(len);
         self.lower_labels.shrink_to(len + len / 8);
         self.tombs = 0;
+        // 화면 행 사본은 버린다(다시 그리면 채워진다 · 그 사이의 클릭은 무동작) · hover 페이드는 옮긴 hover 로 바로.
+        self.rows_cache.clear();
+        self.hover_fade.jump(self.hover);
         #[cfg(debug_assertions)]
         debug_assert_eq!(self.dangling_refs(), 0);
         gone
@@ -9939,10 +9934,8 @@ impl Explorer {
     pub(crate) fn tick(&mut self, now_ms: u64) -> bool {
         self.now_hint = now_ms;
         // 떼어 낸 자리가 쌓였고 진행 중인 요청이 없으면 모은다(T-184 S3 · `drain` 안에서는 하지 않는다 — 호스트가 그 앞뒤로 노드를 든다).
-        if self.compact_due() {
-            self.compact_nodes();
-        }
-        let a = self.bars.tick(now_ms) | self.typeahead.tick(now_ms);
+        let compacted = self.compact_due() && self.compact_nodes() > 0;
+        let a = compacted | self.bars.tick(now_ms) | self.typeahead.tick(now_ms);
         let b = self.hover_fade.tick(now_ms);
         // 로딩 점(…)은 300ms마다 한 단계 — 로딩 노드가 있을 때만.
         let mut c = false;
@@ -11876,6 +11869,36 @@ mod refresh_tests {
         assert_eq!(st.owner_copies, 0);
     }
 
+    /// ★ 필드 수 가드(T-184 S3): `Explorer` 에 필드를 더하면 이 시험이 깨진다 — 새 필드가 **노드 인덱스**를 들면 `remap_refs` 에
+    /// 더하고(또는 압축 때 비우고 `reset_tree` 에서도 비운 뒤) 아래 수를 고친다. 인덱스를 들지 않으면 수만 고친다.
+    #[test]
+    fn explorer_field_count_guard() {
+        let src = include_str!("explorer.rs");
+        let body = src
+            .split_once("pub(crate) struct Explorer {")
+            .and_then(|(_, r)| r.split_once("\n}"))
+            .map(|(b, _)| b)
+            .unwrap_or_default();
+        let n = body
+            .lines()
+            .filter(|l| {
+                let Some(r) = l.strip_prefix("    ") else {
+                    return false;
+                };
+                let r = r.strip_prefix("pub(crate) ").unwrap_or(r);
+                let id: String = r
+                    .chars()
+                    .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_')
+                    .collect();
+                !id.is_empty() && r[id.len()..].starts_with(':')
+            })
+            .count();
+        assert_eq!(
+            n, 139,
+            "Explorer 필드 수가 바뀌었다 — remap_refs 를 검토하고 수를 고친다"
+        );
+    }
+
     /// T-184 S3 난수 대조(1,000회 · 고정 씨앗): 임의의 붙이기 · 디프 · 떼기 · 하위 폴더 · 선택 · 펼침 · 보유처 등록 뒤 `compact_nodes` —
     /// 화면 행(경로) · 선택 경로 · 펼침 집합 · 보유처(경로)가 압축 전과 같다 · 떼어 낸 자리 0 · 매달린 인덱스 0 · 부모 링크 = 자식 목록.
     #[test]
@@ -11921,6 +11944,12 @@ mod refresh_tests {
             if let Some(i) = ex.hover.filter(|i| live(i)) {
                 held.push(format!("hover {}", path(ex, i)));
             }
+            if let Some(i) = ex.caret.filter(|i| live(i)) {
+                held.push(format!("caret {}", path(ex, i)));
+            }
+            if let Some((i, _)) = ex.last_click.filter(|(i, _)| live(i)) {
+                held.push(format!("click {}", path(ex, i)));
+            }
             held.sort();
             (rows, sel, open, held)
         }
@@ -11964,7 +11993,7 @@ mod refresh_tests {
                 }
                 _ => {
                     let x = live[rnd(live.len())];
-                    match rnd(7) {
+                    match rnd(8) {
                         0 => {
                             ex.soft.insert(x);
                         }
@@ -11975,6 +12004,8 @@ mod refresh_tests {
                         3 => ex.set_err(x, format!("e{round}")),
                         4 => ex.size_want.push((x, "HR".into())),
                         5 => ex.complete_q.push_back(x),
+                        6 if rnd(2) == 0 => ex.caret = Some(x),
+                        6 => ex.last_click = Some((x, Instant::now())),
                         _ => ex.hover = Some(x),
                     }
                 }
@@ -11988,8 +12019,20 @@ mod refresh_tests {
                     .filter(|n| matches!(n.kind, Kind::Tomb))
                     .count();
                 assert_eq!(ex.tombs, counted, "round {round}: 떼어 낸 자리 수");
+                ex.rows_cache = ex.screen_rows();
                 let gone = ex.compact_nodes();
                 assert_eq!(gone, counted, "round {round}");
+                if gone > 0 {
+                    assert!(
+                        ex.rows_cache.is_empty(),
+                        "round {round}: 화면 행 사본이 남았다"
+                    );
+                    assert_eq!(
+                        ex.hover_fade.current(),
+                        ex.hover,
+                        "round {round}: hover 페이드"
+                    );
+                }
                 compacted += gone;
                 assert_eq!(snap(&ex), before, "round {round}: 압축 전후가 다르다");
                 assert_eq!(ex.dangling_refs(), 0, "round {round}");
