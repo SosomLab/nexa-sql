@@ -159,7 +159,8 @@ for d in oracle mssql postgres; do
     printf 'DROP TABLE %sG PURGE;\n' "$T" | "$V1_NSQL" run -c "$P" --no-prompt - > "$V1_OUT/vp-h-drop.txt" 2>&1; wait $hp
     expect_not h-no-panic "$V1_OUT/h.stderr" "panicked"
     expect_eq "h-back-to-local(앞 src=$(hv h0 src))" "$(hv h src)" "local"
-    if grep -qiE 'error|fail|ORA-' "$V1_OUT/vp-h-st.txt" 2>/dev/null; then v1_pass h-status-error; else v1_failmsg h-status-error "상태줄 = '$(head -c 160 "$V1_OUT/vp-h-st.txt" 2>/dev/null)' · DROP = $(grep -c 'ORA-' "$V1_OUT/vp-h-drop.txt") 오류"; fi
+    expect "h-status-values-message" "$V1_OUT/vp-h-st.txt" "Could not read values from the server: ORA-"   # 값 읽기 실패 = 필터 문구와 다른 문구(12-30)
+    expect_not "h-status-not-filter-message" "$V1_OUT/vp-h-st.txt" "Filter not applied"
     expect_eq h-session-usable "$(gv h-after rows)" "1"
     # o — 서버 목록을 받은 **뒤의** 실패(12-30): 상한 10 → 서버 읽기(capped) → "49" 를 서버로 = src=server like=49 → 다른 접속이 표를 DROP →
     #     다른 검색어 "4" 로 서버 읽기 = 실패 → 직전 목록 그대로(src · like · 값 수 불변) + 상태줄 오류 · 패닉 0 · 이어서 다른 조회 OK.
@@ -173,7 +174,8 @@ for d in oracle mssql postgres; do
     expect_eq o-before-server-list "$(hv o0 src)/$(hv o0 like)" "server/49"
     expect_eq o-other-word-offers-server "$(hv o1 act)" "search"
     expect_eq "o-failed-read-keeps-previous-list(DROP 오류 $(grep -c 'ORA-' "$V1_OUT/vp-o-drop.txt"))" "$(hv o2 src)/$(hv o2 like)/$(hv o2 visible | cut -d/ -f2)" "$(hv o0 src)/$(hv o0 like)/$(hv o0 visible | cut -d/ -f2)"
-    if grep -qiE 'error|fail|ORA-' "$V1_OUT/vp-o-st.txt" 2>/dev/null; then v1_pass o-status-error; else v1_failmsg o-status-error "상태줄 = '$(head -c 160 "$V1_OUT/vp-o-st.txt" 2>/dev/null)'"; fi
+    expect "o-status-values-message" "$V1_OUT/vp-o-st.txt" "Could not read values from the server: ORA-"   # 값 읽기 실패 = 필터 문구와 다른 문구(12-30)
+    expect_not "o-status-not-filter-message" "$V1_OUT/vp-o-st.txt" "Filter not applied"
     expect_eq o-session-usable "$(gv o-after rows)" "1"
     printf 'DROP TABLE %sH PURGE;\n' "$T" | "$V1_NSQL" run -c "$P" --no-prompt - >/dev/null 2>&1   # 장면이 중간에 죽어도 남지 않게(이미 없으면 오류뿐)
   fi
