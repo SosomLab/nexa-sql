@@ -155,6 +155,14 @@ pub(crate) fn cross_pane(
     }
 }
 
+/// ★ T-209 "일치 없는 서버 헤더 접기"(순수 · docs/28 §7-4 · 12-29): 검색 중(`filter_on`)이고 · 그 그룹의 칸 전부에 필터가 걸려 있고
+///   (`filtered` — 범위 "보이는 서버만"에서 빠진 서버는 트리가 그대로라 접지 않는다) · 인덱싱 · 검색이 끝났고(`!busy` — 진행 중의
+///   0 은 확정이 아니라 접으면 화면이 출렁인다) · 일치가 0 이면 접는다 = 헤더 줄("일치 0")만 남고 연결 행은 높이 0.
+///   필터를 지우면(또는 일치가 생기면) 저절로 펴진다 — 접힘은 상태로 저장하지 않는다.
+fn group_folded(filter_on: bool, filtered: bool, busy: bool, hits: usize) -> bool {
+    filter_on && filtered && !busy && hits == 0
+}
+
 pub(crate) struct ExplorerSet {
     /// 우클릭 메뉴 배치 영역(창 전체 · 0 = 탐색기 영역).
     menu_area: Rect,
@@ -900,6 +908,40 @@ impl ExplorerSet {
         }
     }
 
+    /// ★ T-209 "일치 없는 서버 헤더 접기"(docs/28 §7-4 · 12-29): 그 그룹이 지금 접혀 있는가 — [`group_folded`]에 넘길 값을 모은다.
+    ///   필터가 걸린 칸 = 범위가 전 서버이거나 그 칸이 키보드 대상(`apply_filter`와 같은 조건) · 바쁨 = 인덱싱 · 검색 진행 중.
+    fn is_folded(&self, members: &[usize]) -> bool {
+        let filtered = members.iter().all(|&i| match self.filter_scope {
+            FilterScope::All => true,
+            FilterScope::Shown => i == self.shown,
+        });
+        let busy = members.iter().any(|&i| {
+            let ex = &self.panes[i].ex;
+            ex.index_progress().is_some() || ex.search_busy()
+        });
+        let hits = members
+            .iter()
+            .map(|&i| self.panes[i].ex.filter_hits())
+            .sum();
+        group_folded(self.filter_on(), filtered, busy, hits)
+    }
+
+    /// 칸이 차지하는 높이 — 접힌 그룹의 칸은 0(헤더만 남는다).
+    fn pane_h(&self, i: usize, folded: bool) -> i32 {
+        if folded {
+            0
+        } else {
+            self.panes[i].ex.content_height()
+        }
+    }
+
+    /// 접힌 그룹에 든 칸인가(키보드 이동이 건너뛴다).
+    fn pane_folded(&self, pane: usize) -> bool {
+        self.groups()
+            .into_iter()
+            .any(|(g, hosted)| hosted && g.contains(&pane) && self.is_folded(&g))
+    }
+
     /// 서버 헤더 행 높이(그 그룹 첫 칸의 행 높이).
     fn header_h(&self, first: usize) -> i32 {
         self.panes[first].ex.row_px().max(1)
@@ -1395,10 +1437,17 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
             .into_iter()
             .filter_map(|(g, _)| g.first().copied())
             .map(|f| {
+                // 접힌 그룹만 끝에 `|folded`(T-209 · 그 밖의 줄은 종전 그대로).
+                let folded = self
+                    .groups()
+                    .into_iter()
+                    .find(|(g, _)| g.first() == Some(&f))
+                    .is_some_and(|(g, hosted)| hosted && self.is_folded(&g));
                 format!(
-                    "{}|{}\n",
+                    "{}|{}{}\n",
                     self.panes[f].ex.server_label(),
-                    self.header_sub(f)
+                    self.header_sub(f),
+                    if folded { "|folded" } else { "" }
                 )
             })
             .collect()
@@ -1516,18 +1565,19 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
 
     /// 이어 붙인 전체 높이.
     fn total_h(&self) -> i32 {
-        let panes: i32 = self
-            .laid()
+        let groups = self.groups();
+        if groups.is_empty() {
+            // 서버가 없을 때의 빈 자리 칸 하나.
+            return self.panes[0].ex.content_height();
+        }
+        groups
             .iter()
-            .map(|&i| self.panes[i].ex.content_height())
-            .sum();
-        let heads: i32 = self
-            .groups()
-            .iter()
-            .filter(|(_, h)| *h)
-            .map(|(g, _)| self.header_h(g[0]))
-            .sum();
-        panes + heads
+            .map(|(g, hosted)| {
+                let folded = *hosted && self.is_folded(g);
+                let head = if *hosted { self.header_h(g[0]) } else { 0 };
+                head + g.iter().map(|&i| self.pane_h(i, folded)).sum::<i32>()
+            })
+            .sum()
     }
 
     /// 이어 붙인 전체 폭(가장 긴 행 · 그린 뒤에 안다).
@@ -1556,6 +1606,7 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
         let mut spans: Vec<(usize, Rect, i32)> = Vec::new();
         for (g, hosted) in self.groups() {
             let mut head = None;
+            let folded = hosted && self.is_folded(&g);
             if hosted {
                 let hh = self.header_h(g[0]);
                 let r = Rect::new(b.x, y, b.w, hh);
@@ -1564,9 +1615,9 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
                 y += hh;
             }
             for &i in &g {
+                let h = self.pane_h(i, folded);
                 let ex = &mut self.panes[i].ex;
                 ex.set_grouped(hosted);
-                let h = ex.content_height();
                 ex.set_bounds(Rect::new(b.x, y, b.w, h), s);
                 ex.set_clip(b);
                 ex.set_menu_host(menu_host);
@@ -2156,11 +2207,12 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
             if hosted {
                 top += self.header_h(g[0]);
             }
+            let folded = hosted && self.is_folded(&g);
             for i in g {
                 if i == pane {
                     return top;
                 }
-                top += self.panes[i].ex.content_height();
+                top += self.pane_h(i, folded);
             }
         }
         top
@@ -2178,8 +2230,9 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
                 }
                 top += hh;
             }
+            let folded = hosted && self.is_folded(&g);
             for i in g {
-                let h = self.panes[i].ex.content_height();
+                let h = self.pane_h(i, folded);
                 if self.scroll < top + h {
                     let (node, inner) = self.panes[i].ex.anchor_at(self.scroll - top)?;
                     return Some((i, node, inner));
@@ -2668,7 +2721,32 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
         if !self.focused || self.panes[self.shown].ex.typeahead_active() {
             return false;
         }
-        let laid = self.laid();
+        // ★ T-209: 접힌 그룹의 칸은 건너뛴다 — 키보드 대상이 접힌 칸에 있으면(행이 안 보인다) ↑↓ 는 가장 가까운 펼쳐진 칸으로
+        //   옮긴다(아래쪽 먼저 = 첫 행 · 없으면 위쪽 = 끝 행 · 전부 접혔으면 아무 일도 없다). 그 밖의 키는 삼킨다(안 보이는 행 조작 방지).
+        let all = self.laid();
+        let laid: Vec<usize> = all
+            .iter()
+            .copied()
+            .filter(|&i| !self.pane_folded(i))
+            .collect();
+        if laid.len() != all.len() && !laid.contains(&self.shown) {
+            let me = all.iter().position(|&i| i == self.shown).unwrap_or(0);
+            let below = all[me..].iter().copied().find(|i| laid.contains(i));
+            let above = all[..me].iter().rev().copied().find(|i| laid.contains(i));
+            let dest = match key {
+                Key::Down => below.map(|i| (i, 0)).or(above.map(|i| (i, usize::MAX))),
+                Key::Up => above.map(|i| (i, usize::MAX)).or(below.map(|i| (i, 0))),
+                _ => None,
+            };
+            if let Some((i, idx)) = dest {
+                self.switch_pane(i);
+                let idx = idx.min(self.panes[i].ex.visible_count().saturating_sub(1));
+                self.panes[i].ex.select_visible(idx);
+                self.relayout();
+                self.reveal_selection();
+            }
+            return true;
+        }
         let Some(at) = laid.iter().position(|&i| i == self.shown) else {
             return false;
         };
@@ -2920,6 +2998,25 @@ mod tests {
 
     /// 서버 묶음(docs/54 §9): 같은 호스트의 연결 둘 = 한 그룹(헤더 1) · 다른 호스트 = 다른 그룹 · 파일 방언(호스트 없음) = 헤더 없음 ·
     /// 배치 순서 = 그룹 인접 · 세션 0 = 기본(keep_offline 끔)이면 트리에서 빠지고, 켜면 오프라인 행으로 남는다.
+    /// T-209 접기 판정 MC/DC(52 §12 꼴): 네 조건이 각각 혼자 결과를 뒤집는다 — 기준 = 검색 중 · 필터 걸림 · 한가함 · 일치 0 → 접힘.
+    #[test]
+    fn group_folded_mcdc() {
+        assert!(group_folded(true, true, false, 0), "기준: 접힘");
+        assert!(
+            !group_folded(false, true, false, 0),
+            "검색 중이 아니면 펴짐"
+        );
+        assert!(
+            !group_folded(true, false, false, 0),
+            "필터가 안 걸린 서버(범위 밖)는 펴짐"
+        );
+        assert!(
+            !group_folded(true, true, true, 0),
+            "인덱싱 · 검색 진행 중의 0 은 확정이 아니다"
+        );
+        assert!(!group_folded(true, true, false, 1), "일치가 있으면 펴짐");
+    }
+
     #[test]
     fn groups_by_host_and_removes_disconnected() {
         let mut set = ExplorerSet::new(Arc::new(|| {}), true);
