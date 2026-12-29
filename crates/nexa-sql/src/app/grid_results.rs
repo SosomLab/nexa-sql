@@ -645,6 +645,12 @@ impl App {
             .clamp(10, 100_000) as usize;
         self.all_grids()
             .for_each(|g| g.set_filter_server_values_max(svmax));
+        let vbudget = self
+            .settings
+            .int("grid.filter_values_budget_ms")
+            .clamp(1, 1000) as u64;
+        self.all_grids()
+            .for_each(|g| g.set_filter_values_budget_ms(vbudget));
         let fill = self.settings.int("grid.filter_fill_pages").clamp(0, 20) as usize;
         self.all_grids().for_each(|g| g.set_fill_pages(fill));
         // 열 머리 유형 아이콘(사용자 10-07 · 성능 향상 모드 = BOOST off).

@@ -546,6 +546,7 @@ impl ApplicationHandler<Wake> for App {
             || self.log_win.drag_active()
             || self.conn_win.bars_visible()
             || self.grid.hover_animating()
+            || self.grid.vpick_building()
             || self.conn_win.hover_animating()
             || self.vars_win.hover_animating()
             || self.colors_win.animating()

@@ -2656,6 +2656,14 @@ pub const REGISTRY: &[Entry] = &[
         default: "1000",
     },
     Entry {
+        key: "grid.filter_values_budget_ms",
+        cat: Msg::CatGridFilter,
+        label: nsql_i18n::area::GridFilterMsg::LblValuesBudget.msg(),
+        desc: nsql_i18n::area::GridFilterMsg::DescValuesBudget.msg(),
+        kind: SettingKind::Int { min: 1, max: 1000 },
+        default: "30",
+    },
+    Entry {
         key: "grid.filter_fill_pages",
         cat: Msg::CatGridFilter,
         label: Msg::LblGridFilterFillPages,
@@ -9975,6 +9983,11 @@ pub const DEPENDS: &[(&str, &str, Dep)] = &[
     // 결과 그리드.
     ("grid.filter_server", "grid.filter_enabled", Dep::On),
     ("grid.filter_fill_pages", "grid.filter_enabled", Dep::On),
+    (
+        "grid.filter_values_budget_ms",
+        "grid.filter_enabled",
+        Dep::On,
+    ),
     (
         "grid.filter_server_values_max",
         "grid.filter_enabled",

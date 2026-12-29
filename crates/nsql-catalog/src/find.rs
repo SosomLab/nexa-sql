@@ -254,6 +254,21 @@ fn like_pred(d: Dialect, expr: &str, pat: &FindPat) -> String {
     }
 }
 
+/// 대소문자 무시 `LIKE '%글%'` 술어 한 줄(방언별 · `%` `_` `\` 이스케이프 · [`like_pred`]와 같은 꼴) — 결과 그리드 값 목록이
+/// 검색어를 서버로 보낼 때 쓴다(T-284 · 103 §3-3). `expr` = 이미 인용한 열 식.
+#[must_use]
+pub fn like_contains_ci(d: Dialect, expr: &str, text: &str) -> String {
+    like_pred(
+        d,
+        expr,
+        &FindPat {
+            text: text.to_string(),
+            case_sensitive: false,
+            whole_word: false,
+        },
+    )
+}
+
 /// `스키마 IN (...)` 조각(비면 없음).
 fn schema_in(expr: &str, schemas: &[String]) -> String {
     if schemas.is_empty() {

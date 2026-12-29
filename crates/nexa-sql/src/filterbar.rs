@@ -56,6 +56,16 @@ pub(crate) struct Matcher {
     query: Option<nsql_core::filterq::Query>,
 }
 
+/// `hay`가 **소문자** 낱말 `needle`을 대소문자 무시로 품는가 — ASCII 글은 바이트 창 비교(할당 0) · 그 밖은 소문자로 바꿔 본다
+/// (`hay.to_lowercase().contains(needle)`과 같은 답).
+fn contains_lower(hay: &str, needle: &str) -> bool {
+    if !hay.is_ascii() {
+        return hay.to_lowercase().contains(needle);
+    }
+    let (h, n) = (hay.as_bytes(), needle.as_bytes());
+    n.is_empty() || (h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n)))
+}
+
 /// 구조 질의의 판정 대상(호스트가 이름·종류·용량을 준다 · nsql-core `filterq::Facts`).
 pub(crate) struct NodeFacts<'a> {
     pub text: &'a str,
@@ -149,6 +159,34 @@ impl Matcher {
                 })
             }
         }
+    }
+
+    /// ★ 사본 없는 판정(T-284 · 12-29): [`Self::matches_cached`]와 같은 답을 **소문자 사본 없이** — 값이 아주 많은 목록(값 목록
+    /// 팝업 = 고유 값 100만)에서 값마다 사본을 한 벌 두지 않게. 낱말 = 대소문자 무시 포함(ASCII 글은 할당 0 · 그 밖은 그 값만
+    /// 소문자로) · 한글 낱말 = 자모 · 정규식 · 구조 질의 = [`Self::matches`] 그대로.
+    pub(crate) fn matches_nocopy(&self, text: &str) -> bool {
+        if self.err {
+            return false;
+        }
+        if self.rx.is_some() || self.query.is_some() {
+            return self.matches(text);
+        }
+        self.tokens.iter().all(|(t, jamo)| match jamo {
+            Some(q) => nsql_core::hangul::contains_jamo(text, q, true),
+            None => contains_lower(text, t),
+        })
+    }
+
+    /// 서버로 보낼 수 있는 검색어인가(T-284 · 103 §3-3) — **낱말만**인 글이면 그 낱말들(소문자 · 전부 포함 = AND). 정규식 ·
+    /// 대소문자/낱말 옵션 · 구조 질의 · 한글 낱말(이쪽은 자모로 판정해 서버 `LIKE`와 뜻이 다르다) · 빈 글 = None(로컬 전용).
+    pub(crate) fn plain_words(&self) -> Option<Vec<String>> {
+        if self.err || self.rx.is_some() || self.query.is_some() || self.tokens.is_empty() {
+            return None;
+        }
+        self.tokens
+            .iter()
+            .map(|(t, jamo)| jamo.is_none().then(|| t.clone()))
+            .collect()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -869,6 +907,57 @@ impl FilterBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T-284: 사본 없는 판정 = 소문자 사본을 쓰는 판정과 같은 답(낱말 · 대소문자 · 한글 자모 · 비ASCII · 구조 질의 · 빈 글).
+    #[test]
+    fn matches_nocopy_agrees_with_cached() {
+        let hays = [
+            "",
+            "abc",
+            "ABC_Def",
+            "ITEM_CD",
+            "p575",
+            "08P575",
+            "가나다",
+            "한글 Mixed 글",
+            "Straße",
+            "ÀÉÎ",
+            "a b",
+            "x%y_z",
+            "ㄱㄴ",
+            "  spaced  ",
+        ];
+        let queries = [
+            "",
+            " ",
+            "a",
+            "A",
+            "p5",
+            "def abc",
+            "item cd",
+            "가",
+            "ㄱ",
+            "한 mixed",
+            "ß",
+            "àé",
+            "zz",
+            "a | zz",
+            "!abc",
+            "%",
+            "_",
+        ];
+        for q in queries {
+            let m = Matcher::plain(q);
+            for h in hays {
+                let lower = h.to_lowercase();
+                assert_eq!(
+                    m.matches_nocopy(h),
+                    m.matches_cached(&lower, || h.to_string()),
+                    "query {q:?} hay {h:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn plain_terms_case_word_regex() {

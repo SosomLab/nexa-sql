@@ -847,6 +847,7 @@ impl App {
             | "grid.filter_server"
             | "grid.filter_fill_pages"
             | "grid.filter_server_values_max"
+            | "grid.filter_values_budget_ms"
             | "editor.quote_idents" => self.apply_grid_edit_cfg(),
             "grid.fk_follow" => self.grid_fk_sync(),
             "editor.dblclick" | "editor.triple_click" | "editor.dblclick_underscore" => {

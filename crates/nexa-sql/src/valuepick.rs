@@ -8,7 +8,7 @@
 //! 가로 = 열 왼쪽, 넘치면 열 오른쪽에 맞춤.
 //!
 //! **크기 고정(사용자 10-06)**: 팝업 크기·자리는 **열 때** 정하고 검색으로 바뀌지 않는다 — 결과가 없으면 목록 자리에 "일치하는 값 없음".
-//! **검색 속도 설계**: ① 값 수 상한 ② 열 때 소문자 사본(`lower`) + `Matcher::matches_cached` ③ **좁히기**(덧붙인 글자는 앞 결과 안에서만)
+//! **검색 속도 설계**: ① 값 수 상한 ② 사본 없는 판정(`Matcher::matches_nocopy` · T-284 12-29 = 소문자 사본을 두지 않는다) ③ **좁히기**(덧붙인 글자는 앞 결과 안에서만)
 //! ④ 그리기 = 보이는 행만. 500값 기준 입력당 수십 µs — 디바운스·스레드는 두지 않는다(39 §3 · 상한이 예산).
 //! **스크롤**: 세로 = 휠·↑↓·오른쪽 띠 드래그 · 가로 = 가로 휠(Shift+휠)·아래 띠 드래그(값이 팝업보다 길 때) · 체크 상자는 고정.
 use crate::filterbar::{FilterBar, FilterEvent};
@@ -18,6 +18,8 @@ use nexa_ctl::theme::Theme;
 use nexa_ctl::{InputEvent, Invalidations, Key, Widget};
 use nsql_i18n::{t, Msg};
 use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 
 /// 팝업이 끝내며 남기는 결과(호스트가 `take_result`로 가져간다).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,12 +27,15 @@ pub(crate) enum PickResult {
     /// 이 열의 값 필터를 `values`로(비면 그 열 필터 제거 = "전부 선택"과 같다).
     Apply { col: usize, values: Vec<String> },
     /// 부분 결과의 값 목록 아래 줄을 눌렀다 — 호스트가 서버에서 이 열의 고유 값을 읽어 [`ValuePick::set_server_values`]로 넣는다
-    /// (팝업은 열린 채 · T-284 · 103 §3-3).
-    ReadServer { col: usize },
+    /// (팝업은 열린 채 · T-284 · 103 §3-3). `like` = 서버로 보낼 검색 낱말(전부 포함 · 비면 전체).
+    ReadServer { col: usize, like: Vec<String> },
 }
 
 /// 표시 행 수 기본(설정 `grid.filter_popup_rows` · 호스트가 `open`에 준다).
 const ROWS_DEFAULT: usize = 12;
+
+/// 첫 그리기에서 글 폭을 재는 값 수(가로 스크롤 범위의 첫 어림 · 그 뒤는 그리는 행으로 넓힌다).
+const WIDTH_SCAN: usize = 2000;
 
 /// 띠(스크롤 표시) 두께 · 잡는 폭.
 const BAR_PX: f32 = 4.0;
@@ -74,8 +79,16 @@ pub(crate) struct ValuePick {
     host: Rect,
     bar: FilterBar,
     values: Vec<String>,
-    /// 값의 소문자 사본(열 때 1회 · 낱말 검색 캐시).
-    lower: Vec<String>,
+    /// ★ 나눠 받기(T-284 `DistinctIndex` · 103 §3-1): 호스트가 행을 시간 예산만큼씩 훑어 [`Self::feed`]로 넣는다 — 중복 판정은
+    /// **해시 → 값 위치** 지도 하나(값 사본을 따로 두지 않는다 · 종전 = 집합 사본 + 소문자 사본). 해시가 같고 글이 다른 값(충돌)만
+    /// `spill`에 글로 둔다(값을 잃지 않게). 닫으면 전부 버린다.
+    seen: HashMap<u64, u32>,
+    spill: HashSet<String>,
+    hasher: std::collections::hash_map::RandomState,
+    /// 열 때의 필터 값(ASCII 소문자) — 값마다 체크 여부를 한 번에 판정(종전 = 값 × 필터 값 선형 비교).
+    base_lc: HashSet<String>,
+    /// 만드는 중(읽은 행, 전체 행) — 머리 줄 "계산 중 n/N" · 그동안 [확인] 비활성(부분 목록의 "전부 체크"는 전부가 아니다).
+    progress: Option<(usize, usize)>,
     checked: Vec<bool>,
     /// 열 때의 필터 값(검색 중 "필터에 추가"의 바탕 · 비면 필터 없음).
     base: Vec<String>,
@@ -87,6 +100,12 @@ pub(crate) struct ValuePick {
     more: bool,
     /// 값의 출처(안내 줄의 글 · 누를 수 있는지): 가져온 행 → 읽는 중 → 서버.
     server: ServerSrc,
+    /// 서버 목록이 **이 검색어로 좁혀 읽은 것**이다(낱말을 공백으로 이은 글 · None = 전체) — 검색어가 달라지면 목록이 전부가
+    /// 아니므로 안내 줄을 다시 누를 수 있다(T-284 · 103 §3-3).
+    server_like: Option<String>,
+    /// 읽는 중인 요청의 검색어 · 실패하면 되돌릴 직전 출처.
+    pending_like: Option<String>,
+    prev_server: ServerSrc,
     /// 검색을 통과한 값의 index(순서 유지).
     visible: Vec<usize>,
     /// 마지막 검색 글(좁히기 판정).
@@ -112,6 +131,9 @@ pub(crate) struct ValuePick {
     /// MouseDown으로 누른 버튼(놓을 때 같은 버튼이면 동작 · 사용자 10-06 "마우스업에서 동작").
     pressed: Option<u8>,
     result: Option<PickResult>,
+    /// 계측(T-284 · 지표 먼저): 여는 데 든 시간(고유 값 만들기 + 팝업 준비 · 호스트가 준다) · 마지막 다시 거르기 시간 — 덤프 전용.
+    open_us: u32,
+    search_us: u32,
 }
 
 impl Default for ValuePick {
@@ -124,13 +146,20 @@ impl Default for ValuePick {
             host: Rect::default(),
             bar: FilterBar::new(t(Msg::VpickSearch), &[]),
             values: Vec::new(),
-            lower: Vec::new(),
+            seen: HashMap::new(),
+            spill: HashSet::new(),
+            hasher: std::collections::hash_map::RandomState::new(),
+            base_lc: HashSet::new(),
+            progress: None,
             checked: Vec::new(),
             base: Vec::new(),
             before_search: None,
             add_to_filter: false,
             more: false,
             server: ServerSrc::Local,
+            server_like: None,
+            pending_like: None,
+            prev_server: ServerSrc::Local,
             visible: Vec::new(),
             last_query: String::new(),
             rows_fixed: ROWS_DEFAULT,
@@ -150,6 +179,8 @@ impl Default for ValuePick {
             btn_hot: None,
             pressed: None,
             result: None,
+            open_us: 0,
+            search_us: 0,
         }
     }
 }
@@ -170,16 +201,15 @@ impl ValuePick {
         row_h: i32,
         rows: usize,
     ) {
-        self.checked = if chosen.is_empty() {
-            vec![true; values.len()]
-        } else {
-            values
-                .iter()
-                .map(|v| chosen.iter().any(|c| c.eq_ignore_ascii_case(v)))
-                .collect()
-        };
+        self.base_lc = chosen.iter().map(|c| c.to_ascii_lowercase()).collect();
+        self.checked = values
+            .iter()
+            .map(|v| Self::in_base(&self.base_lc, v))
+            .collect();
         self.base = chosen.to_vec();
-        self.lower = values.iter().map(|v| v.to_lowercase()).collect();
+        self.seen = HashMap::new();
+        self.spill = HashSet::new();
+        self.progress = None;
         self.rows_fixed = if rows == 0 {
             ROWS_DEFAULT
         } else {
@@ -188,6 +218,9 @@ impl ValuePick {
         self.values = values;
         self.more = more;
         self.server = ServerSrc::Local;
+        self.server_like = None;
+        self.pending_like = None;
+        self.prev_server = ServerSrc::Local;
         self.col = col;
         self.anchor = anchor;
         self.host = host;
@@ -216,6 +249,11 @@ impl ValuePick {
         self.open
     }
 
+    /// 여는 데 든 시간을 적는다(호스트가 고유 값 만들기부터 잰 값 · 덤프 `open_us`).
+    pub(crate) fn set_open_us(&mut self, us: u128) {
+        self.open_us = u32::try_from(us).unwrap_or(u32::MAX);
+    }
+
     pub(crate) fn close(&mut self) {
         if self.open {
             self.open = false;
@@ -223,7 +261,71 @@ impl ValuePick {
             self.hover = None;
             self.hover_head = None;
             self.drag = None;
+            // 닫으면 목록을 버린다(39 §3 "쓰지 않으면 회수" · 종전엔 다음에 열 때까지 값 · 사본이 남았다 = 100만 고유 값 ≈ 120 MB).
+            self.values = Vec::new();
+            self.checked = Vec::new();
+            self.visible = Vec::new();
+            self.seen = HashMap::new();
+            self.spill = HashSet::new();
+            self.before_search = None;
+            self.progress = None;
         }
+    }
+
+    /// 열 때의 필터 값에 든 값인가(필터가 없었으면 전부 체크 · ASCII 대소문자 무시).
+    fn in_base(base_lc: &HashSet<String>, v: &str) -> bool {
+        base_lc.is_empty() || base_lc.contains(&v.to_ascii_lowercase())
+    }
+
+    /// ★ 값을 이어 넣는다(T-284 · 103 §3-1 증분): 이미 있는 값은 버리고(처음 나온 순서 유지) 새 값만 목록 끝에 — 체크 = 열 때의
+    /// 필터 값 기준 · 검색 중이면 그 검색어로 판정해 통과한 값은 체크된 채 보인다(검색 결과는 전부 체크 = `refilter`와 같은 규칙).
+    /// 빈 목록으로 연 팝업에만 쓴다(`open`에 준 값은 중복 지도에 없다).
+    pub(crate) fn feed(&mut self, texts: impl Iterator<Item = String>) {
+        if !self.open {
+            return;
+        }
+        let m = self.bar.matcher();
+        let searching = !self.last_query.is_empty();
+        for s in texts {
+            let idx = self.values.len();
+            let h = self.hasher.hash_one(s.as_str());
+            let fresh = match self.seen.entry(h) {
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(idx as u32);
+                    true
+                }
+                std::collections::hash_map::Entry::Occupied(e) => {
+                    self.values.get(*e.get() as usize).is_some_and(|v| *v != s)
+                        && self.spill.insert(s.clone())
+                }
+            };
+            if !fresh {
+                continue;
+            }
+            let base = Self::in_base(&self.base_lc, &s);
+            let pass = m.is_empty() || m.matches_nocopy(&s);
+            if searching {
+                if let Some(b) = self.before_search.as_mut() {
+                    b.push(base);
+                }
+            }
+            self.checked
+                .push(if searching && pass { true } else { base });
+            if pass {
+                self.visible.push(idx);
+            }
+            self.values.push(s);
+        }
+    }
+
+    /// 만드는 중 표시(읽은 행, 전체 행) — 다 읽었으면 None.
+    pub(crate) fn set_progress(&mut self, p: Option<(usize, usize)>) {
+        self.progress = p;
+    }
+
+    /// 지금 열린 열(호스트가 이어 넣을 대상을 대조한다).
+    pub(crate) fn col(&self) -> usize {
+        self.col
     }
 
     /// 팝업 영역(열려 있을 때 · 우클릭 메뉴 배타 규칙의 히트 판정 10-13 · 시험).
@@ -259,12 +361,46 @@ impl ValuePick {
 
     /// 안내 줄 누름(· 기동 명령 `grid.vpick.server`) — 부분 결과의 가져온 행 기준 목록일 때만 서버 읽기를 요청한다(한 번에 하나).
     pub(crate) fn read_server(&mut self) -> bool {
-        if !self.open || !self.more || self.server != ServerSrc::Local {
+        let Some(like) = self.server_action() else {
             return false;
-        }
+        };
+        self.prev_server = self.server;
+        self.pending_like = (!like.is_empty()).then(|| like.join(" "));
         self.server = ServerSrc::Loading;
-        self.result = Some(PickResult::ReadServer { col: self.col });
+        self.result = Some(PickResult::ReadServer {
+            col: self.col,
+            like,
+        });
         true
+    }
+
+    /// ★ 안내 줄을 누르면 무엇을 읽는가(T-284 · 103 §3-3 · 순수 판정) — None = 누를 수 없다 · Some(빈 목록) = 전체 ·
+    /// Some(낱말들) = 그 검색어로 서버에서 찾기. **누를 때만** 보낸다(타자마다 질의하지 않는다 · 26 §8).
+    /// - 가져온 행 기준 = 전체 읽기(종전).
+    /// - 서버 목록이 지금 검색어에 대해 **전부**면(잘리지 않은 전체 목록 · 또는 같은 검색어 · 또는 잘리지 않은 목록을 더 좁히는
+    ///   검색어) 로컬 검색이 정답 → 누를 것 없음.
+    /// - 아니면(상한에서 잘림 · 다른 검색어로 좁혀 읽음) 지금 검색어로 다시 — 서버로 보낼 수 없는 검색어(정규식 · 한글 자모 ·
+    ///   구조 질의)는 로컬 전용 · 검색어를 지웠는데 목록이 좁혀 읽은 것이면 전체 읽기.
+    fn server_action(&self) -> Option<Vec<String>> {
+        if !self.open || !self.more {
+            return None;
+        }
+        let complete = match self.server {
+            ServerSrc::Local => return Some(Vec::new()),
+            ServerSrc::Loading => return None,
+            ServerSrc::Server => true,
+            ServerSrc::Capped(_) => false,
+        };
+        if !self.searching() {
+            return self.server_like.is_some().then(Vec::new);
+        }
+        let words = self.bar.matcher().plain_words()?;
+        let key = words.join(" ");
+        let exact = match &self.server_like {
+            None => complete,
+            Some(l) => *l == key || (complete && key.starts_with(l.as_str())),
+        };
+        (!exact).then_some(words)
     }
 
     /// 이 열의 서버 읽기를 기다리는 중인가(응답이 늦게 와 다른 열 팝업에 섞이지 않게 호스트가 대조한다).
@@ -275,21 +411,20 @@ impl ValuePick {
     /// 서버에서 읽은 고유 값으로 목록을 바꾼다 — 체크는 열 때의 필터 값 기준으로 다시(필터가 없었으면 전부 체크) · 검색 글은 그대로 다시 건다 ·
     /// `capped` = 상한 `cap`에서 잘렸다.
     pub(crate) fn set_server_values(&mut self, values: Vec<String>, capped: bool, cap: usize) {
-        self.checked = if self.base.is_empty() {
-            vec![true; values.len()]
-        } else {
-            values
-                .iter()
-                .map(|v| self.base.iter().any(|c| c.eq_ignore_ascii_case(v)))
-                .collect()
-        };
-        self.lower = values.iter().map(|v| v.to_lowercase()).collect();
+        self.checked = values
+            .iter()
+            .map(|v| Self::in_base(&self.base_lc, v))
+            .collect();
+        self.seen = HashMap::new();
+        self.spill = HashSet::new();
+        self.progress = None;
         self.values = values;
         self.server = if capped {
             ServerSrc::Capped(cap)
         } else {
             ServerSrc::Server
         };
+        self.server_like = self.pending_like.take();
         self.before_search = None;
         self.last_query.clear();
         self.scroll = 0;
@@ -303,7 +438,9 @@ impl ValuePick {
     /// 서버 읽기 실패 · 보내지 못함 — 가져온 행 기준으로 돌아간다(다시 누를 수 있다).
     pub(crate) fn server_failed(&mut self) {
         if self.server == ServerSrc::Loading {
-            self.server = ServerSrc::Local;
+            // 직전 출처로(가져온 행 기준이었으면 그것 · 서버 목록 위의 검색이었으면 그 목록 그대로).
+            self.server = self.prev_server;
+            self.pending_like = None;
         }
     }
 
@@ -356,6 +493,10 @@ impl ValuePick {
 
     /// [확인]을 누를 수 있는가 — 체크된 값이 하나도 없으면 비활성(엑셀 · 협업 V1 10-06) · "필터에 추가"가 켜져 있으면 기존 값이 있으니 가능.
     fn ok_enabled(&self) -> bool {
+        // 만드는 중 = 목록이 아직 부분(전부 체크가 "필터 없음"인지 판정할 수 없다 · T-284) → 다 만들 때까지 비활성.
+        if self.progress.is_some() {
+            return false;
+        }
         self.add_to_filter
             || (if self.searching() {
                 self.visible.iter().any(|&vi| self.checked[vi])
@@ -432,13 +573,15 @@ impl ValuePick {
     /// 다시 거르기 — 검색어가 앞 것에 **덧붙인** 것이면 앞 결과 안에서만(좁히기) · 아니면 전체. 크기·자리는 그대로.
     /// 검색을 시작하면 체크 상태를 떠 두고 **검색 결과를 전부 체크**(엑셀) · 검색어를 비우면 떠 둔 상태로 되돌린다.
     fn refilter(&mut self) {
+        let t0 = std::time::Instant::now();
         let q = self.bar.text();
         let narrowing = !self.last_query.is_empty()
             && q.len() > self.last_query.len()
             && q.starts_with(&self.last_query);
         let m = self.bar.matcher();
-        let pass =
-            |i: usize| m.is_empty() || m.matches_cached(&self.lower[i], || self.values[i].clone());
+        // 사본 없는 판정(T-284): 값마다 소문자 사본을 두지 않는다 — 열 때(종전) 또는 첫 검색 때 전 값의 사본을 만드는 비용과
+        //   메모리(값 하나에 한 벌)가 없다.
+        let pass = |i: usize| m.is_empty() || m.matches_nocopy(&self.values[i]);
         self.visible = if narrowing {
             self.visible.iter().copied().filter(|&i| pass(i)).collect()
         } else {
@@ -462,6 +605,7 @@ impl ValuePick {
         self.last_query = q;
         self.scroll = 0;
         self.hover = None;
+        self.search_us = u32::try_from(t0.elapsed().as_micros()).unwrap_or(u32::MAX);
     }
 
     /// 고정 행 수(검색 중 = 2 · 아니면 1).
@@ -847,11 +991,13 @@ impl ValuePick {
         dc.stroke_round_rect(r, self.s(6.0), th.border, 1.0);
         self.bar.paint(dc, th, true);
         dc.select_font(FontSlot::Base, false);
-        // 값 폭(가로 스크롤 범위) — 목록 전체 중 최대를 한 번 재 둔다(값 수 = 상한 안).
+        // 값 폭(가로 스크롤 범위) — 앞쪽 값만 한 번 재 두고(상한 = [`WIDTH_SCAN`] · 종전 = 전 값 = 100만 값이면 첫 그리기가 멈춘다 ·
+        //   T-284), 그 뒤로는 그리는 행의 폭으로 넓힌다(아래 값 행 반복).
         if self.content_w.get() == 0 {
             let w = self
                 .values
                 .iter()
+                .take(WIDTH_SCAN)
                 .map(|v| dc.text_width(v))
                 .max()
                 .unwrap_or(0);
@@ -894,6 +1040,15 @@ impl ValuePick {
                 label,
                 th.text,
             );
+            // 만드는 중 = 첫 고정 행 오른쪽에 "계산 중 n/N"(T-284 · 103 §3-1).
+            if let (0, Some((done, total))) = (k, self.progress) {
+                let s = nsql_i18n::tf(
+                    nsql_i18n::area::GridFilterMsg::VpickComputing.msg(),
+                    &[&done.to_string(), &total.to_string()],
+                );
+                let w = dc.text_width(&s);
+                dc.text(row.right() - pad - w, ty, row, &s, th.text_dim);
+            }
         }
         // 고정 행 아래 가는 구분선.
         let dy0 = self.data_y0();
@@ -927,17 +1082,26 @@ impl ValuePick {
             let clip = Rect::new(tx0, ry, (row.right() - tx0 - pad).max(0), self.row_h);
             let ty = dc.text_center_y(ry, self.row_h);
             dc.text(tx0 - self.scroll_x, ty, clip, &self.values[vi], th.text);
+            let w = dc.text_width(&self.values[vi]) + pad;
+            if w > self.content_w.get() {
+                self.content_w.set(w);
+            }
         }
         if self.more {
             use nsql_i18n::area::GridFilterMsg as F;
             let ry = self.list.bottom();
             let ty = dc.text_center_y(ry, self.row_h);
             // 누를 수 있는 상태(가져온 행 기준)만 강조색 · 나머지는 흐린 안내 글.
-            let (text, color) = match self.server {
-                ServerSrc::Local => (t(F::VpickReadServer.msg()).to_string(), th.accent),
-                ServerSrc::Loading => (t(F::VpickLoading.msg()).to_string(), th.text_dim),
-                ServerSrc::Server => (t(F::VpickServer.msg()).to_string(), th.text_dim),
-                ServerSrc::Capped(k) => (
+            let (text, color) = match (self.server, self.server_action()) {
+                (ServerSrc::Local, _) => (t(F::VpickReadServer.msg()).to_string(), th.accent),
+                (ServerSrc::Loading, _) => (t(F::VpickLoading.msg()).to_string(), th.text_dim),
+                // 서버 목록이 지금 검색어에 전부가 아니다 = 누르면 서버에서 다시(T-284 · 103 §3-3).
+                (_, Some(w)) if !w.is_empty() => {
+                    (t(F::VpickSearchServer.msg()).to_string(), th.accent)
+                }
+                (_, Some(_)) => (t(F::VpickReadAll.msg()).to_string(), th.accent),
+                (ServerSrc::Server, None) => (t(F::VpickServer.msg()).to_string(), th.text_dim),
+                (ServerSrc::Capped(k), None) => (
                     nsql_i18n::tf(F::VpickServerCapped.msg(), &[&k.to_string()]),
                     th.text_dim,
                 ),
@@ -1019,7 +1183,7 @@ impl ValuePick {
             None => "mixed",
         };
         let mut out = format!(
-            "col={} search={} visible={}/{} more={} rect={},{},{},{} scroll={},{} all={} add={} src={}",
+            "col={} search={} visible={}/{} more={} rect={},{},{},{} scroll={},{} all={} add={} src={} act={} like={} built={} open_us={} search_us={}",
             self.col,
             self.bar.text(),
             self.visible.len(),
@@ -1038,7 +1202,20 @@ impl ValuePick {
                 ServerSrc::Loading => "loading".to_string(),
                 ServerSrc::Server => "server".to_string(),
                 ServerSrc::Capped(k) => format!("capped:{k}"),
-            }
+            },
+            // 안내 줄을 누르면 = none(누를 수 없음) · all(전체 읽기) · search(지금 검색어로 서버에서) · 좁혀 읽은 검색어(공백 = `+`).
+            match self.server_action() {
+                None => "none",
+                Some(w) if w.is_empty() => "all",
+                Some(_) => "search",
+            },
+            self.server_like
+                .as_deref()
+                .map_or_else(|| "-".to_string(), |l| l.replace(' ', "+")),
+            self.progress
+                .map_or_else(|| "done".to_string(), |(d, n)| format!("{d}/{n}")),
+            self.open_us,
+            self.search_us
         );
         for &vi in &self.visible {
             out.push('\n');
@@ -1342,5 +1519,74 @@ mod tests {
         let v = vp(&["a"], &[]);
         assert!(v.btn_clear.right() < v.btn_ok.x && v.btn_ok.right() < v.btn_cancel.x);
         assert_eq!(v.btn_cancel.right(), v.rect.right() - 6);
+    }
+
+    /// T-284: 나눠 넣은 목록 = 한 번에 만든 것(단순 모델 = 글 집합으로 처음 나온 순서)과 같다 — 난수 대조.
+    #[test]
+    fn feed_matches_simple_model_random() {
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut rnd = move |n: u64| {
+            x = x
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (x >> 33) % n
+        };
+        for round in 0..60 {
+            let n = 1 + rnd(400) as usize;
+            let span = 1 + rnd(60);
+            let texts: Vec<String> = (0..n).map(|_| format!("v{}", rnd(span))).collect();
+            let mut seen = HashSet::new();
+            let model: Vec<String> = texts
+                .iter()
+                .filter(|t| seen.insert((*t).clone()))
+                .cloned()
+                .collect();
+            let mut v = vp(&[], &[]);
+            let mut i = 0;
+            while i < n {
+                let end = (i + 1 + rnd(37) as usize).min(n);
+                v.feed(texts[i..end].iter().cloned());
+                i = end;
+            }
+            assert_eq!(v.values, model, "round {round}");
+            assert_eq!(v.visible, (0..model.len()).collect::<Vec<_>>());
+            assert!(v.checked.iter().all(|c| *c) && v.checked.len() == model.len());
+        }
+    }
+
+    /// T-284: 이어 넣는 값의 체크 = 열 때의 필터 값 기준 · 검색 중이면 통과한 값만 보이고 체크된다 · 검색어를 지우면 뒤에 온
+    /// 값까지 검색 전 상태로 · 만드는 중엔 [확인] 비활성 · 닫으면 목록을 버린다.
+    #[test]
+    fn feed_respects_filter_values_and_live_search() {
+        let mut v = vp(&[], &["B"]);
+        v.feed(["a", "b"].map(String::from).into_iter());
+        assert_eq!(v.checked, [false, true]);
+        v.set_search("x");
+        assert!(v.visible.is_empty());
+        v.feed(["xa", "b", "ya", "xb"].map(String::from).into_iter());
+        assert_eq!(v.values, ["a", "b", "xa", "ya", "xb"]);
+        assert_eq!(v.visible, [2, 4]);
+        assert_eq!(v.checked, [false, true, true, false, true]);
+        v.set_search("");
+        assert_eq!(v.checked, [false, true, false, false, false]);
+        assert_eq!(v.visible.len(), 5);
+        v.set_progress(Some((2, 9)));
+        assert!(!v.ok_enabled(), "부분 목록으로는 확인하지 않는다");
+        assert!(v.dump().contains("built=2/9"));
+        v.set_progress(None);
+        assert!(v.ok_enabled());
+        v.close();
+        assert!(v.values.is_empty() && v.seen.is_empty() && v.checked.is_empty());
+    }
+
+    /// T-284: 해시가 같고 글이 다른 값(충돌)도 잃지 않는다 — 한 번만 들어간다.
+    #[test]
+    fn feed_keeps_values_whose_hash_collides() {
+        let mut v = vp(&[], &[]);
+        v.feed(std::iter::once("a".to_string()));
+        let h = v.hasher.hash_one("zz");
+        v.seen.insert(h, 0);
+        v.feed(["zz", "zz", "a"].map(String::from).into_iter());
+        assert_eq!(v.values, ["a", "zz"]);
     }
 }

@@ -510,6 +510,10 @@ pub(crate) struct Grid {
     /// 값 목록의 서버 읽기(T-284): 호스트가 걷어 갈 요청 `(열, DISTINCT 질의)` · 읽는 값 수 상한(`grid.filter_server_values_max`).
     pending_distinct: Option<(usize, String)>,
     filter_server_values_max: usize,
+    /// ★ 값 목록을 나눠 만들기(T-284 · 103 §3-1): `(열, 다음에 읽을 행)` — 팝업이 그 열로 열려 있는 동안 틱마다 시간 예산
+    /// (`grid.filter_values_budget_ms`)만큼 이어 읽는다(뒤에 온 페이지도) · 팝업이 닫히거나 결과가 바뀌면 버린다.
+    vpick_build: Option<(usize, usize)>,
+    filter_values_budget_ms: u64,
     filter_promoted: bool,
     /// `ask` 안내를 이 결과에서 한 번 했는가.
     filter_asked: bool,
@@ -795,6 +799,8 @@ impl Default for Grid {
             fill_pages_left: 3,
             pending_distinct: None,
             filter_server_values_max: 1000,
+            vpick_build: None,
+            filter_values_budget_ms: 30,
             filter_promoted: false,
             filter_asked: false,
             filter_ask_pending: false,
@@ -1021,6 +1027,7 @@ impl Grid {
             fill_pages_left: self.fill_pages,
             pending_distinct: None,
             filter_server_values_max: self.filter_server_values_max,
+            filter_values_budget_ms: self.filter_values_budget_ms,
             ..Grid::default()
         };
         g.set_fast_override(self.fast_override);
@@ -4595,8 +4602,8 @@ impl Grid {
             Some(crate::valuepick::PickResult::Apply { col, values }) => {
                 self.set_pick_values(col, &values);
             }
-            Some(crate::valuepick::PickResult::ReadServer { col }) => {
-                match self.distinct_sql(col) {
+            Some(crate::valuepick::PickResult::ReadServer { col, like }) => {
+                match self.distinct_sql(col, &like) {
                     Some(sql) => self.pending_distinct = Some((col, sql)),
                     None => self.vpick.server_failed(),
                 }
@@ -4615,6 +4622,68 @@ impl Grid {
     /// 설정 `grid.filter_server_values_max` — 값 목록의 서버 읽기가 가져오는 고유 값 수 상한(T-284).
     pub(crate) fn set_filter_server_values_max(&mut self, n: usize) {
         self.filter_server_values_max = n.max(1);
+    }
+
+    /// 설정 `grid.filter_values_budget_ms` — 값 목록을 만들 때 한 번에 쓰는 시간(T-284 · 넘으면 다음 틱에 이어 만든다).
+    pub(crate) fn set_filter_values_budget_ms(&mut self, ms: u64) {
+        self.filter_values_budget_ms = ms;
+    }
+
+    /// 값 목록을 아직 만드는 중인가(호스트가 빠른 타이머를 유지한다 · 다 만들면 false = 트래픽 0).
+    pub(crate) fn vpick_building(&self) -> bool {
+        self.vpick_build.is_some_and(|(_, next)| {
+            self.vpick.is_open() && self.rs.as_ref().is_some_and(|rs| next < rs.len())
+        })
+    }
+
+    /// ★ 값 목록 이어 만들기 한 걸음(T-284 · 103 §3-1): 읽다 만 행부터 시간 예산만큼 훑어 팝업에 넣는다 — 고유 값 = 처음 나온
+    /// 순서 · NULL 제외 · 종속 목록(`grid.filter_values_scope = others`)이면 다른 열 필터를 통과한 행만. 넣은 것이 있으면 true.
+    fn vpick_feed(&mut self) -> bool {
+        /// 시계를 보는 간격(행).
+        const CHUNK: usize = 512;
+        let Some((ci, mut next)) = self.vpick_build else {
+            return false;
+        };
+        let live = self.vpick.is_open() && self.vpick.col() == ci;
+        let Some(rs) = self
+            .rs
+            .as_ref()
+            .filter(|rs| live && ci < rs.columns().len() && next <= rs.len())
+        else {
+            self.vpick_build = None;
+            return false;
+        };
+        let n = rs.len();
+        if next >= n {
+            return false;
+        }
+        // 값 목록 범위(사용자 10-06): 기본 = **다른 열**의 필터(AND)를 통과한 행의 값만(엑셀 자동 필터) · 자기 열의 필터는 뺀다 ·
+        //   OR 결합이면 "다른 필터 통과"가 뜻이 없어 전체.
+        let others: Vec<&Predicate> = self
+            .filters
+            .iter()
+            .filter(|p| p.col != ci && p.col < rs.columns().len())
+            .collect();
+        let cascade = self.values_scope_others && !self.filter_or && !others.is_empty();
+        let budget = std::time::Duration::from_millis(self.filter_values_budget_ms);
+        let t0 = std::time::Instant::now();
+        while next < n {
+            let end = (next + CHUNK).min(n);
+            self.vpick.feed(
+                (next..end)
+                    .filter(|&r| !cascade || others.iter().all(|p| p.pass_value(rs.cell(r, p.col))))
+                    .map(|r| rs.cell(r, ci))
+                    .filter(|v| !matches!(v, Value::Null))
+                    .map(|v| cell_text(v, "")),
+            );
+            next = end;
+            if t0.elapsed() >= budget {
+                break;
+            }
+        }
+        self.vpick.set_progress((next < n).then_some((next, n)));
+        self.vpick_build = Some((ci, next));
+        true
     }
 
     /// 서버 읽기 요청을 걷는다 — `(열, DISTINCT 질의, 상한)`.
@@ -4636,6 +4705,8 @@ impl Grid {
         }
         match result {
             Ok((rs, more)) => {
+                // 서버 값이 목록을 바꾼다 = 가져온 행으로 이어 만들기는 끝.
+                self.vpick_build = None;
                 let mut values = distinct_capped(
                     rs.rows
                         .iter()
@@ -4671,7 +4742,10 @@ impl Grid {
     /// 값 목록의 서버 질의(T-284 · 103 §3-3): 출처(조건 바 기준 `cond_base` — 승격 중인 `source_sql`에는 이 열의 필터가 이미 들어 있다)
     /// + 조건 식 위에 `SELECT DISTINCT 열` · 가져온 행 기준 목록과 같은 규칙으로 **다른 열 필터만** 건다(`grid.filter_values_scope =
     /// others` · AND 결합일 때 · 정규식 필터는 값 목록 번역이 필요하면 뺀다) · NULL 제외. 행 수 상한 · 정렬은 호스트 쪽(방언 래핑 = 워커).
-    fn distinct_sql(&self, ci: usize) -> Option<String> {
+    ///
+    /// `like` = 값 목록의 검색 낱말(T-284 검색어 서버 전달 · 낱말마다 대소문자 무시 `LIKE '%낱말%'`를 AND로 · 글이 아닌 열은
+    /// 방언이 요구하면 글로 바꿔 견준다 — 서버가 만든 글이 그리드 표시와 다르면 받은 뒤 로컬 검색이 한 번 더 거른다).
+    fn distinct_sql(&self, ci: usize, like: &[String]) -> Option<String> {
         let rs = self.rs.as_ref()?;
         let name = &rs.columns().get(ci)?.name;
         let base = self
@@ -4703,6 +4777,22 @@ impl Grid {
                 }
             }
         }
+        if !like.is_empty() {
+            let c = format!("q.\"{}\"", name.replace('"', "\"\""));
+            let expr = if self.col_kind(ci) == ColKind::Text {
+                c
+            } else {
+                match self.dialect {
+                    Dialect::Postgres => format!("CAST({c} AS text)"),
+                    Dialect::Mssql => format!("CAST({c} AS nvarchar(4000))"),
+                    Dialect::Db2 => format!("CAST({c} AS VARCHAR(4000))"),
+                    _ => c,
+                }
+            };
+            for w in like {
+                preds.push(nsql_catalog::find::like_contains_ci(self.dialect, &expr, w));
+            }
+        }
         Some(distinct_values_sql(
             &nsql_io::paging::derivable(self.dialect, &src),
             name,
@@ -4722,25 +4812,11 @@ impl Grid {
         if ci >= rs.columns().len() || self.row_h <= 0 {
             return;
         }
-        // ★ D-256(T-284 1단계 · 10-07): 값 목록 = 가져온 행 **전부**(상한 없음 · 팝업은 보이는 행만 그린다 = 길이와 그리기 비용 무관) ·
-        //   "더 있음" = 서버에 아직 안 가져온 행이 있다(부분 결과). 남은 단계 = DistinctIndex(문자열 복사 0 · 시간 예산) · [서버에서 값 읽기].
-        // ★ 값 목록 범위(사용자 10-06): 기본 = **다른 열**의 필터(AND)를 통과한 행의 값만 — 1번 열을 고르고 나면 2번 열 목록은
-        //   그 안에서 고를 수 있는 값만 보인다(엑셀 자동 필터와 같다). 자기 열의 필터는 빼야 이미 고른 값도 체크된 채 보인다.
-        //   OR 결합이면 "다른 필터 통과"가 뜻이 없어 전체.
-        let others: Vec<&Predicate> = self
-            .filters
-            .iter()
-            .filter(|p| p.col != ci && p.col < rs.columns().len())
-            .collect();
-        let cascade = self.values_scope_others && !self.filter_or && !others.is_empty();
-        let values = distinct_capped(
-            (0..rs.len())
-                .filter(|&r| !cascade || others.iter().all(|p| p.pass_value(rs.cell(r, p.col))))
-                .map(|r| rs.cell(r, ci))
-                .filter(|v| !matches!(v, Value::Null))
-                .map(|v| cell_text(v, "")),
-            usize::MAX - 1,
-        );
+        let t_open = std::time::Instant::now();
+        // ★ D-256(T-284 · 10-07): 값 목록 = 가져온 행 **전부**(상한 없음 · 팝업은 보이는 행만 그린다 = 길이와 그리기 비용 무관) ·
+        //   "더 있음" = 서버에 아직 안 가져온 행이 있다(부분 결과).
+        // ★ 나눠 만들기(T-284 · 12-29 · 103 §3-1): 빈 목록으로 열고 [`Self::vpick_feed`]가 시간 예산만큼 채운다 — 예산 안에 다
+        //   읽히면(보통) 여는 순간 완성이고, 큰 결과는 틱마다 이어 만든다(머리 "계산 중 n/N" · 종전 = 100만 행에서 0.1~0.7초 멈춤).
         let more = self.more;
         let chosen: Vec<String> = self
             .filters
@@ -4774,7 +4850,7 @@ impl Grid {
         self.vpick.open(
             ci,
             anchor,
-            values,
+            Vec::new(),
             more,
             &chosen,
             host,
@@ -4782,6 +4858,9 @@ impl Grid {
             self.row_h,
             self.filter_popup_rows,
         );
+        self.vpick_build = Some((ci, 0));
+        self.vpick_feed();
+        self.vpick.set_open_us(t_open.elapsed().as_micros());
     }
 
     /// 값 목록 팝업의 결과 — 열 `col`의 값 필터를 `values`로(하나 = `=` · 여럿 = IN · 비면 그 열 필터 제거).
@@ -5124,6 +5203,8 @@ impl Grid {
 
     pub(crate) fn set_result(&mut self, rs: ResultSet) {
         self.auto_fetch_all = false;
+        // 행 번호가 새 결과의 것이 아니다 — 값 목록 이어 만들기를 버린다(T-284).
+        self.vpick_build = None;
         self.cond
             .set_columns(rs.columns.iter().map(|c| c.name.clone()).collect());
         self.cond.set_dialect(self.dialect);
@@ -7380,7 +7461,9 @@ impl Grid {
         let c = self.poll_text();
         let d = self.vpick.tick(now_ms);
         let e = self.cond_on && self.cond.tick(now_ms);
-        a || b || c || d || e
+        // 값 목록 이어 만들기(T-284) — 만드는 중일 때만 일한다.
+        let f = self.vpick_feed();
+        a || b || c || d || e || f
     }
 
     pub(crate) fn bars_visible(&self) -> bool {
@@ -10370,6 +10453,60 @@ mod tests {
         assert_eq!(g.rows(), 4);
     }
 
+    /// T-284: 값 목록은 시간 예산만큼씩 나눠 만든다 — 예산을 넘으면 그때까지의 값으로 열리고(머리 "계산 중") 틱마다 이어 만들며,
+    /// 그동안 [확인]은 듣지 않는다(부분 목록의 전부 체크는 전부가 아니다) · 다 만들면 종전과 같다.
+    #[test]
+    fn value_pick_builds_in_budgeted_steps() {
+        let mut g = grid_with(&[100]);
+        let rs = ResultSet {
+            columns: vec![Column {
+                name: "c".into(),
+                type_name: String::new(),
+            }],
+            rows: (0..2000)
+                .map(|i| vec![Value::Str(format!("v{i}"))])
+                .collect(),
+        };
+        g.set_result(rs);
+        g.row_h = 20;
+        // 예산 0 = 한 번에 한 묶음(512행)만.
+        g.set_filter_values_budget_ms(0);
+        g.open_value_pick(0);
+        assert!(g.vpick_building());
+        let d = g.value_pick_mut().dump();
+        let head = d.lines().next().unwrap_or_default();
+        assert!(
+            head.contains("visible=512/512") && head.contains("built=512/2000"),
+            "{head}"
+        );
+        g.value_pick_apply();
+        assert!(g.value_pick_open(), "만드는 중엔 확인을 듣지 않는다");
+        let mut steps = 0;
+        while g.vpick_building() {
+            assert!(g.tick(0), "만드는 동안은 다시 그린다");
+            steps += 1;
+            assert!(steps < 10);
+        }
+        assert_eq!(steps, 3);
+        let d = g.value_pick_mut().dump();
+        let head = d.lines().next().unwrap_or_default();
+        assert!(
+            head.contains("visible=2000/2000") && head.contains("built=done"),
+            "{head}"
+        );
+        g.value_pick_apply();
+        assert!(!g.value_pick_open() && !g.vpick_building());
+        assert!(g.filters.is_empty(), "전부 체크 = 필터 없음");
+        // 다시 열어 하나를 끄면 나머지 1999개의 목록.
+        g.open_value_pick(0);
+        while g.vpick_building() {
+            g.tick(0);
+        }
+        g.value_pick_mut().toggle(0);
+        g.value_pick_apply();
+        assert_eq!(g.rows(), 1999);
+    }
+
     /// T-181 값 고르기 — 고유값은 받은 행 순서 · NULL 제외 · 상한+1 · 토글 = 넣기(`=` → 목록) / 빼기(마지막 = 술어 제거).
     #[test]
     fn filter_pick_toggles_values() {
@@ -10835,6 +10972,98 @@ mod tests {
         g.distinct_done(0, Err("boom".into()));
         assert!(g.value_pick_mut().dump().contains("src=local"));
         assert_eq!(g.take_error().as_deref(), Some("boom"));
+    }
+
+    /// T-284 검색어 서버 전달(103 §3-3): 서버 목록이 상한에서 잘렸을 때 검색어를 치고 안내 줄을 누르면 그 낱말들이 `LIKE`로
+    /// 실린 질의 한 번 · 받은 목록은 그 검색어로 좁혀 읽은 것으로 기억(같은 검색어 = 다시 누를 것 없음 · 다른 검색어/지움 =
+    /// 다시 누를 수 있음) · 실패 = 직전 목록과 출처 그대로 · 서버로 보낼 수 없는 검색어 = 로컬 전용.
+    #[test]
+    fn value_pick_search_is_pushed_to_server_on_click() {
+        let mut g = grid_with(&[3, 1, 3]);
+        g.set_source_sql("SELECT a FROM t");
+        g.set_more(true);
+        g.set_filter_server_values_max(2);
+        let rs = |vals: &[&str]| ResultSet {
+            columns: vec![nsql_core::Column {
+                name: "a".into(),
+                type_name: "VARCHAR".into(),
+            }],
+            rows: vals
+                .iter()
+                .map(|v| vec![Value::Str((*v).to_string())])
+                .collect(),
+        };
+        let head = |g: &mut Grid| {
+            g.value_pick_mut()
+                .dump()
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        };
+        g.open_value_pick(0);
+        assert!(
+            head(&mut g).contains("act=all"),
+            "가져온 행 기준 = 전체 읽기"
+        );
+        assert!(g.value_pick_read_server());
+        let (_, sql, _) = g.take_distinct_run().expect("요청");
+        assert!(!sql.contains("LIKE"), "{sql}");
+        g.distinct_done(0, Ok((rs(&["ab", "cd"]), true)));
+        let h = head(&mut g);
+        assert!(h.contains("src=capped:2") && h.contains("act=none"), "{h}");
+        // 검색어를 치면 누를 수 있다 → 낱말마다 LIKE(이스케이프 포함).
+        g.value_pick_mut().set_search("P5 x%");
+        assert!(head(&mut g).contains("act=search"));
+        assert!(g.value_pick_read_server());
+        let (_, sql, _) = g.take_distinct_run().expect("요청");
+        assert!(
+            sql.contains("UPPER(q.\"c0\") LIKE UPPER('%p5%') ESCAPE")
+                && sql.contains("LIKE UPPER('%x\\%%') ESCAPE"),
+            "{sql}"
+        );
+        assert!(
+            !g.value_pick_read_server(),
+            "읽는 중에는 다시 보내지 않는다"
+        );
+        g.distinct_done(0, Ok((rs(&["p5 x%1", "P5 x%2"]), true)));
+        let h = head(&mut g);
+        assert!(
+            h.contains("src=capped:2")
+                && h.contains("like=p5+x%")
+                && h.contains("act=none")
+                && h.contains("visible=2/2"),
+            "{h}"
+        );
+        // 다른 검색어 = 다시 · 지우면 전체 읽기.
+        g.value_pick_mut().set_search("zz");
+        assert!(head(&mut g).contains("act=search"));
+        g.value_pick_mut().set_search("");
+        assert!(head(&mut g).contains("act=all"));
+        // 서버로 보낼 수 없는 검색어(구조 질의 · 한글) = 로컬 전용.
+        g.value_pick_mut().set_search("a | b");
+        assert!(head(&mut g).contains("act=none"));
+        g.value_pick_mut().set_search("가");
+        assert!(head(&mut g).contains("act=none"));
+        // 실패 = 직전 목록 · 출처 그대로.
+        g.value_pick_mut().set_search("zz");
+        assert!(g.value_pick_read_server());
+        let _ = g.take_distinct_run();
+        g.distinct_done(0, Err("boom".into()));
+        let h = head(&mut g);
+        assert!(
+            h.contains("src=capped:2") && h.contains("like=p5+x%"),
+            "{h}"
+        );
+        assert_eq!(g.take_error().as_deref(), Some("boom"));
+        // 잘리지 않은 전체 목록 = 로컬 검색이 정답(누를 것 없음) · 잘리지 않은 좁힌 목록은 더 좁히는 검색어까지.
+        g.value_pick_mut().set_search("");
+        assert!(g.value_pick_read_server());
+        let _ = g.take_distinct_run();
+        g.distinct_done(0, Ok((rs(&["ab", "cd"]), false)));
+        g.value_pick_mut().set_search("a");
+        let h = head(&mut g);
+        assert!(h.contains("src=server") && h.contains("act=none"), "{h}");
     }
 
     /// 묻기 카드(T-285 · `grid.filter_server = ask`): 부분 결과에 필터를 걸면 카드 요청이 한 번 · [서버에서 조회] = 승격 SQL이
