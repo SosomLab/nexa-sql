@@ -1306,6 +1306,9 @@ pub(crate) struct Explorer {
     /// 연결의 DB(서비스)·계정(묶음 모드 루트 행 라벨).
     conn_db: String,
     conn_user: String,
+    /// ★ 이 메타 저장소에 읽어 넣은 계정들(T-264 S1 · `계정\u{1f}역할` 소문자 · 접속하면 그 계정 하나 · 자격 재결합마다 더함).
+    /// 둘 이상이면 저장소가 누구의 눈으로 본 것인지 말할 수 없다 → 수집 계정 없음([`Self::collector`]).
+    meta_users: Vec<String>,
     /// ★ 서버 정보(101 · 접속 직후 1회 · 헤더 `호스트:포트 (SQL Server 버전 - 로그인)`).
     server_info: nsql_catalog::ServerInfo,
     /// ★ 이 연결 세션의 **현재 DB**(101 §3 · 접속 직후 `DB_NAME()` · `USE` 뒤 호스트가 `set_current_db`) — DB 노드 "(현재)" · 메타 기준.
@@ -2792,6 +2795,15 @@ fn search_hits(
     out
 }
 
+/// 메타 저장소를 읽은 계정의 열쇠(T-264 S1): 계정 + 역할(같은 이름이라도 SYSDBA 와 일반 접속은 보이는 것이 다르다) · 소문자.
+fn meta_user_key(spec: &ConnectSpec) -> String {
+    format!(
+        "{}\u{1f}{}",
+        spec.user.as_deref().unwrap_or_default().to_lowercase(),
+        spec.role.as_deref().unwrap_or_default().to_lowercase()
+    )
+}
+
 /// 보관한 DB 하나(T-275 D3): 소문자 DB 이름 · 정규화한 저장소 · 그 DB 에서의 현재 스키마.
 struct ParkedDb {
     db: String,
@@ -3221,6 +3233,7 @@ impl Explorer {
             ssms: true,
             show_system_dbs: true,
             conn_user: String::new(),
+            meta_users: Vec::new(),
             private_tabs: Vec::new(),
             tab_count: 0,
             filter_keep: None,
@@ -4281,6 +4294,9 @@ impl Explorer {
         self.profile_name = profile_name.to_string();
         self.conn_db = spec.database.clone().unwrap_or_default();
         self.conn_user = spec.user.clone().unwrap_or_default();
+        // 새 접속 = 저장소를 비우고 이 계정이 처음부터 읽는다 · 실패한 재결합의 표식을 물려받지 않는다(T-264 S1).
+        self.meta_users = vec![meta_user_key(spec)];
+        self.rebinding = false;
         self.server_info = nsql_catalog::ServerInfo::default();
         self.current_db = None;
         self.endpoint = match (&spec.host, spec.port) {
@@ -5173,6 +5189,8 @@ impl Explorer {
                             self.toggle(0);
                         }
                         Err(e) => {
+                            // 재결합이 실패했다 — 표식을 내린다(남으면 다음 정상 접속의 응답이 "자격만 바뀜"으로 빠져 루트가 멈춘다).
+                            self.rebinding = false;
                             self.set_err(0, e);
                         }
                     }
@@ -8302,6 +8320,14 @@ impl Explorer {
         self.conn_user.clone()
     }
 
+    /// ★ 수집 계정(T-264 S1 · 96 §6): 이 저장소를 **한 계정만** 읽었으면 그 계정(= 지금 메타 세션의 계정) · 자격 재결합으로
+    /// 둘 이상이 읽어 넣었으면 None(누구의 눈인지 말할 수 없다 → 다른 스키마의 객체는 누구에게도 "확인됨"이 아니다).
+    /// 종전 = 칸을 처음 만든 연결의 계정(칸 열쇠) — 재결합 뒤에도 옛 계정으로 남아, 그 계정이 돌아오면 다른 계정이 읽은 객체가
+    /// 자기가 읽은 것으로 판정됐다.
+    pub(crate) fn collector(&self) -> Option<String> {
+        (self.meta_users.len() == 1 && !self.conn_user.is_empty()).then(|| self.conn_user.clone())
+    }
+
     /// ★ 자격만 바꾸는 재접속(docs/54 §10): 메타 세션을 지금 붙어 있는 다른 연결의 자격으로 다시 연다 — 트리·메타 저장소는 그대로.
     /// 진행 중이던 요청은 세대가 바뀌어 버려지므로 읽는 중이던 노드는 `Idle`로(다시 펼치면 읽는다).
     pub(crate) fn rebind(&mut self, spec: &ConnectSpec) {
@@ -8321,6 +8347,10 @@ impl Explorer {
         self.last_used = Instant::now();
         self.conn_desc = spec.redacted();
         self.conn_user = spec.user.clone().unwrap_or_default();
+        let who = meta_user_key(spec);
+        if !self.meta_users.contains(&who) {
+            self.meta_users.push(who);
+        }
         for n in &mut self.nodes {
             if n.state == LoadState::Loading {
                 n.state = LoadState::Idle;
@@ -12576,6 +12606,19 @@ mod refresh_tests {
         assert_eq!(cached(&ex), ["A_NEW"]);
     }
 
+    /// T-264 S1: 재결합이 실패해도 표식이 남지 않는다(남으면 다음 접속 응답이 루트를 펼치지 않고 빠진다).
+    #[test]
+    fn failed_rebind_does_not_leave_its_mark() {
+        let (mut ex, tx) = mssql_sample();
+        ex.rebinding = true;
+        let _ = tx.send(Resp::Opened {
+            gen: ex.gen,
+            r: Err("login failed".into()),
+        });
+        ex.drain();
+        assert!(!ex.rebinding);
+    }
+
     fn dbo_cov(ex: &Explorer, kind: ObjectKind) -> Option<nsql_run::meta::Coverage> {
         let dbo = ex.meta.names.find("dbo")?;
         Some(ex.meta.snapshot().coverage(dbo, kind))
@@ -12785,7 +12828,7 @@ mod refresh_tests {
             })
             .count();
         assert_eq!(
-            n, 148,
+            n, 149,
             "Explorer 필드 수가 바뀌었다 — remap_refs 를 검토하고 수를 고친다"
         );
     }

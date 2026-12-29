@@ -1883,11 +1883,8 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
     /// ★ 그 칸의 **수집 계정**(메타 세션의 사용자 · 96 §6): 이름 풀이의 접근성 판정 — 세션 계정과 같을 때만 다른 스키마의 객체가 보인다.
     pub(crate) fn meta_account(&self, spec: Option<&ConnectSpec>) -> Option<String> {
         let i = self.meta_pane(spec);
-        self.panes
-            .get(i)
-            .and_then(|p| p.key.as_ref())
-            .and_then(|k| k.user.clone())
-            .filter(|u| !u.is_empty())
+        // ★ 칸 열쇠(처음 만든 연결)의 계정이 아니라 **실제로 읽은 계정**(T-264 S1 · [`Explorer::collector`]).
+        self.panes.get(i).and_then(|p| p.ex.collector())
     }
 
     /// 자동 완성이 읽는 메타 스냅샷(docs/76): `spec`의 칸이 있으면 그 칸 · 없으면 보이는 칸.
@@ -3044,6 +3041,35 @@ mod tests {
             "인덱싱 · 검색 진행 중의 0 은 확정이 아니다"
         );
         assert!(!group_folded(true, true, false, 1), "일치가 있으면 펴짐");
+    }
+
+    /// T-264 S1: 수집 계정 = 실제로 메타를 읽은 계정. 자격 재결합(읽던 계정이 끊겨 남은 계정으로 다시 엶) 뒤에는 저장소에
+    /// 두 계정이 읽은 것이 섞이므로 수집 계정이 없다 — 종전엔 칸 열쇠의 계정으로 남아, 그 계정이 돌아오면 다른 계정이 읽은
+    /// 객체가 자기 것으로 판정됐다. 오프라인 칸에 다른 계정이 붙으면 처음부터 다시 읽으므로 그 계정이다.
+    #[test]
+    fn meta_account_follows_the_account_that_actually_read() {
+        let mut set = ExplorerSet::new(Arc::new(|| {}), true);
+        set.set_share_catalog(true);
+        let (a, b) = (spec("s1", "D1", "a"), spec("s1", "D1", "b"));
+        set.connect(&a, "p", false, false);
+        set.connect(&b, "p", false, false);
+        let Some(i) = set.find(&b) else {
+            panic!("칸이 없다");
+        };
+        assert_eq!(set.meta_account(Some(&b)).as_deref(), Some("a"));
+        set.sync_refs(std::slice::from_ref(&b));
+        assert_eq!(set.panes[i].ex.bound_user(), "b", "남은 계정으로 재결합");
+        assert_eq!(set.meta_account(Some(&b)), None, "두 계정이 읽은 저장소");
+        set.connect(&a, "p", false, false);
+        assert_eq!(
+            set.meta_account(Some(&a)),
+            None,
+            "돌아온 계정에게 다른 계정이 읽은 것이 자기 것으로 보인다"
+        );
+        set.set_keep_offline(true);
+        set.sync_refs(&[]);
+        set.connect(&b, "p", false, false);
+        assert_eq!(set.meta_account(Some(&b)).as_deref(), Some("b"));
     }
 
     #[test]
