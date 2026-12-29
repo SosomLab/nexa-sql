@@ -3216,6 +3216,16 @@ impl Explorer {
         self.tombs = 0;
         self.selected = None;
         self.hover = None;
+        // 옛 트리의 인덱스를 든 나머지 보유처(새 노드를 가리키지 않게).
+        self.caret = None;
+        self.last_click = None;
+        self.drag = None;
+        self.filter_keep = None;
+        self.filter_expanded.clear();
+        self.rows_cache.clear();
+        self.loading_since.clear();
+        self.menu_target = None;
+        self.hover_fade.jump(None);
         self.scroll = 0;
     }
 
@@ -4033,6 +4043,13 @@ impl Explorer {
                 n.state = LoadState::Idle;
             }
         }
+        // 옛 세대의 답은 버려진다 — 그 답을 기다리던 표식을 걷는다.
+        self.soft.clear();
+        self.soft_again.clear();
+        self.soft_redo.clear();
+        self.completing = None;
+        self.complete_q.clear();
+        self.loading_since.clear();
     }
 
     /// 유휴 회수 — 한동안 메타 요청이 없었으면 메타 세션만 닫는다(트리·세대 유지 · 다음 요청 때 자동 재개).
@@ -4936,6 +4953,8 @@ impl Explorer {
                         continue;
                     }
                     self.node_reqs = self.node_reqs.saturating_sub(1);
+                    // 답이 왔다 = 기다림 끝(타임아웃 설정과 무관 · 남으면 압축이 영영 안 된다).
+                    self.loading_since.remove(&node);
                     match r {
                         // ★ SSMS 골격(101): 루트의 스키마 목록 = 메타(완성·인덱스)만 · 보안 ▸ 스키마 묶음 = 잎 목록.
                         Ok(list) if self.ssms_mode() => {
@@ -5022,6 +5041,8 @@ impl Explorer {
                         continue;
                     }
                     self.node_reqs = self.node_reqs.saturating_sub(1);
+                    // 답이 왔다 = 기다림 끝(타임아웃 설정과 무관 · 남으면 압축이 영영 안 된다).
+                    self.loading_since.remove(&node);
                     match r {
                         Ok(list) => {
                             // 완성(`USE` 뒤 · 10-01 ⑩)용 버킷 — 스키마 "" · 종류 Database.
@@ -5306,6 +5327,8 @@ impl Explorer {
                         continue;
                     }
                     self.node_reqs = self.node_reqs.saturating_sub(1);
+                    // 답이 왔다 = 기다림 끝(타임아웃 설정과 무관 · 남으면 압축이 영영 안 된다).
+                    self.loading_since.remove(&node);
                     let was_completing = self.completing == Some(node);
                     if was_completing {
                         self.completing = None;
@@ -5431,6 +5454,8 @@ impl Explorer {
                         continue;
                     }
                     self.node_reqs = self.node_reqs.saturating_sub(1);
+                    // 답이 왔다 = 기다림 끝(타임아웃 설정과 무관 · 남으면 압축이 영영 안 된다).
+                    self.loading_since.remove(&node);
                     match r {
                         Ok(list) => {
                             // 컬럼 폴더의 주인(관계)만 메타에(83 §1 — 인덱스 컬럼은 `SubItems` 길).
@@ -5474,6 +5499,8 @@ impl Explorer {
                         continue;
                     }
                     self.node_reqs = self.node_reqs.saturating_sub(1);
+                    // 답이 왔다 = 기다림 끝(타임아웃 설정과 무관 · 남으면 압축이 영영 안 된다).
+                    self.loading_since.remove(&node);
                     // ★ 테이블의 Indexes 하위 폴더 = 그 스키마의 인덱스 용량을 한 번(이미 있으면 생략 · 사용자 09-30).
                     if let (true, NodeKind::Sub { owner, sub }) = (self.sizes_on, &self.full(node))
                     {
@@ -8009,6 +8036,10 @@ impl Explorer {
         self.soft_again.clear();
         self.size_want.clear();
         self.soft_redo.clear();
+        // 옛 세대의 폴더 완성은 답이 버려진다 — 대기를 비워야 새 세대에서 다시 돈다.
+        self.completing = None;
+        self.complete_q.clear();
+        self.loading_since.clear();
         self.source_abandon();
         let _ = self.tx.send(Req::Open {
             gen: self.gen,
@@ -11951,6 +11982,86 @@ mod refresh_tests {
         ex.selected = Some(ex.nodes[tables].children[0]);
         ex.menu_chosen("drop");
         assert_eq!(drops(&mut ex), vec!["A".to_string()]);
+    }
+
+    /// T-184 S3 K3: 압축을 막는 묵은 표식이 남지 않는다 — ⓐ 타임아웃을 꺼도(`explorer.timeout = 0`) 응답이 오면 그 노드의
+    /// `loading_since` 를 걷는다 ⓑ 재결합은 폴더 완성 대기를 비운다 ⓒ 오프라인 전환은 조용한 다시 읽기 표식을 비운다
+    /// ⓓ 트리를 새로 만들면 옛 인덱스를 든 보유처가 전부 빈다.
+    #[test]
+    fn stale_marks_do_not_outlive_their_requests() {
+        // ⓐ
+        let (mut ex, _schema, tables) = sample();
+        let (tx, rx) = mpsc::channel::<Resp>();
+        ex.rx = rx;
+        ex.load_timeout_ms = 0;
+        ex.nodes[tables].state = LoadState::Loading;
+        ex.loading_since.insert(tables, 0);
+        ex.node_reqs = 1;
+        let _ = tx.send(Resp::Objects {
+            gen: ex.gen,
+            node: tables,
+            r: Ok(vec![]),
+        });
+        ex.drain();
+        ex.tick(1);
+        assert!(
+            ex.loading_since.is_empty(),
+            "ⓐ 응답 뒤 loading_since 가 남았다"
+        );
+        assert_eq!(ex.node_reqs, 0);
+        // ⓑ — 요청은 받는 쪽 없는 통로로(실제 접속 없음).
+        let (mut ex, _schema, tables) = sample();
+        let (dtx, _drx) = mpsc::channel::<Req>();
+        ex.tx = dtx.clone();
+        ex.tx_bg = dtx;
+        ex.completing = Some(tables);
+        ex.complete_q.push_back(tables);
+        let spec = ConnectSpec::parse("sqlite:nsql-none.sqlite").unwrap();
+        ex.rebind(&spec);
+        assert!(
+            ex.completing.is_none() && ex.complete_q.is_empty(),
+            "ⓑ 재결합 뒤 폴더 완성 대기"
+        );
+        // ⓒ
+        let (mut ex, _schema, tables) = sample();
+        ex.soft.insert(tables);
+        ex.soft_again.insert(tables);
+        ex.soft_redo.insert(tables);
+        ex.go_offline();
+        assert!(
+            ex.soft.is_empty() && ex.soft_again.is_empty() && ex.soft_redo.is_empty(),
+            "ⓒ 오프라인 뒤 조용한 다시 읽기 표식"
+        );
+        // ⓓ
+        let (mut ex, _schema, tables) = sample();
+        ex.set_children(tables, vec![node(obj("A"), 3), node(obj("B"), 3)]);
+        let b = ex.nodes[tables].children[1];
+        ex.caret = Some(b);
+        ex.last_click = Some((b, Instant::now()));
+        ex.drag = Some(TreeDrag {
+            node: b,
+            press: Point { x: 0, y: 0 },
+            cur: Point { x: 0, y: 0 },
+            active: false,
+        });
+        ex.filter_keep = Some(HashSet::from([b]));
+        ex.filter_expanded.insert(b);
+        ex.rows_cache = vec![(Some(b), tables)];
+        ex.loading_since.insert(b, 0);
+        ex.menu_target = Some("x".into());
+        ex.reset_tree();
+        assert!(
+            ex.caret.is_none()
+                && ex.last_click.is_none()
+                && ex.drag.is_none()
+                && ex.filter_keep.is_none()
+                && ex.filter_expanded.is_empty()
+                && ex.rows_cache.is_empty()
+                && ex.loading_since.is_empty()
+                && ex.menu_target.is_none(),
+            "ⓓ 새 트리에 옛 인덱스가 남았다"
+        );
+        assert_eq!(ex.dangling_refs(), 0);
     }
 
     /// ★ 필드 수 가드(T-184 S3): `Explorer` 에 필드를 더하면 이 시험이 깨진다 — 새 필드가 **노드 인덱스**를 들면 `remap_refs` 에
