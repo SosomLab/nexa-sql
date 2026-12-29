@@ -5150,6 +5150,29 @@ pub const REGISTRY: &[Entry] = &[
         kind: SettingKind::Int { min: 2, max: 600 },
         default: "15",
     },
+    // ★ 주 창 최소 크기(T-590 · D-611 ⑧ · 논리 px · 다음 실행부터): 이보다 좁히면 상태줄 칸이 빠지기 시작한다.
+    Entry {
+        key: "window.min_width",
+        cat: Msg::CatWindow,
+        label: nsql_i18n::area::SetWindowMsg::LblWindowMinWidth.msg(),
+        desc: nsql_i18n::area::SetWindowMsg::DescWindowMinWidth.msg(),
+        kind: SettingKind::Int {
+            min: 320,
+            max: 3000,
+        },
+        default: "720",
+    },
+    Entry {
+        key: "window.min_height",
+        cat: Msg::CatWindow,
+        label: nsql_i18n::area::SetWindowMsg::LblWindowMinHeight.msg(),
+        desc: nsql_i18n::area::SetWindowMsg::DescWindowMinHeight.msg(),
+        kind: SettingKind::Int {
+            min: 240,
+            max: 2000,
+        },
+        default: "400",
+    },
     // 창 크기 기억(사용자 09-17 · 숨김 · "w,h" 논리 px · 닫힐 때 앱이 쓴다).
     Entry {
         key: "window.main_size",

@@ -251,7 +251,9 @@ impl App {
         let left_text = self.status_left_text();
         let segs = self.status_segments(env);
         // 자체 시험 `statusbar.dump:<파일>`(11-22): 이번 프레임의 오른쪽 세그먼트를 `id<탭>글` 한 줄씩(요청이 있을 때만 · 평소 비용 0).
-        if let Some(path) = self.status_segs_dump.take() {
+        //   뒤에 배치 결과(T-590): `#win_w` · `#win_h`(창 크기 · 논리 px) · `#need_w`(칩 + 칸 전부가 겹치지 않는 최소 폭) · `#dropped`(자리가 없어
+        //   뺀 칸 수) · `#overlap`(칩 자리를 침범한 칸 수 = 늘 0이어야 한다) · `#left`(실제로 그린 왼쪽 안내 = 말줄임 뒤).
+        let dump = self.status_segs_dump.take().map(|path| {
             let body: String = segs
                 .iter()
                 .map(|(id, (text, _))| {
@@ -261,9 +263,26 @@ impl App {
                     )
                 })
                 .collect();
+            (path, body)
+        });
+        let laid = self.paint_statusbar(gfx, env, &left_text, segs);
+        if let Some((path, mut body)) = dump {
+            let lg = |v: i32| (f64::from(v) / f64::from(env.s)).round() as i32;
+            let overlap = self
+                .status_seg_rects
+                .iter()
+                .filter(|(_, r)| r.x < laid.min_x)
+                .count();
+            body.push_str(&format!(
+                "#win_w\t{}\n#win_h\t{}\n#need_w\t{}\n#dropped\t{}\n#overlap\t{overlap}\n#left\t{}\n",
+                lg(env.wi),
+                lg(env.hi),
+                lg(laid.need),
+                laid.dropped,
+                laid.left
+            ));
             let _ = std::fs::write(path, body);
         }
-        self.paint_statusbar(gfx, env, &left_text, segs);
     }
 
     /// 크롬 틀 — 창 바탕 · 편집기 탭 · 패널 바 · 툴바 도크 · 메뉴바 바탕 · 상태줄 바탕(T-248 잔여 세분화 · 본문 그대로).
@@ -576,7 +595,7 @@ impl App {
         env: &PaintEnv,
         left_text: &str,
         segs: Vec<(&'static str, (String, bool))>,
-    ) {
+    ) -> StatusLaid {
         let PaintEnv {
             s,
             wi,
@@ -610,6 +629,15 @@ impl App {
         self.status_seg_rects.clear();
         self.status_bar_rect = Rect::new(0, sy, wi, px(24.0, s));
         let star_w = dc.text_width("*");
+        // ★ 좁은 창(T-590 · D-611 ⑧): 칸은 맨 앞 칩 자리를 침범하지 않는다 — 자리가 모자라면 **왼쪽 칸부터** 뺀다(맨 오른쪽 우선 ·
+        //   nexa-ctl `StatusBar`와 같은 규칙). 종전 = 창 왼쪽 밖까지 그려 칩 · 안내와 겹쳤다(12-28 실기 폭 550).
+        let env_chip = self.status_env_chip(&th);
+        let chip_w = env_chip.map_or(0, |(label, _)| {
+            dc.text_width(label) + px(12.0, s) + px(6.0, s)
+        });
+        let min_x = px(8.0, s) + chip_w;
+        let mut need = min_x + px(8.0, s);
+        let mut dropped = 0usize;
         for (id, (text, is_syntax)) in segs.iter().rev() {
             // 자동 저장 항목은 `*` 자리를 늘 확보(글이 없으면 그만큼 오른쪽에 붙여 그린다).
             let reserve = if *id == "autosave" && !autosave_dirty {
@@ -618,6 +646,11 @@ impl App {
                 0
             };
             let tw = dc.text_width(text) + reserve;
+            need += tw + gap;
+            if xr - tw - gap < min_x {
+                dropped += 1;
+                continue;
+            }
             xr -= tw;
             let r = Rect::new(xr - gap / 2, sy, tw + gap, px(24.0, s));
             self.status_seg_rects.push((*id, r));
@@ -681,7 +714,6 @@ impl App {
         let left_w = (xr - px(8.0, s) - px(4.0, s)).max(0);
         // 서버 유형 칩(상태줄 맨 앞 · 3자리 약어 · 운영 = 위험색 · 테스트 = 경고색 · 개발 = 강조색 · 없음 = 흐림) — 지금 탭의
         //   세션이 붙어 있을 때만. 설정 `statusbar.env_badge`(사용자 10-08) = 켬이면 **유형과 무관하게 늘** · 끔이면 늘 숨김
-        let env_chip = self.status_env_chip(&th);
         let mut lx = px(8.0, s);
         if let Some((label, color)) = env_chip {
             let cw = dc.text_width(label) + px(12.0, s);
@@ -696,13 +728,26 @@ impl App {
             }
             lx += cw + px(6.0, s);
         }
+        // 왼쪽 안내는 남은 폭에 맞춰 끝을 줄인다(종전 = 잘라내기만 해서 글이 중간에서 끊겨 보였다 · T-590). 말줄임표도 못 들어가면 비운다.
+        let avail = px(8.0, s) + left_w - lx;
+        let left = if avail < dc.text_width("…") {
+            String::new()
+        } else {
+            crate::ext_panel::ellipsize_end(&mut dc, left_text, avail)
+        };
         dc.text(
             lx,
             ty,
             Rect::new(0, sy, px(8.0, s) + left_w, px(24.0, s)),
-            left_text,
+            &left,
             th.text_dim,
         );
+        StatusLaid {
+            left,
+            need,
+            dropped,
+            min_x,
+        }
     }
 
     /// `paint`의 세그먼트 — 편집기(고정폭 · 뷰 탭 · 객체 상세 본문)(221차 T-248 ④ 분해 · 본문 그대로 · 공통 값 = [`PaintEnv`]).
@@ -1219,6 +1264,18 @@ impl App {
             _ => "alt_shift",
         }
     }
+}
+
+/// 상태줄 배치 결과(`App::paint_statusbar` · 자체 시험 덤프 `statusbar.dump`가 쓴다 · T-590).
+struct StatusLaid {
+    /// 실제로 그린 왼쪽 안내(말줄임 뒤).
+    left: String,
+    /// 칩 + 칸 전부가 겹치지 않고 들어가는 최소 폭(물리 px).
+    need: i32,
+    /// 자리가 없어 뺀 칸 수.
+    dropped: usize,
+    /// 칸이 넘어오면 안 되는 왼쪽 경계(칩 끝 · 물리 px).
+    min_x: i32,
 }
 
 #[cfg(test)]

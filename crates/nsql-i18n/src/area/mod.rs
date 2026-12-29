@@ -24,6 +24,7 @@ mod set_ext;
 mod set_mssql;
 mod set_pg;
 mod set_project;
+mod set_window;
 mod tbe2;
 pub use ai_approval::AiApprovalMsg;
 pub use ai_attach::AiAttachMsg;
@@ -41,6 +42,7 @@ pub use set_ext::SetExtMsg;
 pub use set_mssql::SetMssqlMsg;
 pub use set_pg::SetPgMsg;
 pub use set_project::SetProjectMsg;
+pub use set_window::SetWindowMsg;
 pub use tbe2::Tbe2Msg;
 
 /// 등록된 영역 전부: (영역 번호, 이름, `[영어, 한국어]` 표). 번호 중복 · 빈 영어 칸은 시험이 잡는다.
@@ -66,6 +68,7 @@ pub const AREAS: &[(u8, &str, &[[&str; 2]])] = &[
         "explorer_filter",
         ExplorerFilterMsg::ROWS,
     ),
+    (SetWindowMsg::AREA, "set_window", SetWindowMsg::ROWS),
     #[cfg(test)]
     (tests::TestMsg::AREA, "test", tests::TestMsg::ROWS),
 ];

@@ -37,6 +37,10 @@ impl ApplicationHandler<Wake> for App {
         //   `resumed` 시점에 비어 있었다 · 09-17) → 위치는 첫 창 이벤트 때 적용(직후 호출은 캐스케이드 배치가 덮는다).
         // ★ 숨긴 채 만들고 → 위치를 정한 뒤 → 보인다: 보이는 창을 다른 배율 모니터로 옮기면 winit(macOS)이 생성 시점 배율
         //   (2x)을 유지해 1x 모니터에서 반 크기로 그려졌다(09-17 ASCII 캡처). 숨긴 창은 보이는 순간 그 모니터 배율을 받는다.
+        let (min_w, min_h) = (
+            self.settings.int("window.min_width") as f64,
+            self.settings.int("window.min_height") as f64,
+        );
         let attrs = icon::with_icon(
             Window::default_attributes()
                 .with_title(if cfg!(debug_assertions) {
@@ -47,14 +51,17 @@ impl ApplicationHandler<Wake> for App {
                 .with_visible(false)
                 .with_theme(theme::window_theme(self.settings.theme_mode()))
                 .with_inner_size({
-                    // 마지막으로 닫힌 크기(`window.main_size` · 사용자 09-17) · 없으면 기본.
+                    // 마지막으로 닫힌 크기(`window.main_size` · 사용자 09-17) · 없으면 기본 · 최소 크기보다 작게는 열지 않는다(T-590).
                     let (w, h) = self
                         .settings
                         .get("window.main_size")
                         .and_then(wingeom::parse_size)
                         .unwrap_or((1375.0, 945.0));
-                    winit::dpi::LogicalSize::new(w, h)
-                }),
+                    winit::dpi::LogicalSize::new(w.max(min_w), h.max(min_h))
+                })
+                // ★ 주 창 최소 크기(T-590 · D-611 ⑧ · 설정 `window.min_width` · `window.min_height` · 다음 실행부터 적용):
+                //   더 좁히면 상태줄 칸이 빠지기 시작하는 폭 · 메뉴 + 도구줄 + 탭 + 상태줄이 보이는 높이.
+                .with_min_inner_size(winit::dpi::LogicalSize::new(min_w, min_h)),
         );
         rmark("resumed", &mut rmarks);
         let Ok(win) = el.create_window(crate::winfocus::attrs_headless(attrs)) else {
