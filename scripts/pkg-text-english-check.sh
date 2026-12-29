@@ -60,6 +60,9 @@ if [ -n "$n" ]; then hit "scripts/third-party-notices.py (THIRD-PARTY-NOTICES �
 if [ "${1:-}" = "--notices" ] && [ -n "${2:-}" ]; then
     m=$(hangul "$2" | head -5)
     if [ -n "$m" ]; then hit "$2 (생성된 고지 전체 — DBMS NOTICE.md 본문 포함)"; printf '%s\n' "$m" | sed 's/^/    /'; else echo "✓ $2"; fi
+    # 배포물 고지에 개발 PC 경로 · 내부 메모가 없어야 한다(T-320 · D-611 ⑤ — 홈 폴더 · 드라이브 경로 · 작업 폴더 이름 · 후속 점검 절).
+    d=$(grep -nE '(^|[^A-Za-z])[A-Za-z]:\\\\|~/|(^|[^:/A-Za-z0-9._-])/(Users|home)/|developer.s machine|dbms-icons/|Follow-up checks' "$2" | head -5)
+    if [ -n "$d" ]; then hit "$2 (개발 PC 경로 · 내부 메모)"; printf '%s\n' "$d" | sed 's/^/    /'; else echo "✓ $2 (개발 PC 경로 0)"; fi
 fi
 if [ "$fail" = 0 ]; then echo "모두 영어 ✓"; else echo "한글이 남은 자리가 있다 — 규칙 docs/33 §5-6"; fi
 exit $fail

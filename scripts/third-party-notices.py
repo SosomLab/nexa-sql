@@ -17,6 +17,24 @@ import sys
 from collections import OrderedDict
 
 
+def for_distribution(body: str) -> str:
+    """저장소 NOTICE.md → 배포물에 싣는 글(T-320 · D-611 ⑤). 저장소 원문은 그대로 두고 여기서만 뺀다:
+    - 머리 인용(첫 `## ` 앞의 `>` 줄) = 작업 폴더 · 내부 결정 메모(개발 PC 경로가 들어 있다)
+    - `## 3.` 절(후속 점검 = 내부 할 일) — 다음 `## ` 앞까지
+    상표 문구(§1) · 출처별 라이선스(§2) · devicon MIT 전문(§2-1 · D-539)은 그대로 남는다."""
+    out, seen_h2, skip = [], False, False
+    for line in body.split("\n"):
+        if line.startswith("## "):
+            seen_h2 = True
+            skip = line.startswith("## 3.")
+        if skip or (not seen_h2 and line.startswith(">")):
+            continue
+        if line == "" and out and out[-1] == "":
+            continue
+        out.append(line)
+    return "\n".join(out).rstrip("\n")
+
+
 def main() -> int:
     # 콘솔 인코딩과 무관하게 UTF-8로 찍는다 — Windows 러너 기본 cp1252가 한글 요약 줄에서 UnicodeEncodeError(v0.1.0 첫 릴리스 실행).
     for stream in (sys.stdout, sys.stderr):
@@ -94,11 +112,11 @@ def main() -> int:
         "    https://github.com/lurcher/unixODBC/blob/master/COPYING",
         "",
     ]
-    # DBMS 로고(내장 PNG) 출처·라이선스·상표 고지 — 저장소의 NOTICE.md를 그대로 싣는다(T-277 · devicon MIT 고지 포함).
+    # DBMS 로고(내장 PNG) 출처·라이선스·상표 고지 — 저장소의 NOTICE.md를 싣는다(T-277 · devicon MIT 고지 포함 · 머리 인용과 §3 후속 점검은 배포물에서 뺀다 = `for_distribution` · D-611 ⑤).
     notice = os.path.join(meta["workspace_root"], "crates", "nexa-sql", "assets", "dbms", "NOTICE.md")
     if os.path.isfile(notice):
         with open(notice, encoding="utf-8") as f:
-            body = f.read().rstrip("\n")
+            body = for_distribution(f.read().rstrip("\n"))
         lines += ["== DBMS logos (crates/nexa-sql/assets/dbms/NOTICE.md) ==", "", body, ""]
     else:
         print(f"경고: DBMS 로고 고지 없음 — {notice}", file=sys.stderr)
