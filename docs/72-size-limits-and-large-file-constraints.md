@@ -57,7 +57,7 @@
 | 결과 자동 페치 행 수 | `grid.max_rows` **200** | 스크롤 끝에서 다음 200 · 전체 조회 = 카드 경로([43 §11](43-fetch-model-and-result-tabs.md)) |
 | 결과 메모리 예산 | `grid.memory_budget_mb` **1,024** | 넘으면 페치를 멈추고 안내(텍스트 캐시는 별도 예산 [43 §6]) |
 | 결과 탭 수 | `grid.result_tabs_max` **8** | 고정 안 한 가장 오래된 탭부터 퇴거 |
-| 결과 필터 값 목록 | `grid.filter_values_max` **500**(값 목록 팝업 · 10-06) · `grid.filter_pick_max` **30**(우클릭 ▸ 값 고르기 ▸) · 팝업 높이 `grid.filter_popup_rows` **12**행(고정 · 넘치면 스크롤) | 받은 행의 distinct 값을 그 수에서 멈추고 "값이 더 있음" 표시(검색 상자로 좁혀 고름) |
+| 결과 필터 값 목록 | 값 목록 팝업 = **상한 없음**(가져온 행 전부 · D-256 · 10-07 — 옛 `grid.filter_values_max` 500 은 숨긴 키 · 효과 없음) · 만들기 한 번의 시간 `grid.filter_values_budget_ms` **30**(1~1000 · 12-29 · 052cc24f) · `grid.filter_pick_max` **30**(우클릭 ▸ 값 고르기 ▸) · 팝업 높이 `grid.filter_popup_rows` **12**행(고정 · 넘치면 스크롤) | 큰 결과는 예산만큼씩 프레임마다 이어 만들고 그동안 "Computing n/N"(창이 멈추지 않는다) · 메모리 = 고유 값 글 한 벌(100만 고유 ≈ +100 MB · 팝업을 닫으면 해제 · [103 §3-0](103-filter-values-and-fetch-under-filter.md)) |
 | 결과 필터 값 목록 — 서버에서 읽기(12-10 · T-284) | `grid.filter_server_values_max` **1,000**(10~100,000) | 부분 결과에서 [서버에서 값 읽기]를 누를 때만 `SELECT DISTINCT … ` 상한 행까지 · 닿으면 `capped:<K>` · "값이 더 있음"(검색어로 좁히기 = 서버 전달은 남음) |
 | 실행 카드 수 | `run.toast_max` **30**(향상 모드 8) | 끝난 카드부터 버림 |
 | CLI 행 수 · 열 폭 | `cli.max_rows` **200** · `cli.max_col_width` **60** | 잘라 표시 |

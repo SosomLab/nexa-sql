@@ -534,3 +534,11 @@
 - **나가는 길** = 확장이 꺼지거나 내려가면 `clear_overlay(owner)` + 그 키 재적용 — 사용자 값으로 즉시 원복("overlay cleared" 로그).
 - **동적 키 승격** = 확장 메타 `settings`로 등재되는 키는 기동 때 아직 레지스트리에 없어 `unknown`에 들어간다 → 등재 직후 `adopt_unknown()`이 값으로 올린다(검증 · 로그 "adopted"). 등재 뒤 메모리로 바꾼 거울 키(`ext.<id>.use`)는 **바로 저장**한다(10-28 결함 B).
 - **금지** = overlay로 파일 값을 바꾸는 우회 · 확장이 레지스트리 밖 키를 쓰는 것 · 사용자 값을 지우는 것.
+
+### 6-54. 12-29 새 키 1(필터 값 목록 만들기의 시간 예산 · T-284 · [103 §3-0](103-filter-values-and-fetch-under-filter.md) · [journal 12-29 §30](journal/2026-12-29.md))
+
+| 키 | 종류 | 기본 | 분류 | 뜻 |
+|---|---|---|---|---|
+| `grid.filter_values_budget_ms` | Int(1~1000) | 30 | GridFilter(`grid.filter_enabled`에 종속) | 열 필터의 값 목록을 만들 때 한 번에 쓰는 최대 시간 — 넘으면 다음 프레임에 이어 만들고 그동안 팝업에 "Computing n/N" |
+
+명명 확인 = 기능 접두 `grid.filter_` · 대상 = `values`(값 목록) · 뜻 = `budget` · 단위 접미 `_ms`(기본 10초 이하 = ms · §6-5) · 문구 = 영역 열거형 `area/grid_filter.rs`(D-581).

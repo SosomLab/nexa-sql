@@ -33,6 +33,17 @@
 
 ## 3. 설계 A — 값 목록 = 데이터 원천 직접 참조(T-284)
 
+### 3-0. 실제 구현(12-29 · 052cc24f) — 원안과의 차이
+
+> 아래 §3-1~§3-2 의 `DistinctIndex`(행 번호만 드는 "문자열 복사 0" 인덱스)는 **만들지 않았다**. 먼저 지금 값을 재고([journal 12-29 §29](journal/2026-12-29.md) — 10만 행 이하는 한두 프레임 · 100만 행에서 여는 멈춤 0.1~0.7초 · 고유 값당 122 B) 재어진 두 문제만 겨눴다([§30](journal/2026-12-29.md)).
+
+- **나눠 만들기**: 팝업은 빈 목록으로 바로 열리고 `Grid::vpick_feed` 가 시간 예산(설정 `grid.filter_values_budget_ms` · 기본 30 · 1~1000)만큼 행을 훑어 `ValuePick::feed` 로 넣는다 → 남으면 틱마다 이어 만든다. 그동안 머리 줄 오른쪽 "Computing n/N"(한국어 "계산 중 n/N") · [확인] 비활성 · 덤프 첫 줄 `built=n/N`(끝나면 `built=done`).
+- **메모리**: 중복 판정 = 해시 → 값 위치 지도 하나(집합 사본 없음) · 소문자 사본은 **없다**(`Matcher::matches_nocopy` = ASCII 값은 할당 없이 대소문자 무시 비교 · 비ASCII 는 그 값만 소문자로 · 정규식 · 구조 질의 · 한글 자모는 종전 길) · 체크 판정 = 필터 값 집합 · 첫 그리기의 글 폭 재기 = 앞 2,000 값 + 그리는 행 · 팝업을 닫으면 목록 해제. 값 글 자체는 여전히 한 벌 든다(원안의 "복사 0"과 다른 점).
+- **이어 온 페이지**: 팝업이 열려 있을 때 뒤에 온 행(append)은 이어 반영된다(종전 = 연 순간의 사본).
+- **잰 값**(Release lite · Windows · 헤드리스 · 3회 최소): 여는 시간 100만 × 전부 다름 542.6 → 30.1 ms · 100만 × 1,000 108.8 → 30.0 ms · 10만 이하는 여는 순간 다 만들어짐 · 100만 고유 메모리 +122 → +102 MB(검색 뒤에도 늘지 않음 · 닫으면 +3 MB) · 다 만들어지기까지 100만 행 0.05~0.4초 · 둘째 글자 검색 18.2 → 10.7 ms. **조금 느려진 것** = 첫 검색 100만 고유 17.5 → 24.1 ms · 10만 고유 1.5 → 3.3 ms(사본 없이 값마다 대소문자를 맞춰 보는 비용).
+- **검색어 서버 전달**: §3-3 끝의 12-29 줄(누를 때만).
+- **남은 것**: 원안의 행 번호 인덱스(필요가 재어지면) · 100만 고유의 첫 검색 24 ms(프레임 16 ms 초과 · 처음 판도 넘었다).
+
 ### 3-1. 자료 구조 — `DistinctIndex`(열마다 · 지연 · 증분)
 
 ```
@@ -63,6 +74,7 @@ struct DistinctIndex {
 - 결과가 부분(`more == true`)이면 팝업 머리에 **"가져온 N행 기준 · 서버에 더 있음"** 한 줄 + 버튼 **[서버에서 값 읽기]**.
 - 누르면 메타 세션이 아니라 **그 탭의 세션**(세션 변수·임시 테이블 의존 · 43 §3-4 규칙)으로 `SELECT DISTINCT q."COL" FROM ( <출처> ) q [WHERE <다른 열 필터 · 조건 바>] ORDER BY 1 FETCH FIRST K ROWS ONLY`(방언 래핑 = 43 §3-4) · `gate_open` · 실행 카드(43 §11) · K = `grid.filter_server_values_max` 1,000 · 결과는 **같은 팝업**이 `RowSource`로 받아(새 구조 없음 · 1열 ResultData) 인덱스를 그 위에 만든다.
 - 서버 모드에서 검색어를 치면 **푸시다운**: `WHERE q."COL" LIKE '%P%'`(대소문자 = 방언 `UPPER` · 한글 자모 검색은 로컬 전용) · 디바운스 `intel.delay_ms` 재사용 · 진행 중이면 최신 의도만(99 `LatestIntent`).
+  - ★ **12-29 정정(실제 구현 · 052cc24f)** = **타자마다 보내지 않고 누를 때만** — 바로 아래 네트워크 규칙("사용자가 누를 때만" · 26 §8)과 위 문장("검색어를 치면" · 디바운스)이 부딪쳐 보수적인 쪽을 골랐다(디바운스 · `LatestIntent` 는 쓰지 않는다). 서버 목록이 지금 검색어에 전부가 아닐 때(상한에서 잘림 · 다른 검색어로 좁혀 읽음) 목록 아래 안내 줄이 강조색 "Not all values are listed - click to search the server for this text" 가 되고(덤프 `act=search`), 누르면(`grid.vpick.server`) 낱말마다 대소문자 무시 `LIKE`(이스케이프 포함 · `nsql_catalog::find::like_contains_ci` · 글이 아닌 열은 PG `text` · SQL Server `nvarchar(4000)` · Db2 `VARCHAR(4000)` 로 CAST)를 AND 로 실은 `DISTINCT` 질의 한 번. 받은 목록은 "그 검색어로 좁혀 읽은 것"으로 기억한다(덤프 `like=`) → 같은 검색어 = 누를 것 없음(`act=none`) · 다른 검색어 = 다시 · 검색어를 지우면 "… click to read all from the server"(`act=all`). 보낼 수 없는 검색어(정규식 · Aa/ab 옵션 · 구조 질의 · 한글 낱말) = 로컬 전용. 실패 = 직전 목록 · 출처 그대로 + 상태줄 오류. 문지기 · 실행 카드는 종전 그대로.
 - 상한 K에 닿으면 그때만 "값이 더 있음(상한 K · 검색어로 좁히기)".
 - 네트워크 규칙(26 §8): 사용자가 누를 때만 · 재시도 없음 · 동시 1건.
 - ✅ **12-10 구현(T-284 · f6b61c34 · e26e1ee7)** = 부분 결과의 값 목록 아래 안내 줄 "Fetched rows only - click to read values from the server"(강조색 · 누름 = `grid.vpick.server`) → 그 탭 세션 · 문지기 · 건수 세기와 같은 통제(aux) · 실행 카드 "Filter values - …" · `SELECT DISTINCT q."COL" FROM ( 출처 ) q WHERE q."COL" IS NOT NULL [AND 다른 열 필터]`(방언 행 수 래핑 · SQL Server는 출처 끝 `ORDER BY`에 `OFFSET 0 ROWS` = Msg 1033 회피) · 상한 `grid.filter_server_values_max`(1,000 · 10~100,000) → 목록 교체(수 열이거나 값이 전부 수 = 수 순 · 그 밖 = 글 순) · 덤프 `src=local|loading|server|capped:<K>` · 실패 = local 복귀 + 상태줄 오류 · 읽는 중 다른 열로 다시 열면 뒤 응답은 버림. **남음** = 검색어 서버 전달(푸시다운) · `DistinctIndex` · 팝업 머리 "계산 중". V1 `vpick-server` 37/0(SQLite · Oracle · SQL Server · PG · [journal 12-10 §6](journal/2026-12-10.md)).

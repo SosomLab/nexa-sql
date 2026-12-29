@@ -70,6 +70,30 @@ expect_eq f-complete-no-server "$(hv f more)/$(hv f src)/$(cat "$V1_OUT/vp-f-st.
 v1_gui g "open:$W/vp-t.sql,${C}@after:1500:run.all,${C}@after:3500:grid.funnel:1,${C}@after:3800:grid.vpick.server,${C}@after:3810:grid.funnel:2,${C}@after:6500:grid.vpick.dump:$W/vp-g.txt,$(X 7000)" 30 lite
 expect_not g-no-panic "$V1_OUT/g.stderr" "panicked"
 expect_eq g-new-popup-stays-local "$(hv g col)/$(hv g src)/$(nvals g)" "2/local/100"
+# k — 검색어를 서버로(T-284 ① · 103 §3-3 · 12-29 · 누를 때만): 상한 20 → 서버 읽기 = capped:20(글 열 s 의 고유 300) → 검색어 "k29" = 안내 줄이 "서버에서 이 글로 찾기"(act=search)
+#     → 누름 = 그 글을 포함하는 값만 서버에서(like=k29 · 값 수 = 서버 COUNT · 전부 그 글 포함 · 상한 안이라 src=server · 누를 것 없음 act=none) → 검색어 지움 = act=all.
+cfg grid.filter_server_values_max 20
+DK=$(printf 'SELECT COUNT(DISTINCT s) FROM t WHERE s LIKE \x27%%k29%%\x27;\n' | cli lite)
+v1_gui k "open:$W/vp-t.sql,${C}@after:1500:run.all,${C}@after:3500:grid.funnel:2,${C}@after:3800:grid.vpick.server,${C}@after:6000:grid.vpick.dump:$W/vp-k0.txt,${C}@after:6200:grid.vpick:k29,${C}@after:6500:grid.vpick.dump:$W/vp-k1.txt,${C}@after:6700:grid.vpick.server,${C}@after:9000:grid.vpick.dump:$W/vp-k2.txt,${C}@after:9200:grid.vpick:,${C}@after:9500:grid.vpick.dump:$W/vp-k3.txt,$(X 10000)" 30 lite
+cfg grid.filter_server_values_max 1000
+expect_not k-no-panic "$V1_OUT/k.stderr" "panicked"
+expect_eq k-capped-first "$(hv k0 src)/$(hv k0 like)" "capped:20/-"
+expect_eq k-search-offers-server "$(hv k1 act)" "search"
+expect_eq k-pushed-search "$(hv k2 src)/$(hv k2 like)/$(hv k2 act)/$(nvals k2)/$(vals k2 | grep -vc 'k29')" "server/k29/none/$DK/0"
+expect_eq k-cleared-offers-all "$(hv k3 act)/$(hv k3 like)" "all/k29"
+# j — 큰 결과의 값 목록은 시간 예산만큼씩 이어 만든다(T-284 ②③ · 설정 grid.filter_values_budget_ms · 12-29): 20만 행 · 전부 다른 값 · 예산 1 ms →
+#     여는 바로 그 순간 = `built=n/N`(n < N) · 잠시 뒤 = `built=done` 이고 값 수 = 서버가 센 고유 수(한 번에 만든 것과 같다) · 검색도 다 만든 목록에서.
+printf '%s\n' "CREATE TABLE big AS WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r WHERE i < 200000) SELECT i AS id, 'name_' || printf('%011d', i) AS s FROM r;" | "$V1_NSQL" run -c lite --no-prompt - >/dev/null 2>&1
+DB=$(printf 'SELECT COUNT(DISTINCT s) FROM big;\n' | cli lite)
+DB7=$(printf 'SELECT COUNT(DISTINCT s) FROM big WHERE s LIKE \x27%%77%%\x27;\n' | cli lite)
+printf 'SELECT s, id FROM big;\n' > "$V1_OUT/vp-big.sql"
+cfg grid.max_rows 1000000; cfg grid.filter_values_budget_ms 1
+v1_gui j "open:$W/vp-big.sql,${C}@after:1500:run.all,${C}@after:4000:grid.fetch_all,${C}@after:16000:grid.funnel:0,${C}@after:16000:grid.vpick.dump:$W/vp-j0.txt,${C}@after:36000:grid.vpick.dump:$W/vp-j1.txt,${C}@after:36200:grid.vpick:77,${C}@after:38000:grid.vpick.dump:$W/vp-j2.txt,$(X 38500)" 70 lite
+cfg grid.max_rows 100; cfg grid.filter_values_budget_ms 30
+expect_not j-no-panic "$V1_OUT/j.stderr" "panicked"
+jb=$(hv j0 built); expect_eq j-opens-partly-built "$( [ "$jb" != done ] && [ "${jb#*/}" = "$DB" ] && [ "${jb%/*}" -lt "$DB" ] 2>/dev/null && echo partial || echo "$jb")" "partial"
+expect_eq j-finishes-with-all-values "$(hv j1 built)/$(hv j1 visible)" "done/$DB/$DB"
+expect_eq j-search-on-finished-list "$(hv j2 built)/$(hv j2 visible)" "done/$DB7/$DB"
 # h(SQLite) = 판정 불가 — 그리드가 읽는 중인 SQLite 표는 다른 접속이 지우지 못한다(잠금) → h는 i의 Oracle에서(열린 커서가 있어도 DROP 가능)
 echo "SKIP $V1_NAME h-sqlite 판정 불가(SQLite 잠금 · h = Oracle에서)"
 rm -rf "$V1_HOME"; V1_HOME=""
@@ -92,6 +116,8 @@ for d in oracle mssql postgres; do
   v1_gui "i$d" "open:$W/vp-i-$d.sql,${C}@after:1500:run.all,${C}@after:8000:grid.dump:$W/vp-i$d-pre.txt,${C}@after:8200:grid.funnel:1,${C}@after:8500:grid.vpick.server,${C}@after:14000:grid.vpick.dump:$W/vp-i$d-b.txt,${C}@after:14200:status.dump:$W/vp-i$d-st.txt,$(X 14500)" 50 "$P"
   cfg grid.filter_server_values_max 10
   v1_gui "i${d}c" "open:$W/vp-i-$d.sql,${C}@after:1500:run.all,${C}@after:8200:grid.funnel:2,${C}@after:8500:grid.vpick.server,${C}@after:14000:grid.vpick.dump:$W/vp-i$d-c.txt,$(X 14500)" 50 "$P"
+  v1_gui "i${d}s" "open:$W/vp-i-$d.sql,${C}@after:1500:run.all,${C}@after:8200:grid.funnel:2,${C}@after:8500:grid.vpick.server,${C}@after:13000:grid.vpick:49,${C}@after:13300:grid.vpick.server,${C}@after:19000:grid.vpick.dump:$W/vp-i$d-s.txt,${C}@after:19200:status.dump:$W/vp-i$d-sst.txt,$(X 19500)" 55 "$P"
+  expect_eq "i$d-s-number-column-search-pushed" "$(hv i$d-s src)/$(hv i$d-s like)/$(vals i$d-s | tr -d '\n')" "server/49/49"
   if [ $d = oracle ]; then   # h — 출처 표가 사라짐(다른 접속이 DROP) → local + 상태줄 오류 · 이어서 다른 조회 OK
     cfg grid.filter_server_values_max 1000
     printf '%s\n' "CREATE TABLE ${T}G AS SELECT LEVEL AS id, MOD(LEVEL, 200) AS n FROM dual CONNECT BY LEVEL <= 5000;" | "$V1_NSQL" run -c "$P" --no-prompt - >/dev/null 2>&1

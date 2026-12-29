@@ -418,3 +418,9 @@ Use this to move settings to another PC or to a reinstalled Nexa SQL.
 | Key | Default | Meaning |
 |---|---|---|
 | `editor.invisible_codes` (Show invisible characters as codes) | on | Characters you cannot see — no-break space, zero-width and control characters, spaces of other widths — are drawn in the editor as a dimmed code such as `<0xa0>`, like Sublime Text. The code takes the width of its text, but the caret, selection and Delete still treat it as one character. Turn it off to draw them as the font does (blank), like Notepad. Only editor tabs are affected; the grid, search boxes, the value window and diff views are unchanged. |
+
+## Building the value list of a column filter (12-29)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `grid.filter_values_budget_ms` (Value list build time per frame (ms)) | 30 | The value list of a column filter is built from the fetched rows. This is the most time one step may take (1–1000 ms); on a large result the popup opens at once, shows "Computing n/N" while the list continues on the following frames, and enables OK when it is complete. Smaller keeps the window more responsive, larger finishes sooner. Depends on `grid.filter_enabled`. |
