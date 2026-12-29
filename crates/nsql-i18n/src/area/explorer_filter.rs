@@ -4,5 +4,9 @@ crate::area_msgs! {
     /// 필터 틀 오른쪽 토글의 툴팁.
     ExplorerFilterMsg: 17 {
         TipScopeShown => ["Search the shown server only", "보이는 서버만 검색"],
+        StMenuTargetChanged => [
+            "The selection changed while the menu was open - nothing was run",
+            "메뉴가 열린 동안 대상이 바뀌어 실행하지 않았습니다"
+        ],
     }
 }

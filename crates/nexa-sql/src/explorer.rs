@@ -1358,6 +1358,9 @@ pub(crate) struct Explorer {
     /// 자격만 바꾸는 재접속 중(`rebind`) — 열림 응답에서 트리를 건드리지 않는다.
     rebinding: bool,
     menu: CtxMenu,
+    /// ★ 우클릭 메뉴를 연 순간의 대상(**값** = 뿌리부터의 노드 열쇠 경로 · 인덱스 아님) — 고를 때 지금 선택과 다르면 실행하지
+    /// 않는다(메뉴가 열린 동안 응답이 선택을 옮기면 A 에서 연 Delete 가 B 로 가던 결함 · 데이터 보호).
+    menu_target: Option<String>,
     actions: Vec<ExplorerAction>,
     last_click: Option<(usize, Instant)>,
     /// 더블클릭 판정 시간(설정 `ui.dblclick_ms`).
@@ -3078,6 +3081,7 @@ impl Explorer {
             detail_invalidated: Vec::new(),
             brand_cache: HashMap::new(),
             rows_cache: Vec::new(),
+            menu_target: None,
             meta: nsql_run::meta::MetaStore::new(64 << 20),
             font_px: ICON_REF_FONT_PX,
             source_pending: false,
@@ -10031,7 +10035,7 @@ impl Explorer {
             let outside = self.menu.is_outside_click(ev);
             let consumed = self.menu.on_event(ev) && !outside;
             if let Some(id) = self.menu.take_picked() {
-                self.menu_pick(&id);
+                self.menu_chosen(&id);
                 return true;
             }
             if consumed {
@@ -10327,6 +10331,7 @@ impl Explorer {
                     row_h,
                 );
                 self.menu.open_beside(x, y, row, items, host, text_w);
+                self.menu_mark_target();
                 true
             }
             InputEvent::Key { key, .. } if self.focused => {
@@ -10738,6 +10743,39 @@ impl Explorer {
 
     pub(crate) fn has_selected(&self) -> bool {
         self.selected.is_some()
+    }
+
+    /// 뿌리부터의 노드 열쇠 경로(종류 + 이름 · 부가 = [`slot_key`]) — 노드를 **값**으로 가리킨다(인덱스는 압축 · 다시 읽기로 바뀐다).
+    fn path_key(&self, i: usize) -> String {
+        let mut v = Vec::new();
+        let mut c = Some(i);
+        while let Some(n) = c {
+            v.push(slot_key(&self.nodes[n].kind));
+            c = self.parent_of(n);
+        }
+        v.reverse();
+        v.join("\u{1f}")
+    }
+
+    /// 메뉴를 연 순간의 대상을 기억한다(우클릭이 그 행을 선택한 직후).
+    fn menu_mark_target(&mut self) {
+        self.menu_target = self.selected.map(|i| self.path_key(i));
+    }
+
+    /// ★ 열린 메뉴에서 항목을 골랐다 — 메뉴를 연 대상과 지금 선택이 같을 때만 실행한다. 다르면 **아무것도 하지 않고** 닫으며 안내.
+    /// (메뉴 없이 오는 길 = `act_selected` · `capture_pick` 은 그 순간의 선택이 곧 뜻이라 여기를 지나지 않는다.)
+    fn menu_chosen(&mut self, id: &str) {
+        let now = self.selected.map(|i| self.path_key(i));
+        let same = now.is_some() && now == self.menu_target;
+        self.menu_target = None;
+        if !same {
+            self.menu.close();
+            self.actions.push(ExplorerAction::Status(
+                t(nsql_i18n::area::ExplorerFilterMsg::StMenuTargetChanged.msg()).to_string(),
+            ));
+            return;
+        }
+        self.menu_pick(id);
     }
 
     fn menu_pick(&mut self, id: &str) {
@@ -11869,6 +11907,52 @@ mod refresh_tests {
         assert_eq!(st.owner_copies, 0);
     }
 
+    /// ★ 메뉴 대상 고정(데이터 보호): A 에서 메뉴를 연 뒤 응답이 선택을 B 로 옮기면(현재 스키마 따라가기 · 찾아가기) 고른 Delete 는
+    /// **실행되지 않는다**(고치기 전 = B 의 DropObject). 선택이 그대로면 A 로 나간다.
+    #[test]
+    fn menu_pick_refuses_when_selection_moved_while_open() {
+        let (mut ex, _schema, tables) = sample();
+        ex.set_children(tables, vec![node(obj("A"), 3), node(obj("B"), 3)]);
+        let (a, b) = (ex.nodes[tables].children[0], ex.nodes[tables].children[1]);
+        let drops = |ex: &mut Explorer| -> Vec<String> {
+            ex.take_actions()
+                .into_iter()
+                .filter_map(|x| match x {
+                    ExplorerAction::DropObject { owner, .. } => Some(owner.name),
+                    _ => None,
+                })
+                .collect()
+        };
+        ex.take_actions();
+        ex.selected = Some(a);
+        ex.menu_mark_target();
+        ex.reveal_select(b);
+        ex.menu_chosen("drop");
+        let acts = ex.take_actions();
+        assert!(
+            !acts
+                .iter()
+                .any(|x| matches!(x, ExplorerAction::DropObject { .. })),
+            "선택이 옮겨졌는데 삭제가 나갔다"
+        );
+        assert!(
+            acts.iter().any(|x| matches!(x, ExplorerAction::Status(_))),
+            "안내 없음"
+        );
+        // 선택이 그대로면 그 대상으로.
+        ex.selected = Some(a);
+        ex.menu_mark_target();
+        ex.menu_chosen("drop");
+        assert_eq!(drops(&mut ex), vec!["A".to_string()]);
+        // 같은 대상이 다시 읽혀 자리(인덱스)가 바뀌어도 값이 같으면 실행.
+        ex.selected = Some(a);
+        ex.menu_mark_target();
+        ex.set_children(tables, vec![node(obj("A"), 3), node(obj("B"), 3)]);
+        ex.selected = Some(ex.nodes[tables].children[0]);
+        ex.menu_chosen("drop");
+        assert_eq!(drops(&mut ex), vec!["A".to_string()]);
+    }
+
     /// ★ 필드 수 가드(T-184 S3): `Explorer` 에 필드를 더하면 이 시험이 깨진다 — 새 필드가 **노드 인덱스**를 들면 `remap_refs` 에
     /// 더하고(또는 압축 때 비우고 `reset_tree` 에서도 비운 뒤) 아래 수를 고친다. 인덱스를 들지 않으면 수만 고친다.
     #[test]
@@ -11894,7 +11978,7 @@ mod refresh_tests {
             })
             .count();
         assert_eq!(
-            n, 139,
+            n, 140,
             "Explorer 필드 수가 바뀌었다 — remap_refs 를 검토하고 수를 고친다"
         );
     }
