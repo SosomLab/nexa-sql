@@ -423,6 +423,14 @@ impl App {
             if let Some((i, shown)) = self.editors.tooltip_state() {
                 out.push_str(&format!("tab.tooltip={} idx={i}\n", u8::from(shown)));
             }
+            // T-96: 한 줄 탭 바가 넘쳐 ▾ 가 있을 때만 그 자리 한 줄 · 탭 목록 메뉴가 열려 있을 때만 항목 한 줄(줄 수 판정 불변).
+            let (list_btn, list_open) = self.editors.tab_list_state();
+            if let Some(r) = list_btn {
+                out.push_str(&format!("tab.list.btn={},{},{},{}\n", r.x, r.y, r.w, r.h));
+            }
+            if let Some(ids) = list_open {
+                out.push_str(&format!("tab.list.menu={}\n", ids.join(",")));
+            }
             let _ = std::fs::write(path, out);
             return true;
         }

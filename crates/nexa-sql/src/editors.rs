@@ -339,6 +339,25 @@ pub(crate) struct Editors {
     notice: Option<Msg>,
 }
 
+/// ▾ 탭 목록 메뉴 항목 id 접두(뒤 = 탭의 안정 id · T-96).
+const TAB_LIST_PREFIX: &str = "tablist:";
+
+/// ▾ 탭 목록의 항목(순수) — 탭 순서 그대로 · 지금 탭에 ✓ · 수정된 탭은 제목 뒤 ` *`.
+fn tab_list_items<'a>(
+    tabs: impl Iterator<Item = (u64, &'a str, bool)>,
+    active: Option<u64>,
+) -> Vec<CtxItem> {
+    tabs.map(|(id, title, dirty)| {
+        let label = if dirty {
+            format!("{title} *")
+        } else {
+            title.to_string()
+        };
+        CtxItem::item(format!("{TAB_LIST_PREFIX}{id}"), label).with_mark(active == Some(id))
+    })
+    .collect()
+}
+
 impl Editors {
     pub(crate) fn new(
         line_numbers: bool,
@@ -349,6 +368,8 @@ impl Editors {
         let mut tabs = TabBar::new();
         tabs.set_multiline(multiline);
         tabs.set_show_new(true);
+        // T-96: 한 줄 탭 바(`tabs.rows=single`)가 넘칠 때만 오른쪽 끝에 ▾ 탭 목록(여러 줄이면 넘침이 없어 안 보인다).
+        tabs.set_list_button(true);
         let syntax_defaults_init = registry.indent_defaults();
         let mut e = Editors {
             tabs,
@@ -1245,6 +1266,49 @@ impl Editors {
             text_w,
             self.scale,
         );
+    }
+
+    /// ★ T-96 ▾ 탭 목록 — 열린 탭 전부를 탭 순서대로(지금 탭 = ✓ · 수정된 탭 = 제목 뒤 `*`). 버튼 바로 아래에 열되 **창 안**에
+    ///   놓인다(`ContextMenu` 공용 배치 + 첫 paint 안전망 · 팝업 규칙 61 §2-2-a).
+    ///   고르기 = `route_tabs`의 메뉴 갈래(항목 id = `tablist:<안정 id>`) · 바깥 클릭 = 닫고 그 클릭 그대로(같은 갈래).
+    fn open_tab_list(&mut self, anchor: Rect) {
+        let items = tab_list_items(
+            (0..self.ids.len()).map(|i| (self.ids[i], self.titles[i].as_str(), self.is_dirty(i))),
+            self.ids.get(self.active).copied(),
+        );
+        self.menu_tab = None;
+        self.menu_is_badge = false;
+        // 호스트 = 끝없는 영역(이 묶음은 창 크기를 모른다 — 탭 메뉴 · 표식 메뉴와 같다): 창 안으로 넣는 일은 `ContextMenu`의
+        //   첫 paint 안전망(`surface_size` → `nudge_into`)에 기댄다 · 창보다 긴 목록은 메뉴가 스스로 스크롤한다(61 §2-2-a ③ ⑤).
+        let host = Rect::new(0, 0, i32::MAX / 2, i32::MAX / 2);
+        let text_w = (self.tuning.badge_menu_w * self.scale) as i32;
+        crate::menu_icons::open_at(
+            &mut self.menu,
+            anchor.x,
+            anchor.bottom(),
+            items,
+            host,
+            text_w,
+            self.scale,
+        );
+    }
+
+    /// 시험 · 덤프: ▾ 버튼 자리(없으면 None)와, 탭 목록 메뉴가 열려 있으면 그 항목 id 들.
+    pub(crate) fn tab_list_state(&self) -> (Option<Rect>, Option<Vec<String>>) {
+        let ids: Vec<String> = if self.menu.is_open() {
+            self.menu
+                .item_ids()
+                .into_iter()
+                .filter(|s| s.starts_with(TAB_LIST_PREFIX))
+                .map(str::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        (
+            self.tabs.list_button_rect(),
+            (!ids.is_empty()).then_some(ids),
+        )
     }
 
     /// 표식 메뉴에서 고른 항목(탭 id, 항목 id · 1회성).
@@ -3191,6 +3255,16 @@ impl Editors {
             let outside = self.menu.is_outside_click(ev);
             let consumed = self.menu.on_event(ev) && !outside;
             if let Some(id) = self.menu.take_picked() {
+                // T-96 ▾ 탭 목록에서 고름 = 그 탭으로(안정 id · 그 사이 닫혔으면 무시).
+                if let Some(tab) = id.strip_prefix(TAB_LIST_PREFIX) {
+                    self.menu_tab = None;
+                    self.menu_is_badge = false;
+                    if let Ok(tid) = tab.parse::<u64>() {
+                        self.switch_to_id(tid);
+                    }
+                    inv.push(self.bounds);
+                    return true;
+                }
                 let i = self.menu_tab.take().unwrap_or(self.active);
                 if std::mem::take(&mut self.menu_is_badge) {
                     if i < self.ids.len() {
@@ -3264,6 +3338,11 @@ impl Editors {
             }
         }
         self.tabs.on_event(ev, inv);
+        if let Some(anchor) = self.tabs.take_list_request() {
+            self.open_tab_list(anchor);
+            inv.push(self.bounds);
+            return true;
+        }
         if let Some(a) = self.tabs.take_action() {
             match a {
                 TabAction::Switch(i) => {
@@ -3678,6 +3757,38 @@ fn large_bracket_opts(base: &nexa_ctl::BracketOpts) -> nexa_ctl::BracketOpts {
 #[cfg(test)]
 mod load_tab_tests {
     use super::*;
+
+    /// T-96 ▾ 탭 목록 항목(순수): 탭 순서 그대로 · id = `tablist:<안정 id>` · 지금 탭만 ✓ · 수정된 탭은 제목 뒤 ` *`.
+    #[test]
+    fn tab_list_items_keep_order_mark_active_and_dirty() {
+        let items = tab_list_items(
+            [
+                (7u64, "a.sql", false),
+                (3, "b.sql", true),
+                (9, "c.sql", false),
+            ]
+            .into_iter(),
+            Some(3),
+        );
+        let got: Vec<(String, String, bool)> = items
+            .iter()
+            .map(|it| match it {
+                CtxItem::Item {
+                    id, label, mark, ..
+                } => (id.clone(), label.clone(), *mark == Some(true)),
+                _ => unreachable!("항목만"),
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("tablist:7".to_string(), "a.sql".to_string(), false),
+                ("tablist:3".to_string(), "b.sql *".to_string(), true),
+                ("tablist:9".to_string(), "c.sql".to_string(), false),
+            ]
+        );
+        assert!(tab_list_items(std::iter::empty(), None).is_empty());
+    }
 
     /// 확장 보기 탭(`ext:`)은 읽기 전용이어도 제목에 `[RO]`를 붙이지 않는다(사용자 10-20) · 그 밖의 읽기 전용 탭은 그대로.
     #[test]
