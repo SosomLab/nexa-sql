@@ -497,6 +497,14 @@
 
 명명 확인 = 기능 접두 `editor.` · `explorer.` · 상한 = `occurrence_max_chars`(같은 무리 `editor.occurrence_*`와 맞춤) · 개수 = `db_keep`(D-612 ② 의 이름 그대로) · 시간 값 없음 · 종류가 바뀐 키의 옛 값은 6-x "값 별칭"으로(키 이름은 그대로) · 문구 = 영역 열거형 `area/set_editor.rs` · `area/set_mssql.rs`(D-581).
 
+### 6-53. 12-29 새 키 1(완성의 미확인 객체 · T-264 S5 · S7 · D-612 ④ · [96 §6](96-object-links.md) · [journal 12-29 §25](journal/2026-12-29.md))
+
+| 키 | 종류 | 기본 | 분류 | 뜻 |
+|---|---|---|---|---|
+| `intel.unverified_objects` | Choice(hide · dim) | hide | Intel(`intel.enabled`에 종속) | 그 탭이 보는 메타를 그 탭의 계정 혼자 읽은 것이 아닐 때(칸 공유 · 같은 카탈로그의 다른 계정 칸 · 자격 재결합 뒤) 현재 스키마 · PUBLIC · 사전 밖의 객체 후보 — hide = 뺀다 · dim = 같은 일치 등급의 맨 아래에 "unverified" 표시와 함께 |
+
+명명 확인 = 기능 접두 `intel.` · 대상 = `unverified_objects`(96 §6 의 "미확인") · 값 = 동작 이름(hide · dim) · 시간 값 없음 · 문구 = 영역 열거형 `area/set_intel.rs`(D-581 · 새 영역 21). 라벨 자체를 흐리게 그리는 것은 하지 않았다(nexa-ui 메뉴 항목 변경 필요 · 사용자 결정 대기) — 지금의 dim 은 오른쪽 설명 칸의 표시다.
+
 ### 6-3. 설정 창 규칙(구현)
 - 카드 순서 = **그룹 → 카테고리 → 접두 묶음(그 접두가 처음 등재된 자리 순) → 등재 순**(`display_order`) — 검색 결과도 같은 순.
 - 키 이름 오른쪽 **복사 버튼**(글꼴 높이 · 클릭 = 키 복사 → ✓ → `ui.copy_feedback_ms` 뒤 원복 · Shift/Ctrl(⌘)+클릭 = 보이는 설정 전부 `# 카테고리 › 라벨` + `키=값` 형식으로).
