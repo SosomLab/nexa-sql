@@ -176,6 +176,34 @@ impl TabStop for ListStop {
     }
 }
 
+/// 조건부 Tab 정지(T-239 3단계) — [`ListStop`]과 같되 **지금 갈 수 있는가**를 창이 정한다(줄이 없는 표 · 숨긴 묶음은 건너뜀).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CondStop {
+    pub on: bool,
+    pub live: bool,
+}
+
+impl TabStop for CondStop {
+    fn tab_live(&self) -> bool {
+        self.live
+    }
+    fn tab_on(&self) -> bool {
+        self.on
+    }
+    fn tab_set(&mut self, on: bool) {
+        self.on = on;
+    }
+}
+
+/// 입력 칸이 아닌 정지에 줄 키(T-239 R3) — 글자 사건으로 오는 Space(`Char(' ')`)를 `Key::Space` 로 맞춘다 · 그 밖의 글자는 `None`.
+pub(crate) fn stop_key(ev: &nexa_ctl::InputEvent) -> Option<nexa_ctl::Key> {
+    match *ev {
+        nexa_ctl::InputEvent::Key { key, .. } => Some(key),
+        nexa_ctl::InputEvent::Char { c: ' ', .. } => Some(nexa_ctl::Key::Space),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tab_tests {
     #![allow(clippy::unwrap_used)]
@@ -235,6 +263,40 @@ mod tab_tests {
         assert!(list.0 && !a.is_focused() && !b.is_focused());
         assert_eq!(tab_cycle(&mut [&mut list, &mut a, &mut b], true), Some(2));
         assert!(!list.0);
+    }
+
+    #[test]
+    fn stop_key_maps_both_spaces_and_drops_other_chars() {
+        use nexa_ctl::InputEvent;
+        let k = |key| InputEvent::Key {
+            key,
+            shift: false,
+            primary: false,
+        };
+        assert_eq!(super::stop_key(&k(Key::Space)), Some(Key::Space));
+        assert_eq!(
+            super::stop_key(&InputEvent::Char { c: ' ', now_ms: 0 }),
+            Some(Key::Space)
+        );
+        assert_eq!(
+            super::stop_key(&InputEvent::Char { c: 'a', now_ms: 0 }),
+            None
+        );
+        assert_eq!(super::stop_key(&k(Key::Down)), Some(Key::Down));
+    }
+
+    #[test]
+    fn cond_stop_is_skipped_while_not_live() {
+        let (mut tb, mut a, _b) = three();
+        let mut c = super::CondStop {
+            on: false,
+            live: false,
+        };
+        tb.set_focused(true);
+        assert_eq!(tab_cycle(&mut [&mut tb, &mut c, &mut a], false), Some(2));
+        c.live = true;
+        assert_eq!(tab_cycle(&mut [&mut tb, &mut c, &mut a], true), Some(1));
+        assert!(c.on && !a.is_focused());
     }
 
     #[test]

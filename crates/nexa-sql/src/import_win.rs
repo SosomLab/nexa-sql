@@ -143,6 +143,11 @@ pub(crate) struct ImportWin {
     pk_dup_warn: bool,
     map_scroll: i32,
     map_area: Rect,
+    /// 매핑 표 = Tab 정지 하나(T-239 · 켜지면 커서 줄에 테두리 · ↑↓ 줄 이동 · Enter/Space = 그 줄의 콤보).
+    map_focus: bool,
+    map_cur: usize,
+    /// 자체 시험(`win.key:` · `win.click:`)이 돌려받은 마지막 동작 이름.
+    test_note: &'static str,
     tb_batch: TextBox,
     tb_commit: TextBox,
     btn_mode: Button,
@@ -283,6 +288,9 @@ impl ImportWin {
             pk_dup_warn: false,
             map_scroll: 0,
             map_area: OFF,
+            map_focus: false,
+            map_cur: 0,
+            test_note: "-",
             tb_batch: TextBox::new(""),
             tb_commit: TextBox::new(""),
             btn_mode: Button::new(""),
@@ -341,6 +349,14 @@ impl ImportWin {
         self.blockers.clear();
         self.pk_dup_warn = false;
         self.map_scroll = 0;
+        // 처음 포커스 = 첫 입력 칸(T-239 · 종전 = 없음) · 그 밖의 정지는 전부 걷는다.
+        self.map_focus = false;
+        self.map_cur = 0;
+        self.clear_stop_focus();
+        for tb in self.text_boxes() {
+            tb.set_focused(false);
+        }
+        self.tb_null.set_focused(true);
         match &self.existing {
             Some(tbl) => {
                 self.rg_target.select_value("existing");
@@ -1158,52 +1174,558 @@ impl ImportWin {
         self.text_boxes().into_iter().find(|tb| tb.is_focused())
     }
 
-    /// Tab · Shift+Tab = 입력 칸 사이 이동(T-239 · 12-10) — 화면 순서 = NULL 글 → 표 이름 → 배치 → 커밋 · 숨긴 칸(`OFF`) ·
-    /// 꺼진 칸은 건너뛴다 · 옮겨 간 칸은 전체 선택(바로 덮어쓰게) · 떠나는 칸의 조합 글자는 걷는다 · 옮길 칸이 없으면 그대로.
+    /// Tab · Shift+Tab = **화면 자리 순**으로 한 바퀴(T-239 3단계 · 12-29) — 형식 · 시트 · 헤더 · 구분자 · 인코딩 · 다듬기 · NULL 글 ·
+    /// 매핑 표(정지 하나) · 대상 라디오 · 표 이름/표 콤보 · DDL/순서대로 연결 · 배치 · 커밋 · 방식 · 빈 값 · 오류 라디오 · 시작 · 취소 · 닫기.
+    /// 숨긴 칸(`OFF`) · 꺼진 칸 · 줄 없는 매핑 표는 건너뛴다(종전 순서 NULL 글 → 표 이름 → 배치 → 커밋 은 그 안에 그대로) ·
+    /// 옮겨 간 입력 칸은 전체 선택 · 떠나는 입력 칸의 조합 글자는 걷는다 · 옮길 칸이 없으면 그대로.
     fn tab_focus(&mut self, back: bool, inv: &mut Invalidations) {
-        let order: [&mut TextBox; 4] = [
-            &mut self.tb_null,
-            &mut self.tb_table,
-            &mut self.tb_batch,
-            &mut self.tb_commit,
-        ];
-        let live: Vec<usize> = order
-            .iter()
-            .enumerate()
-            .filter(|(_, tb)| tb.bounds().x >= 0 && tb.is_enabled())
-            .map(|(i, _)| i)
-            .collect();
-        let cur = live.iter().position(|&i| order[i].is_focused());
-        let Some(next) = nexa_ctl::focus::tab_next(cur, live.len(), back).map(|j| live[j]) else {
-            return;
+        let before = self.text_boxes().iter().position(|tb| tb.is_focused());
+        let mut map = crate::winhost::CondStop {
+            on: self.map_focus,
+            live: !self.rows.is_empty() && self.map_area.x >= 0 && self.map_area.h > 0,
         };
-        for (i, tb) in order.into_iter().enumerate() {
-            if i != next {
+        let moved = crate::winhost::tab_cycle(
+            &mut [
+                &mut self.cb_format,
+                &mut self.cb_sheet,
+                &mut self.cb_header,
+                &mut self.cb_delim,
+                &mut self.cb_enc,
+                &mut self.cb_trim,
+                &mut self.tb_null,
+                &mut map,
+                &mut self.rg_target,
+                &mut self.tb_table,
+                &mut self.cb_table,
+                &mut self.btn_ddl,
+                &mut self.btn_by_pos,
+                &mut self.tb_batch,
+                &mut self.tb_commit,
+                &mut self.btn_mode,
+                &mut self.cb_empty_null,
+                &mut self.rg_on_error,
+                &mut self.btn_start,
+                &mut self.btn_cancel,
+                &mut self.btn_close,
+            ],
+            back,
+        );
+        self.map_focus = map.on;
+        if moved.is_none() {
+            return;
+        }
+        if self.map_focus {
+            self.map_cur = self.map_cur.min(self.rows.len().saturating_sub(1));
+            self.map_reveal();
+        }
+        for (i, tb) in self.text_boxes().into_iter().enumerate() {
+            if !tb.is_focused() {
                 tb.set_preedit("", inv);
-            }
-            tb.set_focused(i == next);
-            if i == next {
+            } else if before != Some(i) {
                 tb.on_event(&InputEvent::SelectAll, inv);
             }
         }
     }
 
+    /// 커서 줄이 표 몸통 안에 오게 스크롤.
+    fn map_reveal(&mut self) {
+        let rh = self.row_h();
+        let body_h = (self.map_area.h - rh).max(rh);
+        let top = self.map_cur as i32 * rh;
+        if top < self.map_scroll {
+            self.map_scroll = top;
+        } else if top + rh > self.map_scroll + body_h {
+            self.map_scroll = top + rh - body_h;
+        }
+    }
+
+    /// 매핑 표가 정지일 때의 키 — ↑↓ = 줄 이동 · Enter/Space = 그 줄의 콤보(새 표 = 형 · 기존 표 = 대상 열)를 연다(꺼진 줄 · 아직
+    /// 자리를 못 받은 줄은 무동작). 돌려주는 값 = 받았는가.
+    fn map_key(&mut self, key: nexa_ctl::Key, inv: &mut Invalidations) -> bool {
+        let n = self.rows.len();
+        if n == 0 {
+            return false;
+        }
+        match key {
+            nexa_ctl::Key::Up => self.map_cur = self.map_cur.saturating_sub(1),
+            nexa_ctl::Key::Down => self.map_cur = (self.map_cur + 1).min(n - 1),
+            nexa_ctl::Key::Enter | nexa_ctl::Key::Space => {
+                let is_new = self.is_new();
+                let r = &mut self.rows[self.map_cur.min(n - 1)];
+                let c = if is_new { &mut r.ty } else { &mut r.target };
+                if c.is_enabled() && c.bounds().x >= 0 {
+                    c.set_focused(true);
+                    c.on_event(
+                        &InputEvent::Key {
+                            key: nexa_ctl::Key::Enter,
+                            shift: false,
+                            primary: false,
+                        },
+                        inv,
+                    );
+                }
+                return true;
+            }
+            _ => return false,
+        }
+        self.map_reveal();
+        true
+    }
+
+    /// 줄 콤보는 Tab 정지가 아니다 — 닫혔으면 포커스를 걷는다(키로 연 것 · 링은 창에 하나 이하).
+    fn unfocus_closed_row_combos(&mut self) {
+        for r in &mut self.rows {
+            for c in [&mut r.target, &mut r.ty] {
+                if !c.is_open() {
+                    c.set_focused(false);
+                }
+            }
+        }
+    }
+
+    /// 입력 칸이 아닌 정지의 포커스를 전부 걷는다(T-239 R7 — 마우스 뒤 · 열 때). 열린 콤보는 그대로(키로 고르는 중일 수 있다).
+    fn clear_stop_focus(&mut self) {
+        self.map_focus = false;
+        for cb in [
+            &mut self.cb_header,
+            &mut self.cb_trim,
+            &mut self.cb_empty_null,
+        ] {
+            cb.set_focused(false);
+        }
+        self.rg_target.set_focused(false);
+        self.rg_on_error.set_focused(false);
+        for b in self.buttons() {
+            b.set_focused(false);
+        }
+        for r in &mut self.rows {
+            r.on.set_focused(false);
+        }
+        for c in self.all_combos() {
+            if !c.is_open() {
+                c.set_focused(false);
+            }
+        }
+    }
+
+    /// 열린 콤보가 있으면 Esc 로 닫는다(Esc 사슬의 맨 앞 · T-239 R5). 돌려주는 값 = 닫았는가.
+    fn esc_open_combo(&mut self, inv: &mut Invalidations) -> bool {
+        let Some(c) = self.open_combo() else {
+            return false;
+        };
+        c.set_focused(true);
+        c.on_event(
+            &InputEvent::Key {
+                key: nexa_ctl::Key::Escape,
+                shift: false,
+                primary: false,
+            },
+            inv,
+        );
+        self.unfocus_closed_row_combos();
+        true
+    }
+
+    /// 입력 칸이 아닌 정지(또는 열린 콤보)가 키를 받는다(T-239 R3 · R5) — 받았으면 `Some(뒤처리 결과)` · 입력 칸 차례면 `None`.
+    fn ctl_key(&mut self, e: &InputEvent, inv: &mut Invalidations) -> Option<ImportAction> {
+        let key = crate::winhost::stop_key(e)?;
+        let ke = InputEvent::Key {
+            key,
+            shift: false,
+            primary: false,
+        };
+        if let Some(c) = self.open_combo() {
+            c.on_event(&ke, inv);
+            self.unfocus_closed_row_combos();
+            return Some(self.after_controls());
+        }
+        if self.focused_box().is_some() {
+            return None;
+        }
+        if self.map_focus {
+            return self.map_key(key, inv).then_some(ImportAction::None);
+        }
+        let mut hit = false;
+        for c in [
+            &mut self.cb_format,
+            &mut self.cb_sheet,
+            &mut self.cb_delim,
+            &mut self.cb_enc,
+            &mut self.cb_table,
+        ] {
+            if c.is_focused() {
+                c.on_event(&ke, inv);
+                hit = true;
+            }
+        }
+        for cb in [
+            &mut self.cb_header,
+            &mut self.cb_trim,
+            &mut self.cb_empty_null,
+        ] {
+            if cb.is_focused() {
+                cb.on_event(&ke, inv);
+                hit = true;
+            }
+        }
+        for rg in [&mut self.rg_target, &mut self.rg_on_error] {
+            if rg.is_focused() {
+                rg.on_event(&ke, inv);
+                hit = true;
+            }
+        }
+        if crate::winhost::focused_button_key(&mut self.buttons(), key) {
+            hit = true;
+        }
+        hit.then(|| self.after_controls())
+    }
+
+    /// 컨트롤이 사건을 받은 뒤의 뒤처리 — **마우스 · 키 공용**(T-239 R6): 토글 · 라디오 · 버튼 · 콤보 변경을 수거해 창 동작으로.
+    fn after_controls(&mut self) -> ImportAction {
+        let mut source_changed = false;
+        for cb in [&mut self.cb_header, &mut self.cb_trim] {
+            if cb.take_toggled().is_some() {
+                source_changed = true;
+            }
+        }
+        let _ = self.cb_empty_null.take_toggled();
+        let mut map_changed = false;
+        for r in &mut self.rows {
+            if r.on.take_toggled().is_some() {
+                map_changed = true;
+            }
+        }
+        if map_changed {
+            self.refresh_checks();
+            self.sync_buttons();
+        }
+        let _ = self.rg_on_error.take_changed();
+        if self.rg_target.take_changed().is_some() {
+            // 기존 ↔ 새 표 전환: 매핑 표를 그 모드로 다시(선택은 이어 받음) · 기존 표인데 열이 아직이면 호스트에 요청.
+            if let Some(insp) = self.inspect.clone() {
+                self.rebuild_rows(&insp);
+            }
+            self.map_cur = self.map_cur.min(self.rows.len().saturating_sub(1));
+            self.sync_buttons();
+            if !self.is_new() && self.table_cols.is_none() {
+                if let Some(n) = self.table_name.clone() {
+                    self.redraw();
+                    return ImportAction::TableChanged(n);
+                }
+            }
+        }
+        self.redraw();
+        if self.btn_mode.take_clicked() {
+            self.mode_idx = (self.mode_idx + 1) % MODES.len();
+            self.sync_mode_label();
+            return ImportAction::None;
+        }
+        if self.btn_ddl.take_clicked() && self.is_new() {
+            return ImportAction::ShowDdl(self.ddl());
+        }
+        if self.btn_by_pos.take_clicked() && !self.is_new() {
+            self.map_by_position();
+            self.redraw();
+            return ImportAction::None;
+        }
+        if self.btn_start.take_clicked()
+            && !self.running
+            && self.inspect.is_some()
+            && self.start_blockers_text().is_none()
+        {
+            return ImportAction::Start(Box::new(self.spec()));
+        }
+        if self.btn_cancel.take_clicked() && self.running {
+            return ImportAction::Cancel;
+        }
+        if self.btn_close.take_clicked() && !self.running {
+            return ImportAction::Close;
+        }
+        if let Some(name) = self.take_table_change() {
+            let picked = self.select_table(&name);
+            self.redraw();
+            return if picked {
+                ImportAction::TableChanged(name)
+            } else {
+                ImportAction::None
+            };
+        }
+        if source_changed || self.take_source_changes() {
+            return ImportAction::Reinspect;
+        }
+        ImportAction::None
+    }
+
+    /// 왼쪽 버튼 누름 · 뗌(창 사건과 자체 시험 `win.click:` 공용).
+    fn mouse(&mut self, e: InputEvent, inv: &mut Invalidations) -> ImportAction {
+        let (x, y) = self.cursor;
+        let p = Point { x, y };
+        let up = matches!(e, InputEvent::MouseUp { .. });
+        // 열린 콤보 = 모달: 그 콤보에만(팝업 밖 클릭은 콤보가 닫는다).
+        if let Some(c) = self.open_combo() {
+            c.on_event(&e, inv);
+            self.clear_stop_focus();
+            return self.after_controls();
+        }
+        if !up {
+            self.own_focus(p);
+        }
+        // 마우스 라우팅 규칙: 누름은 커서 아래 컨트롤에만 · 뗌은 전부.
+        for tb in self.text_boxes() {
+            if up || tb.bounds().contains(p) {
+                tb.on_event(&e, inv);
+            }
+        }
+        for c in self.all_combos() {
+            if up || c.bounds().contains(p) {
+                c.on_event(&e, inv);
+            }
+        }
+        for cb in [
+            &mut self.cb_header,
+            &mut self.cb_trim,
+            &mut self.cb_empty_null,
+        ] {
+            if up || cb.bounds().contains(p) {
+                cb.on_event(&e, inv);
+            }
+        }
+        if self.map_area.contains(p) || up {
+            for r in &mut self.rows {
+                if up || r.on.bounds().contains(p) {
+                    r.on.on_event(&e, inv);
+                }
+            }
+        }
+        for rg in [&mut self.rg_target, &mut self.rg_on_error] {
+            if up || rg.bounds().contains(p) {
+                rg.on_event(&e, inv);
+            }
+        }
+        if self.grid.bounds.contains(p) || up {
+            self.grid.on_event(&e, self.scale);
+        }
+        for b in self.buttons() {
+            if up || b.bounds().contains(p) {
+                b.on_event(&e, inv);
+            }
+        }
+        // ★ 마우스 뒤에는 입력 칸 아닌 정지의 포커스를 걷는다(포커스 링은 창에 하나 이하 · T-239 R7).
+        self.clear_stop_focus();
+        self.after_controls()
+    }
+
+    /// 글 키 하나(창 사건과 자체 시험 `win.key:` 공용) — 입력 칸 아닌 정지 먼저 · 아니면 포커스된 입력 칸.
+    fn key_event(&mut self, e: InputEvent, inv: &mut Invalidations) -> ImportAction {
+        if let Some(a) = self.ctl_key(&e, inv) {
+            self.redraw();
+            return a;
+        }
+        let null_focus = self.tb_null.is_focused();
+        let enter = matches!(
+            e,
+            InputEvent::Key {
+                key: nexa_ctl::Key::Enter,
+                ..
+            }
+        );
+        if let Some(tb) = self.focused_box() {
+            tb.on_event(&e, inv);
+        }
+        self.redraw();
+        // NULL 글 상자는 Enter로 적용(살펴보기 다시).
+        if null_focus && enter {
+            return ImportAction::Reinspect;
+        }
+        ImportAction::None
+    }
+
     /// 자체 시험(T-239): Tab 한 번(키 처리와 같은 함수) · 포커스 한 줄.
     pub(crate) fn test_tab(&mut self, back: bool) {
         let mut inv = Invalidations::default();
-        self.tab_focus(back, &mut inv);
+        if self.open_combo().is_none() {
+            self.tab_focus(back, &mut inv);
+        }
+        self.redraw();
     }
 
+    /// 자체 시험(T-239 3단계): 키 한 번 `up|down|left|right|enter|space|esc`(키 처리와 같은 함수 · OS 입력 아님).
+    pub(crate) fn test_key(&mut self, key: &str) -> ImportAction {
+        let mut inv = Invalidations::default();
+        let k = |key| InputEvent::Key {
+            key,
+            shift: false,
+            primary: false,
+        };
+        let e = match key {
+            "up" => k(nexa_ctl::Key::Up),
+            "down" => k(nexa_ctl::Key::Down),
+            "left" => k(nexa_ctl::Key::Left),
+            "right" => k(nexa_ctl::Key::Right),
+            "enter" => k(nexa_ctl::Key::Enter),
+            "space" => InputEvent::Char { c: ' ', now_ms: 0 },
+            "esc" => {
+                let closed = self.esc_open_combo(&mut inv);
+                self.redraw();
+                return if closed || self.running {
+                    ImportAction::None
+                } else {
+                    ImportAction::Close
+                };
+            }
+            _ => return ImportAction::None,
+        };
+        self.key_event(e, &mut inv)
+    }
+
+    /// 자체 시험(T-239 3단계): 정지 이름의 가운데를 한 번 클릭(마우스 처리와 같은 함수 · OS 입력 아님).
+    pub(crate) fn test_click(&mut self, stop: &str) -> ImportAction {
+        let Some(r) = self
+            .stops_view()
+            .into_iter()
+            .find(|(n, _, r)| *n == stop && r.x >= 0 && r.w > 0)
+            .map(|(_, _, r)| r)
+        else {
+            return ImportAction::None;
+        };
+        let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+        self.cursor = (x, y);
+        let mut inv = Invalidations::default();
+        let down = self.mouse(
+            InputEvent::MouseDown {
+                x,
+                y,
+                shift: false,
+                primary: false,
+            },
+            &mut inv,
+        );
+        let up = self.mouse(InputEvent::MouseUp { x, y }, &mut inv);
+        if matches!(down, ImportAction::None) {
+            up
+        } else {
+            down
+        }
+    }
+
+    pub(crate) fn set_test_note(&mut self, note: &'static str) {
+        self.test_note = note;
+    }
+
+    /// Tab 정지(화면 순) = 이름 · 켜짐 · 자리. 표 이름 상자와 표 콤보는 같은 자리(`table`).
+    fn stops_view(&self) -> Vec<(&'static str, bool, Rect)> {
+        let table = if self.is_new() {
+            (self.tb_table.is_focused(), self.tb_table.bounds())
+        } else {
+            (self.cb_table.is_focused(), self.cb_table.bounds())
+        };
+        vec![
+            (
+                "format",
+                self.cb_format.is_focused(),
+                self.cb_format.bounds(),
+            ),
+            ("sheet", self.cb_sheet.is_focused(), self.cb_sheet.bounds()),
+            (
+                "header",
+                self.cb_header.is_focused(),
+                self.cb_header.bounds(),
+            ),
+            ("delim", self.cb_delim.is_focused(), self.cb_delim.bounds()),
+            ("enc", self.cb_enc.is_focused(), self.cb_enc.bounds()),
+            ("trim", self.cb_trim.is_focused(), self.cb_trim.bounds()),
+            ("null", self.tb_null.is_focused(), self.tb_null.bounds()),
+            ("map", self.map_focus, self.map_area),
+            (
+                "target",
+                self.rg_target.is_focused(),
+                self.rg_target.bounds(),
+            ),
+            ("table", table.0, table.1),
+            ("ddl", self.btn_ddl.is_focused(), self.btn_ddl.bounds()),
+            (
+                "bypos",
+                self.btn_by_pos.is_focused(),
+                self.btn_by_pos.bounds(),
+            ),
+            ("batch", self.tb_batch.is_focused(), self.tb_batch.bounds()),
+            (
+                "commit",
+                self.tb_commit.is_focused(),
+                self.tb_commit.bounds(),
+            ),
+            ("mode", self.btn_mode.is_focused(), self.btn_mode.bounds()),
+            (
+                "emptynull",
+                self.cb_empty_null.is_focused(),
+                self.cb_empty_null.bounds(),
+            ),
+            (
+                "onerror",
+                self.rg_on_error.is_focused(),
+                self.rg_on_error.bounds(),
+            ),
+            (
+                "start",
+                self.btn_start.is_focused(),
+                self.btn_start.bounds(),
+            ),
+            (
+                "cancel",
+                self.btn_cancel.is_focused(),
+                self.btn_cancel.bounds(),
+            ),
+            (
+                "close",
+                self.btn_close.is_focused(),
+                self.btn_close.bounds(),
+            ),
+        ]
+    }
+
+    /// 포커스 한 줄(`focus=<정지> focused=<켜진 정지 수>`) + 상태 한 줄(자체 시험 판정용 · 줄 콤보의 포커스는 `rowfocus`로 따로 센다).
     pub(crate) fn focus_dump(&self) -> String {
-        crate::input::focus_line(&[
-            ("null", self.tb_null.is_focused()),
-            ("table", self.tb_table.is_focused()),
-            ("batch", self.tb_batch.is_focused()),
-            ("commit", self.tb_commit.is_focused()),
-        ])
+        let v = self.stops_view();
+        let on: Vec<(&str, bool)> = v.iter().map(|(n, f, _)| (*n, *f)).collect();
+        let open = [
+            ("format", self.cb_format.is_open()),
+            ("sheet", self.cb_sheet.is_open()),
+            ("delim", self.cb_delim.is_open()),
+            ("enc", self.cb_enc.is_open()),
+            ("table", self.cb_table.is_open()),
+            (
+                "row",
+                self.rows
+                    .iter()
+                    .any(|r| r.target.is_open() || r.ty.is_open()),
+            ),
+        ]
+        .iter()
+        .find(|(_, o)| *o)
+        .map_or("none", |(n, _)| n);
+        let rowfocus = self
+            .rows
+            .iter()
+            .filter(|r| r.target.is_focused() || r.ty.is_focused() || r.on.is_focused())
+            .count();
+        format!(
+            "{}state map_cur={} rows={} open={open} rowfocus={rowfocus} header={} trim={} emptynull={} target={} onerror={} mode={} fmt={} note={}\n",
+            crate::input::focus_line(&on),
+            self.map_cur,
+            self.rows.len(),
+            self.cb_header.is_checked(),
+            self.cb_trim.is_checked(),
+            self.cb_empty_null.is_checked(),
+            self.rg_target.selected(),
+            self.rg_on_error.selected(),
+            self.mode_idx,
+            self.cb_format.value(),
+            self.test_note,
+        )
     }
 
     fn own_focus(&mut self, p: Point) {
+        self.clear_stop_focus();
         let mut boxes = self.text_boxes();
         let hit = boxes.iter().position(|b| b.bounds().contains(p));
         for (i, tb) in boxes.iter_mut().enumerate() {
@@ -1379,7 +1901,6 @@ impl ImportWin {
             }
             WindowEvent::MouseInput { state, button, .. } if *button == MouseButton::Left => {
                 let (x, y) = self.cursor;
-                let p = Point { x, y };
                 let e = match state {
                     ElementState::Pressed => InputEvent::MouseDown {
                         x,
@@ -1389,139 +1910,7 @@ impl ImportWin {
                     },
                     ElementState::Released => InputEvent::MouseUp { x, y },
                 };
-                let up = matches!(e, InputEvent::MouseUp { .. });
-                // 열린 콤보 = 모달: 그 콤보에만(팝업 밖 클릭은 콤보가 닫는다).
-                if let Some(c) = self.open_combo() {
-                    c.on_event(&e, &mut inv);
-                    if let Some(name) = self.take_table_change() {
-                        let picked = self.select_table(&name);
-                        self.redraw();
-                        return if picked {
-                            ImportAction::TableChanged(name)
-                        } else {
-                            ImportAction::None
-                        };
-                    }
-                    let reinspect = self.take_source_changes();
-                    self.redraw();
-                    return if reinspect {
-                        ImportAction::Reinspect
-                    } else {
-                        ImportAction::None
-                    };
-                }
-                if !up {
-                    self.own_focus(p);
-                }
-                // 마우스 라우팅 규칙: 누름은 커서 아래 컨트롤에만 · 뗌은 전부.
-                for tb in self.text_boxes() {
-                    if up || tb.bounds().contains(p) {
-                        tb.on_event(&e, &mut inv);
-                    }
-                }
-                for c in self.all_combos() {
-                    if up || c.bounds().contains(p) {
-                        c.on_event(&e, &mut inv);
-                    }
-                }
-                let mut source_changed = false;
-                for cb in [&mut self.cb_header, &mut self.cb_trim] {
-                    if up || cb.bounds().contains(p) {
-                        cb.on_event(&e, &mut inv);
-                        cb.set_focused(false);
-                        if cb.take_toggled().is_some() {
-                            source_changed = true;
-                        }
-                    }
-                }
-                if up || self.cb_empty_null.bounds().contains(p) {
-                    self.cb_empty_null.on_event(&e, &mut inv);
-                    self.cb_empty_null.set_focused(false);
-                    let _ = self.cb_empty_null.take_toggled();
-                }
-                let mut map_changed = false;
-                if self.map_area.contains(p) || up {
-                    for r in &mut self.rows {
-                        if up || r.on.bounds().contains(p) {
-                            r.on.on_event(&e, &mut inv);
-                            r.on.set_focused(false);
-                            if r.on.take_toggled().is_some() {
-                                map_changed = true;
-                            }
-                        }
-                    }
-                }
-                if map_changed {
-                    self.refresh_checks();
-                    self.sync_buttons();
-                }
-                for rg in [&mut self.rg_target, &mut self.rg_on_error] {
-                    if up || rg.bounds().contains(p) {
-                        rg.on_event(&e, &mut inv);
-                    }
-                }
-                let _ = self.rg_on_error.take_changed();
-                if self.rg_target.take_changed().is_some() {
-                    // 기존 ↔ 새 표 전환: 매핑 표를 그 모드로 다시(선택은 이어 받음) · 기존 표인데 열이 아직이면 호스트에 요청.
-                    if let Some(insp) = self.inspect.clone() {
-                        self.rebuild_rows(&insp);
-                    }
-                    self.sync_buttons();
-                    if !self.is_new() && self.table_cols.is_none() {
-                        if let Some(n) = self.table_name.clone() {
-                            self.redraw();
-                            return ImportAction::TableChanged(n);
-                        }
-                    }
-                }
-                if self.grid.bounds.contains(p) || up {
-                    self.grid.on_event(&e, self.scale);
-                }
-                for b in self.buttons() {
-                    if up || b.bounds().contains(p) {
-                        b.on_event(&e, &mut inv);
-                    }
-                    b.set_focused(false);
-                }
-                self.redraw();
-                if self.btn_mode.take_clicked() {
-                    self.mode_idx = (self.mode_idx + 1) % MODES.len();
-                    self.sync_mode_label();
-                    return ImportAction::None;
-                }
-                if self.btn_ddl.take_clicked() && self.is_new() {
-                    return ImportAction::ShowDdl(self.ddl());
-                }
-                if self.btn_by_pos.take_clicked() && !self.is_new() {
-                    self.map_by_position();
-                    self.redraw();
-                    return ImportAction::None;
-                }
-                if self.btn_start.take_clicked()
-                    && !self.running
-                    && self.inspect.is_some()
-                    && self.start_blockers_text().is_none()
-                {
-                    return ImportAction::Start(Box::new(self.spec()));
-                }
-                if self.btn_cancel.take_clicked() && self.running {
-                    return ImportAction::Cancel;
-                }
-                if self.btn_close.take_clicked() && !self.running {
-                    return ImportAction::Close;
-                }
-                if let Some(name) = self.take_table_change() {
-                    let picked = self.select_table(&name);
-                    self.redraw();
-                    return if picked {
-                        ImportAction::TableChanged(name)
-                    } else {
-                        ImportAction::None
-                    };
-                }
-                if source_changed || self.take_source_changes() {
-                    return ImportAction::Reinspect;
-                }
+                return self.mouse(e, &mut inv);
             }
             WindowEvent::MouseInput { state, button, .. }
                 if *button == MouseButton::Right && *state == ElementState::Pressed =>
@@ -1552,15 +1941,7 @@ impl ImportWin {
             }
             WindowEvent::KeyboardInput { event: kev, .. } if kev.state == ElementState::Pressed => {
                 if matches!(kev.logical_key.as_ref(), Key::Named(NamedKey::Escape)) {
-                    if let Some(c) = self.open_combo() {
-                        c.on_event(
-                            &InputEvent::Key {
-                                key: nexa_ctl::Key::Escape,
-                                shift: false,
-                                primary: false,
-                            },
-                            &mut inv,
-                        );
+                    if self.esc_open_combo(&mut inv) {
                         self.redraw();
                         return ImportAction::None;
                     }
@@ -1579,7 +1960,7 @@ impl ImportWin {
                         return ImportAction::None;
                     }
                 }
-                // Tab · Shift+Tab = 입력 칸 사이 이동(열린 콤보가 없을 때 · T-239).
+                // Tab · Shift+Tab = 정지 사이 이동(열린 콤보가 없을 때 · T-239).
                 if matches!(kev.logical_key.as_ref(), Key::Named(NamedKey::Tab))
                     && self.open_combo().is_none()
                 {
@@ -1593,22 +1974,7 @@ impl ImportWin {
                     self.primary,
                     crate::input::TextKeys::Multi,
                 ) {
-                    let null_focus = self.tb_null.is_focused();
-                    let enter = matches!(
-                        e,
-                        InputEvent::Key {
-                            key: nexa_ctl::Key::Enter,
-                            ..
-                        }
-                    );
-                    if let Some(tb) = self.focused_box() {
-                        tb.on_event(&e, &mut inv);
-                    }
-                    self.redraw();
-                    // NULL 글 상자는 Enter로 적용(살펴보기 다시).
-                    if null_focus && enter {
-                        return ImportAction::Reinspect;
-                    }
+                    return self.key_event(e, &mut inv);
                 }
             }
             _ => {}
@@ -1841,10 +2207,21 @@ impl ImportWin {
             let max_scroll = ((self.rows.len() as i32) * rh - body.h).max(0);
             self.map_scroll = self.map_scroll.clamp(0, max_scroll);
             let mut ry = body.y - self.map_scroll;
+            // 매핑 표가 Tab 정지일 때의 커서 줄(T-239) — 줄 콤보를 연 동안은 콤보의 링만(창에 링 하나 이하).
+            let row_open = self
+                .rows
+                .iter()
+                .any(|r| r.target.is_open() || r.ty.is_open());
+            let map_hl = (self.map_focus && !row_open).then_some(self.map_cur);
+            let mut ri = 0usize;
             for r in &mut self.rows {
                 let visible = ry + rh > body.y && ry < body.bottom();
                 let rowrect = Rect::new(body.x, ry, body.w, rh).intersection(&body);
+                ri += 1;
                 if visible {
+                    if map_hl == Some(ri - 1) {
+                        dc.stroke_round_rect(rowrect, 0, th.accent, 1.0);
+                    }
                     r.on.set_scale(s);
                     r.on.set_bounds(Rect::new(body.x + px(4.0), ry, col_on, rh), inv);
                     r.on.paint(&mut dc, th);

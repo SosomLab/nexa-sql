@@ -5,6 +5,30 @@
 use crate::*;
 
 impl App {
+    /// 자체 시험이 import 창에서 돌려받은 동작 — 창 안에서 끝나지 않는 둘(다시 살펴보기 · 표 변경)만 실행하고 이름을 남긴다
+    /// (시작 · 닫기 · DDL 창은 실행하지 않는다 = 판정은 이름으로).
+    fn import_test_action(&mut self, a: crate::import_win::ImportAction) -> &'static str {
+        use crate::import_win::ImportAction as A;
+        let n = match a {
+            A::None => "none",
+            A::Paint => "paint",
+            A::Start(_) => "start",
+            A::Cancel => "cancel",
+            A::Close => "close",
+            A::ShowDdl(_) => "ddl",
+            A::Reinspect => {
+                self.import_reinspect();
+                "reinspect"
+            }
+            A::TableChanged(name) => {
+                self.import_table_changed(name);
+                "table"
+            }
+        };
+        self.import_win.set_test_note(n);
+        n
+    }
+
     /// T-583 구간 `sc_findobj_2`(원래 1351~1473줄) — 명령 접두: findobj.clickrow: findobj.click: win.tab: win.focus: findobj.key: status.dump: statusbar.dump: tx.dump: ui.active: settings.export: settings.import: objbk.dump: findobj.filter: findobj.servers: findobj.pick:
     pub(super) fn sc_findobj_2(&mut self, id: &str) -> bool {
         if let Some(n) = id
@@ -86,7 +110,26 @@ impl App {
                         }
                         format!("win.key order {key} changed={changed}")
                     }
+                    "import" => {
+                        let a = self.import_win.test_key(key.trim());
+                        let n = self.import_test_action(a);
+                        format!("win.key import {key} action={n}")
+                    }
                     other => format!("win.key: unknown window {other}"),
+                };
+            }
+            return true;
+        }
+        // 자체 시험(T-239 3단계): 보조 창의 정지 하나를 클릭 `win.click:<창>:<정지 이름>`(마우스 처리와 같은 함수 · OS 입력 아님).
+        if let Some(rest) = id.strip_prefix("win.click:") {
+            if let Some((win, stop)) = rest.split_once(':') {
+                self.sess.status = match win.trim() {
+                    "import" => {
+                        let a = self.import_win.test_click(stop.trim());
+                        let n = self.import_test_action(a);
+                        format!("win.click import {stop} action={n}")
+                    }
+                    other => format!("win.click: unknown window {other}"),
                 };
             }
             return true;
