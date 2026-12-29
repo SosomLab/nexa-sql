@@ -3,7 +3,7 @@
 #   매핑 표 = 정지 하나 · 버튼). `win.tab:` · `win.key:` · `win.click:` = 키 · 마우스 처리와 같은 함수(OS 입력 아님) · `win.focus:` 덤프 대조.
 #   판정 = ① 한 바퀴 + 1 = 처음 정지 ② Shift+Tab = 거꾸로 ③ 매번 켜진 정지 ≤ 1 · 줄 콤보 포커스 0 ④ 순서 = 화면 순 표의 부분열
 #          ⑤ 옛 순서(null → table → batch → commit · 기존 표 = table 이 콤보)가 부분열로 남음 ⑥ 조건부 정지(ddl ↔ bypos) ⑦ Enter/Space =
-#          그 정지의 동작(체크 토글 · 버튼 · 콤보 열기/고르기 · 라디오 ←→ · 매핑 표 ↑↓ · 줄 콤보) ⑧ Esc = 열린 콤보만 닫음(창은 그대로)
+#          그 정지의 동작(체크 토글 · 버튼 · 콤보 열기/고르기 · 라디오 ←→ · 매핑 표 ↑↓ · Space = 줄의 포함 체크 · Enter = 줄 콤보) ⑧ Esc = 열린 콤보만 닫음(창은 그대로)
 #          ⑨ 마우스 뒤 입력 칸 아닌 정지의 포커스 0(링 ≤ 1) ⑩ 패닉 0.   헤드리스 · 격리 홈 · SQLite 프로필 · 입력 주입 0.
 . "$(dirname "$0")/../lib/v1.sh"
 mkdir -p "$V1_OUT"; W=$(v1_m "$V1_OUT"); rm -f "$V1_OUT"/wti-*.txt
@@ -67,7 +67,7 @@ goto() { local arr=($NEWCYC) n=${#arr[@]} a=-1 b=-1 i; for i in "${!arr[@]}"; do
   for i in $(seq 1 $(( (b - a + n) % n ))); do T; done; cur=$1; }
 begin new; D k-0
 goto trim; D k-trim0; K space; Z 700; D k-trim1
-goto map; D k-map0; K down; D k-map1; K up; D k-map2; K down; Z 200; K enter; D k-map3; K esc; D k-map4
+goto map; D k-map0; K down; D k-map1; K up; D k-map2; K down; Z 200; K enter; D k-map3; K esc; D k-map4; K space; D k-map5; K space; D k-map6
 goto onerror; D k-err0; K right; D k-err1; K left; D k-err2
 goto mode; D k-mode0; K space; D k-mode1; Z 500; K enter; D k-mode2   # 버튼 연타 차단(350 ms)보다 띄운다
 goto emptynull; D k-en0; K space; D k-en1
@@ -88,6 +88,7 @@ expect_eq key-map-is-one-stop "$(fo k-map0)" "map 1"
 expect_eq key-map-down-up "$(st k-map0 map_cur)$(st k-map1 map_cur)$(st k-map2 map_cur)" "010"
 expect_eq key-map-enter-opens-row-combo "$(st k-map3 open) $(st k-map3 map_cur)" "row 1"
 expect_eq key-esc-closes-combo-only "$(st k-map4 open) $(st k-map4 rowfocus) $(fo k-map4)" "none 0 map 1"
+expect_eq key-map-space-toggles-that-row-only "$(st k-map4 rowon)→$(st k-map5 rowon)→$(st k-map6 rowon) $(st k-map5 open) $(fo k-map5)" "11→10→11 none map 1"
 expect_eq key-radio-arrows "$(st k-err0 onerror)$(st k-err1 onerror)$(st k-err2 onerror)" "$(st k-err0 onerror)$((1 - $(st k-err0 onerror)))$(st k-err0 onerror)"
 expect_eq key-button-space-and-enter "$(( ($(st k-mode2 mode) - $(st k-mode0 mode) + 8) % 4 ))" "2"
 expect_eq key-button-keeps-focus "$(fo k-mode2)" "mode 1"

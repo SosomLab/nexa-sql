@@ -1239,8 +1239,8 @@ impl ImportWin {
         }
     }
 
-    /// 매핑 표가 정지일 때의 키 — ↑↓ = 줄 이동 · Enter/Space = 그 줄의 콤보(새 표 = 형 · 기존 표 = 대상 열)를 연다(꺼진 줄 · 아직
-    /// 자리를 못 받은 줄은 무동작). 돌려주는 값 = 받았는가.
+    /// 매핑 표가 정지일 때의 키 — ↑↓ = 줄 이동 · Space = 그 줄의 포함 체크 · Enter = 그 줄의 콤보(새 표 = 형 · 기존 표 = 대상 열 ·
+    /// 꺼진 줄 · 아직 자리를 못 받은 줄은 무동작). 돌려주는 값 = 받았는가(뒤처리는 부른 쪽의 `after_controls`).
     fn map_key(&mut self, key: nexa_ctl::Key, inv: &mut Invalidations) -> bool {
         let n = self.rows.len();
         if n == 0 {
@@ -1249,7 +1249,22 @@ impl ImportWin {
         match key {
             nexa_ctl::Key::Up => self.map_cur = self.map_cur.saturating_sub(1),
             nexa_ctl::Key::Down => self.map_cur = (self.map_cur + 1).min(n - 1),
-            nexa_ctl::Key::Enter | nexa_ctl::Key::Space => {
+            nexa_ctl::Key::Space => {
+                // 체크는 포커스가 있어야 키를 받는다 → 잠깐 켰다 끈다(링은 커서 줄 테두리 하나).
+                let r = &mut self.rows[self.map_cur.min(n - 1)];
+                r.on.set_focused(true);
+                r.on.on_event(
+                    &InputEvent::Key {
+                        key: nexa_ctl::Key::Space,
+                        shift: false,
+                        primary: false,
+                    },
+                    inv,
+                );
+                r.on.set_focused(false);
+                return true;
+            }
+            nexa_ctl::Key::Enter => {
                 let is_new = self.is_new();
                 let r = &mut self.rows[self.map_cur.min(n - 1)];
                 let c = if is_new { &mut r.ty } else { &mut r.target };
@@ -1343,7 +1358,7 @@ impl ImportWin {
             return None;
         }
         if self.map_focus {
-            return self.map_key(key, inv).then_some(ImportAction::None);
+            return self.map_key(key, inv).then(|| self.after_controls());
         }
         let mut hit = false;
         for c in [
@@ -1703,13 +1718,18 @@ impl ImportWin {
         .iter()
         .find(|(_, o)| *o)
         .map_or("none", |(n, _)| n);
+        let rowon: String = self
+            .rows
+            .iter()
+            .map(|r| if r.on.is_checked() { '1' } else { '0' })
+            .collect();
         let rowfocus = self
             .rows
             .iter()
             .filter(|r| r.target.is_focused() || r.ty.is_focused() || r.on.is_focused())
             .count();
         format!(
-            "{}state map_cur={} rows={} open={open} rowfocus={rowfocus} header={} trim={} emptynull={} target={} onerror={} mode={} fmt={} note={}\n",
+            "{}state map_cur={} rows={} rowon={rowon} open={open} rowfocus={rowfocus} header={} trim={} emptynull={} target={} onerror={} mode={} fmt={} note={}\n",
             crate::input::focus_line(&on),
             self.map_cur,
             self.rows.len(),
