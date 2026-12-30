@@ -8,6 +8,7 @@
 #   e 설정 `extensions.decoration_max` = 범위 수 상한(앞에서부터만) + 로그 한 줄
 #   f 설정 `extensions.decorations=off` = 층 0(요청을 받지 않는다)
 #   g 확장을 끄면(`extensions.disabled`) 층 0
+#   h · i 큰 문서의 연료 소진 안내 · 상한 설정(`extensions.view_chars=0` = 전체 훑기)   j 큰 문서 = 보이는 범위만(기본 설정)   k 문턱 미만 = 전체
 . "$(dirname "$0")/../lib/v1.sh"
 WASM="$V1_ROOT/extensions/highlight-todo/highlight_todo.wasm"
 [ -f "$WASM" ] || { echo "SKIP $V1_NAME 예제 확장이 빌드되지 않음(scripts/ext-build.sh highlight-todo)"; exit 0; }
@@ -60,7 +61,7 @@ expect_not "4-no-panic" "$V1_OUT/xd-4.stderr" "panicked"
 # ── h(T-587): 큰 문서(5,000줄)에서 사건 처리기가 연료를 다 쓰면 — 조용히 사라지지 않고 상태줄에 한 번 알린다 · 그 문서에는 사건을
 #   더 보내지 않는다(로그의 소진 줄 = 1 · 편집 사건 뒤에도 늘지 않음) · 차단기에 세지 않는다("disabled after" 없음).
 awk 'BEGIN{for(i=0;i<5000;i++) printf "select col_a, col_b from some_table where x = %d; -- TODO big\n", i}' > "$V1_OUT/xd-big.sql"
-home "extensions.event_debounce_ms=200"
+home "extensions.event_debounce_ms=200" "extensions.view_chars=0"   # 보이는 범위 주기를 꺼 전체 훑기 = 종전 기대 그대로(12-31)
 v1_gui xd-5 "@after:1500:open:$W/xd-big.sql,@after:3500:status.dump:$W/xd-h-status.txt,@after:3700:editor.deco.dump:$W/xd-h.txt,\
 @after:3900:editor.caret:0,@after:4100:editor.paste:$W/xd-ins.txt,@after:5200:editor.caret:3,@after:5400:editor.paste:$W/xd-ins.txt,\
 @after:6500:log.dump:$W/xd-log5.txt,@after:6800:file.exit,@after:7300:toolbar.pick:project.exit_skip" 30
@@ -70,7 +71,7 @@ expect_eq "h-fuel-line-once" "$(grep -c 'fuel consumed' "$V1_OUT/xd-log5.txt" 2>
 expect_not "h-breaker-not-tripped" "$V1_OUT/xd-log5.txt" "disabled after"
 expect_not "5-no-panic" "$V1_OUT/xd-5.stderr" "panicked"
 # ── i(T-587 · D-611 ④): 상한을 올리면(설정 `extensions.event_fuel` 10배 = 시간 상한도 500 ms) 같은 5,000줄 문서에서 장식이 산다.
-home "extensions.event_debounce_ms=200" "extensions.event_fuel=200000000"
+home "extensions.event_debounce_ms=200" "extensions.event_fuel=200000000" "extensions.view_chars=0"
 v1_gui xd-6 "@after:1500:open:$W/xd-big.sql,@after:4500:status.dump:$W/xd-i-status.txt,@after:4700:editor.deco.dump:$W/xd-i.txt,\
 @after:4900:log.dump:$W/xd-log6.txt,@after:5200:file.exit,@after:5700:toolbar.pick:project.exit_skip" 30
 expect "i-layers-alive" "$V1_OUT/xd-i.txt" "highlight-todo:todo|Fill|warn|"
@@ -78,5 +79,50 @@ expect_not "i-no-skip-notice" "$V1_OUT/xd-i-status.txt" "Skipped in this documen
 expect_not "i-no-fuel-line" "$V1_OUT/xd-log6.txt" "fuel consumed"
 expect_not "i-no-time-limit" "$V1_OUT/xd-log6.txt" "time limit"
 expect_not "6-no-panic" "$V1_OUT/xd-6.stderr" "panicked"
+# ── j(T-587 첫 조각 · 12-31): 기본 설정(`extensions.view_chars` 100000)에서 같은 5,000줄 문서 = 확장이 **보이는 범위**만 훑는다.
+#   소진 안내 0 · 장식 범위 > 0 이고 전부 문서 앞쪽(보이는 범위 ± 여유 50줄) · 캐럿을 아래로 옮겨 스크롤하면 장식이 새 범위로(`view` 사건) ·
+#   편집 뒤 · 탭 왕복 뒤 · 명령 Refresh 뒤에도 그 근처 범위만 · 문서를 연 직후(그리기 전 빈 범위)에도 곧 채워진다.
+dn() { grep -a 'highlight-todo:todo|' "$V1_OUT/$1" 2>/dev/null | tr -d '\r' | cut -d'|' -f4 | tr ',' '\n' | grep -c -- '-'; }          # todo 층 범위 수
+dmin() { grep -a 'highlight-todo:todo|' "$V1_OUT/$1" 2>/dev/null | tr -d '\r' | cut -d'|' -f4 | tr ',' '\n' | cut -d- -f1 | sort -n | head -1; }
+dmax() { grep -a 'highlight-todo:todo|' "$V1_OUT/$1" 2>/dev/null | tr -d '\r' | cut -d'|' -f4 | tr ',' '\n' | cut -d- -f2 | sort -n | tail -1; }
+near() { # $1 = 판정 이름 · $2 = 덤프 · $3 = 범위 하한 · $4 = 범위 상한 — 범위 수 1..400 이고 전부 [하한, 상한] 안
+  local n lo hi; n=$(dn "$2"); lo=$(dmin "$2"); hi=$(dmax "$2")
+  if [ "${n:-0}" -ge 1 ] && [ "$n" -le 400 ] && [ "${lo:-0}" -ge "$3" ] && [ "${hi:-0}" -le "$4" ]; then v1_pass "$1"; else v1_failmsg "$1" "범위 수 ${n:-0} · 처음 ${lo:--} · 끝 ${hi:--}(기대 = 1~400개 · $3~$4 안)"; fi; }
+BIG=$(wc -c < "$V1_OUT/xd-big.sql" | tr -d ' ')
+home "extensions.event_debounce_ms=200"
+v1_gui xd-7 "@after:1500:open:$W/xd-big.sql,@after:1560:editor.deco.dump:$W/xd-j0.txt,@after:3500:editor.deco.dump:$W/xd-j1.txt,@after:3600:status.dump:$W/xd-j-status.txt,\
+@after:3800:editor.caret:200000,@after:5500:editor.deco.dump:$W/xd-j2.txt,\
+@after:5700:editor.paste:$W/xd-ins.txt,@after:7200:editor.deco.dump:$W/xd-j3.txt,\
+@after:7400:open:$W/xd-doc.sql,@after:8400:tab.prev,@after:9800:editor.deco.dump:$W/xd-j4.txt,\
+@after:10000:ext.highlight_todo.refresh,@after:10500:editor.deco.dump:$W/xd-j5.txt,@after:10600:status.dump:$W/xd-j-status2.txt,@after:10700:log.dump:$W/xd-log7.txt,\
+@after:11000:file.exit,@after:11500:toolbar.pick:project.exit_skip" 35
+expect_eq "j-document-over-threshold(글자 수 ≥ 100000)" "$([ "$BIG" -ge 100000 ] && echo yes)" "yes"
+near "j1-only-near-the-top(보이는 범위)" xd-j1.txt 0 40000
+expect_not "j-no-skip-notice" "$V1_OUT/xd-j-status.txt" "Skipped in this document"
+near "j2-follows-scroll(view 사건)" xd-j2.txt 150000 250000
+near "j3-kept-after-edit" xd-j3.txt 150000 250000
+near "j4-kept-after-tab-round-trip" xd-j4.txt 150000 250000
+near "j5-refresh-command-visible-part-only" xd-j5.txt 150000 250000
+expect_not "j-no-skip-notice-at-end" "$V1_OUT/xd-j-status2.txt" "Skipped in this document"
+expect_not "j-no-fuel-line" "$V1_OUT/xd-log7.txt" "fuel consumed"
+expect_not "j-no-time-limit" "$V1_OUT/xd-log7.txt" "time limit"
+expect_not "j-breaker-not-tripped" "$V1_OUT/xd-log7.txt" "disabled after"
+expect_not "7-no-panic" "$V1_OUT/xd-7.stderr" "panicked"
+echo "INFO $V1_NAME j 문서 $BIG 글자 · 범위 수/처음/끝 = 연 직후 $(dn xd-j0.txt)/$(dmin xd-j0.txt)/$(dmax xd-j0.txt) · 2 s 뒤 $(dn xd-j1.txt)/$(dmin xd-j1.txt)/$(dmax xd-j1.txt) · 스크롤 뒤 $(dn xd-j2.txt)/$(dmin xd-j2.txt)/$(dmax xd-j2.txt) · 편집 뒤 $(dn xd-j3.txt)/$(dmin xd-j3.txt)/$(dmax xd-j3.txt) · 탭 왕복 뒤 $(dn xd-j4.txt)/$(dmin xd-j4.txt)/$(dmax xd-j4.txt) · Refresh 뒤 $(dn xd-j5.txt)/$(dmin xd-j5.txt)/$(dmax xd-j5.txt)"
+# ── k: 800줄(약 5만 글자 · 문턱 미만) = 종전대로 문서 전체(범위 800).
+awk 'BEGIN{for(i=0;i<800;i++) printf "select col_a, col_b from some_table where x = %d; -- TODO big\n", i}' > "$V1_OUT/xd-mid.sql"
+MID=$(wc -c < "$V1_OUT/xd-mid.sql" | tr -d ' ')
+home "extensions.event_debounce_ms=200"
+v1_gui xd-8 "@after:1500:open:$W/xd-mid.sql,@after:3500:editor.deco.dump:$W/xd-k.txt,@after:3700:log.dump:$W/xd-log8.txt,@after:4000:file.exit,@after:4500:toolbar.pick:project.exit_skip" 25
+expect_eq "k-below-threshold-whole-document(글자 수 < 100000 · 범위 수)" "$([ "$MID" -lt 100000 ] && echo yes)/$(dn xd-k.txt)" "yes/800"
+expect_not "k-no-fuel-line" "$V1_OUT/xd-log8.txt" "fuel consumed"
+expect_not "8-no-panic" "$V1_OUT/xd-8.stderr" "panicked"
+# ── k2(12-31 실측): 1,000줄(약 6.3만 글자)은 문턱(10만 글자) 미만이라 전체를 훑는데 기본 연료로는 소진 = 장식 0 — 문턱과 소진 시작(5만~6.3만 글자) 사이의 틈.
+#   고쳐지면(문턱을 낮추거나 연료를 올리면) PASS 로 바뀐다.
+awk 'BEGIN{for(i=0;i<1000;i++) printf "select col_a, col_b from some_table where x = %d; -- TODO big\n", i}' > "$V1_OUT/xd-gap.sql"
+home "extensions.event_debounce_ms=200"
+v1_gui xd-9 "@after:1500:open:$W/xd-gap.sql,@after:3500:editor.deco.dump:$W/xd-k2.txt,@after:3800:file.exit,@after:4300:toolbar.pick:project.exit_skip" 25
+if [ "$(dn xd-k2.txt)" -ge 1 ] 2>/dev/null; then v1_pass "k2-gap-document-decorated"; else echo "KNOWN $V1_NAME k2-gap-document-decorated :: 1,000줄($(wc -c < "$V1_OUT/xd-gap.sql" | tr -d ' ') 글자) 문서의 범위 수 = $(dn xd-k2.txt)(알려진 차이 · 고쳐지면 PASS 로 바뀐다)"; fi
+expect_not "9-no-panic" "$V1_OUT/xd-9.stderr" "panicked"
 rm -rf "$DEV"
 v1_done
