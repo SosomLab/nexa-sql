@@ -590,6 +590,12 @@ impl Editor {
     pub fn doc_path(&self) -> Option<String> {
         host::get(query::DOC_PATH).filter(|p| !p.is_empty())
     }
+    /// ★ 보이는 범위 `[from, to)`(글자 인덱스 · 줄 경계 · 위아래 여유 포함) — **큰 문서에서만** `Some`: 앱이 "이 범위만 다뤄라"고
+    /// 알릴 때다(작은 문서 · 옛 앱 = `None` → 전체를 다룬다). 스크롤로 범위가 바뀌면 `view` 사건이 온다(메타 `events`에 `view`).
+    /// 아직 그려지지 않은 문서는 빈 범위(곧 `view` 사건이 따라온다).
+    pub fn view(&self) -> Option<(usize, usize)> {
+        parse_view(&host::get(query::VIEW)?)
+    }
 }
 
 /// 장식 모양(ABI v1.4 · docs/131).
@@ -1280,10 +1286,23 @@ pub mod host {
     }
 }
 
+/// `{"from":a,"to":b}` → `(a, b)`(순수 · `Editor::view`).
+pub fn parse_view(s: &str) -> Option<(usize, usize)> {
+    let num = |key: &str| -> Option<usize> {
+        let at = s.find(key)? + key.len();
+        let digits: String = s[at..].chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().ok()
+    };
+    let (a, b) = (num("\"from\":")?, num("\"to\":")?);
+    (a <= b).then_some((a, b))
+}
+
 /// `nx_host_get`의 종류 번호(호스트와 같은 표 · docs/97 §2).
 pub mod query {
     /// 활성 문서의 파일 경로(저장된 파일이 아니면 빈 글).
     pub const DOC_PATH: i32 = 1;
+    /// 보이는 범위 `{"from":a,"to":b}`(글자 인덱스) — 앱이 큰 문서라 이 범위만 다루라고 할 때만 답한다(T-587).
+    pub const VIEW: i32 = 2;
 }
 
 /// 버퍼 규약(4바이트 LE 길이 + 본문) — export 매크로가 쓴다.

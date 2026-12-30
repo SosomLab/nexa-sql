@@ -17,6 +17,11 @@ crate::area_msgs! {
             "How much work an extension's event handler may do per event (WebAssembly fuel) · raise it when an extension reports that a document is too large · raising it also raises the time one event may take (50 ms at the default, up to 500 ms) · applies to documents opened afterwards",
             "확장의 사건 처리기가 사건 한 번에 할 수 있는 일의 양(WebAssembly 연료) · 확장이 문서가 너무 크다고 알리면 올린다 · 값을 올리면 사건 하나가 쓸 수 있는 시간도 같이 늘어난다(기본 50 ms · 최대 500 ms) · 그 뒤에 연 문서부터 적용"
         ],
+        LblExtViewChars => ["Visible-range hint from (characters)", "보이는 범위만 알리는 문서 크기(글자)"],
+        DescExtViewChars => [
+            "In documents with at least this many characters the app tells extensions which part is visible, and again after scrolling, so they can work on that part only · 0 = off",
+            "이 글자 수 이상인 문서에서는 앱이 확장에 지금 보이는 부분을 알려 주고 스크롤 뒤에도 다시 알려 그 부분만 처리할 수 있게 한다 · 0 = 끔"
+        ],
         LblExtDecorationMax => ["Decorations per extension (ranges)", "확장당 장식 수(범위)"],
         DescExtDecorationMax => [
             "The most ranges one extension may mark in one document, all of its layers together · requests beyond it keep only the first ranges",

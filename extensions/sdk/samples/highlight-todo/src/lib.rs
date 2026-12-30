@@ -5,6 +5,8 @@
 //!   사건 사이의 편집은 앱이 범위를 따라 옮긴다(이 확장을 다시 부르지 않는다).
 //! - `TODO` = 채움(`warn`) · `FIXME` · `XXX` = 물결 밑줄(`danger`) — 층 둘.
 //! - 명령 "Highlight TODO: Clear" = 층을 지운다(다음 편집 사건에서 다시 생긴다 · 끄려면 확장을 끈다).
+//! - 큰 문서(앱 설정 `extensions.view_chars` 이상)에서는 앱이 알려 주는 **보이는 범위만** 훑는다(`Editor::view` · `view` 사건 —
+//!   전체를 훑다 실행 한도를 다 쓰지 않게 · T-587). 표시는 보이는 범위(위아래 여유 포함)에만 있고 스크롤하면 따라온다.
 //! - 낱말 경계 = 앞뒤가 영숫자 · `_`가 아닐 것 · 1 MB 글자까지(넘는 문서에는 앱이 본문을 주지 않는다).
 //!
 //! 빌드: `scripts/ext-build.sh highlight-todo`.
@@ -43,11 +45,11 @@ pub fn find_word(text: &[char], base: usize, word: &str) -> Vec<(usize, usize)> 
     out
 }
 
-/// 본문 전체를 조각으로 읽어 (TODO 자리, FIXME · XXX 자리)를 모은다 — 조각 경계에 걸친 낱말을 놓치지 않게 8글자씩 겹쳐 읽는다.
-fn scan(ed: &Editor) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
-    let len = ed.len();
+/// 본문의 `[from, to)`를 조각으로 읽어 (TODO 자리, FIXME · XXX 자리)를 모은다 — 조각 경계에 걸친 낱말을 놓치지 않게 8글자씩 겹쳐 읽는다.
+fn scan(ed: &Editor, from: usize, to: usize) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
+    let len = to.min(ed.len());
     let (mut todo, mut fix) = (Vec::new(), Vec::new());
-    let mut at = 0;
+    let mut at = from;
     while at < len {
         let end = (at + CHUNK).min(len);
         let text: Vec<char> = ed.text(at, end).chars().collect();
@@ -70,7 +72,9 @@ fn scan(ed: &Editor) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
 }
 
 fn refresh(ed: &mut Editor) -> (usize, usize) {
-    let (todo, fix) = scan(ed);
+    // 앱이 보이는 범위를 알려 주면(큰 문서) 그 범위만 · 아니면 전체.
+    let (from, to) = ed.view().unwrap_or((0, ed.len()));
+    let (todo, fix) = scan(ed, from, to);
     ed.decorate("todo", Deco::Fill, "warn", &todo);
     ed.decorate("fixme", Deco::Squiggly, "danger", &fix);
     (todo.len(), fix.len())
@@ -104,7 +108,7 @@ impl Extension for HighlightTodo {
                 "editor.decorate".into(),
                 "events".into(),
             ],
-            events: vec!["edit".into(), "doc".into()],
+            events: vec!["edit".into(), "doc".into(), "view".into()],
         }
     }
 
@@ -130,8 +134,9 @@ impl Extension for HighlightTodo {
     }
 
     fn on_event(e: &Event) -> bool {
-        // 편집(디바운스 뒤) · 문서 전환에서 다시 계산한다 — 본문은 이 두 사건에만 온다(열기 · 닫기 사건에는 오지 않는다).
-        if e.kind == "edit" || (e.kind == "doc" && e.what == "activate") {
+        // 편집(디바운스 뒤) · 문서 전환 · 보이는 범위 바뀜(큰 문서의 스크롤)에서 다시 계산한다 — 본문은 이 사건들에만 온다
+        // (열기 · 닫기 사건에는 오지 않는다).
+        if e.kind == "edit" || e.kind == "view" || (e.kind == "doc" && e.what == "activate") {
             let mut ed = Editor;
             refresh(&mut ed);
             return true;
@@ -162,6 +167,9 @@ mod tests {
         assert!(m.capabilities.iter().any(|c| c == "editor.decorate"));
         assert!(m.capabilities.iter().any(|c| c == "editor.read"));
         assert!(!m.capabilities.iter().any(|c| c == "editor.write"));
-        assert_eq!(m.events, vec!["edit".to_string(), "doc".to_string()]);
+        assert_eq!(
+            m.events,
+            vec!["edit".to_string(), "doc".to_string(), "view".to_string()]
+        );
     }
 }

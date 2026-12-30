@@ -385,10 +385,13 @@ impl App {
             }
         }
         let disabled = self.ext_disabled();
-        if self
-            .extensions
-            .run_with(id, &disabled, self.editors.cur_mut(), doc, &self.settings)
-        {
+        // 큰 문서면 명령에도 보이는 범위를 준다(T-587 · 사건과 같은 규칙 — 전체를 훑다 한도를 다 쓰지 않게).
+        self.extensions.set_doc_view(self.ext_view());
+        let ran =
+            self.extensions
+                .run_with(id, &disabled, self.editors.cur_mut(), doc, &self.settings);
+        self.extensions.set_doc_view(None);
+        if ran {
             self.redraw();
         }
         // WASM 확장의 `nx_log` 줄·오류를 로그 창에(docs/75 §6).
@@ -513,7 +516,8 @@ impl App {
         let want_edit = self.extensions.wants_event("edit", &disabled);
         let want_caret = self.extensions.wants_event("caret", &disabled);
         let want_doc = self.extensions.wants_event("doc", &disabled);
-        if !(want_edit || want_caret || want_doc) {
+        let want_view = self.extensions.wants_event("view", &disabled);
+        if !(want_edit || want_caret || want_doc || want_view) {
             return;
         }
         let n = self.editors.len();
@@ -560,6 +564,9 @@ impl App {
             self.ext_ev.regions = regions;
             self.ext_ev.edit_due = None;
             self.ext_ev.pending_rev = None;
+            // 보이는 범위의 기준도 새 탭 것으로(activate 사건이 방금 이 범위를 받았다 · 아직 안 그렸으면 빈 범위 → 그린 뒤 `view`).
+            self.ext_ev.view = self.ext_view();
+            self.ext_ev.view_due = None;
             return;
         }
         if want_edit {
@@ -602,6 +609,60 @@ impl App {
         } else {
             self.ext_ev.regions = regions;
         }
+        // ★ `view` 사건(T-587): 큰 문서(`extensions.view_chars` 이상)에서 보이는 범위가 바뀌면 디바운스 뒤 한 번. 편집 사건이
+        //   기다리는 동안에는 보내지 않는다(타자마다 범위 끝이 바뀐다 · 편집 사건이 그때의 범위를 받는다 — 두 번 부르지 않게).
+        let view = self.ext_view();
+        if !want_view || view.is_none() || self.ext_ev.edit_due.is_some() {
+            self.ext_ev.view = view;
+            self.ext_ev.view_due = None;
+        } else {
+            if view != self.ext_ev.view {
+                self.ext_ev.view = view;
+                let ms = self
+                    .settings
+                    .int("extensions.event_debounce_ms")
+                    .clamp(0, 5_000) as u64;
+                self.ext_ev.view_due = Some(now + std::time::Duration::from_millis(ms));
+            }
+            if let (Some(due), Some((a, b))) = (self.ext_ev.view_due, view) {
+                if now >= due {
+                    self.ext_ev.view_due = None;
+                    self.ext_dispatch_event(
+                        "view",
+                        &format!(
+                            "{{\"kind\":\"view\",\"doc\":\"{active}\",\"from\":{a},\"to\":{b}}}"
+                        ),
+                        true,
+                    );
+                }
+            }
+        }
+    }
+
+    /// 확장에 줄 **보이는 범위**(T-587): 본문이 `extensions.view_chars` 글자 이상일 때만 `Some` — 마지막 그리기의 범위를 줄 경계로
+    /// 넓히고 위아래 여유 줄을 더한다. 아직 안 그렸으면 빈 범위(전체로 물러나면 큰 문서에서 한도를 다 쓴다 → 그린 뒤 `view` 사건이 채운다).
+    /// 설정 0 = 끔(늘 `None` = 확장은 전체를 훑는다).
+    pub(crate) fn ext_view(&self) -> Option<(usize, usize)> {
+        /// 보이는 범위 위아래로 더 주는 줄 수(스크롤 직후 빈 틈이 덜 보이게).
+        const MARGIN_LINES: usize = 50;
+        let min = self.settings.int("extensions.view_chars");
+        let ed = self.editors.cur();
+        let buf = ed.buf();
+        let len = buf.len();
+        if min <= 0 || (len as i64) < min {
+            return None;
+        }
+        let Some((a, b)) = ed.visible_range() else {
+            return Some((0, 0));
+        };
+        let first = buf.line_of(a.min(len)).saturating_sub(MARGIN_LINES);
+        let last = buf.line_of(b.min(len)) + MARGIN_LINES + 1;
+        let to = if last >= buf.line_count() {
+            len
+        } else {
+            buf.line_start(last)
+        };
+        Some((buf.line_start(first), to))
     }
 
     /// 사건 하나를 구독 확장들에 보내고 로그를 거둔다. `on_active` = 사건의 문서가 활성 탭인가 — 그때만 장식 요청을 받고(docs/131),
@@ -611,6 +672,11 @@ impl App {
         let deco_on = on_active
             && self.settings.flag("extensions.decorations")
             && !self.editors.is_view_tab_active();
+        self.extensions.set_doc_view(if deco_on && kind != "caret" {
+            self.ext_view()
+        } else {
+            None
+        });
         let n = {
             let ed = self.editors.cur();
             let snap = || extensions::EditorOps::snapshot(ed);
@@ -623,6 +689,7 @@ impl App {
                 self.settings.int("extensions.event_fuel"),
             )
         };
+        self.extensions.set_doc_view(None);
         if n > 0 {
             for note in self.extensions.take_wasm_notes() {
                 self.log_win.push(LogEntry::new(LogKind::Info, note));

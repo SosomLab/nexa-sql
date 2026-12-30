@@ -1471,6 +1471,18 @@ pub const REGISTRY: &[Entry] = &[
         },
         default: "20000000",
     },
+    // ★ 큰 문서에서는 확장에 보이는 범위만 알려 준다(T-587 · 39 §3): 이 글자 수 이상이면 범위 + `view` 사건 · 0 = 끔.
+    Entry {
+        key: "extensions.view_chars",
+        cat: Msg::CatExtManager,
+        label: nsql_i18n::area::SetExtMsg::LblExtViewChars.msg(),
+        desc: nsql_i18n::area::SetExtMsg::DescExtViewChars.msg(),
+        kind: SettingKind::Int {
+            min: 0,
+            max: 1_048_576,
+        },
+        default: "30000",
+    },
     Entry {
         key: "extensions.disabled",
         cat: Msg::CatExtManager,

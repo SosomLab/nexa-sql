@@ -197,6 +197,9 @@ pub(crate) struct ExtEvents {
     /// 편집 사건 디바운스 마감(그때 마지막 세대 하나만 보낸다 · 이벤트 루프가 이 시각에 깬다).
     pub(crate) edit_due: Option<std::time::Instant>,
     pub(crate) pending_rev: Option<u64>,
+    /// 마지막으로 본 보이는 범위(T-587 · 큰 문서에서만 `Some`) · `view` 사건 디바운스 마감.
+    pub(crate) view: Option<(usize, usize)>,
+    pub(crate) view_due: Option<std::time::Instant>,
 }
 
 /// 본문 스냅샷(글자 열 · 구간) — 확장 호출 한 번 동안 읽을 수 있는 것.
@@ -1054,6 +1057,13 @@ impl Registry {
             }
         }
         n
+    }
+
+    /// 다음 호출(사건 · 명령)에 줄 보이는 범위를 wasm 확장 전부에 넣는다(T-587 · 호출 뒤 `None`으로 비운다).
+    pub(crate) fn set_doc_view(&self, v: Option<(usize, usize)>) {
+        for w in self.extensions.iter().filter_map(|p| p.as_wasm()) {
+            w.set_view(v);
+        }
     }
 
     pub(crate) fn reap_idle(&self, idle: std::time::Duration) -> Vec<String> {

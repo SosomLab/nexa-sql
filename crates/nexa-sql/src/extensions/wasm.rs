@@ -94,6 +94,8 @@ struct HostCtx {
     logs: Vec<String>,
     /// ★ 호스트 상황(09-30 · docs/97): 활성 문서 경로 — `nx_host_get(DOC_PATH)`가 돌려준다.
     doc_path: String,
+    /// 이번 호출의 보이는 범위(T-587 · `nx_host_get` 종류 2 · 없으면 -1).
+    view: Option<(usize, usize)>,
     /// ★ 파일 동작 요청(146차 · `nx_file_op`): (종류, 경로) · 호출당 16개까지.
     file_ops: Vec<(i32, String)>,
     /// ★ 이번 호출에서 읽을 수 있는 설정(전용 접두 + 메타 `settings_read` 선언 키 · 148차) — `nx_setting_get`이 여기서만 답한다.
@@ -158,6 +160,9 @@ fn regions_from_json(text: &str) -> Option<Vec<(usize, usize)>> {
 
 /// `nx_host_get`의 종류 번호(SDK `query::*`와 같은 표).
 const HOST_GET_DOC_PATH: i32 = 1;
+/// 종류 2 = 보이는 범위(T-587): `{"from":a,"to":b}`(글자 인덱스 · 줄 경계) — 호스트가 "큰 문서라 이 범위만 훑어라"고 정한 호출에서만
+/// 답한다(그 밖 = -1 → 확장은 전체를 훑는다). 본문은 종전대로 `nx_editor_text(from,to)`로 읽는다.
+const HOST_GET_VIEW: i32 = 2;
 /// `nx_file_op`의 종류 번호(SDK `file_op::*`와 같은 표 · 146차 · docs/97 §5 ②).
 const FILE_OP_OPEN: i32 = 1;
 const FILE_OP_REVEAL: i32 = 2;
@@ -211,6 +216,10 @@ fn linker(engine: &Engine) -> Result<Linker<HostCtx>, wasmi::Error> {
             host_guard(&mut caller, 20_000)?;
             let value = match kind {
                 HOST_GET_DOC_PATH => caller.data().doc_path.clone(),
+                HOST_GET_VIEW => match caller.data().view {
+                    Some((a, b)) => format!("{{\"from\":{a},\"to\":{b}}}"),
+                    None => return Ok(-1),
+                },
                 _ => return Ok(-1),
             };
             let bytes = value.as_bytes();
@@ -549,6 +558,8 @@ pub(crate) struct WasmExtension {
     live: std::cell::RefCell<Option<Live>>,
     last_call: Cell<Option<Instant>>,
     doc_snapshot: std::cell::RefCell<Snapshot>,
+    /// 다음 호출에 줄 보이는 범위(T-587 · 호스트가 호출 앞뒤로 넣고 비운다).
+    doc_view: Cell<Option<(usize, usize)>>,
     edit_ops: std::cell::RefCell<Vec<EditOp>>,
     /// ★ 마지막 호출이 남긴 장식 요청(docs/131).
     decos: std::cell::RefCell<Vec<DecoReq>>,
@@ -795,6 +806,7 @@ impl WasmExtension {
             live: std::cell::RefCell::new(None),
             last_call: Cell::new(None),
             doc_snapshot: std::cell::RefCell::new((Arc::new(Vec::new()), Vec::new())),
+            doc_view: Cell::new(None),
             decos: std::cell::RefCell::new(Vec::new()),
             edit_ops: std::cell::RefCell::new(Vec::new()),
             status: std::cell::RefCell::new(None),
@@ -1108,6 +1120,11 @@ impl WasmExtension {
     ///   예외 = **장식 요청**(docs/131 · 본문을 바꾸지 않는다)은 큐에 남는다 · `doc` = 그 사건 동안 읽을 본문 스냅샷(호스트가 정한 때만).
     /// ★ 사건 연료 상한을 바꾼다(설정 값 그대로 · 범위는 `event_fuel_limit`이 조인다). 이미 건너뛰기로 한 문서는 풀지 않는다
     ///   (닫았다 다시 열면 새 상한으로 다시 시도한다).
+    /// 다음 호출에 줄 보이는 범위(T-587) — `None` = 주지 않는다(확장은 전체를 훑는다).
+    pub(crate) fn set_view(&self, v: Option<(usize, usize)>) {
+        self.doc_view.set(v);
+    }
+
     pub(crate) fn set_event_fuel(&self, v: i64) {
         self.event_fuel.set(event_fuel_limit(v));
     }
@@ -1194,6 +1211,7 @@ impl WasmExtension {
             ops: Vec::new(),
             logs: Vec::new(),
             doc_path: self.doc_path.borrow().clone(),
+            view: self.doc_view.get(),
             file_ops: Vec::new(),
             settings: self.call_settings.borrow().clone(),
             setting_sets: Vec::new(),

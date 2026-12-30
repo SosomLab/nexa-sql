@@ -819,6 +819,9 @@ impl ApplicationHandler<Wake> for App {
         if let Some(t) = self.ext_ev.edit_due {
             next = next.min(t);
         }
+        if let Some(t) = self.ext_ev.view_due {
+            next = next.min(t);
+        }
         // 머무름 툴팁 마감(Ctrl 없는 객체 설명 · `objlink.hover_ms`).
         if let Some(t) = self.objlink_hover_tick(now) {
             next = next.min(t);
