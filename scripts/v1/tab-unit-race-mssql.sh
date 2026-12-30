@@ -76,6 +76,39 @@ expect_eq "b2-fetched-rows-not-from-other-db(그리드)" "$(gcnt tu-b2-g3.txt b)
 expect_eq "b2-export-not-from-other-db" "$(cnt tu-b2.csv b)" "0"
 expect_eq "b2-not-over-blocked(같은 DB 의 이어 받기 · 내보내기 = 전부 받음 · 차단 0)" "$(rows tu-b2-g3.txt)/$(cnt tu-b2.csv a)/$(blocked tu-b2-log.txt)" "rows=500/500/0"
 echo "INFO $V1_NAME b2 돌아온 직후 $(rows tu-b2-g2.txt) · 이어 받은 뒤 $(rows tu-b2-g3.txt) · 그리드 행 a=$(gcnt tu-b2-g3.txt a) b=$(gcnt tu-b2-g3.txt b) · 내보낸 행 a=$(cnt tu-b2.csv a) b=$(cnt tu-b2.csv b) · blocked=$(blocked tu-b2-log.txt) · 상태줄=$(head -1 "$V1_OUT/tu-b2-s3.txt" 2>/dev/null | anon)"
+# c — 값 목록 서버 읽기 · 건수 세기의 재질의 차단(T-601 · 12-31 · 훅 `grid.vpick.server` · `grid.count`)
+vh() { head -n 1 "$V1_OUT/$1" 2>/dev/null | tr -d '\r' | grep -o "$2=[^ ]*" | head -n 1 | cut -d= -f2-; }
+vn() { tail -n +2 "$V1_OUT/$1" 2>/dev/null | tr -d '\r' | grep -c "^\[.\] $2[0-9]"; }      # 값 목록에서 a<n> / b<n> 값 수
+st() { head -1 "$V1_OUT/$1" 2>/dev/null | anon; }
+# c1 — 같은 탭 USE B 뒤 값 목록 서버 읽기 = 막힘 · 팝업은 가져온 행 기준으로 돌아옴 · 한 번 더 눌러도 로그 줄이 늘지 않음
+reset
+v1_gui tu-c1 "$C:1500:open:$W/tu-a.sql,$C:2200:editor.caret:0,$C:2500:run.statement,$C:5700:editor.caret:$I3,$C:6000:run.statement_new_tab,$C:8500:grid.funnel:1,$C:8800:grid.vpick.dump:$W/tu-c1-v0.txt,$C:9000:grid.vpick.server,$C:11500:grid.vpick.dump:$W/tu-c1-v1.txt,$C:11600:status.dump:$W/tu-c1-s1.txt,$C:11700:log.dump:$W/tu-c1-l1.txt,$C:11900:grid.vpick.server,$C:14000:grid.vpick.dump:$W/tu-c1-v2.txt,$C:14100:status.dump:$W/tu-c1-s2.txt,$C:14200:log.dump:$W/tu-c1-l2.txt,$(X 14500)" 45 "$P"
+expect_not c1-no-panic "$V1_OUT/tu-c1.stderr" "panicked"
+expect_eq "c1-popup-local-before(출처 · a 값 · b 값)" "$(vh tu-c1-v0.txt src)/$(vn tu-c1-v0.txt a)/$(vn tu-c1-v0.txt b)" "local/200/0"
+expect_eq "c1-server-values-blocked-one-line" "$(bk tu-c1-l1.txt requery-values)" "1"
+expect "c1-status-is-other-db-notice" "$V1_OUT/tu-c1-s1.txt" "This result came from database"
+expect_eq "c1-popup-back-to-fetched-rows(출처 · a 값 · b 값)" "$(vh tu-c1-v1.txt src)/$(vn tu-c1-v1.txt a)/$(vn tu-c1-v1.txt b)" "local/200/0"
+# 두 번째 누름: 화면에서는 상태줄이 이미 같은 안내라 로그를 다시 적지 않는다 — 훅 `grid.vpick.server` 는 상태줄을 먼저 `grid.vpick.server true` 로 덮어써 줄이 하나 더 생긴다(훅의 사정 = KNOWN).
+known "c1-second-press-adds-no-log-line(values 줄/전체 줄)" "$(bk tu-c1-l2.txt requery-values)/$(blocked tu-c1-l2.txt)" "1/1"
+expect_eq "c1-second-press-popup-still-local" "$(vh tu-c1-v2.txt src)/$(vn tu-c1-v2.txt b)" "local/0"
+echo "INFO $V1_NAME c1 상태줄(막힌 뒤) = $(st tu-c1-s1.txt) · 두 번째 뒤 = $(st tu-c1-s2.txt)"
+# c2 — 같은 탭 USE B 뒤 건수 세기 = 막힘(이어 받기와 같은 글 `requery-fetch`)
+reset
+v1_gui tu-c2 "$C:1500:open:$W/tu-a.sql,$C:2200:editor.caret:0,$C:2500:run.statement,$C:5700:editor.caret:$I3,$C:6000:run.statement_new_tab,$C:8500:grid.dump:$W/tu-c2-g0.txt,$C:8700:grid.count,$C:11500:grid.dump:$W/tu-c2-g1.txt,$C:11600:status.dump:$W/tu-c2-s1.txt,$C:11700:log.dump:$W/tu-c2-l1.txt,$(X 12000)" 45 "$P"
+expect_not c2-no-panic "$V1_OUT/tu-c2.stderr" "panicked"
+expect_eq "c2-count-blocked-one-line" "$(bk tu-c2-l1.txt requery-fetch)/$(blocked tu-c2-l1.txt)" "1/1"
+expect_eq "c2-rows-unchanged" "$(rows tu-c2-g1.txt)" "$(rows tu-c2-g0.txt)"
+expect_not c2-no-total-shown "$V1_OUT/tu-c2-s1.txt" "Total "
+expect c2-status-is-other-db-notice "$V1_OUT/tu-c2-s1.txt" "This result came from database"
+echo "INFO $V1_NAME c2 상태줄 = $(st tu-c2-s1.txt) · 그리드 머리 = $(head -1 "$V1_OUT/tu-c2-g1.txt" 2>/dev/null | anon)"
+# c3 — 같은 DB(다른 탭에서 USE B → 돌아온 뒤): 값 목록 서버 읽기 · 건수 세기 정상 · 차단 0
+reset
+v1_gui tu-c3 "$C:1500:open:$W/tu-a.sql,$C:2200:editor.caret:0,$C:2500:run.statement,$C:5700:open:$W/tu-b.sql,$C:6400:editor.caret:0,$C:6700:run.statement,$C:9000:tab.prev,$C:10000:grid.funnel:1,$C:10300:grid.vpick.server,$C:13500:grid.vpick.dump:$W/tu-c3-v1.txt,$C:13700:grid.funnel:1,$C:14000:grid.count,$C:14100:status.dump:$W/tu-c3-s0.txt,$C:17000:grid.dump:$W/tu-c3-g1.txt,$C:17100:status.dump:$W/tu-c3-s1.txt,$C:17200:log.dump:$W/tu-c3-l1.txt,$(X 17500)" 50 "$P"
+expect_not c3-no-panic "$V1_OUT/tu-c3.stderr" "panicked"
+expect_eq "c3-same-db-server-values(출처 · a 값 · b 값)" "$(vh tu-c3-v1.txt src)/$(vn tu-c3-v1.txt a)/$(vn tu-c3-v1.txt b)" "server/500/0"
+expect_eq "c3-same-db-not-blocked" "$(blocked tu-c3-l1.txt)" "0"
+expect c3-same-db-count-shown "$V1_OUT/tu-c3-s1.txt" "Total 500 rows"
+echo "INFO $V1_NAME c3 건수 요청 직후 상태줄 = $(st tu-c3-s0.txt) · 뒤 = $(st tu-c3-s1.txt) · 그리드 머리 = $(head -1 "$V1_OUT/tu-c3-g1.txt" 2>/dev/null | anon)"
 # 정리 — 두 DB 모두 · 남은 수 0
 run "IF OBJECT_ID('[$A].dbo.$T') IS NOT NULL DROP TABLE [$A].dbo.$T;
 IF OBJECT_ID('[$B].dbo.$T') IS NOT NULL DROP TABLE [$B].dbo.$T;"
