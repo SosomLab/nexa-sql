@@ -93,13 +93,24 @@ pub(crate) fn stamp17(t: &nsql_log::LocalTime) -> String {
 
 /// 백업 파일 줄기 `<프로필>_<스키마>.<객체>_<종류>`(D-305 · 프로필 비면 `conn`).
 pub(crate) fn object_stem(profile: &str, o: &nsql_catalog::ObjectInfo) -> String {
+    object_stem_in(profile, "", o)
+}
+
+/// 다른 DB 의 객체 줄기 `<프로필>_<DB>@<스키마>.<객체>_<종류>`(`db` 가 비면 [`object_stem`] 과 같다). DB 와 스키마 사이는
+/// [`safe_name`] 이 내지 않는 `@` — `_` · `.` 으로 이으면 DB `B` · 스키마 `dbo` 와 (프로필 DB 의) 스키마 `B_dbo` 가 한 폴더가 된다.
+pub(crate) fn object_stem_in(profile: &str, db: &str, o: &nsql_catalog::ObjectInfo) -> String {
     let prof = if profile.trim().is_empty() {
         "conn".to_string()
     } else {
         safe_name(profile.trim())
     };
+    let db = if db.is_empty() {
+        String::new()
+    } else {
+        format!("{}@", safe_name(db))
+    };
     format!(
-        "{prof}_{}.{}_{}",
+        "{prof}_{db}{}.{}_{}",
         safe_name(&o.schema),
         safe_name(&o.name),
         safe_name(&o.kind.code().to_ascii_uppercase())
@@ -501,6 +512,23 @@ mod object_tests {
         let o = obj("HR", "EMP");
         assert_eq!(object_stem("APPDB", &o), "APPDB_HR.EMP_TABLE");
         assert_eq!(object_stem("", &obj("a b", "x/y")), "conn_a_b.x_y_TABLE");
+        // 다른 DB 의 객체는 DB 와 스키마 사이가 `@` — 스키마 이름에 `_` 가 있어도 겹치지 않는다.
+        assert_eq!(
+            object_stem_in("P", "B", &obj("dbo", "R")),
+            "P_B@dbo.R_TABLE"
+        );
+        assert_ne!(
+            object_stem_in("P", "B", &obj("dbo", "R")),
+            object_stem("P", &obj("B_dbo", "R"))
+        );
+        assert_ne!(
+            object_stem_in("P", "A_B", &obj("C", "R")),
+            object_stem_in("P", "A", &obj("B_C", "R"))
+        );
+        assert_eq!(
+            object_stem_in("P", "", &obj("dbo", "R")),
+            object_stem("P", &obj("dbo", "R"))
+        );
         // 같은 ms에 둘 = 뒤 것은 1 ms 올림(이름 다름 · 둘 다 존재).
         let a = write_object_in(
             &dir,

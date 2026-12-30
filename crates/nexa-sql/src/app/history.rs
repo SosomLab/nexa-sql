@@ -80,18 +80,16 @@ impl App {
                 .is_some_and(|d| !d.eq_ignore_ascii_case(&o.db));
         let info = nsql_catalog::ObjectInfo {
             db: String::new(),
-            schema: if other_db {
-                format!("{}.{}", o.db, o.schema)
-            } else {
-                o.schema.clone()
-            },
+            schema: o.schema.clone(),
             name: o.name.clone(),
             kind: o.kind,
             status: String::new(),
             modified: String::new(),
             extra: String::new(),
         };
-        crate::backups::object_stem(&self.sess.profile, &info)
+        // 다른 DB 면 `<DB>@<스키마>` — `.` · `_` 로 이으면 스키마 `<DB>_dbo` 와 한 폴더가 된다(12-31 실서버 재현).
+        let db = if other_db { o.db.as_str() } else { "" };
+        crate::backups::object_stem_in(&self.sess.profile, db, &info)
     }
 
     /// ★ T-513(11-23) 서버 소스 요청: 오브젝트 탭 `tab`의 객체 소스를 서버에서 다시 받는다 — **표식(token)을 실어** 보내고 응답·실패가
