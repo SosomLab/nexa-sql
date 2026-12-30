@@ -7752,6 +7752,21 @@ impl Explorer {
             .find(|&i| matches!(&self.full(i), NodeKind::Folder { kind: k, .. } if *k == kind))
     }
 
+    /// `root` 아래에서 `kind` 폴더 찾기 — 묶음(프로그래밍 기능 · 스토리지 …) 안까지 · 객체 아래로는 내려가지 않는다(SSMS 식 트리).
+    fn folder_under(&self, root: usize, kind: ObjectKind) -> Option<usize> {
+        let mut stack = vec![root];
+        while let Some(g) = stack.pop() {
+            for &c in &self.nodes[g].children {
+                match self.full(c) {
+                    NodeKind::Folder { kind: k, .. } if k == kind => return Some(c),
+                    NodeKind::Group { .. } => stack.push(c),
+                    _ => {}
+                }
+            }
+        }
+        None
+    }
+
     /// **실행한 DDL 반영**(docs/57 T1): 그 (스키마, 종류) 폴더 하나만 조용히 다시 읽는다. `default_schema` = 문장에 스키마가
     /// 없을 때 그 세션의 현재 스키마(모르면 접속 계정). 돌려주는 값 = 보낸 요청 수(0 = 읽어 둔 적 없는 자리라 할 일 없음).
     pub(crate) fn apply_ddl(
@@ -7770,10 +7785,21 @@ impl Explorer {
             // 스키마/사용자 = 루트의 스키마 목록.
             return usize::from(self.soft_refresh(0));
         };
-        let Some(sn) = self.schema_node(t.schema.as_deref().or(default_schema)) else {
-            return 0;
+        // ★ SSMS 식 트리(SQL Server · 12-30 실서버: 삭제 뒤에도 표가 목록에 남았다): 루트 아래는 스키마가 아니라 DB 노드라
+        //   `schema_node` 가 늘 None → 요청 0. 실행 세션의 DB = 탐색기의 현재 DB(다른 DB 의 쓰기는 `other_db` 가 막는다) —
+        //   그 DB 노드 아래(묶음 안까지)의 그 종류 폴더를 찾는다(폴더 하나에 전 스키마).
+        let (sn, folder) = if self.ssms_mode() {
+            let Some(dbn) = self.current_db_node() else {
+                return 0;
+            };
+            (dbn, self.folder_under(dbn, kind))
+        } else {
+            let Some(sn) = self.schema_node(t.schema.as_deref().or(default_schema)) else {
+                return 0;
+            };
+            (sn, self.folder_node(sn, kind))
         };
-        let Some(folder) = self.folder_node(sn, kind) else {
+        let Some(folder) = folder else {
             return 0;
         };
         let mut n = 0;

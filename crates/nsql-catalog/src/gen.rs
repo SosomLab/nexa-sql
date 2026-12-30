@@ -1439,6 +1439,18 @@ fn auto_increment_note(cols: &[String]) -> String {
     )
 }
 
+/// SQL Server 소수 초 자릿수(순수): `datetime2` · `time` · `datetimeoffset` 은 자릿수를 적지 않으면 7 이 된다 —
+/// 7 이 아닐 때만 `형(n)` 으로 적는다(그 밖의 형 · 이미 괄호가 붙은 글 · 읽지 못한 scale 은 그대로).
+fn mssql_frac_type(data_type: &str, base: &str, scale: &str) -> String {
+    let frac = ["datetime2", "time", "datetimeoffset"]
+        .iter()
+        .any(|t| base.eq_ignore_ascii_case(t));
+    match scale.trim().parse::<u8>() {
+        Ok(n) if frac && n < 7 && !data_type.contains('(') => format!("{data_type}({n})"),
+        _ => data_type.to_string(),
+    }
+}
+
 fn mssql_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbError> {
     let d = Dialect::Mssql;
     let c = cx();
@@ -1458,6 +1470,23 @@ fn mssql_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbErro
     .unwrap_or_default();
     let idents = identity_clauses(s, d, o);
     let computed = computed_clauses(s, d, o);
+    // ★ 보수적 생성(100 §5 · 12-30 실서버 왕복에서 드러남): 소수 초 자릿수(`datetime2(3)` → 적지 않으면 (7))와
+    //   사용자가 이름 붙인 기본값 제약(`CONSTRAINT DF_x DEFAULT …` → 적지 않으면 난수 이름)을 잃지 않게 따로 읽는다.
+    //   컬럼 → (기본 형 이름 · scale · 이름 붙인 기본값 제약). 실패하면 빈 표 = 종전 꼴.
+    let extra: std::collections::HashMap<String, (String, String, String)> = query(
+        s,
+        &format!(
+            "SELECT c.name, t.name, c.scale, CASE WHEN d.is_system_named = 0 THEN d.name ELSE '' END FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id LEFT JOIN sys.default_constraints d ON d.object_id = c.default_object_id WHERE c.object_id = OBJECT_ID({})",
+            lit(&qfull(d, o))
+        ),
+    )
+    .map(|rs| {
+        rs.rows
+            .iter()
+            .map(|r| (col(r, 0), (col(r, 1), col(r, 2), col(r, 3))))
+            .collect()
+    })
+    .unwrap_or_default();
     let qn = q(d, o);
     let mut out = header(d, o);
     out.push_str(&format!("-- Drop table\n\n-- DROP TABLE {qn};\n\n"));
@@ -1473,7 +1502,12 @@ fn mssql_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbErro
             ));
             continue;
         }
-        let mut l = format!("\t{} {}", ident(d, &cdef.name), cdef.data_type);
+        let ex = extra.get(&cdef.name);
+        let ty = match ex {
+            Some((base, scale, _)) => mssql_frac_type(&cdef.data_type, base, scale),
+            None => cdef.data_type.clone(),
+        };
+        let mut l = format!("\t{} {}", ident(d, &cdef.name), ty);
         if let Some(cl) = coll.get(&cdef.name).filter(|v| !v.is_empty()) {
             l.push_str(&format!(" COLLATE {cl}"));
         }
@@ -1481,6 +1515,9 @@ fn mssql_table_ddl(s: &mut dyn Session, o: &ObjectInfo) -> Result<String, DbErro
             l.push_str(&format!(" {ic}"));
         }
         if !cdef.default.is_empty() {
+            if let Some((_, _, df)) = ex.filter(|e| !e.2.is_empty()) {
+                l.push_str(&format!(" CONSTRAINT {}", ident(d, df)));
+            }
             l.push_str(&format!(" DEFAULT {}", strip_parens(&cdef.default)));
         }
         l.push_str(if cdef.nullable { " NULL" } else { " NOT NULL" });
@@ -2492,6 +2529,35 @@ fn sub_ddl(
 
 #[cfg(test)]
 mod tests {
+    /// 12-30 실서버 왕복: 소수 초 자릿수는 7 이 아닐 때만 적는다 · 다른 형과 읽지 못한 값은 그대로.
+    #[test]
+    fn mssql_frac_type_keeps_fractional_seconds_precision() {
+        let f = super::mssql_frac_type;
+        assert_eq!(f("datetime2", "datetime2", "3"), "datetime2(3)");
+        assert_eq!(f("time", "time", "0"), "time(0)");
+        assert_eq!(
+            f("datetimeoffset", "DATETIMEOFFSET", "6"),
+            "datetimeoffset(6)"
+        );
+        assert_eq!(
+            f("datetime2", "datetime2", "7"),
+            "datetime2",
+            "기본값 7 은 적지 않는다"
+        );
+        assert_eq!(f("decimal(12,3)", "decimal", "3"), "decimal(12,3)");
+        assert_eq!(f("datetime", "datetime", "3"), "datetime");
+        assert_eq!(
+            f("datetime2", "datetime2", ""),
+            "datetime2",
+            "scale 을 못 읽음"
+        );
+        assert_eq!(
+            f("datetime2(3)", "datetime2", "3"),
+            "datetime2(3)",
+            "이미 붙어 있음"
+        );
+    }
+
     /// 닫는 괄호 뒤 절(132 §3-2): 순서와 빈 값 생략.
     #[test]
     fn storage_tails() {
