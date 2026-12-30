@@ -11843,6 +11843,44 @@ mod tests {
         }
     }
 
+    /// T-185: 설정 라벨 · 설명 길이의 **래칫** — 지금 값에서 더 길어지지 못하게 묶는다(글자 수 · 영/한 따로).
+    /// 줄이면 상수를 낮춘다(올리지 않는다). 긴 설명의 수(`DESC_LONG` 글자 초과)도 같이 묶어 새 키가 긴 설명을 달고 들어오지 못하게 한다.
+    #[test]
+    fn label_and_desc_lengths_do_not_grow() {
+        use nsql_i18n::{tr, Lang};
+        const DESC_LONG: usize = 200;
+        // 라벨 최대 · 설명 최대 · DESC_LONG 넘는 설명 수 — [영어, 한국어] · 2026-12-30 실측(영어 라벨 최대 = tx.idle_limit_min · 영어 설명 최대 = ai.approval).
+        const LABEL_MAX: [usize; 2] = [78, 51];
+        const DESC_MAX: [usize; 2] = [658, 376];
+        const DESC_LONG_COUNT: [usize; 2] = [171, 12];
+        for (col, lang) in [Lang::En, Lang::Ko].into_iter().enumerate() {
+            let len = |m| tr(lang, m).chars().count();
+            let label = REGISTRY.iter().map(|e| (len(e.label), e.key)).max();
+            let desc = REGISTRY.iter().map(|e| (len(e.desc), e.key)).max();
+            let long = REGISTRY.iter().filter(|e| len(e.desc) > DESC_LONG).count();
+            let (label, desc) = (label.unwrap_or_default(), desc.unwrap_or_default());
+            assert!(
+                label.0 <= LABEL_MAX[col],
+                "{lang:?} 라벨이 상한을 넘음: {} = {} > {}",
+                label.1,
+                label.0,
+                LABEL_MAX[col]
+            );
+            assert!(
+                desc.0 <= DESC_MAX[col],
+                "{lang:?} 설명이 상한을 넘음: {} = {} > {}",
+                desc.1,
+                desc.0,
+                DESC_MAX[col]
+            );
+            assert!(
+                long <= DESC_LONG_COUNT[col],
+                "{lang:?} {DESC_LONG}자 넘는 설명이 늘었음: {long} > {} — 새 설명은 한 문장으로",
+                DESC_LONG_COUNT[col]
+            );
+        }
+    }
+
     #[test]
     fn registry_defaults_are_valid_and_keys_unique() {
         for e in REGISTRY {
