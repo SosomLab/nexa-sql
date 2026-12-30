@@ -8,6 +8,7 @@
 #   e 설정 `extensions.decoration_max` = 범위 수 상한(앞에서부터만) + 로그 한 줄
 #   f 설정 `extensions.decorations=off` = 층 0(요청을 받지 않는다)
 #   g 확장을 끄면(`extensions.disabled`) 층 0
+#   m 100만 글자 초과 문서 = 보이는 범위의 글만 뜨므로 장식이 된다(창 스냅샷)
 #   h · i 큰 문서의 연료 소진 안내 · 상한 설정(`extensions.view_chars=0` = 전체 훑기)   j 큰 문서 = 보이는 범위만(기본 설정)   k 문턱 미만 = 전체
 . "$(dirname "$0")/../lib/v1.sh"
 WASM="$V1_ROOT/extensions/highlight-todo/highlight_todo.wasm"
@@ -127,5 +128,40 @@ for n in 800 1000; do
   expect_not "k2-$n-no-fuel-line" "$V1_OUT/xd-log9.txt" "fuel consumed"
 done
 expect_not "9-no-panic" "$V1_OUT/xd-9.stderr" "panicked"
+# ── m(T-587 둘째 조각 · 12-31): 100만 글자(2^20)를 넘는 문서 — `view` 를 구독한 확장에는 사건 때 보이는 범위의 글만 뜨므로(창 스냅샷) 장식이 된다.
+#   20,000줄(약 127만 글자) = 연 뒤 장식 > 0 · 문서 앞쪽만 · 뒤쪽으로 옮기면 새 범위 · 편집 뒤 유지 · 소진 0. 명령 Refresh 는 전체 스냅샷 길(2^20 초과 = 범위 밖)이라 관찰만 적는다.
+awk 'BEGIN{for(i=0;i<20000;i++) printf "select col_a, col_b from some_table where x = %d; -- TODO big\n", i}' > "$V1_OUT/xd-huge.sql"
+HUGE=$(wc -c < "$V1_OUT/xd-huge.sql" | tr -d ' ')
+home "extensions.event_debounce_ms=200"
+v1_gui xd-10 "@after:1500:open:$W/xd-huge.sql,@after:4500:editor.deco.dump:$W/xd-m1.txt,@after:4600:status.dump:$W/xd-m-status.txt,\
+@after:4800:editor.caret:1000000,@after:7000:editor.deco.dump:$W/xd-m2.txt,\
+@after:7200:editor.paste:$W/xd-ins.txt,@after:9000:editor.deco.dump:$W/xd-m3.txt,@after:9100:log.dump:$W/xd-log10.txt,\
+@after:9300:ext.highlight_todo.refresh,@after:10300:editor.deco.dump:$W/xd-m4.txt,@after:10400:status.dump:$W/xd-m-status2.txt,@after:10500:log.dump:$W/xd-log10b.txt,\
+@after:10800:file.exit,@after:11300:toolbar.pick:project.exit_skip" 40
+expect_eq "m-document-over-one-million-chars" "$([ "$HUGE" -gt 1048576 ] && echo yes)" "yes"
+near "m1-decorated-near-the-top" xd-m1.txt 0 40000
+expect_not "m-no-skip-notice" "$V1_OUT/xd-m-status.txt" "Skipped in this document"
+near "m2-follows-scroll" xd-m2.txt 950000 1050000
+near "m3-kept-after-edit" xd-m3.txt 950000 1050000
+expect_not "m-no-fuel-line(명령 전)" "$V1_OUT/xd-log10.txt" "fuel consumed"
+expect_not "m-breaker-not-tripped(명령 전)" "$V1_OUT/xd-log10.txt" "disabled after"
+expect_not "10-no-panic" "$V1_OUT/xd-10.stderr" "panicked"
+echo "INFO $V1_NAME m 문서 $HUGE 글자 · 범위 수/처음/끝 = 연 뒤 $(dn xd-m1.txt)/$(dmin xd-m1.txt)/$(dmax xd-m1.txt) · 옮긴 뒤 $(dn xd-m2.txt)/$(dmin xd-m2.txt)/$(dmax xd-m2.txt) · 편집 뒤 $(dn xd-m3.txt)/$(dmin xd-m3.txt)/$(dmax xd-m3.txt)"
+echo "INFO $V1_NAME m 명령 Refresh 뒤(관찰) = 범위 $(dn xd-m4.txt)/$(dmin xd-m4.txt)/$(dmax xd-m4.txt) · 상태줄 '$(head -1 "$V1_OUT/xd-m-status2.txt" 2>/dev/null | tr -d '\r' | cut -c1-110)' · 로그 소진 줄 $(grep -c 'fuel consumed' "$V1_OUT/xd-log10b.txt" 2>/dev/null) · 차단기 줄 $(grep -c 'disabled after' "$V1_OUT/xd-log10b.txt" 2>/dev/null) · 확장 줄 = $(grep -a -i 'highlight\|nx_ext\|too large\|refus' "$V1_OUT/xd-log10b.txt" 2>/dev/null | grep -v 'extension loaded' | tr -d '\r' | tail -2 | cut -c1-140 | tr '\n' ';')"
+# ── n: `view` 를 구독하지 않는 확장(예제 uppercase-selection = caret · edit · doc)은 큰 문서에서도 종전대로 사건을 받는다.
+UP="$V1_ROOT/extensions/uppercase-selection/uppercase_selection.wasm"
+if [ -f "$UP" ]; then
+  cp "$UP" "$DEV/"
+  home "extensions.event_debounce_ms=200"
+  v1_gui xd-11 "@after:1500:open:$W/xd-big.sql,@after:3500:editor.caret:0,@after:3700:editor.paste:$W/xd-ins.txt,@after:5500:editor.deco.dump:$W/xd-n.txt,@after:5600:log.dump:$W/xd-log11.txt,@after:5900:file.exit,@after:6400:toolbar.pick:project.exit_skip" 30
+  expect "n-non-view-extension-gets-doc-event" "$V1_OUT/xd-log11.txt" "doc event: "
+  expect "n-non-view-extension-gets-edit-event" "$V1_OUT/xd-log11.txt" "edit event: doc "
+  near "n-view-extension-still-decorates" xd-n.txt 0 40000
+  expect_not "n-breaker-not-tripped" "$V1_OUT/xd-log11.txt" "disabled after"
+  expect_not "11-no-panic" "$V1_OUT/xd-11.stderr" "panicked"
+  rm -f "$DEV/uppercase_selection.wasm"
+else
+  echo "SKIP $V1_NAME n 예제 uppercase-selection 이 빌드되지 않음"
+fi
 rm -rf "$DEV"
 v1_done
