@@ -3,6 +3,7 @@
 #   E(누수 주기)가 *되풀이의 기울기*를 본다면 여기는 **놓은 뒤 기준선으로 돌아오는가**를 본다.
 #   한 프로세스 안에서 ① 기준선 ② 올림 ③ 놓음 ④ 회수(유휴 memtrim 뒤) 네 시점의 RSS/RssAnon을 잰다.
 # 사용: scripts/linux-mem-reclaim.sh -H <격리홈> -D <자료> -o <출력> [-p Local]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; H=""; D=""; OUT=""; PROF=Local
 . "$ROOT/scripts/lib/xvfb.sh"   # Linux = Xvfb 가상 디스플레이로 재실행(T-458 · D-435 · NSQL_XVFB=0이면 실제 화면)

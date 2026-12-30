@@ -6,6 +6,7 @@
 #   d2 = 레지스트리에 그 끝점 없음 + 칸 broken 그대로 = **결함 상태 재현**) → `connect:<프로필>`(d3 = 칸 broken 없음 · 세션 connected).
 #   실서버 읽기 접속만(객체 생성 0) · 키 주입 0 · 격리 홈(프로필·기기 키는 실제 홈에서 **복사**).
 # 사용: scripts/win-health-header-e2e.sh -o <출력폴더> -P <실제 NSQL_HOME> [-c Repository] [-g target/debug/nexa-sql.exe] [-n target/debug/nsql.exe]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

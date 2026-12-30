@@ -5,6 +5,7 @@
 #   라벨은 1차 실행의 `sessions=[…]`에서 읽어 2차에 그대로 넣으므로 라벨 형식을 추측하지 않는다(ⓞ″ headless-field-e2e.sh 시나리오 재사용).
 #   사용: scripts/log-session-filter-e2e.sh [-o <산출 폴더 · 기본 target/log-sess-hl>] [-e <gui exe>] [-n <nsql exe>]
 #   되풀이 = 같은 폴더 덮어쓰기(61 §2-4) · 산출은 tmp-clean 후보(target/<id>/).
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"

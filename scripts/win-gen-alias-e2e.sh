@@ -5,6 +5,7 @@
 #   케이스: ① 기본(약어 + 대문자 + 포맷 on) = `SC.`/`FROM … SC` · 키워드 대문자(Basic 기본) ② letters = `A.` ③ upper off + abbr = `sc.`
 #           ④ format off = 생성 원문 그대로(`    SC.col,` 4칸 들여쓰기 유지 = 포맷터 미적용 증거) ⑤ CLI `nsql cat gen … select alias=letters upper=0` = `a.`
 # 사용: scripts/win-gen-alias-e2e.sh -o <출력폴더> [-g target/debug/nexa-sql.exe] [-n target/debug/nsql.exe]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

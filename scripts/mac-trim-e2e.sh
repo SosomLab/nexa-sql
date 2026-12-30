@@ -6,6 +6,7 @@
 #   비교군 = `gfx.mac_present_trim_ms=0`(해제 끔): B ≥ A.
 #   판정: 켬 = B < A · D < C · 끔 = B ≥ A. 결과 = PASS/FAIL + 숫자 + 캡처 파일(out/*.png).
 # 사용: scripts/mac-trim-e2e.sh -o <출력> [-e target/debug/nexa-sql]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/target/debug/nexa-sql"; OUT=""

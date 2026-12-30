@@ -8,6 +8,7 @@
 #   ⑤ 서버 보안·서버 개체(㉖): 루트 묶음 셋 · `/보안` 펼침 · 로그인/서버 역할/엔드포인트 · CLI 상세·목록 · ⑥ DB 용량(㉕ `explorer.dbsizes`)
 #
 # 사용: scripts/win-mssql-explorer-e2e.sh -o <출력폴더> -g target/debug/nexa-sql.exe [-p PLANDB] [-d APPDB_MS] [-P <실제 설정 폴더>]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

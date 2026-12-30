@@ -6,6 +6,7 @@
 #        ... -F "open:/tmp/rows.sql" -C "run.all" -p 6000        # 10만 행 조회 되풀이(결과 교체)
 #        ... -C "view.log;view.log" -p 2000                       # 보조 창 열기 → 닫기(토글)
 # 읽는 법: 첫 1~2주기는 캐시·글리프가 채워지며 오른다(정상). 그 뒤 **마지막 절반의 기울기**(MB/주기)가 0에 가까우면 누수 없음.
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/xvfb.sh"   # Linux = Xvfb 가상 디스플레이로 재실행(T-458 · D-435 · NSQL_XVFB=0이면 실제 화면)

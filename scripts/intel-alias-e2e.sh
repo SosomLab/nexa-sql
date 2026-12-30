@@ -5,6 +5,7 @@
 #   길 = 격리 홈 · 실서버 읽기 접속 · `editor.caret:end` → `intel.probe` 두 번(채움 뒤) → `ui.key:enter`(앱 안 route · 키 주입 0) → `editor.dump`.
 # 사용: scripts/intel-alias-e2e.sh -o <출력폴더> -P <실제 NSQL_HOME> [-d 프로필:방언:한정자:표,…] [-g gui] [-n nsql]
 #   기본 -d = APPDB:oracle:APPDB_SB:ANTI_KR_ITEM,PLANDB:mssql:APPDB_MS.dbo:M4E_C300000 (한정자 = `스키마` 또는 `DB.스키마` · 사용자 예 STG.IF_PP0008은 APPDB 계정 권한 밖이라 읽을 수 있는 표로)
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"

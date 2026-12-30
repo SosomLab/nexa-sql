@@ -5,6 +5,7 @@
 #   방법 = 격리 홈(복사 프로필) · 기동 명령 `explorer.expand:<라벨|행>` · `explorer.dump` · `explorer.menu:<행>` + `explorer.pick:gen:call` · `sqlprev.dump`.
 #   두 번 띄운다: 1차 = 라벨로 펼쳐 멤버 행 번호를 읽고 · 2차 = 행 번호로 Arguments·메뉴(같은 이름 둘은 라벨로 못 가른다).
 # 사용: scripts/pkg-overload-e2e.sh -o <출력> -P <실제 설정 폴더> [-p APPDB] [-s APPDB_SB] [-k PKG_STAT_GATHER_BSY] [-m PRC_RUN_ALL] [-e target/debug/nexa-sql]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/xvfb.sh"   # Linux = Xvfb 가상 디스플레이로 재실행(T-458 · D-435 · NSQL_XVFB=0이면 실제 화면)

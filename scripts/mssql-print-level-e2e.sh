@@ -7,6 +7,7 @@
 #   생존 = 캡처 없이도 덤프 뒤 5 s 넘게 띄워 `windows.dump`(wins=1)를 받는다(61 §4 · 11-01 216차 스택 넘침 사례) · stderr panic/overflow 0.
 # 사용: scripts/mssql-print-level-e2e.sh -o <출력폴더> -P <실제 설정 폴더(%APPDATA%/nexa-sql · ~/.config/nexa-sql)> -c <mssql 프로필> [-g <gui exe>] [-n <nsql exe>]
 #   헤드리스 = `NSQL_E2E_HEADLESS=1`(lib/timeout.sh → lib/headless.sh) · 실제 화면에 띄워 보려면 빼고 돌린다. 첫 실측 11-02 Windows(1.5배) = 협업 임시판 ✓.
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역 · 끝에서 headless.sh 포함

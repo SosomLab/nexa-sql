@@ -3,6 +3,7 @@
 #   판정 = `import.dump:` 산출 파일(자동 연결 · 차단 사유 · 호환 경고 · PK 표본 중복 · 시작 가능 여부) + 적재 뒤 행 수.
 #   산출물 = target/import-existing-e2e/ 한 폴더(끝나면 격리 홈은 지운다 · 덤프는 남긴다).
 # 사용: scripts/import-existing-e2e.sh [-e target/debug/nexa-sql(.exe)] [-n target/debug/nsql(.exe)]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EXT=""; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXT=".exe";; esac

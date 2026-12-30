@@ -17,6 +17,7 @@
 #   · 실패해도 끝까지 간다 · 못 잰 지표는 metrics.tsv에 없다(요약에 `MISSING`) · 종료 코드 = REGRESS 수(+ 실패 단계 수).
 #   · 실서버 수치는 재지 않는다(네트워크 변동 = 기준선 부적합 · 익명화) — 필요하면 기존 `*-perf-all` 스크립트를 env와 함께 따로.
 # 지표 키(metrics.tsv 첫 칸 · 기준선과 같은 이름): size.* · start.* · open.* · query.* · mem.* · cli.* · build.* — docs/129 §4 표가 원장.
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 LEVEL=quick; NOBUILD=0; ONLY=""; UPDATE=0; RUNS=""; OUT=""; FORCE=0; LITE_DIR=""; VISIBLE=0

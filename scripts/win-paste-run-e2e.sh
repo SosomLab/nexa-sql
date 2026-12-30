@@ -9,6 +9,7 @@
 #   셋째 조각(선택 · mssql) = 임시 객체를 만들 데이터베이스 — 로그인 기본 DB가 master처럼 CREATE 권한이 없는 곳이면 지정
 #   (grid-edit의 `-d 프로필:mssql:DB` 규칙과 같음 · 121차 win). 지정하면 CLI 스크립트·붙여넣기 파일 앞에 `USE [DB]` + `GO`를 두고,
 #   `nsql cat source`는 3부 이름 `DB..객체`로 읽는다.
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

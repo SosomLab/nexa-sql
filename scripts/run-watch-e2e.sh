@@ -6,6 +6,7 @@
 #   ⑥ 감시 끔 = 종전 동작(끝없이 실행 중) 재현 ⑦ 전용 세션(편집기 CONNECT)도 ②와 같다 ⑧ 자동 커밋 UPDATE
 #   ⑨ 응답이 유실된 블록의 재실행 = 한 번 더 묻는다 ⑩ 토스트 [종료 문장 열기] = 새 탭에 넣기만
 # 사용: scripts/run-watch-e2e.sh [-c <컨테이너>] [-e <앱>] [-d thin|oci]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; . "$ROOT/scripts/lib/timeout.sh"
 C=nexa-sql_devcontainer-oracle-1; EXE="$ROOT/target/debug/nexa-sql"; OUT="$ROOT/target/run-watch"; PORT=1599; DRV=thin

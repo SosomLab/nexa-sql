@@ -12,6 +12,7 @@
 # 사용: scripts/win-error-types-e2e.sh -o <출력폴더> -P <실제 NSQL_HOME> [-d APPDB:oracle-oci] [-c T1,T4]
 #   -d = 프로필:방언(문서의 익명 이름 대신 **실제 볼트 프로필 이름**을 넘긴다 · `nsql conn list`) · -c = 케이스 일부만 · -D = Oracle 드라이버(oci 기본 · Instant Client 없는 PC = thin).
 #   ★ 11-19 첫 실행(Windows) = 이 PC에 Instant Client가 없어 OCI 판정 불가(DPI-1047) → `-D thin`으로 실행.
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"

@@ -4,6 +4,7 @@
 #   2) 같은 파일로 다시 → 원문으로 돌아오는가(왕복)
 #   3) 캐럿만(선택 없음) → 첫 줄만 감싸지는가
 # 사용: scripts/func-block-comment.sh [target/debug/nexa-sql]   · 종료 코드 0 = 전부 통과
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 APP="${1:-target/debug/nexa-sql}"
 OUT="${TMPDIR:-/tmp}/nsql-func-block-comment"

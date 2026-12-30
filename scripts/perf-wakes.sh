@@ -13,6 +13,7 @@
 #     D findhover 찾기 막대를 열고 포인터를 그 단추 위에 3초(`--find-xy x/y` · 주면 잰다 — 좌표는 배율 · 배치에 달려 기본값을 두지 않는다)
 #     E explhover 격리 홈의 빈 SQLite에 접속해 객체 탐색기 행 위 3초(`--expl-xy "x/y …"` · 줄 때만 · 좌표마다 한 구간 · 끝에 캡처 하나 — 툴팁이 떴는지 눈으로)
 # 사용: scripts/perf-wakes.sh [--runs N(기본 2)] [--tab-xy x/y(기본 365/80 = 배율 1의 첫 탭)] [--chunks "4 50 200"(기본 4)] [--find-xy x/y] [--expl-xy "120/120 130/144 132/168"]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 RUNS=2; TABXY=365/80; CHUNKS=4; FINDXY=; EXPLXY=

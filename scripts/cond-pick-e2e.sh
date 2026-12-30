@@ -4,6 +4,7 @@
 #   판정 = 예약어(`key` = SQLite 키워드 표) · 특수문자(`my col`) = 인용 · 보통 이름(`normal`) = 비인용 · `editor.quote_idents=always` = 전부 인용.
 #   산출물 = target/cond-pick-e2e/ 한 폴더(끝나면 격리 홈은 지운다 · 덤프는 남긴다).
 # 사용: scripts/cond-pick-e2e.sh [-e target/debug/nexa-sql(.exe)] [-n target/debug/nsql(.exe)]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EXT=""; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXT=".exe";; esac

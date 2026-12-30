@@ -6,6 +6,7 @@
 #   케이스: A 편집기에 놓기 = 이름 삽입 · B 상태줄(놓을 곳 없음)에 놓기 = 삽입 없음 + 끌기 끝 · C 폴더 행(Tables)도 끌어 놓으면 라벨 삽입.
 #   (좌표 파일은 끝 개행이 없다 → `read … || [ -n "$OX" ]` · 102 §12 같은 부류)
 # 사용: scripts/win-explorer-dnd-e2e.sh -o <출력폴더> [-g target/debug/nexa-sql.exe] [-n target/debug/nsql.exe]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

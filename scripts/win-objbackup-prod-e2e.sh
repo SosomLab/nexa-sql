@@ -6,6 +6,7 @@
 #   ① CLI로 만들기(백업 없음) ② GUI 편집기 CREATE OR REPLACE(운영 2단 = run.all 두 번) → 백업 파일 1 + Output 줄 ③ GUI 편집기 DROP(2단) → 백업 2 + 객체 없음
 #   ④ CLI로 다시 만들기 → GUI 탐색기 삭제(G6: 삭제 창 2단 뒤 첫 호출에 전송) → 백업 3 + 객체 없음 ⑤ 파일 이름 = `<프로필>_<스키마>.NSQLT_BK_PRC_PROCEDURE.<17자리>`.
 # 사용: scripts/win-objbackup-prod-e2e.sh -o <출력폴더> -P <실제 설정 폴더(%APPDATA%/nexa-sql)> [-c APPDB] [-g target/debug/nexa-sql.exe] [-n target/debug/nsql.exe]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

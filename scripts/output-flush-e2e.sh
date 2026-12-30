@@ -11,6 +11,7 @@
 # 사용: scripts/output-flush-e2e.sh -o <출력> [-P <실제 설정 폴더>] [-m <SQL Server 프로필>] [-p <PG 프로필>] [-r <Oracle 프로필>] [-s] [-x] [-e app] [-n nsql]
 #   -s = SQLite(프로필을 스크립트가 만든다 · -P 불필요) · 서버 케이스는 -P 필수 · 예: -P ~/Library/Application\ Support/nexa-sql -m PLANDB -p Repository -r APPDB -s
 #   -x = 끝에 임시 프로시저 DROP(기본 = **남긴다** · 사용자가 직접 실행해 볼 수 있게 · 10-17 협업 세션이 사용자에게 알린 상태와 같게 · NSQLT_* = 61 §2-4 ⑤ 임시 객체)
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/xvfb.sh"   # Linux = Xvfb 가상 디스플레이로 재실행(T-458 · D-435 · NSQL_XVFB=0이면 실제 화면)

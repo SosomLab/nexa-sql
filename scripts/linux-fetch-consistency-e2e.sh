@@ -7,6 +7,7 @@
 #     C ORDER BY: B와 같되 ORDER BY ROWID(커서 없음 → OFFSET 페이지 · 교체 없음).
 # 사용: scripts/linux-fetch-consistency-e2e.sh -o <출력> [-P <실제 설정 폴더>] [-p APPDB] [-t "DMS_T100040 A WHERE 1=1 AND A.PROJECT_CD = 'ACME'"]
 #        [-e target/debug/nexa-sql] [-n target/release/nsql] [-w <전체 조회 대기 s · 기본 70>] [-O A,B,C]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

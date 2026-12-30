@@ -5,6 +5,7 @@
 #   케이스: ① 푸터 0 → 중지 → 재실행 = 전부(4000) · page=0 · more=false  ② 설정 grid.max_rows=0 같은 흐름  ③ 푸터 50 → (중지 없이 끝남) → 재실행 = 50 · more=true.
 #   시각: 실행 1.5 s → 중지 2.3 s(페치 중간) → 재실행 8 s → 덤프 30 s(4,000행 × 부질의 12,000 ≈ 수 초).
 # 사용: scripts/win-maxrows-stop-e2e.sh -o <출력폴더> [-g target/debug/nexa-sql.exe] [-n target/debug/nsql.exe]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

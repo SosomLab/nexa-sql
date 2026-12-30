@@ -4,6 +4,7 @@
 #   ① DROP VIEW → 백업 1 + 뷰 사라짐 ② ALTER TABLE → 백업 1(TABLE) + 컬럼 추가됨 ③ 없는 객체 DROP → 백업 0(건너뜀) · 실행은 오류
 #   ④ `backup.object_drop=off` → DROP 백업 0 ⑤ `backup.object_keep=1` + ALTER 둘 → 같은 줄기 파일 1 ⑥ 백업 파일 머리 주석(action) ⑦ 파일 이름 규칙(17자리 숫자 확장자).
 # 사용: scripts/win-objbackup-e2e.sh -o <출력폴더> [-g target/debug/nexa-sql.exe] [-n target/debug/nsql.exe]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

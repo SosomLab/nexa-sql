@@ -5,6 +5,7 @@
 #      `open -g -n --env … -a <번들> x.sql`(기동 때 odoc) → 떠 있는 채 `open -g -a <번들> y.sql`(같은 인스턴스에 두 번째 odoc) → 탭 둘.
 #   키·마우스 주입 0 · `-g` = 포커스 안 뺏음 · 격리 홈 · 내가 띄운 PID만 종료(번들 실행 파일 경로로 찾는다).
 # 사용: scripts/mac-openfiles-e2e.sh -o <출력> [-e target/debug/nexa-sql]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/headless.sh"   # NSQL_E2E_HEADLESS=1 = 앱 자체 헤드리스(142차 · 14번)

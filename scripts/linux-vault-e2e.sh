@@ -5,6 +5,7 @@
 # 사용: scripts/linux-vault-e2e.sh -P <실제 홈(~/.config/nexa-sql)> -o <출력 폴더> [-e target/debug/nexa-sql]
 #       프로필 PLANDB(mssql · 비밀번호 저장)과 Oracle 접속 문자열(읽기)을 쓴다 — 접속 문자열은 저장소에 두지 않는다(익명화 규칙 · 11-21):
 #       -m <mssql-url> / -r <oracle-url> 또는 환경 변수 NSQL_E2E_MSSQL_URL · NSQL_E2E_ORACLE_URL(필수 · 볼트 프로필 이름도 됨) · 프로필은 -p.
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/xvfb.sh"   # Linux = Xvfb 가상 디스플레이로 재실행(T-458 · D-435 · NSQL_XVFB=0이면 실제 화면)

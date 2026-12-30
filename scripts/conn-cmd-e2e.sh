@@ -9,6 +9,7 @@
 #        `session.info` — 기동 명령으로만(키 주입 0 · docs/61 §4).
 #
 # 사용: scripts/conn-cmd-e2e.sh -o <출력폴더> [-n target/debug/nsql(.exe)] [-p <프로필>] [-P <실제 설정 폴더>] [-g target/debug/nexa-sql.exe]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

@@ -5,6 +5,7 @@
 # 사용: scripts/mac-bulk-e2e.sh [-n target/debug/nsql] [-H <home>] [-P <실제 설정 폴더>] [-d APPDB:oracle,Repository:postgres,PLANDB:mssql:PLANDB_MS]
 #   `프로필:방언[:DB]` — 셋째 조각(선택) = SQL Server 임시 표를 만들 DB(로그인 기본 DB가 master일 때 · T-309 ④) · 파이썬 = `NSQL_PYTHON` 우선(T-309 ③).
 #   Oracle 경로 기대 = 드라이버별(T-346 ④ · 10-15): 기본 Thin(D-278)은 배열 DML 미지원 → `multirow` · OCI = `arraydml`. OCI를 재려면 `NSQL_ORACLE_DRIVER=oci`(격리 홈의 `oracle.driver`).
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 # 파이썬 인터프리터(T-309 · 10-07): Windows Git Bash의 `python`·`python3`는 pyenv 셸 래퍼(`pyenv exec`)라 heredoc/stdin 코드를 배치로 읽어
 #   IndentationError → **실제 실행 파일**을 찾는다: `NSQL_PYTHON` → `pyenv which python` → `py -3` → `python` · 그 밖 OS = `python3`.

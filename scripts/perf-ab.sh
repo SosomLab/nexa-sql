@@ -7,6 +7,7 @@
 #   exe = Release lite `nexa-sql`(판마다 따로 보관한 사본) · 자료 = target/perf/data(perf.sh 가 만든 것 · 없으면 perf.sh --only longtype 먼저)
 #   --spike = 이 값(ms)을 넘는 회차를 "튐"으로 센다. 요약 = <out>/summary.txt · 원자료 = <out>/runs.tsv · <회차>-<판>.stderr
 #   기준선과 견주지 않는다(판 둘의 상대 비교 전용) · 입력 주입 0 · 끝나면 격리 홈 삭제.
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ROOT="$(cygpath -m "$ROOT")"; EXE=.exe; WIN=1;; *) EXE=""; WIN=0;; esac
 . "$ROOT/scripts/lib/board.sh" 2>/dev/null || board() { :; }

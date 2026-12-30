@@ -3,6 +3,7 @@
 #   편집기에서 성공하면 세션 현재 스키마 → `SHOW CONN` "현재 스키마" 줄 · 운영 2단 확인 없음(문맥 전환 = 데이터 변경 아님) ·
 #   CLI `nsql run`도 `current database:` 안내. 격리 홈 · 실제 프로필 복사 · 키 주입 0.
 # 사용: scripts/win-schema-switch-e2e.sh -o <출력폴더> [-g target/debug/nexa-sql.exe] [-n target/debug/nsql.exe] [-p APPDB] [-s APPDB_SB] [-P <실제 설정 폴더>]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

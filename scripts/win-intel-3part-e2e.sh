@@ -3,6 +3,7 @@
 #   접속 DB(로그인 기본 = master)와 다른 DB `APPDB_MS`를 접두로: `APPDB_MS.` = 그 DB의 스키마 · `APPDB_MS.dbo.` = 그 DB·스키마의 객체 ·
 #   `t.`(FROM APPDB_MS.dbo.T t) = 그 테이블의 컬럼. 기동 명령 `editor.caret` · `intel.probe`(두 번 = 채움 뒤) · `intel.dump` · 키 주입 0.
 # 사용: scripts/win-intel-3part-e2e.sh -o <출력폴더> [-g target/debug/nexa-sql.exe] [-p PLANDB] [-d APPDB_MS] [-t M4E_C300000] [-P <실제 설정 폴더>]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

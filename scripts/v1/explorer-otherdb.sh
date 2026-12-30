@@ -32,9 +32,9 @@ expect_eq "setup-temp-table-in-both-dbs" "$(tabs)" "1/1"
 C="@connected:@after"; X() { echo "$C:$1:file.exit,$C:$(($1 + 500)):toolbar.pick:project.exit_skip"; }
 printf 'USE [%s];\n' "$B" > "$V1_OUT/od-use-b.sql"; printf 'USE [%s];\n' "$A" > "$V1_OUT/od-use-a.sql"
 # a — 접속 직후(USE 전) A 의 표: 구조 편집 열림 → 컬럼 추가 → 적용
-#   ※ 맨 앞의 `@after:9000:status.dump` 는 우회(12-30): 이 명령 줄이 `@connected:` 항목으로 시작하면 기동 명령이 하나도 돌지 않고 앱이 시간 상한(50 s)까지 남는 것을
-#     5/5 로 봤다(앞에 접속과 무관한 항목 하나를 두면 4/4 통과 · 원인 미확인 = 개발 세션에 보고) — 판정에는 쓰지 않는다.
-v1_gui od-a "@after:9000:status.dump:$W/od-a-s0.txt,$C:3000:explorer.expand:$A/Tables,$C:6500:explorer.select:$A/dbo.$T,$C:6800:explorer.selpath:$W/od-a-sel.txt,$C:7000:explorer.pick:tbledit,$C:11500:tbledit.notice_ok,$C:11800:tbledit.dump:$W/od-a-0.txt,$C:12000:tbledit.add,$C:12100:tbledit.set:2:0=qty,$C:12200:tbledit.set:2:1=INT,$C:12400:tbledit.dump:$W/od-a-1.txt,$C:12600:tbledit.apply_now,$C:17000:tbledit.dump:$W/od-a-2.txt,$C:17200:log.dump:$W/od-a-log.txt,$(X 17500)" 50 "$P"
+#   ※ 이 줄은 전부 `@connected:@after:` 항목이다 — Git Bash 가 이런 값을 경로 목록으로 보고 `;` 로 바꿔 넘겨 기동 명령이 하나도 돌지 않던 것(T-596 · 12-30)의
+#     재발 감시를 겸한다(lib/v1.sh 가 `MSYS2_ENV_CONV_EXCL=NSQL_STARTUP_CMD` 를 건다).
+v1_gui od-a "$C:3000:explorer.expand:$A/Tables,$C:6500:explorer.select:$A/dbo.$T,$C:6800:explorer.selpath:$W/od-a-sel.txt,$C:7000:explorer.pick:tbledit,$C:11500:tbledit.notice_ok,$C:11800:tbledit.dump:$W/od-a-0.txt,$C:12000:tbledit.add,$C:12100:tbledit.set:2:0=qty,$C:12200:tbledit.set:2:1=INT,$C:12400:tbledit.dump:$W/od-a-1.txt,$C:12600:tbledit.apply_now,$C:17000:tbledit.dump:$W/od-a-2.txt,$C:17200:log.dump:$W/od-a-log.txt,$(X 17500)" 50 "$P"
 expect_not a-no-panic "$V1_OUT/od-a.stderr" "panicked"
 expect "a-selected-own-db-table" "$V1_OUT/od-a-sel.txt" "/ dbo.$T"
 expect "a-structure-editor-opens" "$V1_OUT/od-a-0.txt" "loaded=true"

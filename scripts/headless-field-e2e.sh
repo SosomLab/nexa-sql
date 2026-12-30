@@ -5,6 +5,7 @@
 #   사용: scripts/headless-field-e2e.sh [-o <산출 폴더 · 기본 target/field-hl>] [-e <exe>] [-n <nsql>]  · 되풀이 = 같은 폴더 덮어쓰기(61 §2-4 디스크 규칙).
 #   맥 OS 창 수 = target/func-check-tools/wincount(linux-func-check.sh가 만든다 · 없으면 ⓜ″ m3만 건너뜀). 첫 실행 11-02 = 13/0.
 #   ★ 11-04 Windows 이식: `sqlite3` CLI 대신 `nsql run` stdin으로 표를 만들고 · exe에 주는 경로는 `w()`(cygpath · 맥/리눅스는 그대로).
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; APP=$ROOT/target/debug/nexa-sql; CLI=$ROOT/target/debug/nsql; T=$ROOT/target/field-hl
 while getopts "o:e:n:" o; do case $o in o) T=$OPTARG;; e) APP=$OPTARG;; n) CLI=$OPTARG;; esac; done
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) APP="${APP%.exe}.exe"; CLI="${CLI%.exe}.exe"; w(){ cygpath -w "$1"; };; *) w(){ printf '%s' "$1"; };; esac

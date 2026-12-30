@@ -6,6 +6,7 @@
 # 필요한 env: V1_ROOT(저장소) · V1_OUT(산출 폴더) · V1_EXE(nexa-sql) · V1_NSQL(nsql) — verify.sh가 채운다(단독 실행 때 기본값).
 # 화면이 없으면(DISPLAY · WAYLAND_DISPLAY 둘 다 빔 = ssh · cron · CI) 시나리오를 가상 화면(Xvfb) 아래에서 다시 실행한다 — 화면이 있으면 그대로 ·
 #   끝나면 자기가 띄운 Xvfb만 내린다(lib/xvfb.sh · T-524 ③ · 11-29). 그래서 시나리오는 이 조각을 **첫 명령**으로 읽는다(앞의 명령은 두 번 돈다).
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 NSQL_XVFB_IF_NO_DISPLAY=1; . "$(dirname "${BASH_SOURCE[0]}")/xvfb.sh"; unset NSQL_XVFB_IF_NO_DISPLAY
 # GNU `timeout`이 없는 OS(macOS 기본) = 대역 함수(lib/timeout.sh) — 없으면 v1_gui가 "timeout: command not found"(127)로 앱을 못 띄운다(11-30 맥 첫 실행).
 . "$(dirname "${BASH_SOURCE[0]}")/timeout.sh"

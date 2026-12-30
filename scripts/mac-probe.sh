@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # mac-probe.sh — `linux-probe.sh`의 맥 이식: 격리 홈 + 기동 명령으로 띄워 초 단위로 CPU(ms)·RSS·스레드, 마지막 두 표본은 footprint도.
 # 사용: scripts/mac-probe.sh -H <home> -c "<기동 명령>" -s 12 -t tag [-a Local] [-e exe] [-i 간격]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; . "$ROOT/scripts/mac-common.sh"
 EXE="$ROOT/target/release/nexa-sql"; HOME_DIR=""; CMD=""; SECS=20; TAG=probe; ARGS=""; IV=1

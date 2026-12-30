@@ -7,6 +7,7 @@
 #        -e <exe>(기본 target/release/nexa-sql) · -i <간격 초>(기본 1) · -c <기동 명령> · -a <실행 인자(프로필)> · -t <태그>
 # 읽는 법: cpu+= 는 그 간격 동안 쓴 CPU(ms) — 열고 난 뒤의 값이 유휴 CPU다 · peak이 상주보다 많이 크면 적재 경로에 사본이 있다.
 #   stderr는 <home>/<tag>.stderr 에 남는다(`NSQL_TRACE_FRAMES=1`을 함께 주면 `[frames]`·`[load]` 줄이 여기에).
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/xvfb.sh"   # Linux = Xvfb 가상 디스플레이로 재실행(T-458 · D-435 · NSQL_XVFB=0이면 실제 화면)

@@ -19,6 +19,7 @@
 # 사용: scripts/prod-mode-scenario.sh -P "$APPDATA/nexa-sql" [-c APPDB] [-d oracle|mssql|postgres|sqlite] [-o target/prod-scenario] [-i] [-k] [-s N] [-L]
 #   -i = 단계마다 멈춤(Enter = 다음 · q = 종료) · -k = GUI를 띄운 채 두고 Enter 뒤 닫음(직접 보기 · 창이 앞으로 옴) · -s N = 그 단계만(0·9는 늘)
 #   -d sqlite -c Local = 서버 없이 로컬 파일 DB로(프로필을 스크립트가 만든다 · -P 불필요)
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/xvfb.sh"   # Linux = Xvfb 가상 디스플레이로 재실행(T-458 · D-435 · NSQL_XVFB=0이면 실제 화면)

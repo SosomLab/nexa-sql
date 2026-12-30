@@ -6,6 +6,7 @@
 #   `script.define=off` = `&Env`도 글자 그대로 · `script.define=on` = MSSQL도 묻기.
 # 사용: scripts/define-e2e.sh -o <출력> [-e target/debug/nexa-sql] [-n target/debug/nsql] [-P <실제 설정 폴더>] [-d oracle:APPDB,mssql:PLANDB,postgres:Repository,sqlite:Demo]
 #   -P 없으면 ①만. GUI는 -P와 -d가 있을 때. 대기 = 마지막 @after + 5 s(App Nap · 61 §4).
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/xvfb.sh"   # Linux = Xvfb 가상 디스플레이로 재실행(T-458 · D-435 · NSQL_XVFB=0이면 실제 화면)

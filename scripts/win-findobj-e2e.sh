@@ -5,6 +5,7 @@
 #           ④ pick 0 = 소스 탭 열림(editor.dump에 CREATE …) ⑤ 상한 1 = 안내 ⑥ 진행 패널(작업 단위 · 시작·종료·경과) ⑦ 결과 거르기(뷰 투영 · showing n of m) ⑦-b 낱말 AND·이름 퍼지 ⑧ 서버 다중 선택(T-358).
 # 타이밍(10-16): 기동 명령 지연은 **접속 기준**(`@connected:@after:`) · kill = 마지막 명령 + 7 s(Debug 첫 그리기 1.5 s에 밀려 덤프 전에 KILL되던 흔들림).
 # 사용: scripts/win-findobj-e2e.sh -o <출력폴더> [-g target/debug/nexa-sql.exe] [-n target/debug/nsql.exe]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

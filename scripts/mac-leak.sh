@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # mac-leak.sh — `linux-leak.sh`의 맥 이식: 같은 동작 묶음을 N번 되풀이(기동 명령 `@after`) · 주기마다 쉬는 상태에서 footprint·RSS·스레드.
 # 사용: scripts/mac-leak.sh -H <home> -n 8 -p 5000 -C "open:<f>;file.close_tab" [-F "<첫 명령>"] [-a Local] [-t tag]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) . "$ROOT/scripts/win-common.sh";; *) . "$ROOT/scripts/mac-common.sh";; esac
 EXE="$ROOT/target/release/nexa-sql"; HOME_DIR=""; FIRST=""; CYC=""; N=10; PER=4000; START=4000; ARGS=""; TAG=leak

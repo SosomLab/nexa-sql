@@ -10,6 +10,7 @@
 #     (이 VM 창 캡처는 이제 가능 = `DISPLAY=:0 xdotool search --name Nexa` → `import -window <id>` · 61 §3 · 이 스크립트는 여전히 캡처 없이 판정)
 #
 # 사용: scripts/linux-func-check.sh -o <출력폴더> [-e target/debug/nexa-sql] [-n target/debug/nsql] [-O S05,S06]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 # T-346 ⑥(10-15): Windows(Git Bash)에는 창 수 판정 분기가 없어 0/85가 된다(125차 V3) → Windows판으로 안내.
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) echo "Windows: use scripts/win-func-check.ps1 (pwsh -NoProfile -File scripts/win-func-check.ps1 -HomeDir … -DataDir … -Out …) — this script counts windows with xwininfo/CGWindowList only"; exit 2;; esac

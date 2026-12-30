@@ -15,6 +15,7 @@
 # 사용: scripts/win-explorer-desc-e2e.sh -o <출력폴더> [-g target/debug/nexa-sql.exe] [-n target/debug/nsql.exe] [-p Repository:postgres] [-P <실제 설정 폴더>]
 #   `-p 프로필:방언[:DB]` — postgres(기본) · oracle · mssql(현재 스키마 `dbo` 가정 · `sp_addextendedproperty` · 셋째 조각 = 임시 표를 만들 DB =
 #   CLI 실행 파일 머리에 `USE [DB]; GO` · 탐색기 현재 DB와 같아야 한다 · SSMS 골격은 스키마 노드가 없어 ② 스키마 행 검사는 생략).
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

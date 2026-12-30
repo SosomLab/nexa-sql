@@ -11,6 +11,7 @@
 #     ⑤ 향상 모드(`perf.boost=on` · SQLite만) = 강제 끔 → 서버 위치 그대로(SQLite = `near "AS"` 열 22).
 # 사용: scripts/win-error-goto-e2e.sh -o <출력폴더> -P <실제 NSQL_HOME> [-d Local:sqlite,Repository:postgres,APPDB:oracle,APPDB:oracle-oci,PLANDB:mssql]
 #   `오라클 프로필:oracle-oci` = 같은 프로필을 `oracle.driver=oci`로(격리 홈 설정) · 그 밖은 기본(thin).
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"

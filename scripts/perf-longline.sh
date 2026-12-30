@@ -6,6 +6,7 @@
 #   ③ RSS 열기 전 → 후 ④ 최고치(VmHWM). 크기별 `--reps`회 중앙값. 끝나면 앱(자기가 띄운 PID)을 끝내고 임시 파일 · 격리 홈을 지운다.
 #   사용: scripts/perf-longline.sh [--exe <nexa-sql>] [--nsql <nsql>] [--sizes "1 8 32"] [--hangul 8] [--reps 3] [--tag <이름>]
 #   산출 = target/perf-longline/<시각>[-<태그>]/summary.txt(표) + raw.tsv(실행마다). 성능 판정 흐름(perf.sh)과 별개 · Debug/Release 표시는 --tag로.
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/xvfb.sh"

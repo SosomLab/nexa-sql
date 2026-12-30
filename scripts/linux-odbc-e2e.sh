@@ -8,6 +8,7 @@
 #   ⑦(선택 `--profiles Repository,PLANDB`) 저장 프로필의 **실제 자격 증명**으로 ODBC 실접속·DML·카탈로그 = 통합 시험 `odbc_select_bind_dml_and_errors` · ⑧ 같은 자격으로 격리 홈 금고에 ODBC 프로필을 써 **GUI** 접속(이름) → SELECT 1 → grid rows=1
 #     (`NSQL_ODBC_FROM_PROFILE` · 비밀번호는 금고 → 프로세스 안 · 로그 0 · 임시 표 nsqlt_odbc 생성·DROP · cargo 빌드 포함).
 # 사용: scripts/linux-odbc-e2e.sh -o <출력폴더> [-n target/debug/nsql] [-e target/debug/nexa-sql] [--pg host:port/db] [--ms host,port] [--profiles 이름,이름]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/scripts/lib/timeout.sh"

@@ -5,6 +5,7 @@
 #   케이스: ① 공유 세션(기동 인자 프로필 · `Cmd::ConnectSpec` 원천) ② 전용 세션(편집기 `CONNECT sqlite:…` 문 = 종전 결함 자리 · 원천 =
 #   러너 `connected_to`) — 둘 다 kill 뒤 `SELECT 7` 결과 1행 + 로그 "다시 접속" 1회.
 # 사용: scripts/win-reconnect-e2e.sh -o <출력폴더> [-g target/debug/nexa-sql.exe] [-n target/debug/nsql.exe]   ★ GUI = Debug 필수(sess.kill 훅)
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)

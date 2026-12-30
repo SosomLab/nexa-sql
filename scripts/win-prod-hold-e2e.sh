@@ -4,6 +4,7 @@
 #   ① 운영 UPDATE(1행) = 커밋 안 됨(보류 · 카드) → Commit 두 번(2단) → 커밋됨 ② 보류 → Rollback → 원복 ③ 스크립트 안 COMMIT = 직전에 멈춤 → [커밋] → 남은 문장 이어 실행(다시 보류)
 #   ④ 보류 중 다른 탭 변경 차단 · 같은 탭 DDL 차단(D-298) ⑤ 영향 0행 = 보류 없음 ⑥ 기준 5행: 3행 = 자동 커밋 · WHERE 없음 = 늘 보류 ⑧ COMMIT 문만 = 경고·보류 유지 ⑨ 수동 모드 대기 1·누적 ⑦ 비운영 = 종전(바로 커밋)
 # 사용: scripts/win-prod-hold-e2e.sh -o <출력폴더> [-g target/debug/nexa-sql.exe] [-n target/debug/nsql.exe]
+export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"   # macOS = GNU timeout 없음 → 대역(130차 mac)
