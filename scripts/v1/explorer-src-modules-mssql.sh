@@ -4,7 +4,7 @@
 #   임시 객체 = `NSQLT_MT<pid>`(표 · 트리거의 부모) · `NSQLT_MV`(뷰) · `NSQLT_MP`(프로시저 · QUOTED_IDENTIFIER OFF 로 만듦) · `NSQLT_MF`(스칼라 함수 · ANSI_NULLS OFF 로 만듦) · `NSQLT_MG`(트리거 · DISABLED) — 끝에 지움(남은 수 0 판정)
 #   a 탐색기에서 넷을 차례로 골라 Generate DDL(`explorer.pick:gen:ddl` → `sqlprev.dump`) — 본문에 스키마 한정 이름 · 트리거 `ON dbo.<표>` 가 있다
 #   b 왕복: 원본을 지우고 본문을 **그대로** CLI 로 실행 → `sys.sql_modules.definition` 이 원래와 같다(글자 그대로 / 공백 · 줄바꿈만 다름을 따로 표기) · `uses_ansi_nulls` · `uses_quoted_identifier` · 스키마 · 트리거 DISABLED 보존
-#   12-31 첫 실행의 알려진 차이(KNOWN 줄 · FAIL 아님) = 본문에 `SET ANSI_NULLS/QUOTED_IDENTIFIER` 줄이 없어 OFF 로 만든 객체가 ON 으로 돌아옴 · 트리거 DISABLED 가 풀림(`DISABLE TRIGGER` 줄 없음) · 정의는 `CREATE OR ALTER` 의 `OR ALTER` 자리가 공백으로 남는 차이뿐
+#   보수적 생성(12-31): `uses_ansi_nulls`/`uses_quoted_identifier` 가 OFF 인 모듈만 앞 `SET … OFF` · 뒤 `SET … ON` 으로 두름(ON 이면 SET 줄 0) · 꺼진 트리거는 끝에 `DISABLE TRIGGER` · 정의는 `CREATE OR ALTER` 의 `OR ALTER` 자리가 공백으로 남는 차이뿐
 #   키·마우스 주입 0 · 격리 홈(프로필 사본 = 끝에 삭제) · 서버 · DB · 프로필 이름은 PASS/FAIL 줄에 내지 않는다(익명화). 운영(PRD) 표식 프로필은 SKIP.
 . "$(dirname "$0")/../lib/v1.sh"
 v1_need_env NSQL_MSSQL_PROFILE
@@ -78,6 +78,11 @@ expect "a-function-ddl-schema-qualified" "$V1_OUT/sm-b-f.sql" "dbo.$F"
 expect "a-trigger-ddl-names-trigger" "$V1_OUT/sm-b-g.sql" "$G"
 expect "a-trigger-ddl-on-schema-qualified-table" "$V1_OUT/sm-b-g.sql" "dbo.$T"
 for k in v r f g; do echo "INFO $V1_NAME a 본문($k) $(wc -l < "$V1_OUT/sm-b-$k.sql" | tr -d ' ')줄 · SET 줄 = $(grep -aci '^ *SET \(ANSI_NULLS\|QUOTED_IDENTIFIER\)' "$V1_OUT/sm-b-$k.sql") · DISABLE 줄 = $(grep -aci 'DISABLE TRIGGER' "$V1_OUT/sm-b-$k.sql") · 첫 줄 = $(grep -av '^ *$' "$V1_OUT/sm-b-$k.sql" | head -1 | mask | cut -c1-90)"; done
+setl() { grep -aci "^ *SET $2 $3" "$V1_OUT/sm-b-$1.sql" 2>/dev/null; }
+expect_eq "a-view-ddl-has-no-set-lines(옵션 ON 모듈)" "$(grep -aci '^ *SET \(ANSI_NULLS\|QUOTED_IDENTIFIER\)' "$V1_OUT/sm-b-v.sql")" "0"
+expect_eq "a-procedure-ddl-wraps-quoted-identifier-off(OFF 앞 · ON 뒤 · ANSI_NULLS 줄 0)" "$(setl r QUOTED_IDENTIFIER OFF)/$(setl r QUOTED_IDENTIFIER ON)/$(grep -aci '^ *SET ANSI_NULLS' "$V1_OUT/sm-b-r.sql")" "1/1/0"
+expect_eq "a-function-ddl-wraps-ansi-nulls-off(OFF 앞 · ON 뒤 · QUOTED_IDENTIFIER 줄 0)" "$(setl f ANSI_NULLS OFF)/$(setl f ANSI_NULLS ON)/$(grep -aci '^ *SET QUOTED_IDENTIFIER' "$V1_OUT/sm-b-f.sql")" "1/1/0"
+expect_eq "a-trigger-ddl-ends-with-disable-trigger(SET 줄 0)" "$(grep -aci 'DISABLE TRIGGER' "$V1_OUT/sm-b-g.sql")/$(grep -aci '^ *SET \(ANSI_NULLS\|QUOTED_IDENTIFIER\)' "$V1_OUT/sm-b-g.sql")" "1/0"
 # b — 왕복: 원본을 지우고 본문 그대로 실행
 run "DROP TRIGGER dbo.$G;"; run "DROP VIEW dbo.$V;"; run "DROP PROCEDURE dbo.$R;"; run "DROP FUNCTION dbo.$F;"
 expect_eq "b-originals-dropped(표만 남음)" "$(n_obj)" "1"
@@ -89,10 +94,10 @@ cmp_one() { # <이름표> <객체> <원래 서명>
   if [ "$(part "$n" 1)" = "$(part "$3" 1)" ]; then echo "  PASS $V1_NAME b-$1-definition-identical"
   elif [ "$(part "$n" 2)" = "$(part "$3" 2)" ]; then echo "  PASS $V1_NAME b-$1-definition-same-but-whitespace"; echo "INFO $V1_NAME b $1 정의 = 공백 · 줄바꿈만 다름"
   else v1_failmsg "b-$1-definition" "정의가 다르다(공백을 빼고도)"; fi
-  known "b-$1-ansi-nulls-kept" "$(part "$n" 3)" "$(part "$3" 3)"
-  known "b-$1-quoted-identifier-kept" "$(part "$n" 4)" "$(part "$3" 4)"
+  expect_eq "b-$1-ansi-nulls-kept" "$(part "$n" 3)" "$(part "$3" 3)"
+  expect_eq "b-$1-quoted-identifier-kept" "$(part "$n" 4)" "$(part "$3" 4)"
   expect_eq "b-$1-schema-kept" "$(part "$n" 5)" "$(part "$3" 5)"
-  known "b-$1-disabled-kept" "$(part "$n" 6)" "$(part "$3" 6)"
+  expect_eq "b-$1-disabled-kept" "$(part "$n" 6)" "$(part "$3" 6)"
 }
 cmp_one view "$V" "$SV" v; cmp_one procedure "$R" "$SR" r; cmp_one function "$F" "$SF" f; cmp_one trigger "$G" "$SG" g
 # 정리 — 남은 수 0

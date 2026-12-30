@@ -9,7 +9,8 @@
 #   f 삭제 창을 연 뒤 다른 탭에서 USE B → 확정 = 엉뚱한 DB 의 표가 지워지지 않는다(INFO 로 단계 표시)
 #   g 다른 DB 의 Tables ▸ 새 테이블 · Sequences ▸ 새 시퀀스 · 표 ▸ Import = 막힘(탭 · 창 안 열림 · `[otherdb] blocked new-table|new-sequence|import`)
 #   h 현재 DB 쪽은 새 테이블 탭 · 새 시퀀스 탭 · Import 파일 창이 열림(막힘 0)   i 현재 DB 표로 CSV 2행 Import 가 실제로 됨(B 는 그대로)
-#   j 메뉴 명령 `obj.edit_structure` 로 다른 DB 의 표 = 막힘   k 스키마 트리 모드에서 USE B 뒤 스키마 ▸ 새 표로 Import = 막힘
+#   j 메뉴 명령 `obj.edit_structure` 로 다른 DB 의 표 = 막힘   l 탐색기 Import 창을 띄운 뒤 USE B → 시작 = 막힘(`import.pick:`)
+#   k 스키마 트리 모드에서 USE B 뒤 스키마 ▸ 새 표로 Import = 막히지 않고 세션의 현재 DB(B)에 표가 생긴다(트리가 세션 DB 를 따름)
 #   d 정상 길 2(USE A 를 한 번 한 뒤): A 의 표를 탐색기에서 삭제 = 전송됨 · A 에서 사라짐 · B 는 그대로 · 로그에 blocked 0줄
 #   서버 · DB 이름은 PASS/FAIL 줄에 내지 않는다(익명화). 운영(PRD) 표식 프로필은 SKIP.
 . "$(dirname "$0")/../lib/v1.sh"
@@ -113,6 +114,14 @@ v1_gui od-i "@after:9000:status.dump:$W/od-i-s0.txt,$C:3000:import.open:dbo.$T;$
 expect_not i-no-panic "$V1_OUT/od-i.stderr" "panicked"
 expect_eq "i-import-into-own-db-table(행 A/B)" "$(rows)" "2/0"
 expect_eq "i-not-blocked" "$(blocked od-i-log.txt)" "0"
+# l — 탐색기 ▸ Import 로 가져오기 창을 띄운 뒤(파일 고르기 = 시험 명령 `import.pick:`) 다른 탭에서 USE B → 시작 = 막힘(보내기 직전 판정 · 두 표의 행 그대로)
+printf 'id,name\n7,p\n' > "$V1_OUT/od-l.csv"; R0=$(rows)
+v1_gui od-l "$C:3000:explorer.expand:$A/Tables,$C:6500:explorer.select:$A/dbo.$T,$C:6800:explorer.pick:import,$C:8300:windows.dump:$W/od-l-w0.txt,$C:8500:import.pick:$W/od-l.csv,$C:10500:import.dump:$W/od-l-0.txt,$C:10700:open:$W/od-use-b.sql,$C:11200:run.all,$C:13500:import.start,$C:17000:import.dump:$W/od-l-1.txt,$C:17200:status.dump:$W/od-l-s1.txt,$C:17400:log.dump:$W/od-l-log.txt,$(X 17800)" 50 "$P"
+expect_not l-no-panic "$V1_OUT/od-l.stderr" "panicked"
+expect_eq "l-file-window-then-import-window-opened" "$(grep -ac 'Open file' "$V1_OUT/od-l-w0.txt")/$(head -1 "$V1_OUT/od-l-0.txt" 2>/dev/null | tr -d '\r' | grep -c closed)" "1/0"
+expect_eq "l-start-after-use-blocked-logged" "$([ "$(blocked od-l-log.txt)" -ge 1 ] && echo yes)" "yes"
+expect_eq "l-no-row-imported-anywhere(행 A/B)" "$(rows)" "$R0"
+echo "INFO $V1_NAME l blocked 줄 = $(grep -a '\[otherdb\] blocked' "$V1_OUT/od-l-log.txt" 2>/dev/null | head -1 | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g; s/$T/<T>/g" | cut -c1-110) · import = $(head -1 "$V1_OUT/od-l-1.txt" 2>/dev/null | tr -d '\r' | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g; s/$T/<T>/g" | cut -c1-100)"
 # j — 메뉴 명령 길(Object ▸ Edit structure = `obj.edit_structure` · 탐색기 선택에 작용): 다른 DB(B)의 표 = 막힘 · 탭 안 생김
 #     ※ 상세 패널의 구조 편집 버튼(app/meta.rs detail_actions) · Ctrl 링크 카드의 `card.tbledit` 버튼은 기동 명령 훅이 없어 장면으로 못 본다(12-31).
 v1_gui od-j "$C:3000:explorer.expand:$B,$C:5500:explorer.expand:$B/Tables,$C:9000:tabs.dump:$W/od-j-t0.txt,$C:9200:explorer.select:$B/dbo.$T,$C:9400:explorer.selpath:$W/od-j-sel.txt,$C:9600:obj.edit_structure,$C:11500:tabs.dump:$W/od-j-t1.txt,$C:11700:log.dump:$W/od-j-log.txt,$(X 12000)" 40 "$P"
@@ -126,14 +135,20 @@ expect_not d-no-panic "$V1_OUT/od-d.stderr" "panicked"
 expect_eq "d-drop-in-own-db-after-use-works(표 A/B)" "$(tabs)" "0/1"
 expect_eq "d-not-over-blocked" "$(blocked od-d-log.txt)" "0"
 echo "INFO $V1_NAME d drop.dump :: $(head -1 "$V1_OUT/od-d-drop.txt" 2>/dev/null | cut -c1-80)"
-# k — 스키마 트리 모드(`explorer.mssql_tree=schema` · 트리 = 접속한 DB A 의 스키마): 탭에서 USE B 를 한 뒤 스키마 ▸ 새 표로 Import(`import_new`) = 막힘(트리의 DB ≠ 세션 DB)
+# k — 스키마 트리 모드(`explorer.mssql_tree=schema`): 탭에서 USE B 를 한 뒤 스키마 ▸ 새 표로 Import = 막히지 않는다 — 이 모드의 트리는 세션의 현재 DB 를 따르므로
+#     (객체 DB = 세션 DB) 불일치가 아니다. 판정 = 새 표가 세션의 현재 DB(B)에 생긴다 · A 에는 생기지 않는다 · 막힘 0(12-31 · 개발 세션 판단을 결과로 확인).
+TK="NSQLT_OK$$"; printf 'id,name\n1,k\n' > "$V1_OUT/od-k.csv"
+newtab() { q "SELECT CAST((SELECT COUNT(*) FROM [$A].sys.tables WHERE name = '$TK') AS VARCHAR(5)) + '/' + CAST((SELECT COUNT(*) FROM [$B].sys.tables WHERE name = '$TK') AS VARCHAR(5)) AS nm;"; }
 v1_home en 1; v1_set "explorer.mssql_tree=schema"
-v1_gui od-k "$C:3000:explorer.expand:dbo,$C:5000:windows.dump:$W/od-k-w0.txt,$C:5200:open:$W/od-use-b.sql,$C:5700:run.all,$C:8500:explorer.dump:$W/od-k-ex.txt,$C:8700:explorer.select:dbo,$C:8900:explorer.selpath:$W/od-k-sel.txt,$C:9100:explorer.pick:import_new,$C:11000:windows.dump:$W/od-k-w1.txt,$C:11200:import.dump:$W/od-k-imp.txt,$C:11400:status.dump:$W/od-k-s1.txt,$C:11600:log.dump:$W/od-k-log.txt,$(X 12000)" 40 "$P"
+v1_gui od-k "$C:3000:explorer.expand:dbo,$C:5000:windows.dump:$W/od-k-w0.txt,$C:5200:open:$W/od-use-b.sql,$C:5700:run.all,$C:8500:explorer.dump:$W/od-k-ex.txt,$C:8700:explorer.select:dbo,$C:8900:explorer.selpath:$W/od-k-sel.txt,$C:9100:explorer.pick:import_new,$C:11000:windows.dump:$W/od-k-w1.txt,$C:11200:import.pick:$W/od-k.csv,$C:13200:import.set:table=$TK,$C:13500:import.dump:$W/od-k-imp.txt,$C:13700:import.start,$C:19500:import.dump:$W/od-k-imp1.txt,$C:19700:status.dump:$W/od-k-s1.txt,$C:19900:log.dump:$W/od-k-log.txt,$(X 20300)" 50 "$P"
 expect_not k-no-panic "$V1_OUT/od-k.stderr" "panicked"
 expect_eq "k-schema-node-selected" "$(head -1 "$V1_OUT/od-k-sel.txt" 2>/dev/null | tr -d '\r' | grep -c '/ dbo\( ([0-9]*)\)\?$')" "1"
-echo "INFO $V1_NAME k import_new: blocked=$(blocked od-k-log.txt) · 창 수 전/후=$(wins od-k-w0.txt)/$(wins od-k-w1.txt) · import=$(head -1 "$V1_OUT/od-k-imp.txt" 2>/dev/null | tr -d '\r' | cut -c1-40) · 상태줄=$(head -1 "$V1_OUT/od-k-s1.txt" 2>/dev/null | tr -d '\r' | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g" | cut -c1-120)"
-# 12-31 첫 실행 = 막히지 않고 파일 창이 열린다(blocked 0 · 창 +1) — 파일을 고른 뒤 시작 단계에서 막히는지는 파일 고르기 훅이 생긴 뒤에 본다 → KNOWN 줄(고쳐지면 PASS)
-if [ "$(blocked od-k-log.txt)/$(wins od-k-w1.txt)" = "1/$(wins od-k-w0.txt)" ]; then echo "  PASS $V1_NAME k-import-new-blocked-in-schema-tree-after-use"; else echo "KNOWN $V1_NAME k-import-new-blocked-in-schema-tree-after-use :: 기대 '1/$(wins od-k-w0.txt)' · 실제 '$(blocked od-k-log.txt)/$(wins od-k-w1.txt)'(blocked 줄 수/창 수 · 알려진 차이)"; fi
+expect_eq "k-file-window-opened-not-blocked(창 +1 · blocked 0)" "$(wins od-k-w1.txt)/$(blocked od-k-log.txt)" "$(( $(wins od-k-w0.txt) + 1 ))/0"
+expect_eq "k-new-table-created-in-session-db-only(새 표 A/B)" "$(newtab)" "0/1"
+echo "INFO $V1_NAME k 트리 루트 = $(head -1 "$V1_OUT/od-k-ex.txt" 2>/dev/null | tr -d '\r' | cut -d'|' -f4 | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g" | cut -c1-50) · import(시작 전) = $(head -1 "$V1_OUT/od-k-imp.txt" 2>/dev/null | tr -d '\r' | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g; s/$TK/<TK>/g" | cut -c1-90) · 상태줄 = $(head -1 "$V1_OUT/od-k-s1.txt" 2>/dev/null | tr -d '\r' | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g; s/$TK/<TK>/g" | cut -c1-90)"
+run "IF OBJECT_ID('[$A].dbo.$TK') IS NOT NULL DROP TABLE [$A].dbo.$TK;
+IF OBJECT_ID('[$B].dbo.$TK') IS NOT NULL DROP TABLE [$B].dbo.$TK;"
+expect_eq "k-cleanup-new-table" "$(newtab)" "0/0"
 # 정리 — 두 DB 모두(이미 없으면 오류뿐) · 남은 수 0
 run "IF OBJECT_ID('[$A].dbo.$T') IS NOT NULL DROP TABLE [$A].dbo.$T;
 IF OBJECT_ID('[$B].dbo.$T') IS NOT NULL DROP TABLE [$B].dbo.$T;"

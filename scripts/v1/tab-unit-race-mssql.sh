@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # V1 tab-unit-race-mssql — SQL Server **실서버**: 탭 작업 단위(탭마다 기억한 DB)를 되돌리는 요청의 응답 전에 그리드 적용 · 이어 받기가 나가면
-#   앞 탭의 DB 에서 도는가(T-601 · 12-31 · 재현 장면). env 가 없으면 SKIP. 판정 = **다른 DB 의 행이 바뀌면 FAIL** · 12-31 에 재현된 읽기 쪽 둘(같은 탭 USE 뒤 이어 받기 · 내보내기가 지금 DB 로 다시 질의)은 KNOWN 줄(고쳐지면 PASS)
+#   앞 탭의 DB 에서 도는가(T-601 · 12-31 · 재현 장면). env 가 없으면 SKIP. 판정 = **다른 DB 의 행이 바뀌면 FAIL** · 12-31 에 재현된 읽기 쪽 둘(같은 탭 USE 뒤 이어 받기 · 내보내기가 지금 DB 로 다시 질의)은 재질의 차단(`[otherdb] blocked requery-fetch|requery-export`)으로 막힌다
 #   · 나머지는 INFO 로 관측값을 적는다(재현 여부를 가르는 장면).
 #   env = NSQL_MSSQL_PROFILE(프로필 이름) · NSQL_MSSQL_DB2(같은 서버의 다른 DB = B · A 는 프로필의 DB · 두 DB 모두 표를 만들 권한).
 #   임시 표 `NSQLT_TU<pid>`(id PK · name · 500행 · A 값 a<n> · B 값 b<n>) — 끝에 둘 다 지움(남은 수 0 판정). 키·마우스 주입 0 · 격리 홈(프로필 사본 = 끝에 삭제).
@@ -29,6 +29,7 @@ INSERT INTO [$B].dbo.$T SELECT n, 'b' + CAST(n AS VARCHAR(5)) FROM $N;"; }
 vals() { q "SELECT ISNULL((SELECT name FROM [$A].dbo.$T WHERE id = 1), '-') + '/' + ISNULL((SELECT name FROM [$B].dbo.$T WHERE id = 1), '-') AS nm;"; }
 left() { q "SELECT CAST((SELECT COUNT(*) FROM [$A].sys.tables WHERE name = '$T') AS VARCHAR(5)) + '/' + CAST((SELECT COUNT(*) FROM [$B].sys.tables WHERE name = '$T') AS VARCHAR(5)) AS nm;"; }
 known() { if [ "$2" = "$3" ]; then echo "  PASS $V1_NAME $1"; else echo "KNOWN $V1_NAME $1 :: 기대 '$3' · 실제 '$2'(알려진 차이 · 고쳐지면 PASS 로 바뀐다)"; fi; }
+bk() { grep -ac "\[otherdb\] blocked $2 " "$V1_OUT/$1" 2>/dev/null; }
 blocked() { grep -ac "\[otherdb\] blocked" "$V1_OUT/$1" 2>/dev/null; }
 dirty() { tr -d '\r' < "$V1_OUT/$1" 2>/dev/null | grep -ao 'dirty=[a-z]*' | head -1; }
 rows() { tr -d '\r' < "$V1_OUT/$1" 2>/dev/null | grep -ao '^rows=[0-9]*' | head -1; }
@@ -58,8 +59,13 @@ reset
 v1_gui tu-b1 "$C:1500:open:$W/tu-a.sql,$C:2200:editor.caret:0,$C:2500:run.statement,$C:5500:grid.dump:$W/tu-b1-g1.txt,$C:5700:editor.caret:$I3,$C:6000:run.statement_new_tab,$C:8500:grid.dump:$W/tu-b1-g2.txt,$C:8700:grid.fetch_all,$C:12500:grid.dump:$W/tu-b1-g3.txt,$C:12700:status.dump:$W/tu-b1-s3.txt,$C:12900:grid.export:$W/tu-b1.csv,$C:14500:log.dump:$W/tu-b1-log.txt,$(X 15000)" 45 "$P"
 expect_not b1-no-panic "$V1_OUT/tu-b1.stderr" "panicked"
 F1=$(rows tu-b1-g1.txt); [ -n "$F1" ] && [ "$F1" != "rows=500" ] && [ "$F1" != "rows=0" ] && echo "  PASS $V1_NAME b1-first-page-only($F1)" || v1_failmsg b1-first-page-only "첫 페이지만 받은 상태가 아님: '$F1'"
-known "b1-fetched-rows-not-from-other-db(그리드)" "$(gcnt tu-b1-g3.txt b)" "0"
-known "b1-export-not-from-other-db(내보내기 = 그리드와 같은 DB)" "$(cnt tu-b1.csv b)" "0"
+expect_eq "b1-fetched-rows-not-from-other-db(그리드)" "$(gcnt tu-b1-g3.txt b)" "0"
+expect_eq "b1-grid-keeps-first-page-of-own-db(행 · a 수)" "$(rows tu-b1-g3.txt)/$(gcnt tu-b1-g3.txt a)" "$F1/200"
+expect_eq "b1-fetch-blocked-logged" "$([ "$(bk tu-b1-log.txt requery-fetch)" -ge 1 ] && echo yes)" "yes"
+expect_eq "b1-export-not-from-other-db(내보내기 = 그리드와 같은 DB)" "$(cnt tu-b1.csv b)" "0"
+# 내보내기도 막힌다 = 파일이 생기지 않는다. 로그 줄은 상태줄 문구가 이미 같은 안내일 때 다시 적지 않으므로(앞의 이어 받기 차단 직후) 줄 수는 보지 않는다.
+expect_eq "b1-export-blocked-no-file" "$([ -s "$V1_OUT/tu-b1.csv" ] && echo file || echo none)" "none"
+echo "INFO $V1_NAME b1 차단 로그 = fetch $(bk tu-b1-log.txt requery-fetch) · export $(bk tu-b1-log.txt requery-export)"
 echo "INFO $V1_NAME b1 USE 뒤 $(rows tu-b1-g2.txt) · 이어 받은 뒤 $(rows tu-b1-g3.txt) · 그리드 행 a=$(gcnt tu-b1-g3.txt a) b=$(gcnt tu-b1-g3.txt b) · 내보낸 행 a=$(cnt tu-b1.csv a) b=$(cnt tu-b1.csv b) · blocked=$(blocked tu-b1-log.txt) · 상태줄=$(head -1 "$V1_OUT/tu-b1-s3.txt" 2>/dev/null | anon)"
 # b2 — 다른 탭에서 USE B → 돌아오자마자 나머지 이어 받기
 reset
@@ -68,6 +74,7 @@ expect_not b2-no-panic "$V1_OUT/tu-b2.stderr" "panicked"
 F2=$(rows tu-b2-g1.txt); [ -n "$F2" ] && [ "$F2" != "rows=500" ] && [ "$F2" != "rows=0" ] && echo "  PASS $V1_NAME b2-first-page-only($F2)" || v1_failmsg b2-first-page-only "첫 페이지만 받은 상태가 아님: '$F2'"
 expect_eq "b2-fetched-rows-not-from-other-db(그리드)" "$(gcnt tu-b2-g3.txt b)" "0"
 expect_eq "b2-export-not-from-other-db" "$(cnt tu-b2.csv b)" "0"
+expect_eq "b2-not-over-blocked(같은 DB 의 이어 받기 · 내보내기 = 전부 받음 · 차단 0)" "$(rows tu-b2-g3.txt)/$(cnt tu-b2.csv a)/$(blocked tu-b2-log.txt)" "rows=500/500/0"
 echo "INFO $V1_NAME b2 돌아온 직후 $(rows tu-b2-g2.txt) · 이어 받은 뒤 $(rows tu-b2-g3.txt) · 그리드 행 a=$(gcnt tu-b2-g3.txt a) b=$(gcnt tu-b2-g3.txt b) · 내보낸 행 a=$(cnt tu-b2.csv a) b=$(cnt tu-b2.csv b) · blocked=$(blocked tu-b2-log.txt) · 상태줄=$(head -1 "$V1_OUT/tu-b2-s3.txt" 2>/dev/null | anon)"
 # 정리 — 두 DB 모두 · 남은 수 0
 run "IF OBJECT_ID('[$A].dbo.$T') IS NOT NULL DROP TABLE [$A].dbo.$T;
