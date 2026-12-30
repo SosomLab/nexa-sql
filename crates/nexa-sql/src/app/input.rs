@@ -337,6 +337,11 @@ impl App {
     }
 
     pub(crate) fn set_focus(&mut self, f: Focus) {
+        // 편집기 영역을 떠나면 탭 제자리 이름 편집은 확정하고 끝낸다(T-160 · 바깥 클릭과 같은 뜻).
+        if f != Focus::Editor && self.editors.renaming() {
+            self.editors.rename_finish(true);
+            self.tab_rename_flush();
+        }
         self.focus = f;
         // 그리드를 떠나면 그리드 안 글 상자(조건 바)의 포커스도 거둔다(편집기 탭을 눌러도 키가 조건 바로 가던 결함 · 사용자 10-06).
         if f != Focus::Grid {
@@ -506,6 +511,10 @@ impl App {
     }
 
     pub(crate) fn focused_textbox(&mut self) -> Option<&mut TextBox> {
+        // 탭 제자리 이름 편집 중이면 그 상자가 먼저(T-160 · 조합 · 복사 · 붙여넣기 · 전체 선택).
+        if self.focus == Focus::Editor && self.editors.renaming() {
+            return self.editors.rename_textbox();
+        }
         match self.focus {
             // ★ 뷰 탭(확장 상세)이 활성이면 클립보드 동작(⌘/Ctrl+C·A)의 대상은 그 본문 상자(사용자 09-30).
             Focus::Editor if self.ext_view_active() => Some(self.ext_view.textbox_mut()),
@@ -662,6 +671,17 @@ impl App {
     /// ★ 팝업 메뉴 배타 규칙(사용자 09-22 "다른 메뉴들도 배타적 배치가 기본"): 사건 전후로 열린 메뉴 집합을 비교해
     /// **새로 열린 메뉴가 있으면 나머지를 전부 닫는다**(마지막에 연 것이 이긴다). 같은 메뉴의 하위 메뉴·툴팁·팔레트는 대상이 아니다.
     pub(crate) fn route(&mut self, ev: InputEvent) {
+        // ★ 탭 제자리 이름 편집(T-160)이 다른 길보다 먼저: 키 · 글자 · 상자 안 마우스는 상자가 받고, 상자 바깥 누름은
+        //   확정한 뒤 **그대로 아래로 흘러간다**(팝업 규칙 "닫고 그대로 진행").
+        if self.editors.renaming() {
+            let mut inv = Invalidations::default();
+            let eaten = self.editors.rename_event(&ev, &mut inv);
+            self.tab_rename_flush();
+            self.redraw();
+            if eaten {
+                return;
+            }
+        }
         // ★ 툴바·상태바 우클릭 메뉴 = 토글(사용자 10-09 "한 번 클릭하면 펼쳐지고 한 번 더 누르면 닫히도록"): 그 띠의 메뉴가 열린
         //   채 **같은 띠**를 다시 우클릭하면 닫기만(배타·통과 규칙보다 먼저 — 통과가 켜져 있으면 닫힌 자리에 바로 다시 열렸다).
         if let InputEvent::RightDown { x, y } = ev {

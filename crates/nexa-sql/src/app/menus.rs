@@ -1480,11 +1480,25 @@ impl App {
 
     /// 미커밋 탭 닫기(설정 `tx.close_action`: ask / commit / rollback).
     /// 탭 우클릭 메뉴(09-17): 이름 바꾸기(팔레트 프롬프트) · 닫기 계열(높은 index부터 · 미커밋/미저장 가드는 탭마다) · 파일 위치 열기.
+    /// 탭 제자리 이름 편집이 이름을 바꿨으면 뒷일(폴더 모드의 파일별 이름 기억 · 프롬프트 확정과 같은 것).
+    pub(crate) fn tab_rename_flush(&mut self) {
+        if let Some(i) = self.editors.take_renamed() {
+            self.folder_title_remember(i);
+            self.redraw();
+        }
+    }
+
     pub(crate) fn tab_menu_request(&mut self, req: editors::TabMenuReq) {
         use editors::TabMenuReq;
         let n = self.editors.tab_count();
         match req {
             TabMenuReq::Rename(i) => {
+                // ★ 탭 안에서 바로 고친다(T-160) — 탭이 가려져 자리가 없을 때만 종전 프롬프트.
+                self.set_focus(Focus::Editor);
+                if self.editors.begin_rename(i) {
+                    self.redraw();
+                    return;
+                }
                 let title = self.editors.title_of(i);
                 // 이름을 바꾸는 탭 바로 아래에 붙이고 그 탭을 강조한다(사용자 09-21).
                 let anchor = self.editors.tab_rect(i);

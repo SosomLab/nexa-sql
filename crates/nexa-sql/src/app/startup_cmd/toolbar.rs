@@ -439,6 +439,10 @@ impl App {
                     .collect();
                 out.push_str(&format!("split={layout} {}\n", cells.join(" ")));
             }
+            // T-160: 탭 제자리 이름 편집 중일 때만 한 줄 — `rename=<탭 인덱스> <상자의 글>`.
+            if let Some((i, text)) = self.editors.rename_state() {
+                out.push_str(&format!("rename={i} {text}\n"));
+            }
             let _ = std::fs::write(path, out);
             return true;
         }

@@ -13,7 +13,7 @@ use nexa_ctl::geom::{Point, Rect};
 use nexa_ctl::theme::Theme;
 use nexa_ctl::PreparedText;
 use nexa_ctl::{
-    Control, InputEvent, Invalidations, SyntaxSpec, TabAction, TabBadge, TabBar, TextBox,
+    Control, InputEvent, Invalidations, Key, SyntaxSpec, TabAction, TabBadge, TabBar, TextBox,
     WhitespaceStyle, Widget,
 };
 use nsql_i18n::{t, Msg};
@@ -128,6 +128,11 @@ pub(crate) struct Editors {
     menu: CtxMenu,
     menu_tab: Option<usize>,
     tab_menu_req: Option<TabMenuReq>,
+    /// ★ 탭 제자리 이름 편집(T-160): (탭 id · 탭 위에 겹친 글 상자 · 시작할 때 본문 상자가 포커스였는가). 인덱스가 아니라
+    /// **id** 로 묶는다 — 편집 중 탭이 닫히거나 옮겨져도 다른 탭의 이름을 바꾸지 않는다.
+    rename: Option<(u64, TextBox, bool)>,
+    /// 제자리 편집으로 이름이 바뀐 탭 id — 호스트가 가져가 뒷일(폴더 모드의 파일별 이름 기억)을 한다.
+    renamed: Option<u64>,
     /// 프로젝트 루트 폴더(탭 메뉴 "프로젝트 탐색기에서 보기" 활성 판정 · 호스트가 `set_project_folders`로).
     project_folders: Vec<PathBuf>,
     /// 탭 유형별 활성 상단 줄 색([`TabKind`] 순서 · None = 테마 accent · 설정 `editor.tab_line_*` · 사용자 09-22).
@@ -380,6 +385,8 @@ impl Editors {
             menu: CtxMenu::new(),
             menu_tab: None,
             tab_menu_req: None,
+            rename: None,
+            renamed: None,
             project_folders: Vec::new(),
             tab_line: [None; 3],
             tab_unsaved_text: true,
@@ -3398,8 +3405,9 @@ impl Editors {
                     // 같은 탭을 곧바로 다시 클릭 = 더블클릭 → 미리보기 탭이면 승격(Sublime · 사용자 09-22).
                     let dbl = !shift && !primary && self.note_tab_click(i, Instant::now());
                     self.tab_click(i, shift, primary);
-                    if dbl {
-                        self.promote_tab(i);
+                    // 미리보기 탭이면 승격이 먼저 · 이미 정식 탭이면 제자리 이름 편집(T-160 · 사용자 12-30 "메뉴 + 더블클릭").
+                    if dbl && !self.promote_tab(i) {
+                        self.begin_rename(i);
                     }
                 }
                 TabAction::Close(i) => {
@@ -3530,6 +3538,144 @@ impl Editors {
         self.tab_menu_req.take()
     }
 
+    /// 이름을 바꿀 수 있는 탭인가 — 메뉴의 "이름 바꾸기"와 같은 조건(미리보기 · 뷰 탭 제외).
+    pub(crate) fn can_rename(&self, i: usize) -> bool {
+        i < self.titles.len()
+            && self.tab_kind(i) != TabKind::Preview
+            && !self.view_tabs.contains_key(&self.tab_id(i))
+    }
+
+    /// ★ 탭 제자리 이름 편집 시작(T-160) — 탭 자리에 글 상자를 겹쳐 띄우고 지금 이름을 전부 선택한다. 바꿀 수 없는 탭이거나
+    /// 탭이 탭 바에서 가려져 있으면 false(호스트가 종전 프롬프트로 간다). 포커스 표시는 하나만: 본문 상자의 것은 편집 동안 끈다.
+    pub(crate) fn begin_rename(&mut self, i: usize) -> bool {
+        if !self.can_rename(i) {
+            return false;
+        }
+        let Some(r) = self.tabs.tab_rect(i) else {
+            return false;
+        };
+        self.rename_finish(true);
+        let mut inv = Invalidations::default();
+        let mut tb = TextBox::new("");
+        tb.set_scale(self.scale);
+        tb.set_text(&self.titles[i]);
+        tb.set_focused(true);
+        tb.set_bounds(r, &mut inv);
+        tb.on_event(&InputEvent::SelectAll, &mut inv);
+        let was = self.cur().is_focused();
+        self.cur_mut().set_focused(false);
+        self.hover = None;
+        self.last_tab_click = None;
+        self.rename = Some((self.tab_id(i), tb, was));
+        true
+    }
+
+    pub(crate) fn renaming(&self) -> bool {
+        self.rename.is_some()
+    }
+
+    /// 편집 중인 글 상자(IME · 클립보드 동작의 대상).
+    pub(crate) fn rename_textbox(&mut self) -> Option<&mut TextBox> {
+        self.rename.as_mut().map(|(_, tb, _)| tb)
+    }
+
+    /// 자체 시험(`tabs.dump`)용: 편집 중이면 (탭 인덱스 · 상자의 글).
+    pub(crate) fn rename_state(&self) -> Option<(usize, String)> {
+        let (id, tb, _) = self.rename.as_ref()?;
+        Some((self.index_of_id(*id)?, tb.text()))
+    }
+
+    /// 편집 끝 — `commit` 이면 상자의 글을 이름으로(빈 글 · 같은 글은 그대로 둔다) · 본문 상자의 포커스 표시를 되돌린다.
+    pub(crate) fn rename_finish(&mut self, commit: bool) {
+        let Some((id, tb, was)) = self.rename.take() else {
+            return;
+        };
+        if commit {
+            if let Some(i) = self.index_of_id(id) {
+                let before = self.titles[i].clone();
+                self.rename_tab(i, &tb.text());
+                if self.titles[i] != before {
+                    self.renamed = Some(id);
+                }
+            }
+        }
+        if was {
+            self.cur_mut().set_focused(true);
+        }
+    }
+
+    /// 제자리 편집이 이름을 바꾼 탭의 인덱스(한 번만).
+    pub(crate) fn take_renamed(&mut self) -> Option<usize> {
+        let id = self.renamed.take()?;
+        self.index_of_id(id)
+    }
+
+    /// 편집 상자를 그 탭의 지금 자리에 맞춘다(탭 바 스크롤 · 창 크기 · 탭 이동) — 탭이 사라졌으면 편집을 버린다.
+    fn rename_reposition(&mut self) {
+        let Some(id) = self.rename.as_ref().map(|(id, _, _)| *id) else {
+            return;
+        };
+        let Some(i) = self.index_of_id(id) else {
+            self.rename_finish(false);
+            return;
+        };
+        if let (Some(r), Some((_, tb, _))) = (self.tabs.tab_rect(i), self.rename.as_mut()) {
+            if tb.bounds() != r {
+                let mut inv = Invalidations::default();
+                tb.set_bounds(r, &mut inv);
+            }
+        }
+    }
+
+    pub(crate) fn rename_tick(&mut self, now_ms: u64) -> bool {
+        self.rename_reposition();
+        self.rename
+            .as_mut()
+            .is_some_and(|(_, tb, _)| tb.tick(now_ms))
+    }
+
+    /// ★ 편집 중의 사건(T-160 · 호스트가 다른 길보다 먼저 부른다) — true = 여기서 끝(삼킴).
+    /// Enter = 확정 · Esc = 취소 · **상자 바깥 누름 = 확정하고 그 클릭은 그대로 진행**(false · 사용자 12-30) · 그 밖의 키 ·
+    /// 글자 · 조합 · 상자 안 마우스는 상자로. 휠은 건드리지 않는다.
+    pub(crate) fn rename_event(&mut self, ev: &InputEvent, inv: &mut Invalidations) -> bool {
+        self.rename_reposition();
+        let Some((_, tb, _)) = self.rename.as_mut() else {
+            return false;
+        };
+        let inside = |tb: &TextBox, x: i32, y: i32| tb.bounds().contains(Point { x, y });
+        let done = match ev {
+            InputEvent::Key {
+                key: Key::Enter, ..
+            } => Some(true),
+            InputEvent::Key {
+                key: Key::Escape, ..
+            } => Some(false),
+            InputEvent::MouseDown { x, y, .. } | InputEvent::RightDown { x, y }
+                if !inside(tb, *x, *y) =>
+            {
+                self.rename_finish(true);
+                inv.push(self.bounds);
+                return false;
+            }
+            InputEvent::Wheel { .. } | InputEvent::HWheel { .. } => return false,
+            InputEvent::MouseMove { x, y } => {
+                let over = inside(tb, *x, *y);
+                tb.on_event(ev, inv);
+                inv.push(self.bounds);
+                return over;
+            }
+            _ => {
+                tb.on_event(ev, inv);
+                None
+            }
+        };
+        if let Some(commit) = done {
+            self.rename_finish(commit);
+        }
+        inv.push(self.bounds);
+        true
+    }
+
     /// 탭 이름 바꾸기(빈 이름은 무시 · 저장/열기 때 파일 이름으로 다시 덮인다).
     pub(crate) fn rename_tab(&mut self, i: usize, name: &str) {
         let name = name.trim();
@@ -3596,6 +3742,9 @@ impl Editors {
 
     pub(crate) fn paint_tabs(&self, dc: &mut dyn DrawCtx, th: &Theme) {
         self.tabs.paint(dc, th);
+        if let Some((_, tb, _)) = &self.rename {
+            tb.paint(dc, th);
+        }
     }
 
     /// 자체 시험(`tabs.dump`)용: 포인터가 머무는 탭과 그 툴팁을 띄웠는가 — 띄움 = 뜰 시각이 지났고 이 hover에 다시 그리기를
@@ -4245,6 +4394,114 @@ mod split_tests {
         assert_eq!(ed.indent(), (2, false), "문법 층 위에 프로젝트 층");
         ed.set_syntax_indent(std::collections::BTreeMap::new());
         assert_eq!(ed.indent(), (2, true), "프로젝트 층 없음 = 문법 층");
+    }
+
+    /// T-160 탭 제자리 이름 편집: Enter = 확정 · Esc = 취소 · 바깥 누름 = 확정하고 그 클릭은 삼키지 않는다 · 편집 중 닫힌 탭은
+    /// 버린다(다른 탭 이름을 바꾸지 않는다) · 포커스 표시는 편집 동안 상자 하나뿐.
+    #[test]
+    fn inline_tab_rename_commits_cancels_and_follows_the_tab_id() {
+        let mut ed = Editors::new(true, true, false, Rc::new(SyntaxRegistry::load()));
+        ed.set_bounds(Rect::new(0, 0, 1200, 600), 1.0);
+        ed.new_tab(Some("one".into()));
+        ed.new_tab(Some("two".into()));
+        let (a, b) = (ed.len() - 2, ed.len() - 1);
+        assert!(
+            !ed.begin_rename(b),
+            "탭 자리는 마지막 그리기 기준 — 그리기 전이면 프롬프트로"
+        );
+        // 탭 자리는 탭 바를 한 번 그려야 나온다(측정 전용 그리기 문맥).
+        ed.paint_tabs(&mut nexa_ctl::controls::ProbeCtx, &Theme::dark());
+        ed.cur_mut().set_focused(true);
+        let mut inv = Invalidations::default();
+        let key = |k: Key| InputEvent::Key {
+            key: k,
+            shift: false,
+            primary: false,
+        };
+        let type_in = |ed: &mut Editors, text: &str| {
+            let mut inv = Invalidations::default();
+            for c in text.chars() {
+                assert!(ed.rename_event(&InputEvent::Char { c, now_ms: 0 }, &mut inv));
+            }
+        };
+
+        // 탭 바의 보통 누름은 그대로 탭을 바꾼다(이름 편집 배선이 클릭을 삼키지 않는다).
+        let ra = ed.tab_rect(a).expect("탭 자리");
+        let click = |ed: &mut Editors, x: i32, y: i32| {
+            let mut inv = Invalidations::default();
+            let d = ed.route_tabs(
+                &InputEvent::MouseDown {
+                    x,
+                    y,
+                    shift: false,
+                    primary: false,
+                },
+                &mut inv,
+            );
+            let u = ed.route_tabs(&InputEvent::MouseUp { x, y }, &mut inv);
+            (d, u)
+        };
+        assert_eq!(ed.active(), b);
+        click(&mut ed, ra.x + ra.w / 2, ra.y + ra.h / 2);
+        assert_eq!(ed.active(), a, "탭 누름 = 전환");
+        assert!(!ed.renaming(), "한 번 누름은 편집을 시작하지 않는다");
+        ed.switch(b);
+
+        // 확정: 전체 선택 상태에서 친 글이 이름을 바꾼다.
+        assert!(ed.begin_rename(b), "보이는 탭이면 시작된다");
+        assert_eq!(ed.rename_state(), Some((b, "two".to_string())));
+        assert!(
+            !ed.cur().is_focused(),
+            "편집 동안 본문 상자의 포커스 표시는 끈다"
+        );
+        type_in(&mut ed, "report");
+        assert_eq!(ed.rename_state(), Some((b, "report".to_string())));
+        assert!(ed.rename_event(&key(Key::Enter), &mut inv));
+        assert!(!ed.renaming());
+        assert_eq!(ed.title_of(b), "report");
+        assert_eq!(ed.take_renamed(), Some(b));
+        assert_eq!(ed.take_renamed(), None, "한 번만");
+        assert!(ed.cur().is_focused(), "끝나면 본문 포커스 표시를 되돌린다");
+
+        // 취소: 이름 그대로.
+        assert!(ed.begin_rename(b));
+        type_in(&mut ed, "zzz");
+        assert!(ed.rename_event(&key(Key::Escape), &mut inv));
+        assert_eq!(ed.title_of(b), "report");
+        assert_eq!(ed.take_renamed(), None);
+
+        // 바깥 누름: 확정하되 그 클릭은 삼키지 않는다 · 상자 안 누름은 삼킨다.
+        assert!(ed.begin_rename(b));
+        type_in(&mut ed, "final");
+        let r = ed.tab_rect(b).expect("탭 자리");
+        let down = |x: i32, y: i32| InputEvent::MouseDown {
+            x,
+            y,
+            shift: false,
+            primary: false,
+        };
+        assert!(ed.rename_event(&down(r.x + r.w / 2, r.y + r.h / 2), &mut inv));
+        assert!(ed.renaming(), "상자 안 누름 = 편집 계속");
+        assert!(!ed.rename_event(&down(600, 400), &mut inv));
+        assert!(!ed.renaming());
+        assert_eq!(ed.title_of(b), "final");
+        assert_eq!(ed.take_renamed(), Some(b));
+
+        // 빈 글 확정 = 그대로 · 같은 글 = 바뀐 것으로 치지 않는다.
+        assert!(ed.begin_rename(a));
+        assert!(ed.rename_event(&key(Key::Enter), &mut inv));
+        assert_eq!(ed.take_renamed(), None);
+
+        // 편집 중 그 탭이 닫히면 버린다 — 남은 탭의 이름은 그대로.
+        let _ = ed.take_renamed();
+        assert!(ed.begin_rename(a));
+        type_in(&mut ed, "ghost");
+        ed.close_tab(a);
+        assert!(
+            !ed.rename_event(&key(Key::Enter), &mut inv),
+            "편집이 사라졌다"
+        );
+        assert!((0..ed.len()).all(|i| ed.title_of(i) != "ghost"));
     }
 
     #[test]

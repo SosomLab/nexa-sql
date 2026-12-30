@@ -439,6 +439,9 @@ impl ApplicationHandler<Wake> for App {
         if self.bm_panel.tick(now_ms) {
             self.redraw();
         }
+        if self.editors.rename_tick(now_ms) {
+            self.redraw();
+        }
         if self.outline_panel.is_visible() && self.outline_panel.tick(now_ms) {
             self.redraw();
         }
@@ -1007,6 +1010,11 @@ impl ApplicationHandler<Wake> for App {
         if let WindowEvent::Focused(on) = event {
             if self.window.as_ref().is_some_and(|w| w.id() == id) {
                 if !on {
+                    // 탭 제자리 이름 편집은 확정하고 끝낸다(T-160).
+                    if self.editors.renaming() {
+                        self.editors.rename_finish(true);
+                        self.tab_rename_flush();
+                    }
                     // 비활성 = 마우스 상태(hover·툴팁·캡처·링크 hover) 정리(사용자 09-30).
                     self.pointer_gone();
                     // ★ 다른 창으로 포커스가 가면 열린 메뉴(풀다운·우클릭·드롭다운·완성 팝업) 전부 닫기(사용자 10-16 · 모달리스 객체 찾기 창이

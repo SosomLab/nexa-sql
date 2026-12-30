@@ -420,6 +420,13 @@ impl App {
             self.log_win.set_search(q);
             return true;
         }
+        // 자체 시험용: 창 배율 한 줄(`1` · `1.5` …) — `ui.click:x/y` 의 좌표는 실제 픽셀이라, 고정 좌표 장면은 배율이 100 % 가
+        // 아닌 화면(원격 접속 · 고배율 모니터)에서 과녁을 벗어난다(12-30: 새벽 100 % → 저녁 150 % 에서 탭 클릭이 전부 빗나감).
+        // 장면이 이 값을 읽어 좌표에 곱한다.
+        if let Some(path) = id.strip_prefix("ui.scale:") {
+            let _ = std::fs::write(path, format!("{}\n", self.scale));
+            return true;
+        }
         if let Some(path) = id.strip_prefix("log.dump:") {
             let _ = std::fs::write(path, self.log_win.dump_text());
             return true;
