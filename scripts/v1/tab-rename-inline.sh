@@ -5,6 +5,7 @@
 #   a tab.rename → 지금 이름이 든 상자 → 글자 → Enter = 제목 바뀜 · 줄 없음      b Esc = 제목 그대로
 #   c 본문을 누름 = 확정 + 그 클릭이 캐럿을 옮김                                    g 한글 이름
 #   d 다른 탭을 누름 = 확정 + 그 탭으로 전환      e 정식 탭 더블클릭 = 편집 시작      f 편집 중 그 탭을 닫음 = 편집 버림 · 남은 탭 이름 그대로
+#   h 미리보기 탭 더블클릭 = 승격만 · 다시 더블클릭 = 편집 시작
 #   탭 자리 = 배율 1 기준 첫 탭 (380, 80)(split-layout 장면과 같은 줄) → `v1_xy` 로 실제 픽셀.
 . "$(dirname "$0")/../lib/v1.sh"
 mkdir -p "$V1_OUT"; rm -f "$V1_OUT"/tr-*; W=$(v1_m "$V1_OUT")
@@ -45,5 +46,20 @@ expect_eq e-double-click-starts-editing "$(ren tr-e0.txt)" "rename=0 Script_1"
 expect_eq e-escape-leaves-name "$(titles tr-e1.txt)/$(ren tr-e1.txt)" "*Script_1 Script_2 d/"
 expect_eq f-editing-active-tab "$(ren tr-f0.txt)" "rename=0 z"
 expect_eq f-closing-the-tab-drops-the-edit "$(grep -c '^rename=' "$V1_OUT/tr-f1.txt" 2>/dev/null)/$(titles tr-f1.txt | tr -d '*')" "0/Script_2 d"
+# ── h 미리보기 탭(프로젝트 패널 한 번 클릭으로 연 탭) 더블클릭 = 승격만(이름 편집 아님) · 승격된 뒤 다시 더블클릭 = 편집 시작
+#     프로젝트 패널의 파일 행 자리는 덤프가 없어 배율 1 기준 x=120 · y=130~230 을 차례로 눌러 연다(폴더 줄은 펼침 · 파일 줄은 미리보기 탭).
+mkdir -p "$V1_OUT/tr-proj"; printf 'select 1;\n' > "$V1_OUT/tr-proj/aa.sql"; printf '{ "version": 1, "folders": [ { "path": "." } ] }' > "$V1_OUT/tr-proj/p.nsql-project"
+v1_home en
+H="project.load:$W/tr-proj/p.nsql-project,@after:1200:view.project"; t=2500
+for y in 130 150 170 190 210 230; do H="$H,@after:$t:ui.click:$(v1_xy 120 $y)"; t=$((t + 500)); done
+T2=$(v1_xy 452 80)
+v1_gui tr-3 "$H,@after:6000:tabs.dump:$W/tr-h0.txt,@after:6300:ui.click:$T2,@after:6420:ui.click:$T2,@after:6900:tabs.dump:$W/tr-h1.txt,@after:7800:ui.click:$T2,@after:7920:ui.click:$T2,@after:8400:tabs.dump:$W/tr-h2.txt,@after:8500:ui.key:escape,$(EX 8900)" 30
+expect_not 3-no-panic "$V1_OUT/tr-3.stderr" "panicked"
+kind2() { tr -d '\r' < "$V1_OUT/$1" 2>/dev/null | grep 'aa.sql|' | cut -d'|' -f2; }
+expect_eq h-single-click-opens-preview-tab "$(kind2 tr-h0.txt)" "Preview"
+if [ -n "$(kind2 tr-h1.txt)" ] && [ "$(kind2 tr-h1.txt)" != "Preview" ]; then v1_pass h-double-click-promotes; else v1_failmsg h-double-click-promotes "종류 = '$(kind2 tr-h1.txt)'"; fi
+expect_eq h-promotion-does-not-start-rename "$(grep -c '^rename=' "$V1_OUT/tr-h1.txt" 2>/dev/null)" "0"
+expect_eq h-second-double-click-starts-rename "$(ren tr-h2.txt)" "rename=1 aa.sql"
+rm -rf "$V1_OUT/tr-proj"
 rm -f "$V1_OUT/tr-body.sql"
 v1_done
