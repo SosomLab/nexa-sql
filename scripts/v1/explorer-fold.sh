@@ -59,13 +59,27 @@ expect_eq index-failed-header "$(tr -d '\r' < "$V1_OUT/ef-b-h.txt" 2>/dev/null |
 expect_eq index-failed-good-server-clean "$(tr -d '\r' < "$V1_OUT/ef-b-h.txt" 2>/dev/null | grep '^a\.sqlite|')" "a.sqlite|1 connections · 1 matches"
 expect_eq index-failed-stat "$(grep -c ' index_failed=1 index_err=main:' "$V1_OUT/ef-b-stat.txt" 2>/dev/null)/$(grep -c ' index_failed=0 index_err=-' "$V1_OUT/ef-b-stat.txt" 2>/dev/null)" "1/1"
 # ── ⑧ 검색 상자에서 ↓ 로 떠날 때(FilterEvent::LeaveDown) 보이는 칸이 접혀 있음: lite2 칸이 보이는 채 상자(`edit.find` = 탐색기 포커스일 때 객체 필터)에 one 입력 → lite2 접힘 → ↓.
-#   지금 동작(12-30 관찰 · 판정은 안전한 것만) = 접힌 서버의 헤더 줄이 골라짐(화면 안) · 안 보이는 행(접힌 칸의 main)에 남지 않음.
+#   종전(12-30 관찰) = 접힌 서버의 헤더 줄이 골라짐 → 12-31 T-209: 펼쳐진 칸으로 옮겨 감(아래 판정).
 v1_home en
 for k in 1 2; do v1_cli conn add lite$k "sqlite:$(v1_m "$V1_HOME")/$k.sqlite" -d sqlite --no-prompt >/dev/null; done
 printf 'CREATE TABLE alpha_one (a TEXT);\n' | "$V1_NSQL" run -c lite1 --no-prompt - >/dev/null 2>&1
 printf 'CREATE TABLE alpha_two (a TEXT);\n' | "$V1_NSQL" run -c lite2 --no-prompt - >/dev/null 2>&1
-v1_gui efl "${C}@after:1500:connect:lite2,${C}@after:4000:view.explorer,${C}@after:4300:view.explorer,${C}@after:4600:edit.find,${C}@after:4900:ui.key:char:o,${C}@after:5100:ui.key:char:n,${C}@after:5300:ui.key:char:e,${C}@after:7300:explorer.header:$W/ef-l-h.txt,${C}@after:7400:explorer.selpath:$W/ef-l0.txt,${C}@after:7600:ui.key:down,${C}@after:7900:explorer.selpath:$W/ef-l1.txt,${C}@after:8300:file.exit,${C}@after:8800:toolbar.pick:project.exit_skip" 40 lite1
+v1_gui efl "${C}@after:1500:connect:lite2,${C}@after:4000:view.explorer,${C}@after:4300:view.explorer,${C}@after:4600:edit.find,${C}@after:4900:ui.key:char:o,${C}@after:5100:ui.key:char:n,${C}@after:5300:ui.key:char:e,${C}@after:7300:explorer.header:$W/ef-l-h.txt,${C}@after:7400:explorer.selpath:$W/ef-l0.txt,${C}@after:7600:ui.key:down,${C}@after:7900:explorer.selpath:$W/ef-l1.txt,${C}@after:8000:ui.key:down,${C}@after:8200:explorer.selpath:$W/ef-l2.txt,${C}@after:8300:ui.key:down,${C}@after:8500:explorer.selpath:$W/ef-l3.txt,${C}@after:8700:file.exit,${C}@after:9200:toolbar.pick:project.exit_skip" 40 lite1
 expect_not leave-down-no-panic "$V1_OUT/efl.stderr" "panicked"
 expect_eq leave-down-typed-filter-folds-shown-pane "$(tr -d '\r' < "$V1_OUT/ef-l-h.txt" 2>/dev/null | grep -c '^2\.sqlite|.*|folded$')" "1"
 expect_eq leave-down-selection-visible "$(sed -n 2p "$V1_OUT/ef-l1.txt" 2>/dev/null | tr -d '\r')" "visible=true"
+sel() { head -1 "$V1_OUT/$1" 2>/dev/null | tr -d '\r\n'; }; shown() { sed -n 3p "$V1_OUT/$1" 2>/dev/null | tr -d '\r' | cut -d' ' -f1; }
+#   T-209(12-31): 접힌 칸에서 ↓ = 가장 가까운 펼쳐진 칸(아래 먼저 · 없으면 위)으로 옮긴 뒤 그 칸의 첫 행 · 다음 ↓ 는 그 칸 안에서 아래로(접힌 칸으로 돌아가지 않음).
+expect_eq leave-down-moves-to-open-pane "$(sel ef-l1.txt)|$(shown ef-l1.txt)" "1.sqlite|shown=0"
+expect_eq leave-down-next-down-stays-in-that-pane "$(sel ef-l2.txt)|$(shown ef-l2.txt)" "1.sqlite / main|shown=0"
+expect_eq leave-down-third-down-still-in-that-pane "$(shown ef-l3.txt)/$(sed -n 2p "$V1_OUT/ef-l3.txt" 2>/dev/null | tr -d '\r')" "shown=0/visible=true"
+# ── ⑨ 대조: 접힌 칸이 없을 때("alpha" = 둘 다 일치) · 전부 접혔을 때("zzz" = 일치 0)의 ↓ — 선택만 찍고 화면 안인지 본다.
+K() { local t=$1 o="" c; shift; for c in "$@"; do o="$o,${C}@after:$t:ui.key:char:$c"; t=$((t + 200)); done; echo "${o#,}"; }
+v1_gui efm "${C}@after:1500:connect:lite2,${C}@after:4000:view.explorer,${C}@after:4300:view.explorer,${C}@after:4600:edit.find,$(K 4900 a l p h a),${C}@after:7900:explorer.header:$W/ef-m-h.txt,${C}@after:8100:ui.key:down,${C}@after:8400:explorer.selpath:$W/ef-m1.txt,${C}@after:8800:file.exit,${C}@after:9300:toolbar.pick:project.exit_skip" 40 lite1
+v1_gui efn "${C}@after:1500:connect:lite2,${C}@after:4000:view.explorer,${C}@after:4300:view.explorer,${C}@after:4600:edit.find,$(K 4900 z z z),${C}@after:7500:explorer.header:$W/ef-n-h.txt,${C}@after:7700:ui.key:down,${C}@after:8000:explorer.selpath:$W/ef-n1.txt,${C}@after:8400:file.exit,${C}@after:8900:toolbar.pick:project.exit_skip" 40 lite1
+expect_not leave-down-nofold-no-panic "$V1_OUT/efm.stderr" "panicked"; expect_not leave-down-allfold-no-panic "$V1_OUT/efn.stderr" "panicked"
+expect_eq leave-down-nofold-keeps-shown-pane "$(sel ef-m1.txt)|$(shown ef-m1.txt)|$(grep -c '|folded' "$V1_OUT/ef-m-h.txt" 2>/dev/null)" "2.sqlite|shown=1|0"
+expect_eq leave-down-allfold-keeps-shown-pane "$(sel ef-n1.txt)|$(shown ef-n1.txt)|$(grep -c '|folded' "$V1_OUT/ef-n-h.txt" 2>/dev/null)|$(sed -n 2p "$V1_OUT/ef-n1.txt" 2>/dev/null | tr -d '\r')" "2.sqlite|shown=1|2|visible=true"
+echo "INFO $V1_NAME ⑧ ↓ 셋의 선택 = $(sel ef-l0.txt) → $(sel ef-l1.txt) → $(sel ef-l2.txt) → $(sel ef-l3.txt)"
+echo "INFO $V1_NAME ⑨ 접힘 없음 ↓ = $(head -2 "$V1_OUT/ef-m1.txt" 2>/dev/null | tr -d '\r' | tr '\n' ' ') · 접힘 수 $(grep -c '|folded' "$V1_OUT/ef-m-h.txt" 2>/dev/null) ‖ 전부 접힘 ↓ = $(head -2 "$V1_OUT/ef-n1.txt" 2>/dev/null | tr -d '\r' | tr '\n' ' ') · 접힘 수 $(grep -c '|folded' "$V1_OUT/ef-n-h.txt" 2>/dev/null)"
 v1_done

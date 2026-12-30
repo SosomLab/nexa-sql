@@ -145,7 +145,10 @@ expect_not k-no-panic "$V1_OUT/od-k.stderr" "panicked"
 expect_eq "k-schema-node-selected" "$(head -1 "$V1_OUT/od-k-sel.txt" 2>/dev/null | tr -d '\r' | grep -c '/ dbo\( ([0-9]*)\)\?$')" "1"
 expect_eq "k-file-window-opened-not-blocked(창 +1 · blocked 0)" "$(wins od-k-w1.txt)/$(blocked od-k-log.txt)" "$(( $(wins od-k-w0.txt) + 1 ))/0"
 expect_eq "k-new-table-created-in-session-db-only(새 표 A/B)" "$(newtab)" "0/1"
-echo "INFO $V1_NAME k 트리 루트 = $(head -1 "$V1_OUT/od-k-ex.txt" 2>/dev/null | tr -d '\r' | cut -d'|' -f4 | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g" | cut -c1-50) · import(시작 전) = $(head -1 "$V1_OUT/od-k-imp.txt" 2>/dev/null | tr -d '\r' | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g; s/$TK/<TK>/g" | cut -c1-90) · 상태줄 = $(head -1 "$V1_OUT/od-k-s1.txt" 2>/dev/null | tr -d '\r' | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g; s/$TK/<TK>/g" | cut -c1-90)"
+LG=$(q "SELECT SUSER_SNAME() AS nm;"); R3=$(head -1 "$V1_OUT/od-k-ex.txt" 2>/dev/null | tr -d '\r' | cut -d'|' -f3); R4=$(head -1 "$V1_OUT/od-k-ex.txt" 2>/dev/null | tr -d '\r' | cut -d'|' -f4)
+# T-604 가르기: 루트 줄 3번(라벨) · 4번(부가) 칸이 프로필 이름 · 로그인 이름 · 두 DB 이름 가운데 무엇인지(이름은 가려서)
+echo "INFO $V1_NAME k 루트 줄(USE B 뒤) 라벨 = $([ "$R3" = "$P" ] && echo "<프로필 이름>" || { [ "$R3" = "$LG" ] && echo "<로그인 이름>" || echo "<그 밖>"; }) · 부가 = $(echo "$R4" | sed "s/$B/APPDB_B/g; s/$P/<profile>/g; s/$A/APPDB_A/g; s/$LG/<login>/g" | cut -c1-80) · 프로필 이름 = DB A 이름 $([ "$P" = "$A" ] && echo 같음 || echo 다름) · 프로필 이름이 A 를 품음 $(case "$P" in *"$A"*) echo 예;; *) echo 아니오;; esac)"
+echo "INFO $V1_NAME k 트리 루트 = $(echo "$R4" | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g" | cut -c1-50) · import(시작 전) = $(head -1 "$V1_OUT/od-k-imp.txt" 2>/dev/null | tr -d '\r' | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g; s/$TK/<TK>/g" | cut -c1-90) · 상태줄 = $(head -1 "$V1_OUT/od-k-s1.txt" 2>/dev/null | tr -d '\r' | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g; s/$TK/<TK>/g" | cut -c1-90)"
 run "IF OBJECT_ID('[$A].dbo.$TK') IS NOT NULL DROP TABLE [$A].dbo.$TK;
 IF OBJECT_ID('[$B].dbo.$TK') IS NOT NULL DROP TABLE [$B].dbo.$TK;"
 expect_eq "k-cleanup-new-table" "$(newtab)" "0/0"

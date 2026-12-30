@@ -5,6 +5,7 @@
 #   r2 현재 DB(A)의 표를 고르고 `obj.rows` = 정상(3행 · blocked 0)
 #   s1 A 의 프로시저 소스 열기 → B 의 같은 이름 소스 열기 = 새 탭(탭 +2 · 본문이 서로 다름) → A 것을 다시 열기 = 탭 그대로(T-514 중복 탭 방지 회귀)
 #   ※ 라벨 경로의 `앞/` 은 데이터베이스 노드만 받는다 — 스키마 트리 모드에서는 라벨만 쓴다.
+#   s3 A 것 소스 열기 직후(응답 전) B 것 소스 열기 = 둘 다 열림(탭 +2)
 #   s2 스키마 트리 모드(객체 db = 빈 글): 같은 프로시저를 두 번 열기 = 탭 +1 뿐
 #   서버 · DB 이름은 PASS/FAIL 줄에 내지 않는다(익명화). 운영(PRD) 표식 프로필은 SKIP.
 . "$(dirname "$0")/../lib/v1.sh"
@@ -63,6 +64,13 @@ expect_not s1-second-tab-is-not-body-of-a "$V1_OUT/sn-s1-bodyB.txt" "BODY_IN_A"
 expect_eq "s1-reopen-a-keeps-tab-count" "$(ntabs sn-s1-t3.txt)" "$((N0 + 2))"
 expect s1-reopen-a-shows-body-of-a "$V1_OUT/sn-s1-bodyA2.txt" "BODY_IN_A"
 expect_eq "s1-reopen-b-keeps-tab-count" "$(ntabs sn-s1-t4.txt)" "$((N0 + 2))"
+# s3 — A 것 소스 열기 직후(응답 전 · 간격 0) B 의 같은 이름 소스 열기 = 둘 다 열림(진행 중 요청 중복 판정이 DB 까지 봄)
+v1_gui sn-s3 "$(PROCS "$A" 3000),$C:6000:explorer.expand:$B,$(PROCS "$B" 8500),$C:12000:tabs.dump:$W/sn-s3-t0.txt,$C:12200:explorer.select:$A/dbo.$R,$C:12200:obj.source,$C:12200:explorer.select:$B/dbo.$R,$C:12200:obj.source,$C:17000:tabs.dump:$W/sn-s3-t1.txt,$C:17200:editor.dump:$W/sn-s3-body1.txt,$C:17400:tab.prev,$C:17700:editor.dump:$W/sn-s3-body2.txt,$(X 18000)" 50 "$P"
+expect_not s3-no-panic "$V1_OUT/sn-s3.stderr" "panicked"
+expect_eq "s3-back-to-back-opens-both" "$(ntabs sn-s3-t1.txt)" "$(( $(ntabs sn-s3-t0.txt) + 2 ))"
+cat "$V1_OUT/sn-s3-body1.txt" "$V1_OUT/sn-s3-body2.txt" > "$V1_OUT/sn-s3-both.txt" 2>/dev/null
+expect s3-one-tab-holds-body-of-a "$V1_OUT/sn-s3-both.txt" "BODY_IN_A"
+expect s3-one-tab-holds-body-of-b "$V1_OUT/sn-s3-both.txt" "BODY_IN_B"
 # s2 — 스키마 트리 모드(객체의 db = 빈 글): 같은 것을 두 번 열어도 탭 하나
 rm -rf "$V1_HOME"; v1_home en 1; v1_set "explorer.mssql_tree=schema" "explorer.details=on"
 v1_gui sn-s2 "$C:3000:explorer.expand:dbo,$C:5500:explorer.expand:Stored Procedures,$C:8000:explorer.dump:$W/sn-s2-ex.txt,$C:8200:tabs.dump:$W/sn-s2-t0.txt,$C:8400:explorer.select:dbo.$R,$C:8500:explorer.select:$R,$C:8700:explorer.selpath:$W/sn-s2-sel.txt,$C:8900:obj.source,$C:12500:tabs.dump:$W/sn-s2-t1.txt,$C:12700:explorer.select:dbo.$R,$C:12800:explorer.select:$R,$C:13000:obj.source,$C:16500:tabs.dump:$W/sn-s2-t2.txt,$C:16700:editor.dump:$W/sn-s2-body.txt,$(X 17000)" 45 "$P"
