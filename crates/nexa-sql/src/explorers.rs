@@ -163,6 +163,26 @@ fn group_folded(filter_on: bool, filtered: bool, busy: bool, hits: usize) -> boo
     filter_on && filtered && !busy && hits == 0
 }
 
+/// 탐색기에 보낸 Generate 요청 하나의 **대조 열쇠**(T-592) — 응답에는 요청 번호가 없으므로, 보낸 요청 전체(객체의 DB ·
+/// 스키마 · 이름 · 종류 · 오버로드 서명 · 하위 항목 · 옵션)와 보낸 칸의 서버가 그대로 같을 때만 자기 응답으로 본다.
+/// 스키마 · 이름만 견주면 다른 서버 · 다른 DB · 다른 종류의 같은 이름 객체, 표의 제약 DDL, 사용자가 연 미리보기의
+/// 응답이 백업 · 비교로 잘못 잡힌다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GenWait {
+    pub(crate) spec: nsql_catalog::GenSpec,
+    pub(crate) server: Option<ConnectSpec>,
+}
+
+impl GenWait {
+    pub(crate) fn matches(
+        &self,
+        spec: &nsql_catalog::GenSpec,
+        server: Option<&ConnectSpec>,
+    ) -> bool {
+        self.spec == *spec && self.server.as_ref() == server
+    }
+}
+
 pub(crate) struct ExplorerSet {
     /// 우클릭 메뉴 배치 영역(창 전체 · 0 = 탐색기 영역).
     menu_area: Rect,
@@ -713,19 +733,29 @@ impl ExplorerSet {
         }
     }
 
-    /// 그 서버 칸으로 객체 하나의 Generate SQL 요청(삭제 백업 DDL · 10-01) — 칸이 없으면 false.
+    /// 그 서버 칸으로 객체 하나의 Generate SQL 요청(삭제 백업 DDL · 10-01) — 칸이 없으면 `None`.
+    /// 돌려주는 [`GenWait`] = 보낸 요청 그대로 + **보낸 칸의 열쇠**(T-592): 응답(`ExplorerAction::Preview`)이 자기 것인지는
+    /// 이것으로만 가린다 — 세션의 접속 정보와 칸 열쇠는 같지 않을 수 있어(비밀번호 지움 · 카탈로그 공유) 직접 견주지 않는다.
     pub(crate) fn gen_object_on(
         &mut self,
         server: &ConnectSpec,
         owner: nsql_catalog::ObjectInfo,
         what: nsql_catalog::GenWhat,
         opts: nsql_catalog::GenOpts,
-    ) -> bool {
-        let Some(i) = self.find(server) else {
-            return false;
+    ) -> Option<GenWait> {
+        let i = self.find(server)?;
+        let spec = nsql_catalog::GenSpec {
+            owner,
+            what,
+            sub: None,
+            sub_extra: String::new(),
+            opts,
         };
-        self.panes[i].ex.gen_object(owner, what, opts);
-        true
+        self.panes[i].ex.gen_sql(spec.clone());
+        Some(GenWait {
+            spec,
+            server: self.panes[i].key.clone(),
+        })
     }
 
     pub(crate) fn set_gen_opts(&mut self, opts: nsql_catalog::GenOpts) {
@@ -3026,6 +3056,70 @@ mod tests {
             DiscPick::Always,
             "기본 = 항상 고르기(D-144)"
         );
+    }
+
+    /// T-592: 종전 대조(스키마 · 이름만)가 자기 것으로 잡던 응답 여섯을 대조 열쇠는 모두 거른다 · 보낸 그대로는 받는다.
+    #[test]
+    fn gen_wait_matches_only_the_request_it_sent() {
+        use nsql_catalog::{GenOpts, GenSpec, GenWhat, ObjectInfo, ObjectKind, SubKind};
+        let owner = ObjectInfo {
+            db: String::new(),
+            schema: "dbo".into(),
+            name: "orders".into(),
+            kind: ObjectKind::Table,
+            status: String::new(),
+            modified: String::new(),
+            extra: String::new(),
+        };
+        let opts = GenOpts {
+            full_ddl: true,
+            ..GenOpts::default()
+        };
+        let sent = GenSpec {
+            owner,
+            what: GenWhat::Ddl,
+            sub: None,
+            sub_extra: String::new(),
+            opts,
+        };
+        let prod = spec("10.0.0.1", "app", "sa");
+        let dev = spec("10.0.0.2", "app", "sa");
+        let wait = GenWait {
+            spec: sent.clone(),
+            server: Some(prod.clone()),
+        };
+        // 종전 조건 = DDL 이고 스키마 · 이름이 같으면 자기 것.
+        let old = |s: &GenSpec| {
+            s.what == GenWhat::Ddl && s.owner.schema == "dbo" && s.owner.name == "orders"
+        };
+        assert!(wait.matches(&sent, Some(&prod)), "보낸 그대로의 응답");
+
+        // ① 다른 서버의 같은 이름 표.
+        assert!(old(&sent) && !wait.matches(&sent, Some(&dev)));
+        assert!(!wait.matches(&sent, None));
+        let other = |f: &dyn Fn(&mut GenSpec)| {
+            let mut s = sent.clone();
+            f(&mut s);
+            s
+        };
+        // ② 다른 DB ③ 다른 종류(같은 이름의 뷰) ④ 오버로드 서명 ⑤ 표의 제약 DDL ⑥ 사용자의 미리보기 옵션.
+        let cases = [
+            other(&|s| s.owner.db = "archive".into()),
+            other(&|s| s.owner.kind = ObjectKind::View),
+            other(&|s| s.owner.extra = "(integer)".into()),
+            other(&|s| s.sub = Some((SubKind::Constraints, "pk_orders".into()))),
+            other(&|s| s.opts.full_ddl = false),
+        ];
+        for (i, c) in cases.iter().enumerate() {
+            assert!(old(c), "사례 {i}: 종전 대조는 잡았다");
+            assert!(!wait.matches(c, Some(&prod)), "사례 {i}: 이제 거른다");
+        }
+        // DDL 이 아닌 요청 · 다른 이름은 예나 지금이나 아님.
+        assert!(!wait.matches(&other(&|s| s.what = GenWhat::Select), Some(&prod)));
+        assert!(!wait.matches(
+            &other(&|s| s.owner.name = "order_items".into()),
+            Some(&prod)
+        ));
     }
 
     fn spec(host: &str, db: &str, user: &str) -> ConnectSpec {

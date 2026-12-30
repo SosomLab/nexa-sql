@@ -842,6 +842,9 @@ impl App {
             // 메타 저장소가 통째로 바뀌었다(T-275 D3) — 열려 있는 완성 팝업의 후보는 옛 저장소의 객체 id 를 든다 → 닫는다.
             if self.explorer.meta_epoch(Some(&spec)) != before {
                 self.intel.close();
+                // Ctrl 링크의 후보 메뉴도 같다(T-275) — 고르면 옛 id 를 새 저장소에서 풀어 엉뚱한 객체로 간다.
+                self.objlink_menu.close();
+                self.objlinks.menu_link = None;
             }
         }
         self.sess_ui_dirty = true;

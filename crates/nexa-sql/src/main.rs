@@ -276,7 +276,7 @@ struct App {
     drop_win: drop_win::DropWin,
     drop_req: Option<app::drop::DropReq>,
     open_drop: bool,
-    drop_backup_wait: Option<nsql_catalog::ObjectInfo>,
+    drop_backup_wait: Option<explorers::GenWait>,
     /// ★ 객체 변경 전 백업 진행(114 §7-2 · 10-15) + 미뤄 둔 실행.
     objbk: Option<app::objbackup::ObjBackupRun>,
     /// 백업 게이트 한 번 건너뜀(재진입 · 삭제 창).
@@ -292,7 +292,7 @@ struct App {
     /// ★ 삭제 창(모달 2단 뒤)의 DROP 한 번은 운영 보류를 건너뛴다(확인이 넷이 되지 않게 · 114 §10-1).
     hold_skip_once: bool,
     /// ★ CREATE 문 ↔ 실제 객체 비교(T-283): 서버 DDL을 기다리는 대상 · 마지막 비교(이름 · 서버 DDL · 차이 수 = "서버 DDL 열기"·덤프).
-    compare_wait: Option<app::compare::CompareTarget>,
+    compare_wait: Option<(app::compare::CompareTarget, explorers::GenWait)>,
     compare_last: Option<(String, String, usize)>,
     /// diff 뷰어로 연 비교 탭의 뷰 키(`compare:<객체>` · 다른 비교 탭은 1단계 꼴).
     compare_diff_key: String,

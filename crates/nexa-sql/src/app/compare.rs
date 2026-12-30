@@ -317,11 +317,11 @@ impl App {
         opts.qualified = target.qualified;
         let owner = target.owner.clone();
         let label = object_label(&owner);
-        self.compare_wait = Some(target);
-        if self
-            .explorer
-            .gen_object_on(&server, owner, nsql_catalog::GenWhat::Ddl, opts)
+        if let Some(wait) =
+            self.explorer
+                .gen_object_on(&server, owner, nsql_catalog::GenWhat::Ddl, opts)
         {
+            self.compare_wait = Some((target, wait));
             self.sess.status = tf(Msg::StCompareWait, &[&label]);
         } else {
             self.compare_wait = None;
@@ -335,17 +335,17 @@ impl App {
         &mut self,
         spec: &nsql_catalog::GenSpec,
         r: &Result<String, String>,
+        server: Option<&ConnectSpec>,
     ) -> bool {
-        let Some(w) = self.compare_wait.as_ref() else {
-            return false;
-        };
-        if spec.what != nsql_catalog::GenWhat::Ddl
-            || spec.owner.schema != w.owner.schema
-            || spec.owner.name != w.owner.name
+        // 보낸 요청 · 보낸 칸과 그대로 같은 응답만(T-592 · `GenWait`).
+        if !self
+            .compare_wait
+            .as_ref()
+            .is_some_and(|(_, wait)| wait.matches(spec, server))
         {
             return false;
         }
-        let Some(w) = self.compare_wait.take() else {
+        let Some((w, _)) = self.compare_wait.take() else {
             return false;
         };
         match r {

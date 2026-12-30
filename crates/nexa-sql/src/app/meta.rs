@@ -701,14 +701,20 @@ impl App {
                     changed = true;
                 }
                 // DDL 결과가 삭제 백업용이면 미리보기 창 대신 백업 흐름으로(10-01) · 비교용이면 비교 탭으로(T-283).
-                ExplorerAction::Preview { spec, r, .. } if self.drop_take_backup(&spec, &r) => {
+                ExplorerAction::Preview { spec, r, server }
+                    if self.drop_take_backup(&spec, &r, server.as_ref()) =>
+                {
                     changed = true;
                 }
                 // ★ 객체 변경 전 백업(114 §7-2): 실행 앞에 청한 DDL이면 파일로 쓰고 다음 대상 또는 실행 재진입.
-                ExplorerAction::Preview { spec, r, .. } if self.objbk_take(&spec, &r) => {
+                ExplorerAction::Preview { spec, r, server }
+                    if self.objbk_take(&spec, &r, server.as_ref()) =>
+                {
                     changed = true;
                 }
-                ExplorerAction::Preview { spec, r, .. } if self.compare_take(&spec, &r) => {
+                ExplorerAction::Preview { spec, r, server }
+                    if self.compare_take(&spec, &r, server.as_ref()) =>
+                {
                     changed = true;
                 }
                 ExplorerAction::Preview { spec, r, server } => {

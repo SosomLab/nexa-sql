@@ -270,6 +270,8 @@ pub(crate) struct ObjBackupRun {
     dialect: Dialect,
     queue: VecDeque<BkTarget>,
     cur: Option<BkTarget>,
+    /// `cur` 의 DDL 요청 대조 열쇠(T-592) — 이것과 그대로 같은 응답만 받는다.
+    wait: Option<crate::explorers::GenWait>,
     files: Vec<PathBuf>,
     skipped: usize,
     warned: usize,
@@ -335,6 +337,7 @@ impl App {
             server,
             queue: targets.into(),
             cur: None,
+            wait: None,
             files: Vec::new(),
             skipped: 0,
             warned: 0,
@@ -361,10 +364,17 @@ impl App {
             let mut opts = gen_opts_from(&self.settings);
             opts.full_ddl = true;
             opts.qualified = true;
-            if self
-                .explorer
-                .gen_object_on(&server, owner.clone(), nsql_catalog::GenWhat::Ddl, opts)
-            {
+            let sent = self.explorer.gen_object_on(
+                &server,
+                owner.clone(),
+                nsql_catalog::GenWhat::Ddl,
+                opts,
+            );
+            let found = sent.is_some();
+            if let Some(run) = self.objbk.as_mut() {
+                run.wait = sent;
+            }
+            if found {
                 self.sess.status = tf(Msg::StObjBackupWait, &[&label(&owner)]);
                 self.redraw();
                 return;
@@ -381,19 +391,15 @@ impl App {
         &mut self,
         spec: &nsql_catalog::GenSpec,
         r: &Result<String, String>,
+        server: Option<&ConnectSpec>,
     ) -> bool {
         let Some(run) = self.objbk.as_mut() else {
             return false;
         };
-        let Some(cur) = run.cur.as_ref() else {
-            return false;
-        };
-        if spec.what != nsql_catalog::GenWhat::Ddl
-            || spec.owner.schema != cur.owner.schema
-            || spec.owner.name != cur.owner.name
-        {
+        if run.cur.is_none() || !run.wait.as_ref().is_some_and(|w| w.matches(spec, server)) {
             return false;
         }
+        run.wait = None;
         let cur = run.cur.take().expect("checked");
         let ed = self.editors.active_id();
         match r {

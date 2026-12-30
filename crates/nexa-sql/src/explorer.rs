@@ -2256,9 +2256,10 @@ fn meta_thread(
                     pending.retain(|r| !is_store_req(r));
                 }
                 base_db = Some(db);
-                // 이름·코멘트 사본은 DB의 것(10-15) — 현재 DB가 바뀌면 버린다(UI는 `set_current_db`가 인덱스를 무효화해 다시 읽는다).
-                l1_names.clear();
-                l1_comments.clear();
+                // 이름·코멘트 사본 중 스키마 단위는 현재 DB의 것(10-15) — 현재 DB가 바뀌면 버린다(UI는 `set_current_db`가
+                // 인덱스를 무효화해 다시 읽는다). `db:<DB>` 단위는 남긴다(T-275 · `keep_on_db_switch`).
+                l1_names.retain(|k, _| keep_on_db_switch(k));
+                l1_comments.retain(|k, _| keep_on_db_switch(k));
                 continue;
             }
             Req::Index {
@@ -2283,6 +2284,8 @@ fn meta_thread(
                 // 사본 갱신 + 살아 있는 검색어가 있으면 이 단위 분 일치를 바로(UI는 스캔 없이 삽입만).
                 if let Ok((list, _)) = &r {
                     let key = index_key(&schema, db.as_deref());
+                    // 대소문자만 다른 옛 단위(`USE appdb` 뒤의 `db:appdb` 와 목록의 `db:APPDB`)는 같은 DB — 둘 다 남으면 일치가 겹친다.
+                    l1_names.retain(|k, _| *k == key || !k.eq_ignore_ascii_case(&key));
                     l1_names.insert(key.clone(), list.clone());
                     if let Some(ls) = &search {
                         let one: HashMap<String, Vec<nsql_catalog::NameEntry>> =
@@ -2346,6 +2349,13 @@ fn meta_thread(
                 if gen != cur_gen {
                     continue;
                 }
+                // 메타 세션은 마지막 요청의 DB 에 서 있다 — 객체의 DB(빈 글 = 기준 DB)로 맞추고 만든다(T-275).
+                switch_db(
+                    &mut session,
+                    &mut meta_db,
+                    &base_db,
+                    Some(spec.owner.db.as_str()),
+                );
                 let r = with_session(&mut session, |s| {
                     nsql_catalog::generate(s, &spec).map_err(err_s)
                 });
@@ -2452,6 +2462,8 @@ fn meta_thread(
                 if gen != cur_gen {
                     continue;
                 }
+                // 스키마 트리의 용량 한 건 = 기준 DB 의 객체(T-275 · 다른 DB 를 읽고 온 세션이면 되돌린다).
+                switch_db(&mut session, &mut meta_db, &base_db, None);
                 let bytes = with_session(&mut session, |s| {
                     Ok(nsql_catalog::object_size_detail(s, &schema, &name, kind).map(|d| d.0))
                 })
@@ -2896,11 +2908,17 @@ fn is_store_req(r: &Req) -> bool {
 }
 
 /// ★ 저장소 응답에 "질의가 돈 때의 DB 전환 세대"를 싣는다(T-275 D1.b) — `USE` 는 세대(gen)를 올리지 않아 옛 DB 의 늦은 응답
-/// (열쇠 `dbo`)이 새 DB 버킷에 들어갈 수 있었다. 받는 쪽(`drain`)이 지금 세대와 다르면 버린다. 노드 응답은 싣지 않는다.
+/// (열쇠 `dbo`)이 새 DB 버킷에 들어갈 수 있었다. 받는 쪽(`drain`)이 지금 세대와 다르면 버린다.
+/// 노드 응답 중 **저장소에도 넣는 셋**(객체 목록 · 컬럼 · 이름 인덱스)도 싣는다 — 스키마 트리(`explorer.mssql_tree=schema`)의
+/// 노드는 DB 를 몰라 옛 DB 의 늦은 목록이 새 DB 의 `dbo` 버킷을 채웠다(읽음으로 표시돼 다시 읽지도 않는다). 받는 쪽은
+/// 이 셋을 버리지 않고 **저장소에만 넣지 않는다**([`stale_pass`] · 기다림 표식은 걷어야 한다).
 fn stamp_db(resp: Resp, epoch: u32) -> Resp {
     if matches!(
         resp,
         Resp::ObjectsMeta { .. }
+            | Resp::Objects { .. }
+            | Resp::Columns { .. }
+            | Resp::Index { .. }
             | Resp::ColumnsMeta { .. }
             | Resp::DetailMeta { .. }
             | Resp::Args { .. }
@@ -2914,6 +2932,25 @@ fn stamp_db(resp: Resp, epoch: u32) -> Resp {
     } else {
         resp
     }
+}
+
+/// 옛 DB 전환 세대의 응답을 어떻게 할지(T-275) — `None` = 버린다 · `Some(stale)` = 반영하되 `stale` 이면 저장소에는 넣지 않는다.
+/// - 객체 목록 · 컬럼(노드 응답): 내려보낸다 — 기다림 표식(`node_reqs` · `loading_since` · `completing`)을 걷어야 압축이
+///   막히지 않는다. 트리에는 그대로 붙고(곧 스키마 응답이 트리를 바꾼다) 저장소 판정은 받는 쪽이 `stale` 로 한다.
+/// - 이름 인덱스: DB 를 적어 보낸 것(`db:<DB>` 단위)은 세대가 달라도 내용이 맞다 → 그대로. DB 없는 것(스키마 단위)은 버린다.
+/// - 그 밖(저장소 응답)은 버린다.
+fn stale_pass(resp: &Resp) -> Option<bool> {
+    match resp {
+        Resp::Objects { .. } | Resp::Columns { .. } => Some(true),
+        Resp::Index { db: Some(_), .. } => Some(false),
+        _ => None,
+    }
+}
+
+/// 현재 DB 가 바뀔 때 스레드의 이름 · 코멘트 사본에서 남길 단위(T-275): `db:<DB>` 단위는 DB 이름이 열쇠라 전환과 무관하게
+/// 맞다(버리면 검색 중 전환 때 일치가 비고 모든 DB 를 다시 읽는다) · 스키마 단위는 "현재 DB 의 스키마"라 버린다.
+fn keep_on_db_switch(key: &str) -> bool {
+    unit_db(key).is_some()
 }
 
 /// L1 디스크 캐시의 파일 열쇠(T-275 D1.e): 접속 때의 DB 면 접속 열쇠 그대로(종전 파일 유지) · `USE` 로 옮긴 DB 는 그 이름을 더한다
@@ -5292,10 +5329,14 @@ impl Explorer {
         let mut changed = false;
         while let Ok(resp) = self.rx.try_recv() {
             // ★ 옛 DB 에서 돈 저장소 응답은 버린다(T-275 D1.b · 기다리던 표식은 전환 때 이미 걷었다).
+            let mut stale = false;
             let resp = match resp {
                 Resp::InDb { epoch, inner } => {
                     if epoch != self.db_epoch {
-                        continue;
+                        match stale_pass(&inner) {
+                            Some(s) => stale = s,
+                            None => continue,
+                        }
                     }
                     *inner
                 }
@@ -5744,11 +5785,14 @@ impl Explorer {
                         Ok(list) => {
                             // ★ 101: 다른 DB의 객체는 `db`를 달고(요청·소스·상세가 그 DB로) · 메타는 현재 DB 것만.
                             let db = self.db_of(node);
-                            let is_cur = db.as_deref().is_none_or(|d| {
-                                self.current_db
+                            // DB 를 모르는 노드(스키마 트리)의 옛 전환 세대 응답 = 옛 DB 것 → 저장소에 넣지 않는다(T-275).
+                            let is_cur = match db.as_deref() {
+                                Some(d) => self
+                                    .current_db
                                     .as_deref()
-                                    .is_some_and(|c| c.eq_ignore_ascii_case(d))
-                            });
+                                    .is_some_and(|c| c.eq_ignore_ascii_case(d)),
+                                None => !stale,
+                            };
                             let list: Vec<ObjectInfo> = list
                                 .into_iter()
                                 .map(|mut o| {
@@ -5881,11 +5925,13 @@ impl Explorer {
                                 _ => None,
                             };
                             if let Some((d, s, n)) = owner {
-                                let is_cur = d.is_empty()
-                                    || self
-                                        .current_db
+                                let is_cur = if d.is_empty() {
+                                    !stale
+                                } else {
+                                    self.current_db
                                         .as_deref()
-                                        .is_some_and(|c| c.eq_ignore_ascii_case(&d));
+                                        .is_some_and(|c| c.eq_ignore_ascii_case(&d))
+                                };
                                 if is_cur {
                                     self.meta_set_columns(&s, &n, &list);
                                 }
@@ -8786,23 +8832,6 @@ impl Explorer {
             c.detail_ttl_secs.max(1),
             c.detail_max.max(1),
         )
-    }
-
-    /// Generate SQL 요청(새로고침도 같은 길) — 메타 세션에서 만든 뒤 `ExplorerAction::Preview`.
-    /// 객체 하나의 Generate SQL을 노드 없이 요청(삭제 백업용 DDL · 10-01).
-    pub(crate) fn gen_object(
-        &mut self,
-        owner: ObjectInfo,
-        what: nsql_catalog::GenWhat,
-        opts: GenOpts,
-    ) {
-        self.gen_sql(GenSpec {
-            owner,
-            what,
-            sub: None,
-            sub_extra: String::new(),
-            opts,
-        });
     }
 
     /// 객체 찾기 창에서 소스 탭 열기(탐색기 메뉴 "소스 열기"와 한 길).
@@ -12831,6 +12860,81 @@ mod refresh_tests {
         });
         ex.drain();
         assert_eq!(cached(&ex), ["A_NEW"]);
+    }
+
+    /// T-275: DB 를 모르는 노드(스키마 트리)의 **옛 전환 세대** 응답 — 트리에는 붙고 기다림 표식은 걷히지만 새 DB 의 저장소는
+    /// 채우지 않는다(종전 = 옛 DB 의 컬럼 · 목록이 새 DB 의 같은 열쇠에 들어가 다시 읽지도 않았다). 지금 세대의 응답은 들어간다.
+    #[test]
+    fn late_node_response_from_old_db_does_not_fill_new_meta() {
+        let (mut ex, tx) = mssql_sample();
+        let col = |name: &str| ColumnInfo {
+            name: name.into(),
+            data_type: "int".into(),
+            nullable: true,
+            position: 1,
+            default: String::new(),
+        };
+        let cached = |ex: &Explorer| -> Vec<String> {
+            ex.columns_cached(Some("dbo"), "T")
+                .unwrap_or_default()
+                .into_iter()
+                .map(|c| c.name)
+                .collect()
+        };
+        let old = ex.db_epoch;
+        ex.set_current_db("APPDB_B");
+        assert_ne!(ex.db_epoch, old);
+        ex.meta_load_objects("dbo", ObjectKind::Table, &[tbl("", "T")]);
+        ex.set_children(0, vec![node(NodeKind::Object(tbl("", "T")), 1)]);
+        let t = ex.nodes[0].children[0];
+        let sub = sub_of(&ex, t, SubKind::Columns);
+        ex.set_children(t, vec![sub]);
+        let n = ex.nodes[t].children[0];
+        ex.node_reqs = 1;
+        ex.loading_since.insert(n, 1);
+        let _ = tx.send(stamp_db(
+            Resp::Columns {
+                gen: ex.gen,
+                node: n,
+                r: Ok(vec![col("A_COL")]),
+            },
+            old,
+        ));
+        ex.drain();
+        assert_eq!(ex.nodes[n].children.len(), 1, "트리 노드에는 붙는다");
+        assert!(
+            cached(&ex).is_empty(),
+            "옛 DB 의 컬럼이 새 DB 메타에 들어갔다"
+        );
+        assert_eq!(ex.node_reqs, 0, "기다림 표식은 걷힌다(압축이 막히지 않게)");
+        assert!(!ex.loading_since.contains_key(&n));
+        let _ = tx.send(stamp_db(
+            Resp::Columns {
+                gen: ex.gen,
+                node: n,
+                r: Ok(vec![col("B_COL")]),
+            },
+            ex.db_epoch,
+        ));
+        ex.drain();
+        assert_eq!(cached(&ex), ["B_COL"]);
+
+        // 이름 인덱스: 스키마 단위(DB 없음)의 옛 세대 응답은 버리고 · `db:<DB>` 단위는 내용이 맞으니 그대로 받는다.
+        let index = |db: Option<&str>| Resp::Index {
+            gen: 0,
+            schema: String::new(),
+            db: db.map(str::to_string),
+            r: Ok((Vec::new(), false)),
+        };
+        assert_eq!(stale_pass(&index(None)), None);
+        assert_eq!(stale_pass(&index(Some("APPDB_A"))), Some(false));
+        assert!(matches!(
+            stamp_db(index(None), 7),
+            Resp::InDb { epoch: 7, .. }
+        ));
+        // 전환 때 스레드 사본: DB 단위는 남기고 스키마 단위는 버린다.
+        assert!(keep_on_db_switch(&index_key("", Some("APPDB_A"))));
+        assert!(!keep_on_db_switch(&index_key("dbo", None)));
     }
 
     /// T-264 S1: 재결합이 실패해도 표식이 남지 않는다(남으면 다음 접속 응답이 루트를 펼치지 않고 빠진다).

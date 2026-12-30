@@ -212,12 +212,10 @@ impl App {
         let mut opts = gen_opts_from(&self.settings);
         opts.full_ddl = true;
         opts.qualified = true;
-        self.drop_backup_wait = Some(req.owner.clone());
-        if !self
-            .explorer
-            .gen_object_on(&server, req.owner, nsql_catalog::GenWhat::Ddl, opts)
-        {
-            self.drop_backup_wait = None;
+        self.drop_backup_wait =
+            self.explorer
+                .gen_object_on(&server, req.owner, nsql_catalog::GenWhat::Ddl, opts);
+        if self.drop_backup_wait.is_none() {
             self.drop_backup_failed(t(Msg::DropBackupNoServer).to_string());
         }
     }
@@ -227,13 +225,13 @@ impl App {
         &mut self,
         spec: &nsql_catalog::GenSpec,
         r: &Result<String, String>,
+        server: Option<&ConnectSpec>,
     ) -> bool {
-        let Some(wait) = self.drop_backup_wait.as_ref() else {
-            return false;
-        };
-        if spec.what != nsql_catalog::GenWhat::Ddl
-            || spec.owner.schema != wait.schema
-            || spec.owner.name != wait.name
+        // 보낸 요청 · 보낸 칸과 그대로 같은 응답만(T-592 · `GenWait`).
+        if !self
+            .drop_backup_wait
+            .as_ref()
+            .is_some_and(|w| w.matches(spec, server))
         {
             return false;
         }
