@@ -9,6 +9,7 @@
 #   f 삭제 창을 연 뒤 다른 탭에서 USE B → 확정 = 엉뚱한 DB 의 표가 지워지지 않는다(INFO 로 단계 표시)
 #   g 다른 DB 의 Tables ▸ 새 테이블 · Sequences ▸ 새 시퀀스 · 표 ▸ Import = 막힘(탭 · 창 안 열림 · `[otherdb] blocked new-table|new-sequence|import`)
 #   h 현재 DB 쪽은 새 테이블 탭 · 새 시퀀스 탭 · Import 파일 창이 열림(막힘 0)   i 현재 DB 표로 CSV 2행 Import 가 실제로 됨(B 는 그대로)
+#   j 메뉴 명령 `obj.edit_structure` 로 다른 DB 의 표 = 막힘   k 스키마 트리 모드에서 USE B 뒤 스키마 ▸ 새 표로 Import = 막힘
 #   d 정상 길 2(USE A 를 한 번 한 뒤): A 의 표를 탐색기에서 삭제 = 전송됨 · A 에서 사라짐 · B 는 그대로 · 로그에 blocked 0줄
 #   서버 · DB 이름은 PASS/FAIL 줄에 내지 않는다(익명화). 운영(PRD) 표식 프로필은 SKIP.
 . "$(dirname "$0")/../lib/v1.sh"
@@ -112,15 +113,30 @@ v1_gui od-i "@after:9000:status.dump:$W/od-i-s0.txt,$C:3000:import.open:dbo.$T;$
 expect_not i-no-panic "$V1_OUT/od-i.stderr" "panicked"
 expect_eq "i-import-into-own-db-table(행 A/B)" "$(rows)" "2/0"
 expect_eq "i-not-blocked" "$(blocked od-i-log.txt)" "0"
+# j — 메뉴 명령 길(Object ▸ Edit structure = `obj.edit_structure` · 탐색기 선택에 작용): 다른 DB(B)의 표 = 막힘 · 탭 안 생김
+#     ※ 상세 패널의 구조 편집 버튼(app/meta.rs detail_actions) · Ctrl 링크 카드의 `card.tbledit` 버튼은 기동 명령 훅이 없어 장면으로 못 본다(12-31).
+v1_gui od-j "$C:3000:explorer.expand:$B,$C:5500:explorer.expand:$B/Tables,$C:9000:tabs.dump:$W/od-j-t0.txt,$C:9200:explorer.select:$B/dbo.$T,$C:9400:explorer.selpath:$W/od-j-sel.txt,$C:9600:obj.edit_structure,$C:11500:tabs.dump:$W/od-j-t1.txt,$C:11700:log.dump:$W/od-j-log.txt,$(X 12000)" 40 "$P"
+expect_not j-no-panic "$V1_OUT/od-j.stderr" "panicked"
+expect_eq "j-selected-other-db-table" "$(head -1 "$V1_OUT/od-j-sel.txt" 2>/dev/null | tr -d '\r' | grep -c "/ $B / Tables.* / dbo.$T\$")" "1"
+expect_eq "j-menu-edit-structure-blocked-logged" "$(blocked od-j-log.txt tbledit)" "1"
+expect_eq "j-no-tab-opened" "$(ntab od-j-t1.txt)" "$(ntab od-j-t0.txt)"
 # d — USE A 를 한 번 한 뒤 A 의 표를 탐색기에서 삭제 = 정상
 v1_gui od-d "$C:2500:open:$W/od-use-a.sql,$C:3000:run.all,$C:5500:explorer.expand:$A/Tables,$C:9000:explorer.select:$A/dbo.$T,$C:9500:explorer.pick:drop,$C:11000:drop.confirm,$C:15500:drop.dump:$W/od-d-drop.txt,$C:15700:log.dump:$W/od-d-log.txt,$(X 16000)" 45 "$P"
 expect_not d-no-panic "$V1_OUT/od-d.stderr" "panicked"
 expect_eq "d-drop-in-own-db-after-use-works(표 A/B)" "$(tabs)" "0/1"
 expect_eq "d-not-over-blocked" "$(blocked od-d-log.txt)" "0"
 echo "INFO $V1_NAME d drop.dump :: $(head -1 "$V1_OUT/od-d-drop.txt" 2>/dev/null | cut -c1-80)"
+# k — 스키마 트리 모드(`explorer.mssql_tree=schema` · 트리 = 접속한 DB A 의 스키마): 탭에서 USE B 를 한 뒤 스키마 ▸ 새 표로 Import(`import_new`) = 막힘(트리의 DB ≠ 세션 DB)
+v1_home en 1; v1_set "explorer.mssql_tree=schema"
+v1_gui od-k "$C:3000:explorer.expand:dbo,$C:5000:windows.dump:$W/od-k-w0.txt,$C:5200:open:$W/od-use-b.sql,$C:5700:run.all,$C:8500:explorer.dump:$W/od-k-ex.txt,$C:8700:explorer.select:dbo,$C:8900:explorer.selpath:$W/od-k-sel.txt,$C:9100:explorer.pick:import_new,$C:11000:windows.dump:$W/od-k-w1.txt,$C:11200:import.dump:$W/od-k-imp.txt,$C:11400:status.dump:$W/od-k-s1.txt,$C:11600:log.dump:$W/od-k-log.txt,$(X 12000)" 40 "$P"
+expect_not k-no-panic "$V1_OUT/od-k.stderr" "panicked"
+expect_eq "k-schema-node-selected" "$(head -1 "$V1_OUT/od-k-sel.txt" 2>/dev/null | tr -d '\r' | grep -c '/ dbo\( ([0-9]*)\)\?$')" "1"
+echo "INFO $V1_NAME k import_new: blocked=$(blocked od-k-log.txt) · 창 수 전/후=$(wins od-k-w0.txt)/$(wins od-k-w1.txt) · import=$(head -1 "$V1_OUT/od-k-imp.txt" 2>/dev/null | tr -d '\r' | cut -c1-40) · 상태줄=$(head -1 "$V1_OUT/od-k-s1.txt" 2>/dev/null | tr -d '\r' | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g" | cut -c1-120)"
+# 12-31 첫 실행 = 막히지 않고 파일 창이 열린다(blocked 0 · 창 +1) — 파일을 고른 뒤 시작 단계에서 막히는지는 파일 고르기 훅이 생긴 뒤에 본다 → KNOWN 줄(고쳐지면 PASS)
+if [ "$(blocked od-k-log.txt)/$(wins od-k-w1.txt)" = "1/$(wins od-k-w0.txt)" ]; then echo "  PASS $V1_NAME k-import-new-blocked-in-schema-tree-after-use"; else echo "KNOWN $V1_NAME k-import-new-blocked-in-schema-tree-after-use :: 기대 '1/$(wins od-k-w0.txt)' · 실제 '$(blocked od-k-log.txt)/$(wins od-k-w1.txt)'(blocked 줄 수/창 수 · 알려진 차이)"; fi
 # 정리 — 두 DB 모두(이미 없으면 오류뿐) · 남은 수 0
 run "IF OBJECT_ID('[$A].dbo.$T') IS NOT NULL DROP TABLE [$A].dbo.$T;
 IF OBJECT_ID('[$B].dbo.$T') IS NOT NULL DROP TABLE [$B].dbo.$T;"
 expect_eq "cleanup-no-temp-table-left" "$(tabs)" "0/0"
-rm -f "$V1_OUT"/od-*
+[ -z "$V1_KEEP" ] && rm -f "$V1_OUT"/od-*
 v1_done

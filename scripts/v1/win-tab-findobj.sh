@@ -78,4 +78,14 @@ expect_eq mouse-check-returns-to-last-input-or-list "$(fo m-3)" "list 0"
 expect_eq mouse-open-server-one-ring "$(st m-4 server_open) $(fo m-4)" "true server 1"
 expect_eq mouse-closed-server-returns-to-last "$(st m-5 server_open) $(fo m-5)" "false list 0"
 expect_eq mouse-input-after-keyboard-group "$(fo m-6)" "filter 1"
+# ── 검색 버튼(run)에서 Enter = 검색을 시작한다(T-239 · 12-31 · 창 밖으로 나가는 동작의 장면 판정)
+cur=query; begin
+goto run; D r-0; K enter; D r-e;      # 검색어가 비어 있으면 아무 일도 없다
+_a "findobj.query:t" 150; D r-q; K enter; Z 800; D r-1; _a "status.dump:$W/wtf-r-st.txt" 80
+fin; go runenter
+expect_eq run-button-has-the-ring "$(fo r-0)" "run 1"
+expect_eq run-button-enter-with-empty-query-does-nothing "$(st r-e note)" "none"
+expect_eq run-button-enter-starts-search "$(st r-1 note)" "search"
+echo "INFO win-tab-findobj 검색어를 넣은 뒤 포커스 · note = $(fo r-q) · $(st r-q note)"
+echo "INFO win-tab-findobj run Enter 뒤 상태줄 = $(head -1 "$V1_OUT/wtf-r-st.txt" 2>/dev/null | tr -d '\r' | cut -c1-100) · running=$(st r-1 running) · 포커스=$(fo r-1)"
 v1_done

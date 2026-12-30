@@ -120,4 +120,21 @@ expect_eq form-mouse-input-after-keyboard-button "$(fo m-5)" "database 1"
 expect_eq form-mouse-button-keeps-focus "$(st m-6 acts) $(fo m-6)" "1 save 1"
 expect_eq form-button-enter-inside-click-guard-dropped "$(st m-7 acts)" "1"
 expect_eq form-button-enter-after-guard-fires-again "$(st m-8 acts) $(fo m-8)" "2 save 1"
+# ── 폼의 Test · Connect · 변수 버튼에서 Enter(T-239 · 12-31 · 창이 돌려준 동작을 호스트의 같은 길로 실행)
+echo "INFO win-tab-conn 폼 펼친 고리 = $OPEN_ROT"
+ebtn() { # <정지 이름> — 그 버튼으로 가서 Enter 한 번 → 동작 수 · 상태줄 · 창 수
+  case " $OPEN_ROT " in *" $1 "*) ;; *) echo "INFO win-tab-conn 폼 고리에 '$1' 정지 없음"; return;; esac
+  cur=database; cmd="@after:1500:conn.toggle,@after:2500:conn.edit:lite"; t=4000
+  goto "$1"; D "e-$1-0"; _a "windows.dump:$W/wtc-e-$1-w0.txt" 80; K enter; Z 1500; D "e-$1-1"; _a "status.dump:$W/wtc-e-$1-st.txt" 80; _a "windows.dump:$W/wtc-e-$1-w1.txt" 80
+  fin; go "enter-$1"
+  expect_eq "enter-$1-button-has-the-ring" "$(fo "e-$1-0")" "$1 1"
+  local w0 w1; w0=$(sed -n 's/^wins=//p' "$V1_OUT/wtc-e-$1-w0.txt" 2>/dev/null | tr -d '\r'); w1=$(sed -n 's/^wins=//p' "$V1_OUT/wtc-e-$1-w1.txt" 2>/dev/null | tr -d '\r')
+  case "$1" in
+    test) expect "enter-test-runs-the-test" "$V1_OUT/wtc-e-test-st.txt" "Test OK" ;;
+    connect) expect "enter-connect-connects" "$V1_OUT/wtc-e-connect-st.txt" "Connected"; expect_eq "enter-connect-closes-the-window" "$w1" "$((w0 - 1))" ;;
+    vars) expect_eq "enter-vars-opens-the-variables-window" "$w1" "$((w0 + 1))" ;;
+  esac
+  echo "INFO win-tab-conn $1 Enter 뒤 상태줄 = $(head -1 "$V1_OUT/wtc-e-$1-st.txt" 2>/dev/null | tr -d '\r' | cut -c1-110) · 창 전/후 = $(sed -n 's/^wins=//p' "$V1_OUT/wtc-e-$1-w0.txt" 2>/dev/null | tr -d '\r')/$(sed -n 's/^wins=//p' "$V1_OUT/wtc-e-$1-w1.txt" 2>/dev/null | tr -d '\r') · 포커스 = $(fo "e-$1-1")"
+}
+ebtn test; ebtn connect; ebtn vars
 v1_done
