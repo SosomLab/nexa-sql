@@ -911,6 +911,9 @@ pub fn set_net_options(keepalive_secs: u64, call_timeout_secs: u64) {
     // Oracle 호출 상한 = **두 드라이버 전역에 다**(static · 선택과 무관 · 110 §3-2).
     #[cfg(feature = "oracle")]
     nsql_driver_oracle::set_call_timeout_secs(call_timeout_secs);
+    // T-577(D-594): OCI 는 소켓을 직접 쥐지 않으므로 접속 기술자의 EXPIRE_TIME 으로(19c 클라이언트부터).
+    #[cfg(feature = "oracle")]
+    nsql_driver_oracle::set_keepalive_secs(keepalive_secs);
     #[cfg(feature = "oracle-thin")]
     nsql_driver_oracle_thin::set_call_timeout_secs(call_timeout_secs);
     // ★ T-128(10-29): SQL Server도 같은 상한(tokio timeout · 넘기면 소켓 닫고 끊김 표시).

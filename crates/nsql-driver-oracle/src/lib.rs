@@ -134,6 +134,51 @@ pub fn set_call_timeout_secs(secs: u64) {
     CALL_TIMEOUT_SECS.store(secs, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// 유휴 연결 생존 확인(초 · 0 = 끔 · 설정 `net.keepalive_secs` · T-577 · D-594) — 접속 기술자의 `EXPIRE_TIME`(분)으로 들어간다.
+static KEEPALIVE_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_keepalive_secs(secs: u64) {
+    KEEPALIVE_SECS.store(secs, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 접속 기술자에 그대로 넣어도 뜻이 바뀌지 않는 글자만(영숫자 · `.` `-` `_`) — IPv6 · `svc:dedicated` · `svc/inst` 같은 꼴은 종전 문자열로 둔다.
+fn plain_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+/// 접속 대상 문자열(T-577 · D-594). 기본 = 종전 Easy Connect(`host:port/service`).
+/// 호스트 · 포트 · 서비스가 모두 있고 · keepalive 가 켜져 있고 · 클라이언트가 19 이상일 때만 기술자 + `EXPIRE_TIME`(분 · 올림)로 —
+/// 기술자 안의 `EXPIRE_TIME` 은 19c 클라이언트부터라서 옛 클라이언트(또는 판을 모를 때)는 건드리지 않는다.
+fn connect_target(
+    host: Option<&str>,
+    port: Option<u16>,
+    db: Option<&str>,
+    keepalive_secs: u64,
+    client_major: Option<i32>,
+) -> String {
+    if let (Some(h), Some(p), Some(d)) = (host, port, db) {
+        if keepalive_secs > 0
+            && client_major.is_some_and(|v| v >= 19)
+            && plain_token(h)
+            && plain_token(d)
+        {
+            let mins = keepalive_secs.div_ceil(60);
+            return format!(
+                "(DESCRIPTION=(EXPIRE_TIME={mins})(ADDRESS=(PROTOCOL=TCP)(HOST={h})(PORT={p}))(CONNECT_DATA=(SERVICE_NAME={d})))"
+            );
+        }
+    }
+    match (host, port, db) {
+        (Some(h), Some(p), Some(db)) => format!("{h}:{p}/{db}"),
+        (Some(h), None, Some(db)) => format!("{h}/{db}"),
+        (Some(h), Some(p), None) => format!("{h}:{p}"),
+        (Some(h), None, None) => h.to_string(),
+        (None, _, _) => String::new(),
+    }
+}
+
 #[allow(missing_debug_implementations)]
 pub struct OracleSession {
     /// `Arc` = 실행 취소 핸들(T-108 · `break_execution`)이 다른 스레드에서 같은 접속을 가리킨다.
@@ -332,13 +377,19 @@ fn err(e: &oracle::Error) -> DbError {
 impl OracleSession {
     /// `user/pass@host:port/service` · `user/pass@tns` · `/ as sysdba`(외부 인증).
     pub fn connect(spec: &ConnectSpec) -> Result<Self, DbError> {
-        let target = match (&spec.host, spec.port, &spec.database) {
-            (Some(h), Some(p), Some(db)) => format!("{h}:{p}/{db}"),
-            (Some(h), None, Some(db)) => format!("{h}/{db}"),
-            (Some(h), Some(p), None) => format!("{h}:{p}"),
-            (Some(h), None, None) => h.clone(),
-            (None, _, _) => String::new(),
-        };
+        // `NSQL_TRACE_CONNECT=1` = 클라이언트 적재(`init_client` · Instant Client dlopen)와 접속 왕복을 따로 잰다(T-190).
+        let trace = std::env::var_os("NSQL_TRACE_CONNECT").is_some();
+        let t0 = std::time::Instant::now();
+        // 클라이언트를 먼저 올린다 — 접속 대상의 꼴이 클라이언트 판에 달려 있다(T-577).
+        init_client().map_err(with_client_hint)?;
+        let t1 = std::time::Instant::now();
+        let target = connect_target(
+            spec.host.as_deref(),
+            spec.port,
+            spec.database.as_deref(),
+            KEEPALIVE_SECS.load(std::sync::atomic::Ordering::Relaxed),
+            oracle::Version::client().ok().map(|v| v.major()),
+        );
         let user = spec.user.clone().unwrap_or_default();
         // 비밀번호는 **빌려 쓴다**(사본 없음 — 일회성 비밀번호를 호출자가 접속 직후 덮어써 지운다 · nsql-core `secret`).
         let pass: &str = spec.password.as_deref().unwrap_or("");
@@ -355,17 +406,18 @@ impl OracleSession {
             }
             _ => {}
         }
-        // `NSQL_TRACE_CONNECT=1` = 클라이언트 적재(`init_client` · Instant Client dlopen)와 접속 왕복을 따로 잰다(T-190).
-        let trace = std::env::var_os("NSQL_TRACE_CONNECT").is_some();
-        let t0 = std::time::Instant::now();
-        init_client().map_err(with_client_hint)?;
-        let t1 = std::time::Instant::now();
         let conn = connector.connect().map_err(|e| with_client_hint(err(&e)))?;
         if trace {
             eprintln!(
-                "[connect] oracle init_client {:.1}ms · connect {:.1}ms",
+                "[connect] oracle init_client {:.1}ms · connect {:.1}ms · target={}",
                 (t1 - t0).as_secs_f64() * 1000.0,
-                t1.elapsed().as_secs_f64() * 1000.0
+                t1.elapsed().as_secs_f64() * 1000.0,
+                // 꼴만(주소 · 서비스 이름은 찍지 않는다) — EXPIRE_TIME 이 실제로 들어갔는지 가르는 용도(T-577).
+                if target.starts_with('(') {
+                    "descriptor"
+                } else {
+                    "easy"
+                }
             );
         }
         // 호출 상한(설정 `session.call_timeout_secs` · docs/53 §2): 죽은 소켓에 보낸 호출이 OS 재전송 한도(분)까지 막히지 않게.
@@ -1107,6 +1159,70 @@ fn parse_bool_text(s: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    /// T-577(D-594): 기술자 + EXPIRE_TIME 은 호스트 · 포트 · 서비스가 다 있고 · 켜져 있고 · 클라이언트 19 이상 · 평범한 글자일 때만.
+    #[test]
+    fn connect_target_adds_expire_time_only_when_every_condition_holds() {
+        let t = super::connect_target;
+        let ez = "db1.example:1521/ORCL";
+        let on = t(Some("db1.example"), Some(1521), Some("ORCL"), 60, Some(23));
+        assert_eq!(
+            on,
+            "(DESCRIPTION=(EXPIRE_TIME=1)(ADDRESS=(PROTOCOL=TCP)(HOST=db1.example)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=ORCL)))"
+        );
+        // 분으로 올림(61초 = 2분 · 1초 = 1분).
+        assert!(t(Some("h"), Some(1), Some("s"), 61, Some(19)).contains("(EXPIRE_TIME=2)"));
+        assert!(t(Some("h"), Some(1), Some("s"), 1, Some(19)).contains("(EXPIRE_TIME=1)"));
+        // 조건 하나씩 빼면 종전 문자열.
+        assert_eq!(
+            t(Some("db1.example"), Some(1521), Some("ORCL"), 0, Some(23)),
+            ez,
+            "끔"
+        );
+        assert_eq!(
+            t(Some("db1.example"), Some(1521), Some("ORCL"), 60, Some(18)),
+            ez,
+            "옛 클라이언트"
+        );
+        assert_eq!(
+            t(Some("db1.example"), Some(1521), Some("ORCL"), 60, None),
+            ez,
+            "판 모름"
+        );
+        assert_eq!(
+            t(Some("h"), None, Some("s"), 60, Some(23)),
+            "h/s",
+            "포트 없음"
+        );
+        assert_eq!(
+            t(Some("h"), Some(1521), None, 60, Some(23)),
+            "h:1521",
+            "서비스 없음"
+        );
+        assert_eq!(
+            t(Some("TNSALIAS"), None, None, 60, Some(23)),
+            "TNSALIAS",
+            "TNS 별칭"
+        );
+        assert_eq!(
+            t(None, Some(1521), Some("s"), 60, Some(23)),
+            "",
+            "외부 인증"
+        );
+        // 기술자에 넣으면 뜻이 달라질 글자 = 종전 문자열.
+        for (h, d) in [
+            ("[::1]", "s"),
+            ("h", "s:dedicated"),
+            ("h", "s/inst"),
+            ("h)(X=1", "s"),
+            ("h", "s?a=b"),
+        ] {
+            assert_eq!(
+                t(Some(h), Some(1521), Some(d), 60, Some(23)),
+                format!("{h}:1521/{d}")
+            );
+        }
+    }
+
     /// ★ OUT 글자 → 값(사용자 10-07): NUMBER 타입에 숫자 꼴은 Int/Decimal · 숫자 아닌 글은 Str(자동 타입 변수가 VARCHAR2로 따라가게) ·
     /// Auto는 정수면 Int 아니면 Str · 글자 타입은 Str · NULL은 Null.
     #[test]

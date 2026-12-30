@@ -5511,8 +5511,8 @@ impl Msg {
                 "TCP keepalive 유휴(초)",
             ],
             Msg::DescNetKeepalive => [
-                "PostgreSQL and SQL Server sockets send empty keepalive segments after this idle time so the OS notices a dead path (VPN dropped). They carry no data, so the server's idle-session policy is not affected. 0 = off. Applies to new connections",
-                "PostgreSQL·SQL Server 소켓이 이 시간 동안 조용하면 빈 keepalive 세그먼트를 보내 OS가 끊긴 경로(VPN 끊김)를 알아채게 합니다. 데이터가 없어 서버의 유휴 세션 정책에는 영향이 없습니다. 0 = 끔 · 새 접속부터",
+                "PostgreSQL and SQL Server sockets send empty keepalive segments after this idle time so the OS notices a dead path (VPN dropped). They carry no data, so the server's idle-session policy is not affected. Oracle (OCI client 19+, host/port/service logins) gets the same through EXPIRE_TIME, rounded up to minutes. 0 = off. Applies to new connections",
+                "PostgreSQL·SQL Server 소켓이 이 시간 동안 조용하면 빈 keepalive 세그먼트를 보내 OS가 끊긴 경로(VPN 끊김)를 알아채게 합니다. 데이터가 없어 서버의 유휴 세션 정책에는 영향이 없습니다. Oracle(OCI 클라이언트 19 이상 · 호스트/포트/서비스 접속)은 EXPIRE_TIME(분 단위 올림)으로 같은 일을 합니다. 0 = 끔 · 새 접속부터",
             ],
             Msg::LblCallTimeout => ["Server call timeout (s)", "서버 호출 상한(초)"],
             Msg::DescCallTimeout => [
