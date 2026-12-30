@@ -3366,15 +3366,15 @@ mod tests {
             layer: 0,
         };
         let cands = vec![
-            tbl("VDMS_I002040"),
-            tbl("APS_SCHE_IN_BOD"),
-            tbl("GTT_PEG_CALC"),
+            tbl("APPDB_V_0001"),
+            tbl("APPDB_A_LONGER"),
+            tbl("APPDB_M_CALC"),
         ];
         let r = rank(cands, "", MatchMode::Fuzzy, &[], 10);
         let names: Vec<&str> = r.iter().map(|c| c.text.as_str()).collect();
         assert_eq!(
             names,
-            vec!["APS_SCHE_IN_BOD", "GTT_PEG_CALC", "VDMS_I002040"]
+            vec!["APPDB_A_LONGER", "APPDB_M_CALC", "APPDB_V_0001"]
         );
         let cands = vec![tbl("DMS_I002040_LONG"), tbl("DMS_I002040")];
         let r = rank(cands, "DMS", MatchMode::Fuzzy, &[], 10);

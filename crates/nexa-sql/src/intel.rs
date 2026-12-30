@@ -4822,7 +4822,7 @@ mod tests {
     /// 버킷이 없으면 채움 요청 + "불러오는 중" · 채워지면 이름순 상한 없이 전부가 랭킹 대상 · 약어 퍼지 · 사전 버킷 우선 · 스키마. 요청 · 문서 언급 판정.
     /// ★ FROM 자리(사용자 09-24): 뷰·구체화 뷰 = 테이블과 같은 레이어(일치 등급으로 경쟁) · 함수(테이블 함수 먼저)·패키지·
     /// 프로시저 = 낮은 레이어 · `스키마.`에서도 같은 표 · 함수 확정 = `NAME()` 캐럿 안.
-    /// ★ APPDB 실측 재현(사용자 09-24): 테이블 449 + 뷰 1(`VDMS_I002040`) + 프로시저 72 · 페이지 200 → 첫 페이지 200 + "322개 더" ·
+    /// ★ APPDB 실측 재현(사용자 09-24): 테이블 449 + 뷰 1(`VIEW_I002040`) + 프로시저 72 · 페이지 200 → 첫 페이지 200 + "322개 더" ·
     /// 끝에 닿을 때마다 200씩 이어 붙어 전부(76 §13 · T-196).
     #[test]
     fn view_survives_max_items_cut_among_many_tables() {
@@ -4839,7 +4839,7 @@ mod tests {
             "APPDB",
             ObjectKind::View,
             &[NewObj {
-                name: "VDMS_I002040".into(),
+                name: "VIEW_I002040".into(),
                 ..Default::default()
             }],
             1,
@@ -4901,7 +4901,7 @@ mod tests {
         assert_eq!(it.menu.item_ids().len(), 451, "전부 = 안내 없음");
         assert!(!it.extend(), "더 없음");
         let all: Vec<&str> = it.cands.iter().map(|c| c.text.as_str()).collect();
-        let view_at = all.iter().position(|n| *n == "VDMS_I002040").expect("view");
+        let view_at = all.iter().position(|n| *n == "VIEW_I002040").expect("view");
         assert!(view_at > 200, "{view_at}");
         assert!(
             !all.iter().any(|n| n.starts_with("SP_")),
