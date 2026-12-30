@@ -1034,10 +1034,12 @@ impl Registry {
         json: &str,
         disabled: &[String],
         doc: Option<&dyn Fn() -> DocSnap>,
+        window: Option<(usize, usize, &dyn Fn() -> DocSnap)>,
         fuel: i64,
     ) -> usize {
         let mut n = 0;
         let mut snap: Option<DocSnap> = None;
+        let mut win: Option<DocSnap> = None;
         for i in self.active_indices() {
             let p = &self.extensions[i];
             if disabled.iter().any(|d| d == p.id()) || !p.events().iter().any(|e| e == kind) {
@@ -1047,9 +1049,22 @@ impl Registry {
                 let caps = p.declared_caps();
                 let reads = caps.iter().any(|c| c == "editor.read")
                     && caps.iter().any(|c| c == "editor.decorate");
-                let given = match (reads, doc) {
-                    (true, Some(f)) => Some(snap.get_or_insert_with(f).clone()),
-                    _ => None,
+                // `window` = (창 시작 · 문서 전체 길이 · 창 스냅샷) — 큰 문서에서 **`view` 를 구독한 확장에만**(범위를 안다는 표시 ·
+                //   모르는 확장에 창만 주면 범위 밖 읽기가 실패한다 → 그런 확장은 종전대로 전체 스냅샷).
+                let aware = p.events().iter().any(|e| e == "view");
+                let given = match (reads, aware, window, doc) {
+                    (true, true, Some((base, full, f)), _) => {
+                        w.set_doc_window(Some((base, full)));
+                        Some(win.get_or_insert_with(f).clone())
+                    }
+                    (true, _, _, Some(f)) => {
+                        w.set_doc_window(None);
+                        Some(snap.get_or_insert_with(f).clone())
+                    }
+                    _ => {
+                        w.set_doc_window(None);
+                        None
+                    }
                 };
                 w.set_event_fuel(fuel);
                 w.dispatch_event(json, given);

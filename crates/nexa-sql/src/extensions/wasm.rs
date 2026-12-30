@@ -104,6 +104,9 @@ struct HostCtx {
     setting_sets: Vec<(String, String)>,
     /// ★ 길 A(154차): 본문 스냅샷(글자 열 · `editor.read` 선언 때만 채움) · 구간 · 읽기/쓰기 허용 · 편집 요청 큐 · 상태줄 · 전용 상태.
     doc: Arc<Vec<char>>,
+    /// `doc` 가 문서의 어디부터인가 · 문서 전체 길이(T-587 창 스냅샷 — 보통은 0 · `doc.len()`).
+    doc_base: usize,
+    doc_len: usize,
     regions: Vec<(usize, usize)>,
     can_read: bool,
     can_write: bool,
@@ -327,7 +330,7 @@ fn linker(engine: &Engine) -> Result<Linker<HostCtx>, wasmi::Error> {
             if !caller.data().can_read {
                 return Ok(-1);
             }
-            Ok(caller.data().doc.len() as i32)
+            Ok(caller.data().doc_len as i32)
         },
     )?;
     l.func_wrap(
@@ -344,10 +347,16 @@ fn linker(engine: &Engine) -> Result<Linker<HostCtx>, wasmi::Error> {
                 return Ok(-1);
             }
             let (a, b) = (from as usize, to as usize);
-            if b > caller.data().doc.len() || b - a > DOC_READ_CAP {
+            let d = caller.data();
+            if b > d.doc_len || b - a > DOC_READ_CAP {
                 return Ok(-1);
             }
-            let text: String = caller.data().doc[a..b].iter().collect();
+            // 창 스냅샷이면 창 안만 읽힌다(밖 = -1 · 호스트가 알려 준 보이는 범위가 곧 창).
+            let base = d.doc_base;
+            if a < base || b > base + d.doc.len() {
+                return Ok(-1);
+            }
+            let text: String = d.doc[a - base..b - base].iter().collect();
             Ok(write_buf(&mut caller, ptr, cap, text.as_bytes()))
         },
     )?;
@@ -560,6 +569,8 @@ pub(crate) struct WasmExtension {
     doc_snapshot: std::cell::RefCell<Snapshot>,
     /// 다음 호출에 줄 보이는 범위(T-587 · 호스트가 호출 앞뒤로 넣고 비운다).
     doc_view: Cell<Option<(usize, usize)>>,
+    /// 다음 사건의 스냅샷이 창일 때 (창 시작 · 문서 전체 길이) — 없으면 스냅샷이 문서 전체(T-587).
+    doc_window: Cell<Option<(usize, usize)>>,
     edit_ops: std::cell::RefCell<Vec<EditOp>>,
     /// ★ 마지막 호출이 남긴 장식 요청(docs/131).
     decos: std::cell::RefCell<Vec<DecoReq>>,
@@ -807,6 +818,7 @@ impl WasmExtension {
             last_call: Cell::new(None),
             doc_snapshot: std::cell::RefCell::new((Arc::new(Vec::new()), Vec::new())),
             doc_view: Cell::new(None),
+            doc_window: Cell::new(None),
             decos: std::cell::RefCell::new(Vec::new()),
             edit_ops: std::cell::RefCell::new(Vec::new()),
             status: std::cell::RefCell::new(None),
@@ -1125,6 +1137,11 @@ impl WasmExtension {
         self.doc_view.set(v);
     }
 
+    /// 다음 사건의 스냅샷이 창이라고 알린다 — (창 시작 · 문서 전체 길이) · 사건 호출 뒤 저절로 풀린다.
+    pub(crate) fn set_doc_window(&self, w: Option<(usize, usize)>) {
+        self.doc_window.set(w);
+    }
+
     pub(crate) fn set_event_fuel(&self, v: i64) {
         self.event_fuel.set(event_fuel_limit(v));
     }
@@ -1163,6 +1180,7 @@ impl WasmExtension {
             }
         }
         let handled = called.map(|(r, _)| r != "0").unwrap_or(false);
+        self.doc_window.set(None);
         if given {
             *self.doc_snapshot.borrow_mut() = (Arc::new(Vec::new()), Vec::new());
         }
@@ -1205,6 +1223,7 @@ impl WasmExtension {
         timeout_ms: u64,
     ) -> Result<(String, Vec<(i32, bool)>), String> {
         let (doc, regions) = self.doc_snapshot.borrow().clone();
+        let (doc_base, doc_len) = self.doc_window.get().unwrap_or((0, doc.len()));
         let ctx = HostCtx {
             limits: StoreLimitsBuilder::new().memory_size(MEM_CAP).build(),
             deadline: Instant::now() + Duration::from_millis(timeout_ms),
@@ -1216,6 +1235,8 @@ impl WasmExtension {
             settings: self.call_settings.borrow().clone(),
             setting_sets: Vec::new(),
             doc,
+            doc_base,
+            doc_len,
             regions,
             can_read: self.has_cap("editor.read"),
             can_write: self.has_cap("editor.write"),
@@ -1720,6 +1741,36 @@ mod tests {
             d.len() == 2 && d.iter().all(|r| r.spans.is_empty()),
             "{d:?}"
         );
+    }
+
+    /// ★ T-587 창 스냅샷: 전체로는 소진되는 큰 문서도 보이는 범위(창)만 주면 돈다 — 장식 좌표는 문서 기준 · 창 밖은 읽히지 않는다.
+    #[test]
+    fn view_window_scans_only_the_visible_part() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../extensions/highlight-todo/highlight_todo.wasm");
+        if !path.is_file() {
+            return;
+        }
+        let ext = WasmExtension::load_file(&path).expect("load");
+        let line = "select col_a, col_b from some_table where x = 1; -- TODO big\n";
+        let per = line.chars().count();
+        let all: Vec<char> = line.repeat(6_000).chars().collect();
+        let (a, b) = (3_000 * per, 3_100 * per);
+        let win: Snapshot = (Arc::new(all[a..b].to_vec()), Vec::new());
+        ext.set_view(Some((a, b)));
+        ext.set_doc_window(Some((a, all.len())));
+        let ok = ext.dispatch_event(
+            "{\"kind\":\"view\",\"doc\":\"31\",\"from\":0,\"to\":0}",
+            Some(win),
+        );
+        ext.set_view(None);
+        assert!(ok, "{:?}", ext.notes.borrow().last());
+        assert!(ext.take_status().is_none(), "소진 안내 없음");
+        let decos = ext.take_decos();
+        let todo = decos.iter().find(|d| d.key == "todo").expect("todo 층");
+        assert_eq!(todo.spans.len(), 100, "창 안의 줄 수만큼");
+        assert!(todo.spans.iter().all(|&(s, e)| s >= a && e <= b));
+        assert!(ext.doc_window.get().is_none(), "호출 뒤 창 표시는 풀린다");
     }
 
     /// ★ T-587: 사건 처리기의 연료 소진 = 그 문서에서 한 번 안내 · 그 문서에는 사건을 더 보내지 않음 · 차단기에 세지 않음(다른

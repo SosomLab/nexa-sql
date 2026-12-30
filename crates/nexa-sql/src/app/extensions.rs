@@ -672,20 +672,33 @@ impl App {
         let deco_on = on_active
             && self.settings.flag("extensions.decorations")
             && !self.editors.is_view_tab_active();
-        self.extensions.set_doc_view(if deco_on && kind != "caret" {
+        let view = if deco_on && kind != "caret" {
             self.ext_view()
         } else {
             None
-        });
+        };
+        self.extensions.set_doc_view(view);
         let n = {
             let ed = self.editors.cur();
+            let len = ed.buf().len();
             let snap = || extensions::EditorOps::snapshot(ed);
-            let give = deco_on && kind != "caret" && ed.buf().len() <= (1 << 20);
+            // ★ 큰 문서(T-587 둘째 조각): `view` 를 구독한 확장에는 본문 전체가 아니라 **보이는 범위의 글만** 뜬다(창 스냅샷 ·
+            //   좌표는 문서 기준 그대로) — 스크롤마다 전체를 복사하지 않고, 100만 글자를 넘는 문서에서도 장식이 된다.
+            let win_snap = || -> extensions::DocSnap {
+                let (a, b) = view.unwrap_or((0, 0));
+                (
+                    std::sync::Arc::new(ed.buf().slice_string(a, b).chars().collect()),
+                    ed.regions(),
+                )
+            };
+            let give = deco_on && kind != "caret" && len <= (1 << 20);
+            let window = view.map(|(a, _)| (a, len, &win_snap as &dyn Fn() -> extensions::DocSnap));
             self.extensions.dispatch_event(
                 kind,
                 json,
                 &disabled,
                 if give { Some(&snap) } else { None },
+                window,
                 self.settings.int("extensions.event_fuel"),
             )
         };
