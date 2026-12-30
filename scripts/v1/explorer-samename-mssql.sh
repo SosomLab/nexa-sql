@@ -5,6 +5,7 @@
 #   r2 현재 DB(A)의 표를 고르고 `obj.rows` = 정상(3행 · blocked 0)
 #   s1 A 의 프로시저 소스 열기 → B 의 같은 이름 소스 열기 = 새 탭(탭 +2 · 본문이 서로 다름) → A 것을 다시 열기 = 탭 그대로(T-514 중복 탭 방지 회귀)
 #   ※ 라벨 경로의 `앞/` 은 데이터베이스 노드만 받는다 — 스키마 트리 모드에서는 라벨만 쓴다.
+#   s1 히스토리 = 두 DB 의 같은 이름이 폴더 둘(줄기 다름) · B 것 탭의 서버 변경 확인이 B 의 소스와 견줌
 #   s3 A 것 소스 열기 직후(응답 전) B 것 소스 열기 = 둘 다 열림(탭 +2)
 #   s2 스키마 트리 모드(객체 db = 빈 글): 같은 프로시저를 두 번 열기 = 탭 +1 뿐
 #   서버 · DB 이름은 PASS/FAIL 줄에 내지 않는다(익명화). 운영(PRD) 표식 프로필은 SKIP.
@@ -51,7 +52,7 @@ expect r2-rows-of-current-db "$V1_OUT/sn-r2-grid.txt" "a1"
 expect r2-rows-three "$V1_OUT/sn-r2-grid.txt" "a3"
 expect_not r2-not-the-other-db-rows "$V1_OUT/sn-r2-grid.txt" "b9"
 # s1 — 같은 이름의 프로시저: A 소스 → B 소스 = 새 탭 · A 다시 = 그대로
-v1_gui sn-s1 "$(PROCS "$A" 3000),$C:6000:explorer.expand:$B,$(PROCS "$B" 8500),$C:12000:tabs.dump:$W/sn-s1-t0.txt,$C:12200:explorer.select:$A/dbo.$R,$C:12400:explorer.selpath:$W/sn-s1-selA.txt,$C:12600:obj.source,$C:16000:tabs.dump:$W/sn-s1-t1.txt,$C:16200:editor.dump:$W/sn-s1-bodyA.txt,$C:16400:explorer.select:$B/dbo.$R,$C:16600:explorer.selpath:$W/sn-s1-selB.txt,$C:16800:obj.source,$C:20500:tabs.dump:$W/sn-s1-t2.txt,$C:20700:editor.dump:$W/sn-s1-bodyB.txt,$C:20900:explorer.select:$A/dbo.$R,$C:21100:obj.source,$C:24500:tabs.dump:$W/sn-s1-t3.txt,$C:24700:editor.dump:$W/sn-s1-bodyA2.txt,$C:24900:explorer.select:$B/dbo.$R,$C:25100:obj.source,$C:28500:tabs.dump:$W/sn-s1-t4.txt,$C:28700:log.dump:$W/sn-s1-log.txt,$(X 29000)" 60 "$P"
+v1_gui sn-s1 "$(PROCS "$A" 3000),$C:6000:explorer.expand:$B,$(PROCS "$B" 8500),$C:12000:tabs.dump:$W/sn-s1-t0.txt,$C:12200:explorer.select:$A/dbo.$R,$C:12400:explorer.selpath:$W/sn-s1-selA.txt,$C:12600:obj.source,$C:16000:tabs.dump:$W/sn-s1-t1.txt,$C:16200:editor.dump:$W/sn-s1-bodyA.txt,$C:16400:explorer.select:$B/dbo.$R,$C:16600:explorer.selpath:$W/sn-s1-selB.txt,$C:16800:obj.source,$C:20500:tabs.dump:$W/sn-s1-t2.txt,$C:20700:editor.dump:$W/sn-s1-bodyB.txt,$C:20900:explorer.select:$A/dbo.$R,$C:21100:obj.source,$C:24500:tabs.dump:$W/sn-s1-t3.txt,$C:24700:editor.dump:$W/sn-s1-bodyA2.txt,$C:24900:explorer.select:$B/dbo.$R,$C:25100:obj.source,$C:28500:tabs.dump:$W/sn-s1-t4.txt,$C:28700:log.dump:$W/sn-s1-log.txt,$C:28900:edit.history_check,$C:32000:status.dump:$W/sn-s1-hc.txt,$C:32200:editor.dump:$W/sn-s1-hcbody.txt,$(X 32500)" 65 "$P"
 expect_not s1-no-panic "$V1_OUT/sn-s1.stderr" "panicked"
 expect s1-procedure-of-a-selected "$V1_OUT/sn-s1-selA.txt" "$R"
 expect s1-procedure-of-b-selected "$V1_OUT/sn-s1-selB.txt" "$R"
@@ -64,6 +65,15 @@ expect_not s1-second-tab-is-not-body-of-a "$V1_OUT/sn-s1-bodyB.txt" "BODY_IN_A"
 expect_eq "s1-reopen-a-keeps-tab-count" "$(ntabs sn-s1-t3.txt)" "$((N0 + 2))"
 expect s1-reopen-a-shows-body-of-a "$V1_OUT/sn-s1-bodyA2.txt" "BODY_IN_A"
 expect_eq "s1-reopen-b-keeps-tab-count" "$(ntabs sn-s1-t4.txt)" "$((N0 + 2))"
+# 히스토리(T-600 · 12-31): 두 DB 의 같은 이름 = 폴더 둘 · 줄기가 다름(프로필 DB 것 = 종전 꼴 · 다른 DB 것 = `<프로필>_<DB>_<스키마>.<이름>_<종류>`) ·
+#   B 것 탭에서 서버 변경 확인 = B 의 소스와 견줌(세션의 현재 DB 는 A 그대로 — A 것과 견주면 본문이 달라 "changed" 가 된다).
+hdirs() { find "$V1_HOME/history" -type f -name '*.sql' 2>/dev/null | grep -F "$R" | sed 's#/[^/]*$##' | sort -u; }
+expect_eq "s1-history-two-folders-for-same-name" "$(hdirs | grep -c .)" "2"
+expect_eq "s1-history-other-db-stem-has-db(<프로필>_<DB>_<스키마>.<이름> 폴더 수)" "$(hdirs | grep -c -F "_${B}_dbo.$R")" "1"
+expect_eq "s1-history-profile-db-stem-unchanged(<프로필>_<스키마>.<이름> 폴더 수)" "$(hdirs | grep -c -F "/${P}_dbo.$R")" "1"
+expect "s1-history-check-on-b-tab-compares-with-b" "$V1_OUT/sn-s1-hc.txt" "server source unchanged since"
+expect "s1-history-check-tab-is-b" "$V1_OUT/sn-s1-hcbody.txt" "BODY_IN_B"
+echo "INFO $V1_NAME s1 히스토리 폴더 = $(hdirs | sed "s#$V1_HOME/history/##; s/$B/APPDB_B/g; s/$A/APPDB_A/g; s/$P/<profile>/g; s/$R/<R>/g" | tr '\n' ';' | cut -c1-260) · 확인 뒤 상태줄 = $(head -1 "$V1_OUT/sn-s1-hc.txt" 2>/dev/null | tr -d '\r' | sed "s/$B/APPDB_B/g; s/$A/APPDB_A/g; s/$R/<R>/g" | cut -c1-120)"
 # s3 — A 것 소스 열기 직후(응답 전 · 간격 0) B 의 같은 이름 소스 열기 = 둘 다 열림(진행 중 요청 중복 판정이 DB 까지 봄)
 v1_gui sn-s3 "$(PROCS "$A" 3000),$C:6000:explorer.expand:$B,$(PROCS "$B" 8500),$C:12000:tabs.dump:$W/sn-s3-t0.txt,$C:12200:explorer.select:$A/dbo.$R,$C:12200:obj.source,$C:12200:explorer.select:$B/dbo.$R,$C:12200:obj.source,$C:17000:tabs.dump:$W/sn-s3-t1.txt,$C:17200:editor.dump:$W/sn-s3-body1.txt,$C:17400:tab.prev,$C:17700:editor.dump:$W/sn-s3-body2.txt,$(X 18000)" 50 "$P"
 expect_not s3-no-panic "$V1_OUT/sn-s3.stderr" "panicked"
