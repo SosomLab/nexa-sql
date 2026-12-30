@@ -1264,7 +1264,7 @@ mod tests {
     #[test]
     fn empty_probe_is_only_a_select_that_can_return_no_rows() {
         let p = is_empty_probe;
-        assert!(p("SELECT * FROM BISCM.M4S_I301090 WHERE 1=0"));
+        assert!(p("SELECT * FROM APPDB_SB.APPDB_T1 WHERE 1=0"));
         assert!(p("select a, b from t where 1 = 0;"));
         assert!(p("SELECT * FROM t x JOIN u y ON y.id = x.id WHERE 1=2"));
         // 행이 돌아올 수 있는 모양은 아니다.

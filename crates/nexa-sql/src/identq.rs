@@ -140,16 +140,16 @@ mod tests {
     #[test]
     fn select_template_follows_quote_policy() {
         assert_eq!(
-            select_template(Dialect::Oracle, "APPDB", "APS_SCHE_IN_BOD_PATTERN", false),
-            "SELECT * FROM APPDB.APS_SCHE_IN_BOD_PATTERN WHERE ROWNUM <= 200;"
+            select_template(Dialect::Oracle, "APPDB", "APPDB_T1", false),
+            "SELECT * FROM APPDB.APPDB_T1 WHERE ROWNUM <= 200;"
         );
         assert_eq!(
-            select_template(Dialect::Oracle, "APPDB", "APS_SCHE_IN_BOD_PATTERN", true),
-            "SELECT * FROM \"APPDB\".\"APS_SCHE_IN_BOD_PATTERN\" WHERE ROWNUM <= 200;"
+            select_template(Dialect::Oracle, "APPDB", "APPDB_T1", true),
+            "SELECT * FROM \"APPDB\".\"APPDB_T1\" WHERE ROWNUM <= 200;"
         );
         assert_eq!(
-            select_template(Dialect::Mssql, "dbo", "LOT_BRAND", false),
-            "SELECT TOP 200 * FROM dbo.LOT_BRAND;"
+            select_template(Dialect::Mssql, "dbo", "APPDB_T2", false),
+            "SELECT TOP 200 * FROM dbo.APPDB_T2;"
         );
         assert_eq!(
             select_template(Dialect::Mssql, "dbo", "Order", false),
