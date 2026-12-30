@@ -230,7 +230,18 @@ impl ApplicationHandler<Wake> for App {
                 }
                 match id.strip_prefix("@connected:") {
                     Some(later) => self.startup_after_connect.push(later.to_string()),
-                    None => self.startup_cmd(id),
+                    None => {
+                        // ★ T-596(12-30): Git Bash(MSYS)는 `a:b:c` 꼴 환경 변수 값을 경로 목록으로 보고 `:` → `;` · `/` → `\` 로
+                        //   바꿔 넘길 수 있다 → 접두가 안 맞아 전부 "모르는 명령"으로 조용히 지나갔다. 그 꼴이면 한 줄 알린다
+                        //   (부르는 쪽 해법 = `MSYS2_ENV_CONV_EXCL=NSQL_STARTUP_CMD`).
+                        if id.starts_with('@') {
+                            eprintln!(
+                                "[startup] unknown prefix in NSQL_STARTUP_CMD item '{}' - if launched from Git Bash, set MSYS2_ENV_CONV_EXCL=NSQL_STARTUP_CMD",
+                                id.chars().take(24).collect::<String>()
+                            );
+                        }
+                        self.startup_cmd(id)
+                    }
                 }
             }
         }

@@ -597,6 +597,10 @@ pub(crate) struct Grid {
     /// 재질의(추가 페이지 · 건수 · 값 목록 · 내보내기)가 이 값으로 돈다(지금 변수 표보다 우선) · 우클릭 "실행 변수…"로 읽기 전용
     /// 조회 · 새 결과가 오면 통째로 바뀐다(`set_run_pin` · 변수 없는 실행 = `None`). 공유(`Arc`)라 복사 0.
     run_pin: Option<std::sync::Arc<nsql_run::RequeryPin>>,
+    /// ★ 이 결과를 만든 세션의 **그때 현재 DB**(SQL Server · 12-30 · D-613 ①) — 결과가 온 뒤 `USE` 로 세션이 다른 DB 로 가면
+    /// 2부 이름(`dbo.T`)으로 만든 UPDATE/DELETE 가 그 DB 의 같은 이름 표로 간다 → 적용 직전에 세션의 DB 와 견줘 다르면 막는다.
+    /// `None` = 모름 · DB 층이 없는 방언(판정하지 않는다). 방언 · 운영 여부처럼 결과의 속성(DR-33).
+    result_db: Option<String>,
     /// ★ 지금 선택이 **행 단위로 고른 것**인가(행번호 클릭 · 끌기 · Shift+Space · 행 복사 · 전체 선택) — 그때만 "행 전체 = 행 포커스
     /// 배경만"(09-22) 규칙을 쓴다. 셀을 끌어 첫 열~끝 열에 닿은 범위는 셀 선택이므로 진한 채움을 그대로 둔다
     /// (사용자 12-25 "드래그로 선택한 행/열이 취소되는 것 같다 · 배경이 선택 상태가 아닌 것 같음").
@@ -845,6 +849,7 @@ impl Default for Grid {
             drag_sel: None,
             sel_rows: false,
             run_pin: None,
+            result_db: None,
             menu: CtxMenu::new(),
             menu_area: Rect::default(),
             pending_copy: None,
@@ -5263,6 +5268,15 @@ impl Grid {
     /// 호스트: 이 결과의 실행 요청을 바꾼다(새 결과가 올 때마다 · 없으면 `None`).
     pub(crate) fn set_run_pin(&mut self, pin: Option<std::sync::Arc<nsql_run::RequeryPin>>) {
         self.run_pin = pin;
+    }
+
+    /// 호스트: 이 결과를 만든 세션의 그때 현재 DB(새 결과가 올 때마다 · 모르면 `None`).
+    pub(crate) fn set_result_db(&mut self, db: Option<String>) {
+        self.result_db = db;
+    }
+
+    pub(crate) fn result_db(&self) -> Option<&str> {
+        self.result_db.as_deref()
     }
 
     /// 이 결과의 실행 요청(재질의 명령에 실어 보낸다).

@@ -305,6 +305,16 @@ impl App {
         );
     }
 
+    /// ★ 이 그리드의 결과가 세션의 지금 DB 가 아닌 DB 에서 만들어졌는가(`sessions::grid_other_db` · SQL Server).
+    fn grid_other_db(&self, table: &str) -> bool {
+        let sess_db = self
+            .sess
+            .current_db
+            .as_deref()
+            .or(self.sess.default_unit.as_deref());
+        sessions::grid_other_db(self.sess.dialect, table, self.grid.result_db(), sess_db)
+    }
+
     /// 변경 적용 → 워커 `Cmd::Apply`(gate · 한 트랜잭션 · 결과는 `ConnOutcome::Applied`).
     fn grid_edit_apply(
         &mut self,
@@ -315,6 +325,15 @@ impl App {
         refetch: Vec<nsql_core::ExecRequest>,
         refetch_batches: Vec<(nsql_core::ExecRequest, usize)>,
     ) {
+        // ★ 데이터 보호(61 §1-7 · D-613 ①): 결과를 만든 DB 와 세션의 지금 DB 가 다르면 **아무것도 보내지 않는다** —
+        //   2부 이름으로 만든 UPDATE/DELETE 가 지금 DB 의 같은 이름 표에 닿는다. 변경 집합은 그대로 둔다(되돌아가서 다시 적용).
+        if self.grid_other_db(table) {
+            let db = self.grid.result_db().unwrap_or_default().to_string();
+            self.other_db_blocked("grid-apply", table, &db, None);
+            let msg = self.sess.status.clone();
+            self.grid.apply_done(0, Some((0, msg)));
+            return;
+        }
         let Some(pass) = self.gate_pass() else {
             self.grid
                 .apply_done(0, Some((0, t(Msg::StRunning).to_string())));

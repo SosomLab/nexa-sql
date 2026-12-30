@@ -1421,6 +1421,35 @@ pub(crate) fn other_db(dialect: Dialect, obj_db: &str, sess_db: Option<&str>) ->
         && !sess_db.is_some_and(|d| d.eq_ignore_ascii_case(obj_db))
 }
 
+/// 표 표기의 이름 부분 수(순수) — `[a.b].[c]` · `"a.b".c` 처럼 인용 안의 점은 세지 않는다. `DB.dbo.T` = 3.
+pub(crate) fn name_parts(table: &str) -> usize {
+    let (mut n, mut close) = (1, None::<char>);
+    for ch in table.chars() {
+        match close {
+            Some(c) if ch == c => close = None,
+            Some(_) => {}
+            None => match ch {
+                '[' => close = Some(']'),
+                '"' | '`' => close = Some(ch),
+                '.' => n += 1,
+                _ => {}
+            },
+        }
+    }
+    n
+}
+
+/// ★ 그리드 편집 적용 · 키 읽기를 막을 것인가(순수 · SQL Server · 12-30): 결과를 만든 DB 를 알고 · 표 표기에 DB 가 없고(2부 이하) ·
+/// 세션의 지금 DB 가 그것과 다를 때(모르면 막는다 = [`other_db`]). 3부 이름은 문장이 DB 를 스스로 적으므로 막지 않는다.
+pub(crate) fn grid_other_db(
+    dialect: Dialect,
+    table: &str,
+    result_db: Option<&str>,
+    sess_db: Option<&str>,
+) -> bool {
+    name_parts(table) < 3 && result_db.is_some_and(|db| other_db(dialect, db, sess_db))
+}
+
 /// ★ 탭 전환 때 세션에 맞출 작업 단위(10-01 ⑯ · 순수): 탭이 기억한 값 → 없으면 연결 기본값 → 지금 값과 같으면 `None`(할 일 없음).
 pub(crate) fn unit_to_apply(
     tab_unit: Option<&str>,
@@ -1779,6 +1808,38 @@ mod tests {
     }
 
     /// ★ 탭 전환 판정 MC/DC(10-01 ⑯): 탭 값 > 기본값 · 같으면 없음 · 둘 다 없으면 없음.
+    /// 그리드 편집의 DB 판정 MC/DC(12-30): 방언 · 결과 DB 를 앎 · 이름 부분 수 · 세션 DB 일치 — 하나씩만 바꿔 결과가 뒤집힌다.
+    #[test]
+    fn grid_other_db_blocks_two_part_names_after_a_db_switch() {
+        let f = grid_other_db;
+        let ms = Dialect::Mssql;
+        assert!(
+            f(ms, "dbo.T", Some("APPDB_A"), Some("APPDB_B")),
+            "기준 = 막음"
+        );
+        assert!(
+            !f(Dialect::Mysql, "dbo.T", Some("APPDB_A"), Some("APPDB_B")),
+            "방언"
+        );
+        assert!(!f(ms, "dbo.T", None, Some("APPDB_B")), "결과 DB 모름");
+        assert!(
+            !f(ms, "APPDB_A.dbo.T", Some("APPDB_A"), Some("APPDB_B")),
+            "3부 이름"
+        );
+        assert!(
+            !f(ms, "dbo.T", Some("APPDB_A"), Some("appdb_a")),
+            "같은 DB(대소문자 무시)"
+        );
+        assert!(f(ms, "T", Some("APPDB_A"), None), "세션 DB 모름 = 막음");
+        assert!(
+            f(ms, "[dbo].[a.b]", Some("APPDB_A"), Some("APPDB_B")),
+            "인용 안의 점은 부분이 아님"
+        );
+        assert_eq!(name_parts("[x.y].[dbo].[T]"), 3);
+        assert_eq!(name_parts("\"a.b\".c"), 2);
+        assert_eq!(name_parts("T"), 1);
+    }
+
     #[test]
     fn other_db_blocks_only_a_known_mismatch_on_sql_server() {
         use Dialect::*;

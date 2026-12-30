@@ -206,9 +206,19 @@ impl App {
             .as_ref()
             .filter(|(i, _)| *i == index)
             .map(|(_, p)| p.clone());
+        // ★ 결과가 만들어진 DB(SQL Server · 12-30): 러너는 `USE` 가 성공한 뒤 `DbChanged` 를 먼저 보내므로 지금 값이 실행 때 값이다.
+        let result_db = (dial == Dialect::Mssql)
+            .then(|| {
+                self.sess
+                    .current_db
+                    .clone()
+                    .or_else(|| self.sess.default_unit.clone())
+            })
+            .flatten();
         if let Some(g) = self.grid_for(k) {
             g.set_result(rs);
             g.set_run_pin(run_pin);
+            g.set_result_db(result_db);
             // ★ T-566: 바인드 없는 PostgreSQL 조회 = 값이 글로 온 결과(드라이버가 열 타입 이름을 채워도 값은 글이다) — 편집 뒤 재조회가
             //   같은 글로 받게 그리드에 알린다(종전 신호 = "타입 이름이 전부 빈 글"은 타입 이름이 채워지면 쓸 수 없다).
             g.set_text_values(text_values);
@@ -825,6 +835,15 @@ impl App {
 
     /// `drain_events`의 `RunEvent::DbChanged` 가지(T-583 분해 · 동작 불변 · 12-27).
     pub(super) fn on_ev_db_changed(&mut self, db: String) {
+        // ★ 편집 키 캐시는 표 이름만으로 찾는다 — DB 가 실제로 바뀌면 비운다(옛 DB 의 `dbo.T` 키가 새 DB 의 `dbo.T` 에 쓰이지 않게 · 12-30).
+        if !self
+            .sess
+            .current_db
+            .as_deref()
+            .is_some_and(|d| d.eq_ignore_ascii_case(&db))
+        {
+            self.sess.key_cache.clear();
+        }
         self.sess.current_db = Some(db.clone());
         // ★ 탭이 기억(⑯): 이 탭에서 바꾼 값 = 돌아올 때 다시 맞춘다.
         self.tab_unit
