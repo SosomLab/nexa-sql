@@ -67,10 +67,24 @@ impl App {
     }
 
     /// 오브젝트 탭의 히스토리 항목 줄기(`<프로필>_<스키마>.<객체>_<종류>` · backups와 같은 규칙 · 프로필 = 탭이 묶인 세션의 것).
+    /// ★ T-600: SQL Server 에서 객체의 DB 가 접속 프로필의 DB 와 다르면 줄기의 스키마 자리에 `<DB>.<스키마>` — 두 DB 의 같은
+    ///   이름 객체가 한 히스토리 폴더를 쓰지 않게(프로필에 DB 가 없으면 견줄 기준이 없어 종전 줄기 그대로 = 기존 폴더 유지).
     fn history_object_stem(&self, o: &explorer::ObjectOrigin) -> String {
+        let other_db = self.sess.dialect == nsql_core::Dialect::Mssql
+            && !o.db.is_empty()
+            && self
+                .sess
+                .spec
+                .as_ref()
+                .and_then(|s| s.database.as_deref())
+                .is_some_and(|d| !d.eq_ignore_ascii_case(&o.db));
         let info = nsql_catalog::ObjectInfo {
             db: String::new(),
-            schema: o.schema.clone(),
+            schema: if other_db {
+                format!("{}.{}", o.db, o.schema)
+            } else {
+                o.schema.clone()
+            },
             name: o.name.clone(),
             kind: o.kind,
             status: String::new(),
@@ -94,7 +108,8 @@ impl App {
             return false;
         };
         let info = nsql_catalog::ObjectInfo {
-            db: String::new(),
+            // 객체의 DB 를 그대로(T-600) — 빈 글로 보내면 세션이 `USE` 로 옮겨 간 뒤에는 다른 DB 의 같은 이름 소스를 받아 온다.
+            db: o.db.clone(),
             schema: o.schema.clone(),
             name: o.name.clone(),
             kind: if o.kind == nsql_catalog::ObjectKind::PackageBody {
