@@ -7,6 +7,8 @@
 #   c 탭마다 DB 를 기억: A 에서 구조 편집 탭 + 변경 → 다른 탭에서 USE B → 되돌아와 적용 = A 의 표에 적용(탭을 연 DB) · B 불변 · 막힘 0 · use-b 탭은 여전히 B
 #   e USE B 뒤 B 의 표(이제 현재 DB) 구조 편집 = 정상 · 그 상태의 A 의 표 = 삭제 · 구조 편집 막힘
 #   f 삭제 창을 연 뒤 다른 탭에서 USE B → 확정 = 엉뚱한 DB 의 표가 지워지지 않는다(INFO 로 단계 표시)
+#   g 다른 DB 의 Tables ▸ 새 테이블 · Sequences ▸ 새 시퀀스 · 표 ▸ Import = 막힘(탭 · 창 안 열림 · `[otherdb] blocked new-table|new-sequence|import`)
+#   h 현재 DB 쪽은 새 테이블 탭 · 새 시퀀스 탭 · Import 파일 창이 열림(막힘 0)   i 현재 DB 표로 CSV 2행 Import 가 실제로 됨(B 는 그대로)
 #   d 정상 길 2(USE A 를 한 번 한 뒤): A 의 표를 탐색기에서 삭제 = 전송됨 · A 에서 사라짐 · B 는 그대로 · 로그에 blocked 0줄
 #   서버 · DB 이름은 PASS/FAIL 줄에 내지 않는다(익명화). 운영(PRD) 표식 프로필은 SKIP.
 . "$(dirname "$0")/../lib/v1.sh"
@@ -82,6 +84,34 @@ echo "INFO $V1_NAME f drop.dump :: use 뒤 = $(head -1 "$V1_OUT/od-f-1.txt" 2>/d
 expect "f-confirm-after-use-is-blocked" "$V1_OUT/od-f-2.txt" "phase=Blocked("
 expect_eq "f-drop-execute-blocked-logged" "$(blocked od-f-log.txt drop-execute)" "1"
 expect_eq "f-nothing-dropped-anywhere(표 A/B)" "$(tabs)" "1/1"
+# g — 다른 DB(B)의 폴더 · 표: 새 테이블 · 새 시퀀스 · Import 가 막힘(사용자 12-30 · D-613 ① 확장) — 탭 · 창이 하나도 안 열리고 로그 세 줄
+wins() { tr -d '\r' < "$V1_OUT/$1" 2>/dev/null | sed -n 's/^wins=//p'; }
+ntab() { grep -c '|' "$V1_OUT/$1" 2>/dev/null; }
+v1_gui od-g "@after:9000:status.dump:$W/od-g-s0.txt,$C:3000:explorer.expand:$B,$C:5500:explorer.expand:$B/Tables,$C:8000:explorer.expand:$B/Programmability,$C:9500:tabs.dump:$W/od-g-t0.txt,$C:9600:windows.dump:$W/od-g-w0.txt,$C:9800:explorer.select:$B/Tables,$C:10000:explorer.selpath:$W/od-g-sel1.txt,$C:10200:explorer.pick:tblnew,$C:12000:tabs.dump:$W/od-g-t1.txt,$C:12200:explorer.select:$B/Programmability/Sequences,$C:12300:explorer.select:$B/Sequences,$C:12500:explorer.selpath:$W/od-g-sel2.txt,$C:12700:explorer.pick:seqnew,$C:14200:tabs.dump:$W/od-g-ts.txt,$C:14500:explorer.select:$B/dbo.$T,$C:14700:explorer.selpath:$W/od-g-sel3.txt,$C:14900:explorer.pick:import,$C:16400:import.dump:$W/od-g-imp.txt,$C:16500:windows.dump:$W/od-g-w2.txt,$C:16600:tabs.dump:$W/od-g-t2.txt,$C:16800:log.dump:$W/od-g-log.txt,$(X 17200)" 50 "$P"
+expect_not g-no-panic "$V1_OUT/od-g.stderr" "panicked"
+expect_eq "g-selected-other-db-folders-and-table" "$(head -1 "$V1_OUT/od-g-sel1.txt" 2>/dev/null | tr -d '\r' | grep -c "/ $B / Tables")/$(head -1 "$V1_OUT/od-g-sel2.txt" 2>/dev/null | tr -d '\r' | grep -c "/ $B / .*Sequences")/$(head -1 "$V1_OUT/od-g-sel3.txt" 2>/dev/null | tr -d '\r' | grep -c "/ $B / Tables.* / dbo.$T\$")" "1/1/1"
+expect_eq "g-new-table-blocked-logged" "$(blocked od-g-log.txt new-table)" "1"
+expect_eq "g-new-table-tab-not-opened" "$(ntab od-g-t1.txt)" "$(ntab od-g-t0.txt)"
+expect_eq "g-new-sequence-blocked-logged" "$(blocked od-g-log.txt new-sequence)" "1"
+expect_eq "g-new-sequence-tab-not-opened" "$(ntab od-g-ts.txt)" "$(ntab od-g-t0.txt)"
+expect_eq "g-import-blocked-logged" "$(blocked od-g-log.txt import)" "1"
+expect "g-import-window-not-opened" "$V1_OUT/od-g-imp.txt" "closed"
+expect_eq "g-no-file-or-import-window-and-no-new-tab" "$(wins od-g-w2.txt)/$(ntab od-g-t2.txt)" "$(wins od-g-w0.txt)/$(ntab od-g-t0.txt)"
+# h — 현재 DB(A) 쪽은 과차단 없음: 새 테이블 탭이 열림 · 새 시퀀스 탭이 열림 · Import = 파일 창이 열림 · 막힘 0줄
+v1_gui od-h "@after:9000:status.dump:$W/od-h-s0.txt,$C:3000:explorer.expand:$A/Tables,$C:5500:explorer.expand:$A/Programmability,$C:7000:tabs.dump:$W/od-h-t0.txt,$C:7100:windows.dump:$W/od-h-w0.txt,$C:7300:explorer.select:$A/Tables,$C:7500:explorer.pick:tblnew,$C:10500:tabs.dump:$W/od-h-t1.txt,$C:10700:explorer.select:$A/Programmability/Sequences,$C:10800:explorer.select:$A/Sequences,$C:11000:explorer.selpath:$W/od-h-sel2.txt,$C:11200:explorer.pick:seqnew,$C:12700:tabs.dump:$W/od-h-ts.txt,$C:13400:explorer.select:$A/dbo.$T,$C:13600:explorer.pick:import,$C:15100:windows.dump:$W/od-h-w2.txt,$C:15300:log.dump:$W/od-h-log.txt,$(X 15700)" 50 "$P"
+expect_not h-no-panic "$V1_OUT/od-h.stderr" "panicked"
+expect_eq "h-new-table-tab-opens-in-own-db" "$(( $(ntab od-h-t1.txt) - $(ntab od-h-t0.txt) ))" "1"
+expect_eq "h-new-sequence-tab-opens-in-own-db" "$(( $(ntab od-h-ts.txt) - $(ntab od-h-t1.txt) ))" "1"
+expect_eq "h-import-opens-file-window-in-own-db" "$(( $(wins od-h-w2.txt) - $(wins od-h-w0.txt) ))" "1"
+expect_eq "h-not-over-blocked" "$(blocked od-h-log.txt)" "0"
+echo "INFO $V1_NAME h 탭 = $(tr -d '\r' < "$V1_OUT/od-h-ts.txt" 2>/dev/null | cut -d'|' -f1,2 | sed "s/$T/<T>/g" | tr '\n' ';' | cut -c1-120) · 창(Import 뒤) = $(tr -d '\r' < "$V1_OUT/od-h-w2.txt" 2>/dev/null | tail -n +2 | cut -f1 | sed "s/$A/APPDB_A/g; s/$P/<profile>/g" | tr '\n' ';' | cut -c1-160)"
+# i — 현재 DB 의 표로 Import 가 실제로 된다(시험 명령 `import.open:` = 서버 판정 없는 길 · 작은 CSV 2행) · B 의 같은 이름 표는 그대로
+printf 'id,name\n1,x\n2,y\n' > "$V1_OUT/od-i.csv"
+rows() { q "SELECT CAST((SELECT COUNT(*) FROM [$A].dbo.$T) AS VARCHAR(5)) + '/' + CAST((SELECT COUNT(*) FROM [$B].dbo.$T) AS VARCHAR(5)) AS nm;"; }
+v1_gui od-i "@after:9000:status.dump:$W/od-i-s0.txt,$C:3000:import.open:dbo.$T;$W/od-i.csv,$C:6000:import.dump:$W/od-i-0.txt,$C:6200:import.start,$C:12000:import.dump:$W/od-i-1.txt,$C:12200:log.dump:$W/od-i-log.txt,$(X 12600)" 45 "$P"
+expect_not i-no-panic "$V1_OUT/od-i.stderr" "panicked"
+expect_eq "i-import-into-own-db-table(행 A/B)" "$(rows)" "2/0"
+expect_eq "i-not-blocked" "$(blocked od-i-log.txt)" "0"
 # d — USE A 를 한 번 한 뒤 A 의 표를 탐색기에서 삭제 = 정상
 v1_gui od-d "$C:2500:open:$W/od-use-a.sql,$C:3000:run.all,$C:5500:explorer.expand:$A/Tables,$C:9000:explorer.select:$A/dbo.$T,$C:9500:explorer.pick:drop,$C:11000:drop.confirm,$C:15500:drop.dump:$W/od-d-drop.txt,$C:15700:log.dump:$W/od-d-log.txt,$(X 16000)" 45 "$P"
 expect_not d-no-panic "$V1_OUT/od-d.stderr" "panicked"
