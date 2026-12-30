@@ -2757,6 +2757,22 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
             FilterEvent::LeaveDown => {
                 // 이력 끝에서 ↓/Tab = 트리로(첫 일치가 있으면 그 행).
                 self.filter.set_focused(false);
+                // ★ T-209: 보이는 칸이 접혀 있으면(행이 안 보인다) 가장 가까운 펼쳐진 칸으로 먼저 옮긴다(아래 먼저 · 없으면 위 ·
+                //   `key_crosses_pane` 과 같은 규칙) — 종전엔 접힌 서버의 헤더 줄이 골라지고 다음 ↓ 가 엉뚱한 서버로 갔다.
+                //   목적지는 옮기기 **전에** 정한다(접힘 판정이 `shown` 에 기댄다) · 전부 접혔으면 종전대로.
+                if self.pane_folded(self.shown) {
+                    let all = self.laid();
+                    let me = all.iter().position(|&i| i == self.shown).unwrap_or(0);
+                    let open = |i: &usize| !self.pane_folded(*i);
+                    let dest = all[me..]
+                        .iter()
+                        .copied()
+                        .find(open)
+                        .or_else(|| all[..me].iter().rev().copied().find(open));
+                    if let Some(d) = dest {
+                        self.switch_pane(d);
+                    }
+                }
                 let i = self.shown;
                 let f = self.focused;
                 self.panes[i].ex.set_focused(f);
