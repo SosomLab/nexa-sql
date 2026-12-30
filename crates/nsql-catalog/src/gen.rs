@@ -1192,7 +1192,25 @@ fn object_ddl(s: &mut dyn Session, d: Dialect, o: &ObjectInfo) -> Result<String,
                     rs.rows.first().map(|r| col(r, 0)).unwrap_or_default()
                 ))
             }
-            _ => source(s, &o.schema, o.kind, &o.name),
+            _ => {
+                let body = source(s, &o.schema, o.kind, &o.name)?;
+                // ★ 보수적 생성(100 §5 · 12-31): 모듈에 박힌 `ANSI_NULLS` · `QUOTED_IDENTIFIER` 가 OFF 면 SET 줄로 두른다
+                //   (생성 DDL · 삭제 전 백업 · 비교 — 편집기의 "소스 열기"는 본문만 그대로). 읽지 못하면 본문 그대로.
+                let flags = query(
+                    s,
+                    &format!(
+                        "SELECT CASE WHEN m.uses_ansi_nulls = 0 THEN 'N' ELSE 'Y' END, CASE WHEN m.uses_quoted_identifier = 0 THEN 'N' ELSE 'Y' END FROM sys.sql_modules m WHERE m.object_id = OBJECT_ID({})",
+                        lit(&qfull(d, o))
+                    ),
+                )
+                .ok();
+                Ok(match flags.as_ref().and_then(|r| r.rows.first()) {
+                    Some(row) => {
+                        crate::mssql_wrap_set_options(&body, col(row, 0) != "N", col(row, 1) != "N")
+                    }
+                    None => body,
+                })
+            }
         },
         Dialect::Sqlite => {
             let sql = format!(
@@ -2529,6 +2547,25 @@ fn sub_ddl(
 
 #[cfg(test)]
 mod tests {
+    /// 12-31 실서버 왕복: OFF 로 만든 모듈만 SET 줄로 두르고 세션을 되돌린다 · 둘 다 ON 이면 본문 그대로.
+    #[test]
+    fn mssql_set_options_wrap_only_the_off_ones() {
+        let w = crate::mssql_wrap_set_options;
+        let body = "CREATE OR ALTER PROC [dbo].[p] AS SELECT 1\nGO\n";
+        assert_eq!(w(body, true, true), body);
+        assert_eq!(
+            w(body, true, false),
+            format!("SET QUOTED_IDENTIFIER OFF\nGO\n{body}SET QUOTED_IDENTIFIER ON\nGO\n")
+        );
+        assert_eq!(
+            w(body, false, false),
+            format!(
+                "SET ANSI_NULLS OFF\nGO\nSET QUOTED_IDENTIFIER OFF\nGO\n{body}SET ANSI_NULLS ON\nGO\nSET QUOTED_IDENTIFIER ON\nGO\n"
+            )
+        );
+        assert!(w("X", false, true).starts_with("SET ANSI_NULLS OFF\nGO\nX\nSET ANSI_NULLS ON"));
+    }
+
     /// 12-30 실서버 왕복: 소수 초 자릿수는 7 이 아닐 때만 적는다 · 다른 형과 읽지 못한 값은 그대로.
     #[test]
     fn mssql_frac_type_keeps_fractional_seconds_precision() {

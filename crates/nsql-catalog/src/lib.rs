@@ -1374,17 +1374,28 @@ pub const DICT_PACKAGE_MAX: usize = 5000;
 fn oracle_dictionary(
     q: &mut dyn FnMut(&str) -> Result<Vec<String>, DbError>,
 ) -> Result<Vec<ObjectInfo>, DbError> {
-    let mk = |kind: ObjectKind| {
-        move |name: String| ObjectInfo {
-            db: String::new(),
-            schema: DICT_SCHEMA.into(),
-            name,
-            kind,
-            status: String::new(),
-            modified: String::new(),
-            extra: String::new(),
-        }
-    };
+    let mut out = oracle_dict_views(q)?;
+    out.extend(oracle_dict_packages(q));
+    Ok(out)
+}
+
+fn dict_obj(kind: ObjectKind) -> impl Fn(String) -> ObjectInfo {
+    move |name: String| ObjectInfo {
+        db: String::new(),
+        schema: DICT_SCHEMA.into(),
+        name,
+        kind,
+        status: String::new(),
+        modified: String::new(),
+        extra: String::new(),
+    }
+}
+
+/// 사전 버킷의 **뷰 쪽**(①~③ · T-595 요청 나누기 12-31): 계정에 따라 패키지 질의가 수십 초라(19c 실측 46 s) 따로 청한다.
+fn oracle_dict_views(
+    q: &mut dyn FnMut(&str) -> Result<Vec<String>, DbError>,
+) -> Result<Vec<ObjectInfo>, DbError> {
+    let mk = dict_obj;
     // ★ 09-24 실측(APPDB 19c): `ALL_VIEWS` + LIKE 4개 = **121 s**(앱 로그 `[meta] dictionary`) ↔ `ALL_OBJECTS`(owner SYS · VIEW · LIKE)
     //   3,078행 ≈ 0.1 s · `V$FIXED_TABLE` 1,518행 ≈ 0.1 s → 그것으로. 둘 다 접근 가능한 것만 보인다(권한 반영 유지).
     //   `ALL_SYNONYMS`는 수 초라 쓰지 않는다(09-23 — 메타 워커 큐를 막아 컬럼 로딩이 늦어졌다).
@@ -1406,16 +1417,66 @@ fn oracle_dictionary(
     }
     // `DUAL`(SYS 테이블 · 위 LIKE에 안 걸림) — 사전 버킷이 읽히면 정적 표가 숨으므로 여기 넣는다(09-24 4-DBMS 검토).
     out.push(mk(ObjectKind::View)("DUAL".to_string()));
-    if let Ok(names) = q(ORACLE_DICT_PACKAGES_SQL) {
-        out.extend(
+    Ok(out)
+}
+
+/// 사전 버킷의 **패키지 쪽**(④) — 실패(권한 없음 등)는 조용히 0개.
+fn oracle_dict_packages(
+    q: &mut dyn FnMut(&str) -> Result<Vec<String>, DbError>,
+) -> Vec<ObjectInfo> {
+    q(ORACLE_DICT_PACKAGES_SQL)
+        .map(|names| {
             names
                 .into_iter()
                 .filter(|n| !n.is_empty())
                 .take(DICT_PACKAGE_MAX)
-                .map(mk(ObjectKind::Package)),
-        );
+                .map(dict_obj(ObjectKind::Package))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 사전 요청의 조각(T-595 · 12-31): 뷰와 패키지를 따로 청해, 느린 쪽이 다른 쪽과 그 사이의 다른 메타 요청을 막지 않게 한다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DictPart {
+    /// 사전 뷰(완성 후보의 원천) — 모든 방언.
+    Views,
+    /// SYS 패키지 이름(Ctrl 링크 판정) — Oracle 만 · 그 밖은 빈 목록.
+    Packages,
+}
+
+/// [`dictionary`] 를 조각으로(Oracle 만 실제로 갈린다 · 그 밖의 방언은 뷰 = 전부 · 패키지 = 빈 목록).
+pub fn dictionary_part(s: &mut dyn Session, part: DictPart) -> Result<Vec<ObjectInfo>, DbError> {
+    match (s.dialect(), part) {
+        (Dialect::Oracle, DictPart::Views) => oracle_dict_views(&mut oracle_timed(s)),
+        (Dialect::Oracle, DictPart::Packages) => Ok(oracle_dict_packages(&mut oracle_timed(s))),
+        (_, DictPart::Views) => dictionary(s),
+        (_, DictPart::Packages) => Ok(Vec::new()),
     }
-    Ok(out)
+}
+
+/// Oracle 사전 질의 실행기 — 질의마다 걸린 시간을 남긴다(300 ms 이상만 · T-594 — 어느 질의가 느린지 보려고).
+fn oracle_timed(s: &mut dyn Session) -> impl FnMut(&str) -> Result<Vec<String>, DbError> + '_ {
+    move |sql| {
+        let t0 = std::time::Instant::now();
+        let r = query(s, sql);
+        let ms = t0.elapsed().as_millis();
+        if ms >= 300 {
+            let what = if sql.contains("v$fixed_table") {
+                "v$fixed_table"
+            } else if sql.contains("'PACKAGE'") {
+                "sys packages"
+            } else {
+                "sys views"
+            };
+            let rows = r.as_ref().map_or(0, |x| x.rows.len());
+            eprintln!(
+                "[meta] dictionary query ({what}) took {ms} ms · rows {rows} · ok {}",
+                r.is_ok()
+            );
+        }
+        Ok(r?.rows.iter().map(|r| col(r, 0)).collect::<Vec<String>>())
+    }
 }
 
 /// SYS 패키지 이름(접근 가능한 것만 = `ALL_OBJECTS` · 상한은 서버에서도 건다).
@@ -1447,29 +1508,7 @@ pub fn dictionary(s: &mut dyn Session) -> Result<Vec<ObjectInfo>, DbError> {
     // Oracle은 질의 둘로(09-23 실측: `ALL_SYNONYMS`가 수 초 — 메타 워커 큐를 막아 컬럼 로딩이 늦어졌다): ① `ALL_VIEWS`(접근 가능한
     //   사전 뷰만) ② `V$FIXED_TABLE`(V$/GV$ 이름 · SELECT ANY DICTIONARY·SELECT_CATALOG_ROLE이 없으면 실패 = 그 계정은 V$도 못 읽는다 → 건너뜀).
     if s.dialect() == Dialect::Oracle {
-        // 질의마다 걸린 시간을 남긴다(300 ms 이상만 · T-594 — 사전 한 요청이 수십 초일 때 셋 가운데 어느 질의인지 보려고).
-        let mut nth = 0;
-        return oracle_dictionary(&mut |sql| {
-            nth += 1;
-            let t0 = std::time::Instant::now();
-            let r = query(s, sql);
-            let ms = t0.elapsed().as_millis();
-            if ms >= 300 {
-                let what = if sql.contains("v$fixed_table") {
-                    "v$fixed_table"
-                } else if sql.contains("'PACKAGE'") {
-                    "sys packages"
-                } else {
-                    "sys views"
-                };
-                let rows = r.as_ref().map_or(0, |x| x.rows.len());
-                eprintln!(
-                    "[meta] dictionary query {nth} ({what}) took {ms} ms · rows {rows} · ok {}",
-                    r.is_ok()
-                );
-            }
-            Ok(r?.rows.iter().map(|r| col(r, 0)).collect::<Vec<String>>())
-        });
+        return oracle_dictionary(&mut oracle_timed(s));
     }
     let sql = match s.dialect() {
         Dialect::Oracle => unreachable!(),
@@ -4021,6 +4060,64 @@ impl Default for SourceOpts {
     }
 }
 
+/// 꺼 둔 SQL Server 트리거를 다시 끄는 문장(순수 · 12-31): DML 트리거 = `DISABLE TRIGGER [s].[t] ON [ps].[pt];` ·
+/// DDL(데이터베이스) 트리거 = `… ON DATABASE;`. 부모 표를 모르면 빈 글(틀린 문장을 내지 않는다). 끝에 `GO`.
+fn mssql_disable_trigger(
+    ddl_trigger: bool,
+    schema: &str,
+    name: &str,
+    parent_schema: &str,
+    parent_table: &str,
+) -> String {
+    let d = Dialect::Mssql;
+    if ddl_trigger {
+        return format!(
+            "DISABLE TRIGGER {} ON DATABASE;\nGO\n",
+            quote_ident(d, name)
+        );
+    }
+    if parent_schema.is_empty() || parent_table.is_empty() {
+        return String::new();
+    }
+    format!(
+        "DISABLE TRIGGER {}.{} ON {}.{};\nGO\n",
+        quote_ident(d, schema),
+        quote_ident(d, name),
+        quote_ident(d, parent_schema),
+        quote_ident(d, parent_table)
+    )
+}
+
+/// SQL Server 모듈의 저장된 세션 옵션을 DDL 에 보존(순수 · 12-31): `ANSI_NULLS` · `QUOTED_IDENTIFIER` 는 **만들 때의 세션 값**이
+/// 모듈에 박힌다 — OFF 로 만든 모듈을 그냥 다시 만들면 ON 이 된다. OFF 인 것만 앞에 `SET … OFF` · 뒤에 `SET … ON`(세션 원복)을 두른다.
+/// 둘 다 ON(대부분)이면 본문 그대로.
+#[must_use]
+pub fn mssql_wrap_set_options(body: &str, ansi_nulls: bool, quoted_identifier: bool) -> String {
+    let off: Vec<&str> = [
+        (ansi_nulls, "ANSI_NULLS"),
+        (quoted_identifier, "QUOTED_IDENTIFIER"),
+    ]
+    .into_iter()
+    .filter(|(on, _)| !on)
+    .map(|(_, n)| n)
+    .collect();
+    if off.is_empty() {
+        return body.to_string();
+    }
+    let mut out = String::new();
+    for n in &off {
+        out.push_str(&format!("SET {n} OFF\nGO\n"));
+    }
+    out.push_str(body);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    for n in &off {
+        out.push_str(&format!("SET {n} ON\nGO\n"));
+    }
+    out
+}
+
 /// ★ Oracle PL/SQL 머리 줄 정규화(09-30 · 사용자 "중간 공백 없이 Space 1개 · 원본 스키마를 붙여서"): `ALL_SOURCE` 1행
 /// `PROCEDURE          SP_X(` → `PROCEDURE APPDB_SB.SP_X(`. 종류 단어(`PACKAGE BODY` · `TYPE BODY` 포함)와 이름 사이 공백 = 1칸 ·
 /// 이름 뒤는 원문 그대로(`(`가 붙어 있으면 붙인 채 · 공백이면 1칸). 이미 `A.B`로 한정돼 있으면 스키마를 덧붙이지 않는다 ·
@@ -4794,7 +4891,30 @@ pub fn source_with(
                         }
                     }
                 }
-                Ok(format!("{body}\nGO\n"))
+                // ★ 보수적 생성(100 §5 · 12-31 실서버 왕복): 꺼 둔 트리거는 `CREATE OR ALTER` 로 다시 만들면 켜진다 →
+                //   Oracle 의 `ALTER TRIGGER … DISABLE` 처럼 끄는 문장을 덧붙여 상태를 보존한다.
+                let mut tail = String::new();
+                if matches!(kind, ObjectKind::Trigger | ObjectKind::SchemaTrigger) {
+                    let st = query(
+                        s,
+                        &format!(
+                            "SELECT CASE WHEN t.is_disabled = 1 THEN 'Y' ELSE 'N' END, ISNULL(OBJECT_SCHEMA_NAME(t.parent_id), ''), ISNULL(OBJECT_NAME(t.parent_id), '') FROM sys.triggers t WHERE t.object_id = {oid}"
+                        ),
+                    )
+                    .ok();
+                    if let Some(row) = st.as_ref().and_then(|p| p.rows.first()) {
+                        if col(row, 0) == "Y" {
+                            tail = mssql_disable_trigger(
+                                kind == ObjectKind::SchemaTrigger,
+                                schema,
+                                name,
+                                &col(row, 1),
+                                &col(row, 2),
+                            );
+                        }
+                    }
+                }
+                Ok(format!("{body}\nGO\n{tail}"))
             }
         },
         Dialect::Postgres => match kind {

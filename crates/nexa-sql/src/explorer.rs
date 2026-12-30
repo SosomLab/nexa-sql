@@ -688,9 +688,10 @@ enum Req {
         db: Option<String>,
         key: String,
     },
-    /// 권한 반영 사전 뷰(`nsql_catalog::dictionary` · 접속당 한 번).
+    /// 권한 반영 사전 뷰(`nsql_catalog::dictionary_part` · 접속당 한 번 · 조각 = 뷰 / 패키지 따로 · T-595).
     DictMeta {
         gen: u64,
+        part: nsql_catalog::DictPart,
     },
     /// 테이블 상세(제약·인덱스 — 완성 상세 카드 · 09-24 · 급한 세션).
     DetailMeta {
@@ -988,6 +989,7 @@ enum Resp {
     },
     DictMeta {
         gen: u64,
+        part: nsql_catalog::DictPart,
         r: Result<Vec<ObjectInfo>, String>,
     },
     DetailMeta {
@@ -1710,7 +1712,10 @@ fn req_label(r: &Req) -> String {
             if *urgent { "" } else { " (bg)" }
         ),
         Req::ObjectsMeta { schema, kind, .. } => format!("objects-meta {schema} {kind:?}"),
-        Req::DictMeta { .. } => "dictionary".into(),
+        Req::DictMeta { part, .. } => match part {
+            nsql_catalog::DictPart::Views => "dictionary".into(),
+            nsql_catalog::DictPart::Packages => "dictionary packages".into(),
+        },
         Req::DetailMeta { schema, table, .. } => format!("detail {schema}.{table}"),
         Req::TableEdit { schema, table, .. } => format!("table-edit {schema}.{table}"),
         Req::Args { owner, .. } => format!("args {}.{}", owner.schema, owner.name),
@@ -2566,13 +2571,15 @@ fn meta_thread(
                     r,
                 }
             }
-            Req::DictMeta { gen } => {
+            Req::DictMeta { gen, part } => {
                 if gen != cur_gen {
                     continue;
                 }
                 switch_db(&mut session, &mut meta_db, &base_db, None);
-                let r = with_session(&mut session, |s| nsql_catalog::dictionary(s).map_err(err_s));
-                Resp::DictMeta { gen, r }
+                let r = with_session(&mut session, |s| {
+                    nsql_catalog::dictionary_part(s, part).map_err(err_s)
+                });
+                Resp::DictMeta { gen, part, r }
             }
             Req::DetailMeta { gen, schema, table } => {
                 if gen != cur_gen {
@@ -4879,7 +4886,17 @@ impl Explorer {
             self.meta.mark_loading(schema, ObjectKind::View);
             self.last_used = Instant::now();
             self.suspended = false;
-            let _ = self.tx_bg.send(Req::DictMeta { gen: self.gen });
+            // ★ T-595(12-31): 뷰와 패키지를 따로 — 패키지 질의가 수십 초인 계정에서 뷰 후보가 그만큼 기다리지 않고,
+            //   두 요청 사이에 다른 메타 요청도 끼어들 수 있다(같은 배경 세션 · 총 시간은 같다).
+            for part in [
+                nsql_catalog::DictPart::Views,
+                nsql_catalog::DictPart::Packages,
+            ] {
+                let _ = self.tx_bg.send(Req::DictMeta {
+                    gen: self.gen,
+                    part,
+                });
+            }
             return;
         }
         let is_current = self
@@ -6211,34 +6228,31 @@ impl Explorer {
                 }
                 // 위에서 풀었다(겹쳐 싣지 않는다).
                 Resp::InDb { .. } => {}
-                Resp::DictMeta { gen, r } => {
+                Resp::DictMeta { gen, part, r } => {
                     if gen != self.gen {
                         continue;
                     }
-                    match r {
-                        Ok(list) => {
-                            // ★ T-257: SYS 패키지 이름은 같은 가짜 스키마의 **Package 버킷**으로(완성은 View 버킷만 읽는다 ·
-                            //   Ctrl 링크 판정이 Package 버킷을 본다) — 패키지가 0개여도 버킷은 만든다(읽었음 표시).
-                            let (pkgs, views): (Vec<ObjectInfo>, Vec<ObjectInfo>) = list
-                                .into_iter()
-                                .partition(|o| o.kind == ObjectKind::Package);
-                            self.meta_load_objects(
-                                nsql_catalog::DICT_SCHEMA,
-                                ObjectKind::View,
-                                &views,
-                            );
-                            self.meta_load_objects(
-                                nsql_catalog::DICT_SCHEMA,
-                                ObjectKind::Package,
-                                &pkgs,
-                            );
-                        }
-                        Err(e) => self.meta.mark_error(
+                    // ★ T-257: SYS 패키지 이름은 같은 가짜 스키마의 **Package 버킷**으로(완성은 View 버킷만 읽는다 ·
+                    //   Ctrl 링크 판정이 Package 버킷을 본다) — 패키지가 0개여도 버킷은 만든다(읽었음 표시).
+                    // ★ T-595: 조각마다 제 버킷만 싣는다 · 패키지 조각의 실패(세션 오류)는 버킷을 만들지 않는다(정적 표로 판정).
+                    match (part, r) {
+                        (nsql_catalog::DictPart::Views, Ok(list)) => self.meta_load_objects(
+                            nsql_catalog::DICT_SCHEMA,
+                            ObjectKind::View,
+                            &list,
+                        ),
+                        (nsql_catalog::DictPart::Views, Err(e)) => self.meta.mark_error(
                             nsql_catalog::DICT_SCHEMA,
                             ObjectKind::View,
                             &e,
                             Self::now_secs(),
                         ),
+                        (nsql_catalog::DictPart::Packages, Ok(list)) => self.meta_load_objects(
+                            nsql_catalog::DICT_SCHEMA,
+                            ObjectKind::Package,
+                            &list,
+                        ),
+                        (nsql_catalog::DictPart::Packages, Err(_)) => {}
                     }
                 }
                 Resp::Health {
@@ -13866,7 +13880,15 @@ mod refresh_tests {
         ex.index_done.clear();
         let dict = |rx: &mpsc::Receiver<Req>| {
             rx.try_iter()
-                .filter(|r| matches!(r, Req::DictMeta { .. }))
+                .filter(|r| {
+                    matches!(
+                        r,
+                        Req::DictMeta {
+                            part: nsql_catalog::DictPart::Views,
+                            ..
+                        }
+                    )
+                })
                 .count()
         };
         assert!(ex.dict_hold());
