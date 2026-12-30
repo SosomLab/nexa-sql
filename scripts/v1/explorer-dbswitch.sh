@@ -41,4 +41,21 @@ one nokeep "explorer.db_keep=0"
 L="$V1_OUT/dbsw-nokeep-lines.txt"
 expect_eq "d-keep0-never-restored" "$(grep -c 'restored=1' "$L")" "0"
 echo "INFO $V1_NAME nokeep :: $(tr '\n' '|' < "$L" | sed 's/\[meta\] db-switch //g')"
+# e — Ctrl 링크 후보 메뉴가 열린 채 DB 가 바뀌면 메뉴가 닫힌다(T-275 (c) · 12-30): 같은 탭에서 `objlink.menu:<표>` → `run.all`(끝 문장 = USE B) → `objlink.pick:` 은 무동작
+#     (로그에 `[objlink] pick` 없음) · 대조 = USE 없는 실행은 메뉴가 남아 pick 이 로그에 찍힌다. 표 이름 = 현재 스키마의 아무 표(읽기만 · 산출물은 끝에 지움).
+v1_home en 1
+printf 'SELECT TOP 1 t.name AS nm FROM sys.tables t WHERE t.schema_id = SCHEMA_ID() AND t.name NOT LIKE %s ORDER BY t.name;\n' "'%[^A-Za-z0-9_]%'" > "$V1_OUT/dbsw-t.sql"
+T=$(v1_cli run -c "$P" --no-prompt -f tsv "$W/dbsw-t.sql" | grep -v '^\[driver\]' | awk 'f {print; exit} $1=="nm" {f=1}' | tr -d '\r')
+if [ -z "$T" ]; then echo "SKIP $V1_NAME e-link-menu 현재 스키마에 표 없음"; else
+  printf 'SELECT TOP 1 * FROM %s;\nUSE [%s];\n' "$T" "$B" > "$V1_OUT/dbsw-e-use.sql"
+  printf 'SELECT TOP 1 * FROM %s;\nSELECT 1 AS x;\n' "$T" > "$V1_OUT/dbsw-e-ctl.sql"
+  for k in use ctl; do
+    v1_gui "dbsw-e-$k" "$C:1500:open:$W/dbsw-e-$k.sql,$C:7000:objlink.menu:$T,$C:7300:status.dump:$W/dbsw-e-$k-st.txt,$C:7600:run.all,$C:12000:objlink.pick:objlink.reveal,$C:13000:log.dump:$W/dbsw-e-$k-log.txt,$C:13300:file.exit,$C:13800:toolbar.pick:project.exit_skip" 40 "$P"
+    expect_not "e-$k-no-panic" "$V1_OUT/dbsw-e-$k.stderr" "panicked"
+    expect "e-$k-menu-opened" "$V1_OUT/dbsw-e-$k-st.txt" "ok=true"
+  done
+  expect_eq "e-db-switch-closes-link-menu(pick 무동작)" "$(grep -c '\[objlink\] pick id=objlink.reveal' "$V1_OUT/dbsw-e-use-log.txt" 2>/dev/null)" "0"
+  expect_eq "e-control-menu-stays-without-switch" "$(grep -c '\[objlink\] pick id=objlink.reveal' "$V1_OUT/dbsw-e-ctl-log.txt" 2>/dev/null)" "1"
+fi
+rm -f "$V1_OUT"/dbsw-e-* "$V1_OUT"/dbsw-t.sql; rm -rf "$V1_HOME"; V1_HOME=""
 v1_done
