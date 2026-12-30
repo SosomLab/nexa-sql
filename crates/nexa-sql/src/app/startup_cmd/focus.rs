@@ -447,6 +447,15 @@ impl App {
             self.redraw();
             return true;
         }
+        // 자체 시험(T-599 · T-275): `objlink.card:<버튼 id>` = 떠 있는 링크 카드의 버튼을 누른 것과 같은 길(예: `objlink.card:card.rows`).
+        if let Some(name) = id.strip_prefix("objlink.card:") {
+            let ok = self.objlink_card_named(name);
+            if !ok {
+                self.sess.status = format!("objlink.card {name} false");
+            }
+            self.redraw();
+            return true;
+        }
         if let Some(item) = id.strip_prefix("objlink.pick:") {
             if self.objlink_menu.is_open() {
                 self.objlink_menu.close();

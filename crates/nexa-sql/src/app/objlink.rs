@@ -1972,7 +1972,30 @@ impl App {
             .iter()
             .find(|(id, r, on)| *on && r.contains(p) && *id == pressed)
             .map(|(id, _, _)| *id);
-        let k = card.link;
+        self.objlink_card_do(hit, card.link);
+        true
+    }
+
+    /// 자체 시험 훅 `objlink.card:<버튼>`(T-599 · T-275): 떠 있는 카드의 **켜진** 버튼을 누른 것과 같은 길 — 카드가 없거나 그 버튼이
+    /// 꺼져 있으면 false(아무 일도 없다).
+    pub(crate) fn objlink_card_named(&mut self, name: &str) -> bool {
+        let Some(card) = self.objlinks.card.clone() else {
+            return false;
+        };
+        let Some(id) = card
+            .buttons
+            .iter()
+            .find(|(id, _, on)| *on && *id == name)
+            .map(|(id, _, _)| *id)
+        else {
+            return false;
+        };
+        self.objlink_card_do(Some(id), card.link);
+        true
+    }
+
+    /// 카드 버튼 동작(마우스 놓음 · 시험 훅 공용).
+    fn objlink_card_do(&mut self, hit: Option<&'static str>, k: usize) {
         match hit {
             Some("card.reveal") => {
                 self.objlink_reveal(k);
@@ -1990,7 +2013,7 @@ impl App {
                     // ★ 다른 DB 의 객체면 막고 안내(T-599 · `obj.rows` 와 같은 판정).
                     let label = format!("{}.{}", t.schema, t.name);
                     if self.other_db_blocked("rows", &label, t.db.as_deref().unwrap_or(""), None) {
-                        return true;
+                        return;
                     }
                     self.run_in_fresh_tab(sql);
                 }
@@ -2025,7 +2048,6 @@ impl App {
             }
             _ => {}
         }
-        true
     }
 
     /// 마우스 이동 — 링크 위면 강조·툴팁(표시 방식에 따라 다시 그리기).
@@ -2543,6 +2565,20 @@ impl App {
             }
             _ => (None, schema),
         };
+        // ★ 3부 이름(`[B].dbo.T`)인데 그 DB 의 메타가 없어 **현재 DB 의 같은 이름 객체**로 풀린 경우(12-31 실서버: 카드의 행 조회가
+        //   세션 DB 의 다른 표를 읽었다) — 링크는 DB 부분을 들고 있지 않으므로 본문에서 한정자를 다시 읽어 대상의 DB 로 삼는다
+        //   (다른 DB 차단 · 탐색기에서 보기가 그 DB 를 본다). 표 · 루틴 링크만(컬럼 링크의 앞은 표 이름이다).
+        let db = db.or_else(|| {
+            (self.sess.dialect == nsql_core::Dialect::Mssql
+                && matches!(link.kind, LinkKind::Table | LinkKind::Routine)
+                && member.is_none())
+            .then(|| {
+                let buf = self.editors.cur().buf();
+                let end = link.range.1.min(buf.len());
+                sessions::qualified_db(&buf.slice_string(end.saturating_sub(400), end))
+            })
+            .flatten()
+        });
         Some(crate::explorer::RevealTarget {
             db,
             schema,

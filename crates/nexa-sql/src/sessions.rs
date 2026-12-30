@@ -1439,6 +1439,36 @@ pub(crate) fn name_parts(table: &str) -> usize {
     n
 }
 
+/// 이름으로 끝나는 글(`… FROM [B].dbo.T` 의 `T` 까지)에서 그 이름의 **DB 한정자**(순수 · SQL Server 3부 이름 · 12-31):
+/// `[B].dbo.T` · `B..T` · `srv.B.dbo.T` → `B` · `dbo.T` · `T` → 없음. 인용(`[…]` · `"…"`)은 벗긴다.
+/// 편집기 링크는 DB 부분을 들고 있지 않아(스키마 · 이름만) 본문에서 다시 읽는다 — 다른 DB 차단 판정용.
+pub(crate) fn qualified_db(through_name: &str) -> Option<String> {
+    let c: Vec<char> = through_name.chars().collect();
+    // 뒤에서 이름 조각 하나를 읽는다 → (조각 글, 그 앞 위치). 인용이 안 닫혔으면 None.
+    let part = |end: usize| -> Option<(String, usize)> {
+        if end > 0 && (c[end - 1] == ']' || c[end - 1] == '"') {
+            let open = if c[end - 1] == ']' { '[' } else { '"' };
+            let j = c[..end - 1].iter().rposition(|&x| x == open)?;
+            Some((c[j + 1..end - 1].iter().collect(), j))
+        } else {
+            let mut i = end;
+            while i > 0 && (c[i - 1].is_alphanumeric() || matches!(c[i - 1], '_' | '$' | '#' | '@'))
+            {
+                i -= 1;
+            }
+            Some((c[i..end].iter().collect(), i))
+        }
+    };
+    let (_, mut i) = part(c.len())?;
+    let mut quals: Vec<String> = Vec::new(); // 가까운 것부터: 스키마 · DB · 서버
+    while i > 0 && c[i - 1] == '.' {
+        let (q, at) = part(i - 1)?;
+        quals.push(q);
+        i = at;
+    }
+    quals.get(1).filter(|d| !d.is_empty()).cloned()
+}
+
 /// ★ 그리드 편집 적용 · 키 읽기를 막을 것인가(순수 · SQL Server · 12-30): 결과를 만든 DB 를 알고 · 표 표기에 DB 가 없고(2부 이하) ·
 /// 세션의 지금 DB 가 그것과 다를 때(모르면 막는다 = [`other_db`]). 3부 이름은 문장이 DB 를 스스로 적으므로 막지 않는다.
 pub(crate) fn grid_other_db(
@@ -1805,6 +1835,31 @@ mod tests {
             ),
             "섞이면 확인"
         );
+    }
+
+    /// 12-31 실서버(링크 카드): 3부 이름의 DB 한정자를 본문에서 읽는다 · 2부 이하 = 없음 · 인용은 벗긴다.
+    #[test]
+    fn qualified_db_reads_the_database_part_of_three_part_names() {
+        let q = qualified_db;
+        assert_eq!(
+            q("SELECT * FROM [APPDB_B].dbo.T1").as_deref(),
+            Some("APPDB_B")
+        );
+        assert_eq!(q("from APPDB_B..T1").as_deref(), Some("APPDB_B"));
+        assert_eq!(q("from srv.APPDB_B.dbo.[T 1]").as_deref(), Some("APPDB_B"));
+        assert_eq!(
+            q("from \"APPDB_B\".\"dbo\".\"T1\"").as_deref(),
+            Some("APPDB_B")
+        );
+        assert_eq!(q("from dbo.T1"), None);
+        assert_eq!(q("from T1"), None);
+        assert_eq!(
+            q("select a.b, x from T1"),
+            None,
+            "앞 낱말의 점은 이 이름의 한정자가 아니다"
+        );
+        assert_eq!(q(""), None);
+        assert_eq!(q("from B].dbo.T1"), None, "안 닫힌 인용 = 모름");
     }
 
     /// ★ 탭 전환 판정 MC/DC(10-01 ⑯): 탭 값 > 기본값 · 같으면 없음 · 둘 다 없으면 없음.
