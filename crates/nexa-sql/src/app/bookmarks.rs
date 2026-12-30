@@ -702,6 +702,7 @@ mod object_doc_key_tests {
             schema: "HR".into(),
             name: "PKG_X".into(),
             kind: nsql_catalog::ObjectKind::Procedure,
+            db: String::new(),
             server: Some(b),
         };
         let k = object_doc_key(&o).expect("key");

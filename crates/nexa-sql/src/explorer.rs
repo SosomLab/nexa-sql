@@ -1112,6 +1112,9 @@ pub(crate) struct ObjectOrigin {
     pub name: String,
     /// 연 종류(패키지 **본문**은 `PackageBody`).
     pub kind: ObjectKind,
+    /// 객체의 DB(T-600 · SQL Server 처럼 한 연결에 DB 가 여럿일 때 같은 스키마 · 이름을 가른다) — 객체가 제 DB 를 모르면
+    /// 연 때의 칸 현재 DB · 그것도 없으면 빈 글. 저장되지 않는다(북마크 열쇠에는 넣지 않음).
+    pub db: String,
     /// 카탈로그의 접속 스펙(`ExplorerSet`이 채운다 · 없으면 활성 세션).
     pub server: Option<ConnectSpec>,
 }
@@ -9034,6 +9037,11 @@ impl Explorer {
                 schema: o.schema.clone(),
                 name: o.name.clone(),
                 kind,
+                db: if o.db.is_empty() {
+                    self.current_db().unwrap_or_default().to_string()
+                } else {
+                    o.db.clone()
+                },
                 server: None,
             },
             qualify: self.source_qualify,

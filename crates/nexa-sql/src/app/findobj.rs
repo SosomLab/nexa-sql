@@ -221,7 +221,8 @@ impl App {
         let o = self.object_tabs.get(&id)?;
         let same = o.name.eq_ignore_ascii_case(&obj.name)
             && o.schema.eq_ignore_ascii_case(&obj.schema)
-            && o.server.as_ref() == server;
+            && o.server.as_ref() == server
+            && o.db.eq_ignore_ascii_case(&self.origin_db(&obj.db, server));
         if !same {
             return None;
         }

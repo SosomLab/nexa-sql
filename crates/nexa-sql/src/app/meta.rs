@@ -256,13 +256,27 @@ impl App {
 
     /// ★ 명령 `obj.rows`(팔레트 "데이터 200행 보기" · T-179 ① 마지막 조각): 상세 패널의 대상(테이블·뷰 · 컬럼이면 그 주인)을
     /// `SELECT *` 200행 틀(탐색기 더블클릭과 같은 글 · `select_template`)로 **바로 실행**해 새 결과 탭에 — 편집기 탭을 거치지 않는다.
+    /// 객체 탭 출처의 DB(T-600): 객체가 제 DB 를 알면 그것 · 빈 글(= 연결의 현재 DB 의 객체)이면 그 서버 탐색기 칸의 현재 DB ·
+    /// 그것도 없으면 빈 글. 만들 때와 견줄 때 **같은 규칙**으로 채워야 같은 객체가 달라 보이지 않는다.
+    pub(crate) fn origin_db(&self, obj_db: &str, server: Option<&ConnectSpec>) -> String {
+        if obj_db.is_empty() {
+            self.explorer.current_db(server).unwrap_or_default()
+        } else {
+            obj_db.to_string()
+        }
+    }
+
     pub(crate) fn open_rows_tab(&mut self) {
-        let sql = match self.objdetail.owner_object() {
-            Some(o) if o.kind.is_relation() => crate::identq::select_template(
-                self.sess.dialect,
-                &o.schema,
-                &o.name,
-                self.quote_always(),
+        let (sql, label, db) = match self.objdetail.owner_object() {
+            Some(o) if o.kind.is_relation() => (
+                crate::identq::select_template(
+                    self.sess.dialect,
+                    &o.schema,
+                    &o.name,
+                    self.quote_always(),
+                ),
+                format!("{}.{}", o.schema, o.name),
+                o.db.clone(),
             ),
             _ => {
                 self.sess.status = t(Msg::StObjRowsNone).into();
@@ -270,6 +284,11 @@ impl App {
                 return;
             }
         };
+        // ★ 다른 DB 의 객체면 막고 안내(T-599 · D-613 ①): 글에 DB 가 없어 지금 세션의 현재 DB 에서 같은 이름의 **다른 표**를 읽게 된다.
+        //   실행은 활성 세션으로 가므로 서버 인자는 `None`(활성 세션의 DB 와 견준다).
+        if self.other_db_blocked("rows", &label, &db, None) {
+            return;
+        }
         self.run_in_fresh_tab(sql);
     }
 
@@ -311,6 +330,7 @@ impl App {
                                 schema: o.schema.clone(),
                                 name: o.name.clone(),
                                 kind: o.kind,
+                                db: self.origin_db(&o.db, server.as_ref()),
                                 server,
                             })
                         }
@@ -448,7 +468,10 @@ impl App {
                             .preview_id()
                             .and_then(|id| self.object_tabs.get(&id))
                             .zip(origin.as_ref())
-                            .is_some_and(|(a, b)| a.name.eq_ignore_ascii_case(&b.name));
+                            .is_some_and(|(a, b)| {
+                                a.name.eq_ignore_ascii_case(&b.name)
+                                    && a.db.eq_ignore_ascii_case(&b.db)
+                            });
                         if same {
                             let i = self.editors.reuse_preview_tab(&title);
                             self.editors.set_preview_id(None);
@@ -558,12 +581,15 @@ impl App {
                     title,
                     server,
                 } => {
+                    // ★ T-600: 같은 스키마 · 이름이라도 **다른 DB 의 객체**면 다른 탭(SQL Server · 두 DB 에 같은 이름).
+                    let want_db = self.origin_db(&o.db, server.as_ref());
                     let open = self
                         .object_tabs
                         .iter()
                         .find(|(id, t)| {
                             t.kind == kind
                                 && t.server == server
+                                && t.db.eq_ignore_ascii_case(&want_db)
                                 && t.name.eq_ignore_ascii_case(&o.name)
                                 && t.schema.eq_ignore_ascii_case(&o.schema)
                                 && self.editors.index_of_id(**id).is_some()

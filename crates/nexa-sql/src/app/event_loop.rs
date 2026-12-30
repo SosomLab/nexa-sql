@@ -217,6 +217,8 @@ impl ApplicationHandler<Wake> for App {
         // ★ T-352: 기동 때 OS(Finder)가 넘긴 파일 — 인자 파일 뒤에 같은 규칙으로.
         self.pump_os_open_files();
         if let Ok(cmds) = std::env::var("NSQL_STARTUP_CMD") {
+            // 모르는 `@` 접두 경고는 첫 항목만 한 줄 · 나머지는 수로(T-602).
+            let mut unknown = 0usize;
             for id in crate::app::startup_cmd::split_cmds(&cmds) {
                 let id = id.as_str();
                 // `@connected:<명령>` = 첫 접속이 된 뒤에 실행(시작 인자로 접속하는 프로필 + 실행 시험 · 메모리 측정).
@@ -235,6 +237,9 @@ impl ApplicationHandler<Wake> for App {
                         //   바꿔 넘길 수 있다 → 접두가 안 맞아 전부 "모르는 명령"으로 조용히 지나갔다. 그 꼴이면 한 줄 알린다
                         //   (부르는 쪽 해법 = `MSYS2_ENV_CONV_EXCL=NSQL_STARTUP_CMD`).
                         if id.starts_with('@') {
+                            unknown += 1;
+                        }
+                        if id.starts_with('@') && unknown == 1 {
                             eprintln!(
                                 "[startup] unknown prefix in NSQL_STARTUP_CMD item '{}' - if launched from Git Bash, set MSYS2_ENV_CONV_EXCL=NSQL_STARTUP_CMD",
                                 id.chars().take(24).collect::<String>()
@@ -243,6 +248,12 @@ impl ApplicationHandler<Wake> for App {
                         self.startup_cmd(id)
                     }
                 }
+            }
+            if unknown > 1 {
+                eprintln!(
+                    "[startup] unknown prefix in {} more NSQL_STARTUP_CMD item(s)",
+                    unknown - 1
+                );
             }
         }
     }
@@ -2098,6 +2109,7 @@ impl App {
                             schema: sp.owner.schema.clone(),
                             name: sp.owner.name.clone(),
                             kind: sp.owner.kind,
+                            db: self.origin_db(&sp.owner.db, self.sqlprev_win.server.as_ref()),
                             server: self.sqlprev_win.server.clone(),
                         })
                     });

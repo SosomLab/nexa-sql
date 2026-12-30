@@ -1987,6 +1987,11 @@ impl App {
                         self.quote_always(),
                     );
                     self.objlink_hover_end();
+                    // ★ 다른 DB 의 객체면 막고 안내(T-599 · `obj.rows` 와 같은 판정).
+                    let label = format!("{}.{}", t.schema, t.name);
+                    if self.other_db_blocked("rows", &label, t.db.as_deref().unwrap_or(""), None) {
+                        return true;
+                    }
                     self.run_in_fresh_tab(sql);
                 }
             }
