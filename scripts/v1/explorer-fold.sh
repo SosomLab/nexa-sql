@@ -4,7 +4,7 @@
 #   ① "one" = lite2 만 접힘 ② "alpha" = 둘 다 일치 → 접힘 0 ③ 검색어 지움 → 접힘 0(원상)
 #   ④ 범위 "보이는 서버만" + 없는 글 = 필터가 걸린 서버 하나만 접힘(범위 밖 서버는 트리 그대로) ⑤ 캡처: 접힌 판이 펼친 판보다 행이 적다.
 . "$(dirname "$0")/../lib/v1.sh"
-mkdir -p "$V1_OUT"; W=$(v1_m "$V1_OUT"); rm -f "$V1_OUT"/ef-*.txt
+mkdir -p "$V1_OUT"; W=$(v1_m "$V1_OUT"); rm -f "$V1_OUT"/ef-*.txt "$V1_OUT"/ef[kbl]*
 v1_home en
 v1_cli conn add lite1 "sqlite:$(v1_m "$V1_HOME")/a.sqlite" -d sqlite --no-prompt >/dev/null
 v1_cli conn add lite2 "sqlite:$(v1_m "$V1_HOME")/b.sqlite" -d sqlite --no-prompt >/dev/null
@@ -19,4 +19,53 @@ expect_eq one-folds-only-the-server-without-match "$(n ef-one.txt '· 0 matches|
 expect_eq alpha-both-match-none-folded "$(n ef-alpha.txt '· 1 matches$')/$(n ef-alpha.txt 'folded')" "2/0"
 expect_eq clear-unfolds "$(wc -l < "$V1_OUT/ef-clear.txt" 2>/dev/null | tr -d ' ')/$(n ef-clear.txt 'folded')/$(n ef-clear.txt 'matches')" "2/0/0"
 expect_eq shown-scope-folds-only-the-filtered-server "$(n ef-shown.txt '· 0 matches|folded$')/$(n ef-shown.txt '|folded$')" "1/1"
+# ── ⑥ 접힌 서버를 건너뛰는 ↑↓(12-30 · `ui.key:` = 앱 안 route · OS 입력 아님): 접속 셋(lite1 alpha_one · lite2 alpha_two · lite3 beta_one) · "one" = 가운데 lite2 만 접힘.
+#   맨 위(1.sqlite 헤더)에서 ↓ 넷 = 1/main → 3.sqlite(칸 0 → 2 · 칸 1 을 밟지 않음) → 3/main → 끝에서 멈춤 · ↑ 넷 = 거꾸로 · 어느 순간에도 shown=1 없음 · 선택 행은 늘 화면 안.
+v1_home en
+for k in 1 2 3; do v1_cli conn add lite$k "sqlite:$(v1_m "$V1_HOME")/$k.sqlite" -d sqlite --no-prompt >/dev/null; done
+printf 'CREATE TABLE alpha_one (a TEXT);\n' | "$V1_NSQL" run -c lite1 --no-prompt - >/dev/null 2>&1
+printf 'CREATE TABLE alpha_two (a TEXT);\n' | "$V1_NSQL" run -c lite2 --no-prompt - >/dev/null 2>&1
+printf 'CREATE TABLE beta_one (a TEXT);\n' | "$V1_NSQL" run -c lite3 --no-prompt - >/dev/null 2>&1
+t=9000; K=""
+sp() { K="$K,${C}@after:$t:explorer.selpath:$W/ef-$1.txt"; t=$((t + 250)); }
+key() { K="$K,${C}@after:$t:ui.key:$1"; t=$((t + 300)); }
+for k in 1 2 3 4 5 6; do key up; done; sp k0
+for k in 1 2 3 4; do key down; sp kd$k; done
+for k in 1 2 3 4; do key up; sp ku$k; done
+v1_gui efk "${C}@after:1500:connect:lite2,${C}@after:3500:connect:lite3,${C}@after:6000:view.explorer,${C}@after:6300:view.explorer,${C}@after:6600:explorer.filter:one,${C}@after:8600:explorer.header:$W/ef-k-h.txt$K,${C}@after:$t:file.exit,${C}@after:$((t + 500)):toolbar.pick:project.exit_skip" 60 lite1
+sel() { local f="$V1_OUT/ef-$1.txt"; echo "$(head -1 "$f" 2>/dev/null | tr -d '\r')|$(sed -n 3p "$f" 2>/dev/null | cut -d' ' -f1)"; }
+expect_not keys-no-panic "$V1_OUT/efk.stderr" "panicked"
+expect_eq keys-middle-server-folded "$(sed -n 2p "$V1_OUT/ef-k-h.txt" 2>/dev/null | tr -d '\r')/$(n ef-k-h.txt '|folded$')" "2.sqlite|1 connections · 0 matches|folded/1"
+expect_eq keys-start-at-top "$(sel k0)" "1.sqlite|shown=0"
+expect_eq keys-down-1 "$(sel kd1)" "1.sqlite / main|shown=0"
+expect_eq keys-down-2-skips-folded "$(sel kd2)" "3.sqlite|shown=2"
+expect_eq keys-down-3 "$(sel kd3)" "3.sqlite / main|shown=2"
+expect_eq keys-down-4-stays-at-end "$(sel kd4)" "3.sqlite / main|shown=2"
+expect_eq keys-up-1 "$(sel ku1)" "3.sqlite|shown=2"
+expect_eq keys-up-2-skips-folded "$(sel ku2)" "1.sqlite / main|shown=0"
+expect_eq keys-up-3 "$(sel ku3)" "1.sqlite|shown=0"
+expect_eq keys-up-4-stays-at-top "$(sel ku4)" "1.sqlite|shown=0"
+expect_eq keys-never-in-folded-pane "$(cat "$V1_OUT"/ef-k[0du]*.txt 2>/dev/null | grep -c '^shown=1 ')" "0"
+expect_eq keys-selection-always-visible "$(cat "$V1_OUT"/ef-k[0du]*.txt 2>/dev/null | grep -c '^visible=false')" "0"
+# ── ⑦ 인덱스 읽기 실패 헤더(구멍 4 · 12-30): SQLite 가 아닌 글로 채운 파일 = 접속 · 루트는 되고 인덱스만 실패 → 검색 중 헤더 `· index failed 1` · stat `index_failed=1` · `index_err=main:…` · 멀쩡한 서버는 0.
+v1_home en
+v1_cli conn add lite1 "sqlite:$(v1_m "$V1_HOME")/a.sqlite" -d sqlite --no-prompt >/dev/null
+v1_cli conn add bad "sqlite:$(v1_m "$V1_HOME")/bad.sqlite" -d sqlite --no-prompt >/dev/null
+printf 'CREATE TABLE alpha_one (a TEXT);\n' | "$V1_NSQL" run -c lite1 --no-prompt - >/dev/null 2>&1
+printf 'this is not a sqlite database file, just some text to make it long enough ............................................................\n' > "$V1_HOME/bad.sqlite"
+v1_gui efb "${C}@after:1500:connect:bad,${C}@after:4700:explorer.filter:alpha,${C}@after:7000:explorer.header:$W/ef-b-h.txt,${C}@after:7200:explorer.stat:$W/ef-b-stat.txt,${C}@after:7600:file.exit,${C}@after:8100:toolbar.pick:project.exit_skip" 40 lite1
+expect_not index-failed-no-panic "$V1_OUT/efb.stderr" "panicked"
+expect_eq index-failed-header "$(tr -d '\r' < "$V1_OUT/ef-b-h.txt" 2>/dev/null | grep '^bad\.sqlite|')" "bad.sqlite|1 connections · 0 matches · index failed 1|folded"
+expect_eq index-failed-good-server-clean "$(tr -d '\r' < "$V1_OUT/ef-b-h.txt" 2>/dev/null | grep '^a\.sqlite|')" "a.sqlite|1 connections · 1 matches"
+expect_eq index-failed-stat "$(grep -c ' index_failed=1 index_err=main:' "$V1_OUT/ef-b-stat.txt" 2>/dev/null)/$(grep -c ' index_failed=0 index_err=-' "$V1_OUT/ef-b-stat.txt" 2>/dev/null)" "1/1"
+# ── ⑧ 검색 상자에서 ↓ 로 떠날 때(FilterEvent::LeaveDown) 보이는 칸이 접혀 있음: lite2 칸이 보이는 채 상자(`edit.find` = 탐색기 포커스일 때 객체 필터)에 one 입력 → lite2 접힘 → ↓.
+#   지금 동작(12-30 관찰 · 판정은 안전한 것만) = 접힌 서버의 헤더 줄이 골라짐(화면 안) · 안 보이는 행(접힌 칸의 main)에 남지 않음.
+v1_home en
+for k in 1 2; do v1_cli conn add lite$k "sqlite:$(v1_m "$V1_HOME")/$k.sqlite" -d sqlite --no-prompt >/dev/null; done
+printf 'CREATE TABLE alpha_one (a TEXT);\n' | "$V1_NSQL" run -c lite1 --no-prompt - >/dev/null 2>&1
+printf 'CREATE TABLE alpha_two (a TEXT);\n' | "$V1_NSQL" run -c lite2 --no-prompt - >/dev/null 2>&1
+v1_gui efl "${C}@after:1500:connect:lite2,${C}@after:4000:view.explorer,${C}@after:4300:view.explorer,${C}@after:4600:edit.find,${C}@after:4900:ui.key:char:o,${C}@after:5100:ui.key:char:n,${C}@after:5300:ui.key:char:e,${C}@after:7300:explorer.header:$W/ef-l-h.txt,${C}@after:7400:explorer.selpath:$W/ef-l0.txt,${C}@after:7600:ui.key:down,${C}@after:7900:explorer.selpath:$W/ef-l1.txt,${C}@after:8300:file.exit,${C}@after:8800:toolbar.pick:project.exit_skip" 40 lite1
+expect_not leave-down-no-panic "$V1_OUT/efl.stderr" "panicked"
+expect_eq leave-down-typed-filter-folds-shown-pane "$(tr -d '\r' < "$V1_OUT/ef-l-h.txt" 2>/dev/null | grep -c '^2\.sqlite|.*|folded$')" "1"
+expect_eq leave-down-selection-visible "$(sed -n 2p "$V1_OUT/ef-l1.txt" 2>/dev/null | tr -d '\r')" "visible=true"
 v1_done
