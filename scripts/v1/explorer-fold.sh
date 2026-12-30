@@ -119,6 +119,13 @@ expect_eq next-hit-regex-rows "$(objs x)" "alpha_two"
 expect_eq next-hit-regex-down "$(leaf x-1)" "alpha_two"
 NH_PRE=",${C}@after:2950:ui.click:$RXBTN" nh y "_(one|view)\$" enter enter enter enter   # Enter = 상자에 머문 채 다음 일치(↓ 는 상자를 떠나므로 한 번만 본다)
 expect_eq next-hit-regex-enter-cycles "$(objs y)|$(leaf y-1)/$(leaf y-2)/$(leaf y-3)/$(leaf y-4)" "alpha_one beta_one alpha_view|alpha_one/beta_one/alpha_view/alpha_one"
+#   Shift+Enter = 이전 일치(끝에서부터 · 같은 판정 집합): 보통 낱말 · 구조 질의 · 정규식.
+nh p "one" shift+enter shift+enter shift+enter
+expect_eq next-hit-prev-word-cycles-backward "$(leaf p-1)/$(leaf p-2)/$(leaf p-3)" "beta_one/alpha_one/beta_one"
+nh q "alpha !one" shift+enter shift+enter enter
+expect_eq next-hit-prev-structured "$(leaf q-1)/$(leaf q-2)/$(leaf q-3)" "alpha_view/alpha_two/alpha_view"
+NH_PRE=",${C}@after:2950:ui.click:$RXBTN" nh z "_(one|view)\$" shift+enter shift+enter shift+enter shift+enter
+expect_eq next-hit-prev-regex-cycles-backward "$(leaf z-1)/$(leaf z-2)/$(leaf z-3)/$(leaf z-4)" "alpha_view/beta_one/alpha_one/alpha_view"
 echo "INFO $V1_NAME ⑧ ↓ 셋의 선택 = $(sel ef-l0.txt) → $(sel ef-l1.txt) → $(sel ef-l2.txt) → $(sel ef-l3.txt)"
 echo "INFO $V1_NAME ⑨ 접힘 없음 ↓ = $(head -2 "$V1_OUT/ef-m1.txt" 2>/dev/null | tr -d '\r' | tr '\n' ' ') · 접힘 수 $(grep -c '|folded' "$V1_OUT/ef-m-h.txt" 2>/dev/null) ‖ 전부 접힘 ↓ = $(head -2 "$V1_OUT/ef-n1.txt" 2>/dev/null | tr -d '\r' | tr '\n' ' ') · 접힘 수 $(grep -c '|folded' "$V1_OUT/ef-n-h.txt" 2>/dev/null)"
 v1_done

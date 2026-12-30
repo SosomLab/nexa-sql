@@ -109,6 +109,16 @@ expect_eq "c3-same-db-server-values(출처 · a 값 · b 값)" "$(vh tu-c3-v1.tx
 expect_eq "c3-same-db-not-blocked" "$(blocked tu-c3-l1.txt)" "0"
 expect c3-same-db-count-shown "$V1_OUT/tu-c3-s1.txt" "Total 500 rows"
 echo "INFO $V1_NAME c3 건수 요청 직후 상태줄 = $(st tu-c3-s0.txt) · 뒤 = $(st tu-c3-s1.txt) · 그리드 머리 = $(head -1 "$V1_OUT/tu-c3-g1.txt" 2>/dev/null | anon)"
+# c4 — 세션이 바쁠 때(다른 탭에서 `WAITFOR DELAY` 가 도는 중) 값 목록 서버 읽기: 다른 DB 차단이 아니라 "바쁨" 쪽 안내여야 하고 팝업은 가져온 행 기준 그대로 · 끝난 뒤에도 탈 없음(12-31).
+reset
+printf "WAITFOR DELAY '00:00:07';\n" > "$V1_OUT/tu-w.sql"
+v1_gui tu-c4 "$C:1500:open:$W/tu-a.sql,$C:2200:editor.caret:0,$C:2500:run.statement,$C:5700:open:$W/tu-w.sql,$C:6400:editor.caret:0,$C:6700:run.statement,$C:7500:tab.prev,$C:8000:grid.funnel:1,$C:8300:grid.vpick.dump:$W/tu-c4-v0.txt,$C:8500:grid.vpick.server,$C:9300:grid.vpick.dump:$W/tu-c4-v1.txt,$C:9400:status.dump:$W/tu-c4-s1.txt,$C:9500:log.dump:$W/tu-c4-l1.txt,$C:17000:grid.vpick.dump:$W/tu-c4-v2.txt,$C:17100:status.dump:$W/tu-c4-s2.txt,$(X 17500)" 50 "$P"
+expect_not c4-no-panic "$V1_OUT/tu-c4.stderr" "panicked"
+expect_eq "c4-popup-local-before(출처 · a 값)" "$(vh tu-c4-v0.txt src)/$(vn tu-c4-v0.txt a)" "local/200"
+expect_eq "c4-busy-is-not-other-db-block" "$(blocked tu-c4-l1.txt)" "0"
+expect_not c4-busy-status-is-not-other-db-notice "$V1_OUT/tu-c4-s1.txt" "This result came from database"
+expect_eq "c4-popup-holds-no-other-db-values(바쁜 중/끝난 뒤 b 값)" "$(vn tu-c4-v1.txt b)/$(vn tu-c4-v2.txt b)" "0/0"
+echo "INFO $V1_NAME c4 바쁜 중 값 목록 = 출처 $(vh tu-c4-v1.txt src) · a 값 $(vn tu-c4-v1.txt a) · 상태줄 = $(st tu-c4-s1.txt) ‖ 끝난 뒤 = 출처 $(vh tu-c4-v2.txt src) · a 값 $(vn tu-c4-v2.txt a) · 상태줄 = $(st tu-c4-s2.txt)"
 # 정리 — 두 DB 모두 · 남은 수 0
 run "IF OBJECT_ID('[$A].dbo.$T') IS NOT NULL DROP TABLE [$A].dbo.$T;
 IF OBJECT_ID('[$B].dbo.$T') IS NOT NULL DROP TABLE [$B].dbo.$T;"

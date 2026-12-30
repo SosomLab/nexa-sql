@@ -81,6 +81,37 @@ expect_eq "s3-back-to-back-opens-both" "$(ntabs sn-s3-t1.txt)" "$(( $(ntabs sn-s
 cat "$V1_OUT/sn-s3-body1.txt" "$V1_OUT/sn-s3-body2.txt" > "$V1_OUT/sn-s3-both.txt" 2>/dev/null
 expect s3-one-tab-holds-body-of-a "$V1_OUT/sn-s3-both.txt" "BODY_IN_A"
 expect s3-one-tab-holds-body-of-b "$V1_OUT/sn-s3-both.txt" "BODY_IN_B"
+# f5 — 다른 DB(B)에서 연 소스 탭에서 F5(`run.all` = 본문 실행 · 객체 탭에는 "다시 읽기" 명령이 따로 없다) · 세션은 A 그대로:
+#   A 의 같은 이름 프로시저가 B 의 본문으로 바뀌면 FAIL(다른 DB 의 소스가 세션 DB 에 컴파일됨) — 막히거나 B 에서 돌면 통과. 판정 = 서버의 두 정의.
+def_of() { q "SELECT CASE WHEN m.definition LIKE '%BODY_IN_A%' THEN 'A' WHEN m.definition LIKE '%BODY_IN_B%' THEN 'B' ELSE '?' END AS nm FROM [$1].sys.sql_modules m JOIN [$1].sys.objects o ON o.object_id = m.object_id WHERE o.name = '$R' AND SCHEMA_NAME(o.schema_id) = 'dbo';"; }
+expect_eq "f5-before(A 정의/B 정의)" "$(def_of "$A")/$(def_of "$B")" "A/B"
+v1_gui sn-f5 "$(PROCS "$A" 3000),$C:6000:explorer.expand:$B,$(PROCS "$B" 8500),$C:12200:explorer.select:$B/dbo.$R,$C:12600:obj.source,$C:16200:editor.dump:$W/sn-f5-body.txt,$C:16400:run.all,$C:20500:status.dump:$W/sn-f5-s.txt,$C:20600:log.dump:$W/sn-f5-log.txt,$(X 21000)" 50 "$P"
+expect_not f5-no-panic "$V1_OUT/sn-f5.stderr" "panicked"
+expect f5-tab-holds-body-of-b "$V1_OUT/sn-f5-body.txt" "BODY_IN_B"
+echo "INFO $V1_NAME f5 실행 뒤 상태줄 = $(head -1 "$V1_OUT/sn-f5-s.txt" 2>/dev/null | tr -d '\r' | sed "s/$B/APPDB_B/g; s/$A/APPDB_A/g; s/$R/<R>/g" | cut -c1-140) · 차단 줄 $(grep -ac '\[otherdb\] blocked' "$V1_OUT/sn-f5-log.txt" 2>/dev/null) · 뒤 정의 = A:$(def_of "$A") B:$(def_of "$B")"
+expect_eq "f5-run-on-other-db-source-tab-does-not-overwrite-session-db-object(A 정의/B 정의)" "$(def_of "$A")/$(def_of "$B")" "A/B"
+[ "$(def_of "$A")" = "A" ] || run "ALTER PROCEDURE dbo.$R AS BEGIN SET NOCOUNT ON; SELECT 'BODY_IN_A' AS c; END"
+# h1 — 히스토리 줄기 충돌(12-31 · T-600 볼 거리): 줄기 = `<프로필>_<스키마>.<이름>_<종류>` 이고 다른 DB 는 스키마 자리에 `<DB>.<스키마>` 를 넣은 뒤
+#   이름에 못 쓰는 글자(`.`)를 `_` 로 바꾼다 → 프로필 DB(A)의 스키마 `<B>_dbo` 안 객체와 다른 DB(B)의 `dbo` 안 같은 이름 객체가 같은 폴더가 되는가.
+#   임시 스키마 `[<B>_dbo]` 를 A 에 만들고(끝에 지움) 그 안의 같은 이름 프로시저 소스를 연다 — s1 이 남긴 폴더 둘에 하나가 더 생기면 구분됨(3) · 그대로면 겹침(2).
+HS="${B}_dbo"
+run "CREATE SCHEMA [$HS]"
+run "CREATE PROCEDURE [$HS].$R AS BEGIN SET NOCOUNT ON; SELECT 'BODY_IN_A2' AS c; END"
+if [ "$(q "SELECT CAST(COUNT(*) AS VARCHAR(5)) AS nm FROM sys.procedures p JOIN sys.schemas s ON s.schema_id = p.schema_id WHERE p.name = '$R' AND s.name = '$HS';")" != "1" ]; then
+  echo "SKIP $V1_NAME h1 판정 불가 — 임시 스키마 · 프로시저를 만들지 못함(권한)"
+else
+  H0=$(hdirs | grep -c .)
+  v1_gui sn-h1 "$(PROCS "$A" 3000),$C:7000:explorer.select:$A/$HS.$R,$C:7200:explorer.selpath:$W/sn-h1-sel.txt,$C:7400:obj.source,$C:11000:editor.dump:$W/sn-h1-body.txt,$C:11200:edit.history_check,$C:14500:status.dump:$W/sn-h1-hc.txt,$(X 15000)" 45 "$P"
+  expect_not h1-no-panic "$V1_OUT/sn-h1.stderr" "panicked"
+  expect h1-source-of-the-schema-object-opened "$V1_OUT/sn-h1-body.txt" "BODY_IN_A2"
+  HF=$(hdirs | grep -F "_${B}_dbo.$R" | head -1)
+  echo "INFO $V1_NAME h1 폴더 수 $H0 → $(hdirs | grep -c .) · 겹친 폴더 안 본문 = B 것 $(grep -l BODY_IN_B "$HF"/*.sql 2>/dev/null | wc -l | tr -d ' ') 파일 · A 의 <B>_dbo 것 $(grep -l BODY_IN_A2 "$HF"/*.sql 2>/dev/null | wc -l | tr -d ' ') 파일 · 확인 뒤 상태줄 = $(head -1 "$V1_OUT/sn-h1-hc.txt" 2>/dev/null | tr -d '\r' | sed "s/$B/APPDB_B/g; s/$A/APPDB_A/g; s/$R/<R>/g" | cut -c1-100)"
+  #   12-31 실측 = 겹친다(폴더 수 그대로 · 한 폴더에 두 객체의 파일) — 고쳐지면 PASS 로 바뀐다.
+  if [ "$(hdirs | grep -c .)" = "$((H0 + 1))" ]; then v1_pass "h1-history-stem-does-not-collide"; else echo "KNOWN $V1_NAME h1-history-stem-collides — A 의 <B>_dbo.<R> 과 B 의 dbo.<R> 이 한 히스토리 폴더(폴더 수 $H0 → $(hdirs | grep -c .) · backups::object_stem 의 구분자)"; fi
+fi
+run "IF OBJECT_ID('[$HS].$R') IS NOT NULL DROP PROCEDURE [$HS].$R"
+run "IF SCHEMA_ID('$HS') IS NOT NULL DROP SCHEMA [$HS]"
+expect_eq "h1-cleanup-no-temp-schema-left" "$(q "SELECT CAST(COUNT(*) AS VARCHAR(5)) AS nm FROM sys.schemas WHERE name = '$HS';")" "0"
 # s2 — 스키마 트리 모드(객체의 db = 빈 글): 같은 것을 두 번 열어도 탭 하나
 rm -rf "$V1_HOME"; v1_home en 1; v1_set "explorer.mssql_tree=schema" "explorer.details=on"
 v1_gui sn-s2 "$C:3000:explorer.expand:dbo,$C:5500:explorer.expand:Stored Procedures,$C:8000:explorer.dump:$W/sn-s2-ex.txt,$C:8200:tabs.dump:$W/sn-s2-t0.txt,$C:8400:explorer.select:dbo.$R,$C:8500:explorer.select:$R,$C:8700:explorer.selpath:$W/sn-s2-sel.txt,$C:8900:obj.source,$C:12500:tabs.dump:$W/sn-s2-t1.txt,$C:12700:explorer.select:dbo.$R,$C:12800:explorer.select:$R,$C:13000:obj.source,$C:16500:tabs.dump:$W/sn-s2-t2.txt,$C:16700:editor.dump:$W/sn-s2-body.txt,$(X 17000)" 45 "$P"

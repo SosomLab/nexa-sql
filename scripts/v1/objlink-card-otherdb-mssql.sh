@@ -90,6 +90,47 @@ else
   expect_eq "r2-not-blocked" "$(blocked oc-r2-log.txt)" "0"
   expect r2-rows-of-current-db "$V1_OUT/oc-r2-g.txt" "a1"
   expect_not r2-not-the-other-db-rows "$V1_OUT/oc-r2-g.txt" "b9"
+  # ── 12-31 덧붙임: 3부 이름의 다른 꼴 — 2점 이름 · 4부 이름 · 컬럼 링크 · database 없는 프로필.
+  #   cb <태그> <본문 파일> = 가로 후보마다 copy → rows → tbledit · 끝에 탭 · 그리드 · 로그 → NC/NR/NT(받은 수) · BL(차단 줄) · TD(탭 증감) · GA/GB(그리드에 A/B 행이 보였나)
+  cb() { local tag=$1 f=$2 x b t=9000 cmd
+    cmd="$C:1500:open:$W/$f,$C:8500:tabs.dump:$W/oc-$tag-t0.txt"
+    for x in $BX; do for b in copy rows tbledit; do cmd="$cmd,$C:$t:ui.move:$AWAY,$C:$((t + 300)):ui.move:$(v1_xy $x $Y),$C:$((t + 1900)):objlink.card:card.$b,$C:$((t + 2000)):status.dump:$W/oc-$tag-$x-$b.txt"; t=$((t + 2300)); done; done
+    v1_gui oc-$tag "$cmd,$C:$((t + 2500)):tabs.dump:$W/oc-$tag-t1.txt,$C:$((t + 2600)):grid.dump:$W/oc-$tag-g.txt,$C:$((t + 2700)):log.dump:$W/oc-$tag-log.txt,$(X $((t + 3000)))" 95 "$P"
+    expect_not $tag-no-panic "$V1_OUT/oc-$tag.stderr" "panicked"
+    NC=0; NR=0; NT=0
+    for x in $BX; do for b in copy rows tbledit; do if [ -f "$V1_OUT/oc-$tag-$x-$b.txt" ] && ! grep -q "objlink.card card.$b false" "$V1_OUT/oc-$tag-$x-$b.txt"; then case $b in copy) NC=$((NC + 1));; rows) NR=$((NR + 1));; tbledit) NT=$((NT + 1));; esac; fi; done; done
+    BL=$(blocked oc-$tag-log.txt); TD=$(( $(ntabs oc-$tag-t1.txt) - $(ntabs oc-$tag-t0.txt) ))
+    GA=$(grep -ac '|a1' "$V1_OUT/oc-$tag-g.txt" 2>/dev/null); GB=$(grep -ac '|b9' "$V1_OUT/oc-$tag-g.txt" 2>/dev/null)
+    echo "INFO $V1_NAME $tag 받은 수 = copy $NC · rows $NR · tbledit $NT · blocked 줄 $BL · 탭 증감 $TD · 그리드 A행 $GA · B행 $GB · 차단 줄 = $(grep -a '\[otherdb\] blocked' "$V1_OUT/oc-$tag-log.txt" 2>/dev/null | tr -d '\r' | sed "s/$A/APPDB_A/g; s/$B/APPDB_B/g; s/$T/<T>/g" | cut -c1-110 | sort | uniq -c | tr '\n' ';')"; }
+  # 다른 DB 이름 꼴의 공통 판정: 카드가 떴으면(받은 누름 ≥ 1) 누른 수만큼 차단 · 탭 그대로 · 어느 DB 의 행도 읽지 않음. 카드가 안 뜨면 판정 불가(SKIP 줄).
+  judge() { local tag=$1
+    if [ "$((NR + NT))" -lt 1 ]; then echo "SKIP $V1_NAME $tag 판정 불가 — 카드의 행 조회 · 구조 편집이 한 번도 받아지지 않음(copy $NC)"; return; fi
+    expect_eq "$tag-every-press-blocked" "$BL" "$((NR + NT))"
+    expect_eq "$tag-no-new-tab" "$TD" "0"
+    expect_eq "$tag-nothing-read(A행/B행)" "$GA/$GB" "0/0"; }
+  # d2 — 2점 이름 `[B]..<T>`(스키마 생략)
+  line "[$B]..$T" > "$V1_OUT/oc-d2.sql"; cb d2 oc-d2.sql; judge d2
+  # p4 — 4부 이름 `[srv].[B].dbo.<T>`(연결된 서버 없음 = 본문 글만) — 카드가 뜨면 차단 줄의 DB 가 B 여야 한다
+  line "[NSQLT_SRV].[$B].dbo.$T" > "$V1_OUT/oc-p4.sql"; cb p4 oc-p4.sql; judge p4
+  [ "$((NR + NT))" -ge 1 ] && expect_eq "p4-blocked-lines-name-the-other-db" "$(grep -a '\[otherdb\] blocked' "$V1_OUT/oc-p4-log.txt" 2>/dev/null | grep -ac "db=$B")" "$BL"
+  # c3 — 컬럼 링크 `[B].dbo.<T>.name`(member 있음): 카드의 행 조회가 세션 DB 의 같은 이름 표를 읽으면 FAIL(결함 후보)
+  { o="SELECT"; for i in 1 2 3 4 5 6; do o="$o [$B].dbo.$T.name c$i,"; done; echo "${o%,}"; echo "FROM [$B].dbo.$T;"; } > "$V1_OUT/oc-c3.sql"; cb c3 oc-c3.sql
+  if [ "$((NC + NR + NT))" -lt 1 ]; then echo "SKIP $V1_NAME c3 판정 불가 — 컬럼 이름 위에서 카드가 뜨지 않음"; else
+    expect_eq "c3-column-link-does-not-read-session-db-table(그리드 A행)" "$GA" "0"
+    expect_eq "c3-column-link-no-table-editor-on-session-db(탭 증감 − 행 조회로 읽힌 B 탭)" "$([ "$TD" -le "$([ "$GB" -ge 1 ] && echo 1 || echo 0)" ] && echo ok || echo "tabs+$TD")" "ok"
+    expect_eq "c3-presses-blocked-or-read-other-db(차단 줄 + B행 ≥ 1 · rows 받은 수 $NR)" "$([ "$NR" -eq 0 ] || [ "$((BL + GB))" -ge 1 ] && echo ok || echo none)" "ok"
+  fi
+  # nd — 프로필에 database 가 없을 때(격리 홈 사본의 프로필에서 database 줄만 지움 = 로그인 기본 DB 로 접속): 세션 DB 가 아닌 쪽의 3부 이름이 막히는가
+  PF=$(grep -rl "^name=$P\s*$" "$(v1_cli conn path | tr -d '\r')/profiles" 2>/dev/null | head -1)
+  if [ -n "$PF" ] && grep -q '^database=' "$PF"; then
+    sed -i '/^database=/d' "$PF"; D=$(q "SELECT DB_NAME() AS nm;")
+    if [ -z "$D" ]; then echo "SKIP $V1_NAME nd 판정 불가 — database 없는 프로필로 접속하지 못함"; else
+      O=$B; [ "$D" = "$B" ] && O=$A
+      echo "INFO $V1_NAME nd 기본 DB 가 프로필 DB 와 $([ "$D" = "$A" ] && echo 같음 || echo 다름) · 다른 DB 로 쓴 쪽 = $([ "$O" = "$B" ] && echo B || echo A)"
+      line "[$O].dbo.$T" > "$V1_OUT/oc-nd.sql"; cb nd oc-nd.sql; judge nd
+      [ "$((NR + NT))" -ge 1 ] && expect_eq "nd-blocked-lines-name-the-other-db" "$(grep -a '\[otherdb\] blocked' "$V1_OUT/oc-nd-log.txt" 2>/dev/null | grep -ac "db=$O")" "$BL"
+    fi
+  else echo "SKIP $V1_NAME nd 판정 불가 — 프로필 파일(database 줄)을 찾지 못함"; fi
 fi
 run "IF OBJECT_ID('[$A].dbo.$T') IS NOT NULL DROP TABLE [$A].dbo.$T;
 IF OBJECT_ID('[$B].dbo.$T') IS NOT NULL DROP TABLE [$B].dbo.$T;"
