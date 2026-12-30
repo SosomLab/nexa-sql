@@ -1014,6 +1014,7 @@ impl App {
         let Some(ctx) = self.import_ctx.clone() else {
             return;
         };
+        let obj_db = ctx.db.clone();
         let (path, server) = (ctx.path.clone(), ctx.server);
         let table = spec.table.clone();
         if self.import_win.is_running() {
@@ -1047,6 +1048,17 @@ impl App {
                 );
                 self.sess.status = msg.clone();
                 self.import_win.set_result(msg, true, "other-server".into());
+                return;
+            }
+            // ★ 다른 DB(D-613 ① · 파일 창 · 가져오기 창이 떠 있는 동안의 USE 도 여기서 잡는다) — 탐색기에서 연 것만
+            //   (메뉴 · 기동 명령은 서버가 없어 여기 오지 않는다 = 보이는 칸과 견줘 엉뚱하게 막지 않는다).
+            if let Some(msg) = self.other_db_msg(&table, &obj_db, Some(sv)) {
+                self.log_win.push(nsql_log::LogEntry::new(
+                    nsql_log::LogKind::Error,
+                    format!("[otherdb] blocked import-start {table} db={obj_db}"),
+                ));
+                self.sess.status = msg.clone();
+                self.import_win.set_result(msg, true, "other-db".into());
                 return;
             }
         }

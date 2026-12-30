@@ -2193,15 +2193,17 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
                             server: p.key.clone(),
                         });
                     }
-                    ExplorerAction::NewTable { schema, .. } => {
+                    ExplorerAction::NewTable { schema, db, .. } => {
                         out.push(ExplorerAction::NewTable {
                             schema,
+                            db,
                             server: p.key.clone(),
                         });
                     }
-                    ExplorerAction::NewSequence { schema, .. } => {
+                    ExplorerAction::NewSequence { schema, db, .. } => {
                         out.push(ExplorerAction::NewSequence {
                             schema,
+                            db,
                             server: p.key.clone(),
                         });
                     }

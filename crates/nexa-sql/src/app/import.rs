@@ -18,6 +18,8 @@ pub(crate) struct ImportCtx {
     pub name: Option<String>,
     pub path: PathBuf,
     pub server: Option<ConnectSpec>,
+    /// 탐색기에서 고른 표의 DB(SQL Server · 빈 글 = 칸의 현재 DB 또는 모름) — 시작 직전에 세션의 DB 와 다시 견준다.
+    pub db: String,
     pub dialect: Dialect,
     /// 기존 표 열을 기다리는 중(메타 캐시 폴링).
     pub cols_wait: bool,
@@ -76,6 +78,7 @@ impl App {
             return;
         }
         self.import_ctx = Some(ImportCtx {
+            db: String::new(),
             existing: None,
             schema: None,
             name: None,

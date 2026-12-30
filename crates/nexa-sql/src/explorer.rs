@@ -1232,11 +1232,14 @@ pub(crate) enum ExplorerAction {
     /// ★ Tables 폴더 ▸ 새 테이블…
     NewTable {
         schema: String,
+        /// 그 폴더의 DB(SSMS 식 트리 · 빈 글 = 칸의 현재 DB) — 다른 DB 면 막는다(D-613 ①).
+        db: String,
         server: Option<ConnectSpec>,
     },
     /// ★ Sequences 폴더 ▸ 새 시퀀스…(132 §5)
     NewSequence {
         schema: String,
+        db: String,
         server: Option<ConnectSpec>,
     },
     /// ★ 구조 편집기가 청한 읽기의 답([`Req::TableEdit`]).
@@ -11472,6 +11475,7 @@ impl Explorer {
                 if let NodeKind::Folder { schema, .. } = self.full(i) {
                     self.actions.push(ExplorerAction::NewTable {
                         schema,
+                        db: self.db_of(i).unwrap_or_default(),
                         server: None,
                     });
                 }
@@ -11480,6 +11484,7 @@ impl Explorer {
                 if let NodeKind::Folder { schema, .. } = self.full(i) {
                     self.actions.push(ExplorerAction::NewSequence {
                         schema,
+                        db: self.db_of(i).unwrap_or_default(),
                         server: None,
                     });
                 }
@@ -13888,6 +13893,84 @@ mod refresh_tests {
         ex2.index_done.clear();
         ex2.request_objects_urgent(nsql_catalog::DICT_SCHEMA);
         assert_eq!(dict(&rx2), 1);
+    }
+
+    /// T-598(12-30): SSMS 식 트리(SQL Server)에서도 DDL 뒤 그 종류 폴더를 다시 읽는다 — 현재 DB 노드 아래 · 묶음 안까지 ·
+    /// 읽어 둔 폴더만 · 현재 DB 가 아닌 DB 의 폴더는 건드리지 않는다(종전 = 스키마 노드를 못 찾아 늘 0).
+    #[test]
+    fn apply_ddl_finds_folders_in_the_ssms_tree() {
+        let mut ex = Explorer::new(Box::new(|| {}), true);
+        ex.dialect = Some(Dialect::Mssql);
+        ex.ssms = true;
+        ex.current_db = Some("APPDB_A".into());
+        ex.nodes[0].state = LoadState::Loaded;
+        ex.nodes[0].expanded = true;
+        ex.set_children(0, vec![super::group_node(None, GroupKind::Databases, 1)]);
+        let dbs = ex.nodes[0].children[0];
+        ex.set_children(
+            dbs,
+            vec![super::db_node("APPDB_A", 2), super::db_node("APPDB_B", 2)],
+        );
+        let (a, b) = (ex.nodes[dbs].children[0], ex.nodes[dbs].children[1]);
+        for (dbn, name) in [(a, "APPDB_A"), (b, "APPDB_B")] {
+            ex.set_children(dbn, super::ssms_db_children(name, 3));
+            let prog = ex.nodes[dbn]
+                .children
+                .iter()
+                .copied()
+                .find(|&c| {
+                    matches!(
+                        ex.full(c),
+                        NodeKind::Group {
+                            group: GroupKind::Programmability,
+                            ..
+                        }
+                    )
+                })
+                .expect("프로그래밍 기능 묶음");
+            ex.set_children(
+                prog,
+                super::ssms_group_children(Some(name), GroupKind::Programmability, 4),
+            );
+        }
+        let t = |verb, kind, name: &str| DdlTarget {
+            verb,
+            kind,
+            schema: Some("dbo".into()),
+            name: name.into(),
+            member: None,
+        };
+        let tables_a = ex.folder_under(a, ObjectKind::Table).expect("Tables");
+        let procs_a = ex
+            .folder_under(a, ObjectKind::Procedure)
+            .expect("묶음 안의 Stored Procedures");
+        let tables_b = ex.folder_under(b, ObjectKind::Table).expect("Tables(B)");
+        assert_ne!(tables_a, tables_b);
+        // 안 읽은 폴더 = 0(펼칠 때 새로 읽는다).
+        assert_eq!(
+            ex.apply_ddl(&t(DdlVerb::Drop, DdlKind::Table, "X"), None),
+            0
+        );
+        ex.nodes[tables_a].state = LoadState::Loaded;
+        ex.nodes[procs_a].state = LoadState::Loaded;
+        ex.nodes[tables_b].state = LoadState::Loaded;
+        assert_eq!(
+            ex.apply_ddl(&t(DdlVerb::Drop, DdlKind::Table, "X"), None),
+            1
+        );
+        assert!(ex.soft.contains(&tables_a) && !ex.soft.contains(&tables_b));
+        assert_eq!(
+            ex.apply_ddl(&t(DdlVerb::Create, DdlKind::Procedure, "P"), None),
+            1,
+            "묶음 안의 폴더"
+        );
+        assert!(ex.soft.contains(&procs_a));
+        // 현재 DB 를 모르면 아무것도 하지 않는다.
+        ex.current_db = None;
+        assert_eq!(
+            ex.apply_ddl(&t(DdlVerb::Create, DdlKind::View, "V"), None),
+            0
+        );
     }
 
     /// 실행한 DDL → 그 폴더만: 읽어 둔 폴더 = 요청 1 · 안 읽은 폴더 = 0(펼칠 때 새로 읽는다) · ALTER = 읽어 둔 객체의 컬럼만 ·

@@ -610,6 +610,7 @@ impl App {
                         .to_string()
                 });
                 self.import_ctx = Some(app::import::ImportCtx {
+                    db: String::new(),
                     existing,
                     schema: None,
                     name,

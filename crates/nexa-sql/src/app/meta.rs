@@ -689,12 +689,22 @@ impl App {
                     );
                     changed = true;
                 }
-                ExplorerAction::NewSequence { schema, server } => {
-                    self.tbledit_new_seq(&schema, server);
+                // ★ 다른 DB 의 폴더에서 연 "새 …"는 막는다(D-613 ① · CREATE 가 세션의 현재 DB 에 만들어지던 것 · 12-30).
+                ExplorerAction::NewSequence { schema, db, server } => {
+                    if !self.other_db_blocked(
+                        "new-sequence",
+                        "CREATE SEQUENCE",
+                        &db,
+                        server.as_ref(),
+                    ) {
+                        self.tbledit_new_seq(&schema, server);
+                    }
                     changed = true;
                 }
-                ExplorerAction::NewTable { schema, server } => {
-                    self.tbledit_new(&schema, server);
+                ExplorerAction::NewTable { schema, db, server } => {
+                    if !self.other_db_blocked("new-table", "CREATE TABLE", &db, server.as_ref()) {
+                        self.tbledit_new(&schema, server);
+                    }
                     changed = true;
                 }
                 ExplorerAction::TableEditData {
@@ -751,7 +761,13 @@ impl App {
                         .and_then(|s| s.dialect)
                         .unwrap_or(self.sess.dialect);
                     let table = nsql_catalog::qualified(dialect, &owner.schema, &owner.name);
+                    // ★ 다른 DB 의 표(D-613 ①): INSERT 가 세션의 현재 DB 의 같은 이름 표로 가던 것 — 창을 열기 전에 막는다.
+                    if self.other_db_blocked("import", &table, &owner.db, server.as_ref()) {
+                        changed = true;
+                        continue;
+                    }
                     self.import_ctx = Some(app::import::ImportCtx {
+                        db: owner.db.clone(),
                         existing: Some(table),
                         schema: Some(owner.schema.clone()).filter(|s| !s.is_empty()),
                         name: Some(owner.name),
@@ -775,7 +791,12 @@ impl App {
                         .as_ref()
                         .and_then(|s| s.dialect)
                         .unwrap_or(self.sess.dialect);
+                    if self.other_db_blocked("import-new", &schema, "", server.as_ref()) {
+                        changed = true;
+                        continue;
+                    }
                     self.import_ctx = Some(app::import::ImportCtx {
+                        db: String::new(),
                         existing: None,
                         schema: Some(schema).filter(|s| !s.is_empty()),
                         name: None,
