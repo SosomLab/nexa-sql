@@ -27,8 +27,8 @@
 │     ▸ ADMIN                                     │
 │     ▾ APPDB_SB                                  │  ← 펼침 = 그 스키마의 "구성" 폴더만
 │       ▾ 📁 Tables            (loading… ◌)       │  ← 펼침 = 테이블 목록 1단계 · 스피너
-│         ▸ ANTI_KR_ITEM                          │
-│         ▸ ANTI_KR_ITEM_NEW                      │
+│         ▸ APPDB_ITEM_A                          │
+│         ▸ APPDB_ITEM_A_NEW                      │
 │       ▸ 📁 Views                                │  ← Tables 로딩 중에도 즉시 펼침 가능(별도 스레드)
 │       ▸ 📁 Procedures     ⚠ ORA-00942 [retry]   │  ← 실패는 그 노드에만
 │       ▸ 📁 Functions · Packages · Sequences · Triggers · Indexes · Synonyms · Types │

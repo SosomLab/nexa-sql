@@ -4,17 +4,18 @@
 #   기본 abbr · 대문자). 대조군 = 별칭 불허 문장(Oracle `ALTER TABLE 스키마.표` · SQL Server `UPDATE DB.dbo.표`)에는 안 붙음.
 #   길 = 격리 홈 · 실서버 읽기 접속 · `editor.caret:end` → `intel.probe` 두 번(채움 뒤) → `ui.key:enter`(앱 안 route · 키 주입 0) → `editor.dump`.
 # 사용: scripts/intel-alias-e2e.sh -o <출력폴더> -P <실제 NSQL_HOME> [-d 프로필:방언:한정자:표,…] [-g gui] [-n nsql]
-#   기본 -d = APPDB:oracle:APPDB_SB:ANTI_KR_ITEM,PLANDB:mssql:APPDB_MS.dbo:M4E_C300000 (한정자 = `스키마` 또는 `DB.스키마` · 사용자 예 STG.IF_PP0008은 APPDB 계정 권한 밖이라 읽을 수 있는 표로)
+#   -d 기본값 없음 = -d 또는 env NSQL_E2E_INTEL_LIST 로만 받는다(둘 다 없으면 SKIP · T-603) · 꼴 예 = APPDB:oracle:APPDB_SB:APPDB_T1,PLANDB:mssql:APPDB_MS.dbo:APPDB_T2 (한정자 = `스키마` 또는 `DB.스키마` · 사용자 예 STG.IF_PP0008은 APPDB 계정 권한 밖이라 읽을 수 있는 표로)
 export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NSQL_STARTUP_CMD"   # Git Bash 가 기동 명령 값(`a:b:c`)을 경로 목록으로 보고 `;` 로 바꿔 넘기지 않게(T-596 · 12-30)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/timeout.sh"
 . "$ROOT/scripts/lib/xvfb.sh"   # Linux = Xvfb 가상 디스플레이로 재실행(T-458 · D-435 · NSQL_XVFB=0이면 실제 화면)
-# ★ T-452(10-29 · 익명화 뒤): 실서버 목록은 -d 또는 env NSQL_E2E_INTEL_LIST(기본값은 익명 = 실서버에선 해석 실패).
-OUT=""; PROF=""; LIST="${NSQL_E2E_INTEL_LIST:-APPDB:oracle:APPDB_SB:ANTI_KR_ITEM,PLANDB:mssql:APPDB_MS.dbo:M4E_C300000}"
+# ★ T-452(10-29 · 익명화 뒤): 실서버 목록은 -d 또는 env NSQL_E2E_INTEL_LIST(기본값 없음 = 없으면 SKIP · 실제 표 이름을 저장소에 두지 않는다 · T-603).
+OUT=""; PROF=""; LIST="${NSQL_E2E_INTEL_LIST:-}"
 EXE="$ROOT/target/debug/nexa-sql.exe"; NSQL="$ROOT/target/debug/nsql.exe"
 while getopts "o:P:d:g:n:" o; do case $o in o) OUT=$OPTARG;; P) PROF=$OPTARG;; d) LIST=$OPTARG;; g) EXE=$OPTARG;; n) NSQL=$OPTARG;; esac; done
 [ -n "$OUT" ] && [ -n "$PROF" ] || { echo "usage: -o <out dir> -P <real NSQL_HOME> [-d 프로필:방언:한정자:표,…] [-g gui] [-n nsql]"; exit 2; }
+[ -n "$LIST" ] || { echo "SKIP  대상 목록 없음 — -d 또는 env NSQL_E2E_INTEL_LIST(프로필:방언:한정자:표,…)"; exit 0; }
 [ -x "$EXE" ] || EXE="${EXE%.exe}"
 mkdir -p "$OUT"
 REPORT="$OUT/intel-alias-e2e.txt"; : > "$REPORT"
