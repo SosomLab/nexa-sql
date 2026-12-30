@@ -594,7 +594,7 @@ impl App {
         false
     }
 
-    /// T-583 구간 `sc_findobj_1`(원래 1222~1350줄) — 명령 접두: import.open: import.set: import.start import.cancel import.dump: findobj.open findobj.close findobj.closereq findobj.query: findobj.dump: findobj.sel: findobj.selkind: findobj.clickpre:
+    /// T-583 구간 `sc_findobj_1`(원래 1222~1350줄) — 명령 접두: import.open: import.pick: import.set: import.start import.cancel import.dump: findobj.open findobj.close findobj.closereq findobj.query: findobj.dump: findobj.sel: findobj.selkind: findobj.clickpre:
     pub(super) fn sc_findobj_1(&mut self, id: &str) -> bool {
         // 자체 시험(89 §3-3): Import 창 `import.open:<표>;<파일>` · `import.start` · `import.cancel` · `import.dump:<파일>`.
         //   ★ 2차(127): `import.open:<표>;<파일>`(기존 표) · `import.open:new;<파일>`(새 표) · `import.set:<키>=<값>`(header·delim·encoding·sheet·
@@ -621,6 +621,20 @@ impl App {
                     created: false,
                 });
                 self.import_pending = true;
+            }
+            return true;
+        }
+        // 자체 시험(T-275 · 12-31): `import.pick:<파일>` = 탐색기 ▸ Import 가 띄운 파일 창에서 그 파일을 고른 것과 같은 길
+        //   (문맥 = 탐색기가 만든 것 그대로 · 서버 · DB 포함 → 가져오기 창). 문맥이 없거나 파일 창이 Import 용이 아니면 아무 일도 없다.
+        if let Some(file) = id.strip_prefix("import.pick:") {
+            if matches!(self.file_purpose, FilePurpose::Import) {
+                if let Some(c) = self.import_ctx.as_mut() {
+                    c.path = PathBuf::from(file);
+                    self.file_purpose = FilePurpose::Editor;
+                    self.open_file_dlg = None;
+                    self.file_win.close();
+                    self.import_pending = true;
+                }
             }
             return true;
         }

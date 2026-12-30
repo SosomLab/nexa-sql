@@ -16,5 +16,10 @@ crate::area_msgs! {
             "{0} belongs to database {1}, not the session's current database - switch to {1} first (USE), then try again",
             "{0}은(는) {1} 데이터베이스의 객체입니다(세션의 현재 DB 가 아님) - {1}(으)로 전환한 뒤 다시 하세요"
         ],
+        // 결과를 다시 질의하는 동작(이어 받기 · 건수 · 값 목록 · 내보내기)을 막는 안내(SQL Server · T-601 · 12-31): {0} = 결과를 만든 DB.
+        StOtherDbResult => [
+            "This result came from database {0}, not the session's current database - switch to {0} first (USE), then try again",
+            "이 결과는 {0} 데이터베이스에서 조회한 것입니다(세션의 현재 DB 가 아님) - {0}(으)로 전환한 뒤 다시 하세요"
+        ],
     }
 }

@@ -58,7 +58,12 @@ impl App {
         // ★ 값 목록의 서버 읽기(T-284): 그 탭의 세션으로 고유 값 질의 한 번 — 건수 세기와 같은 통제(문지기 · 곁가지 수 · 실행 카드).
         //   세션이 다른 작업 중이면 보내지 않고 팝업을 가져온 행 기준으로 되돌린다(상태줄 안내 = 문지기).
         if let Some((col, sql, max)) = self.grid.take_distinct_run() {
-            match self.gate_pass() {
+            let pass = if self.requery_other_db("values") {
+                None
+            } else {
+                self.gate_pass()
+            };
+            match pass {
                 Some(pass) => {
                     self.wake_if_idle();
                     let key = self.grid_tab;
@@ -305,6 +310,38 @@ impl App {
         );
     }
 
+    /// ★ 재질의 차단(T-601 · 12-31 실서버 재현 3/3 · D-613 ①): 결과를 만든 DB 와 세션의 지금 DB 가 다르면 이어 받기 · 건수 · 값 목록 ·
+    /// 내보내기를 **보내지 않는다** — 같은 SQL 을 지금 DB 로 다시 돌리면 다른 DB 의 같은 이름 표의 행이 그리드 · 파일에 들어간다
+    /// (안내 없이 통째로 바뀌었다). 문장이 DB 를 적었는지는 가리지 않는다(읽기 한 번을 덜 하는 쪽이 안전).
+    /// 알림은 같은 글이 이미 상태줄에 있으면 되풀이하지 않는다(스크롤이 이어 받기를 계속 청한다). true = 막았다.
+    fn requery_other_db(&mut self, what: &str) -> bool {
+        let Some(db) = self.grid.result_db().map(str::to_string) else {
+            return false;
+        };
+        let sess_db = self
+            .sess
+            .current_db
+            .as_deref()
+            .or(self.sess.default_unit.as_deref());
+        if !sessions::other_db(self.sess.dialect, &db, sess_db) {
+            return false;
+        }
+        let msg = tf(
+            nsql_i18n::area::ExplorerFilterMsg::StOtherDbResult.msg(),
+            &[&db],
+        );
+        if self.sess.status != msg {
+            self.log_win.push(LogEntry::new(
+                LogKind::Error,
+                format!("[otherdb] blocked requery-{what} db={db}"),
+            ));
+            self.toasts.push(toast::ToastKind::Warn, db, msg.clone());
+            self.sess.status = msg;
+            self.redraw();
+        }
+        true
+    }
+
     /// ★ 이 그리드의 결과가 세션의 지금 DB 가 아닌 DB 에서 만들어졌는가(`sessions::grid_other_db` · SQL Server).
     fn grid_other_db(&self, table: &str) -> bool {
         let sess_db = self
@@ -407,6 +444,9 @@ impl App {
         if sql.is_empty() {
             self.sess.status = t(Msg::StExportNoSql).into();
             self.redraw();
+            return;
+        }
+        if self.requery_other_db("export") {
             return;
         }
         let Some(pass) = self.gate_pass() else {
@@ -1421,6 +1461,10 @@ impl App {
         }
         // ★ 통제(docs/52 §3): 이 탭의 세션이 다른 작업 중이면 추가 페치·전체 조회·건수도 보내지 않는다(요청 상태만 푼다 —
         //   풀린 뒤 스크롤·버튼으로 다시 요청된다). 워커는 순차라 보내도 안전하지만, 언제 끝날지 모르는 대기를 만들지 않는다.
+        if self.requery_other_db("fetch") {
+            self.grid.fetch_failed();
+            return;
+        }
         let Some(pass) = self.gate_pass() else {
             self.grid.fetch_failed();
             return;
