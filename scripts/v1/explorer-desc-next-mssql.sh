@@ -2,15 +2,17 @@
 # V1 explorer-desc-next-mssql — SQL Server **실서버**: 설명(코멘트) 일치로 걸러진 행을 검색 상자의 ↓ · Enter 가 고른다(T-209 · 12-31).
 #   다음 일치로 가기는 거르기가 남긴 직접 일치 집합을 쓴다 → 이름에는 없고 설명(MS_Description)에만 있는 낱말로도 그 객체가 골라져야 한다.
 #   임시 표 둘 `NSQLT_DN<pid>A`(설명 = 낱말 W) · `…B`(설명 없음) — 끝에 지움(남은 수 0 판정). env 가 없으면 SKIP. 격리 홈 · 키는 앱 안 route.
-#   d0 설명 포함 끔 = 일치 0   d1 설명 포함 켬 = 표 A 만 남고 ↓ = 표 A(12-31 = KNOWN)   d2 Enter 둘 = 표 A → 표 A(하나뿐이라 제자리 순환)
-#   d3 대조: 이름 일치의 ↓ = 표   d4 설명 일치에서 ↓ 둘(관측값 INFO)
+#   d0 설명 포함 끔 = 일치 0   d1 설명 포함 켬 = 표 A 만 남고 ↓ = 표 A   d2 Enter 둘 = 표 A → 표 A(하나뿐이라 제자리 순환)
+#   d3 대조: 이름 일치의 ↓ = 표   d4 설명 일치에서 ↓ 둘 = 둘 다 표 A
 . "$(dirname "$0")/../lib/v1.sh"
 v1_need_env NSQL_MSSQL_PROFILE
 P=$NSQL_MSSQL_PROFILE
 mkdir -p "$V1_OUT"; W=$(v1_m "$V1_OUT"); rm -f "$V1_OUT"/dn-*
 v1_home en 1
 if v1_cli conn list | awk -v n="$P" '$1==n {print $3}' | grep -qi prd; then echo "SKIP $V1_NAME 운영 표식"; rm -rf "$V1_HOME"; V1_HOME=""; rm -f "$_V1_MARK"; exit 0; fi
-v1_set "explorer.filter_expand=on"
+# 검색 이력을 끈다: 같은 검색어가 이력에 있으면 상자의 첫 ↓ 는 이력 목록을 여는 데 쓰이고(설계 · search_history) 한 번 더 눌러야 트리로 간다 —
+#   12-31 아침 첫 판에서 d1 의 ↓ 가 폴더에 머문 원인이 이것(앞 단계 d0 이 같은 낱말을 이력에 남김 · 설명 일치와 무관 · 이름 검색도 같음).
+v1_set "explorer.filter_expand=on" "search.history_max=0"
 q() { printf '%s\n' "$1" > "$V1_OUT/dn-q.sql"; v1_cli run -c "$P" --no-prompt -f tsv "$W/dn-q.sql" 2>/dev/null </dev/null | grep -v '^\[driver\]' | awk 'f {print; exit} $1=="nm" {f=1}' | tr -d '\r'; }
 run() { printf '%s\n' "$1" > "$V1_OUT/dn-r.sql"; v1_cli run -c "$P" --no-prompt "$W/dn-r.sql" >/dev/null 2>&1 </dev/null; }
 A=$(q "SELECT DB_NAME() AS nm;"); T="NSQLT_DN$$"; WD="zqdesc$$"
@@ -33,14 +35,14 @@ go d0 off down
 expect_eq "d0-description-off-no-match" "$(objs dn-d0-rows.txt)" ""
 go d1 on down
 expect_eq "d1-description-on-only-the-described-table" "$(objs dn-d1-rows.txt)" "dbo.${T}A"
-#   12-31 실측 = ↓ 는 표가 아니라 그 위 폴더(`Tables (1/n)`)를 고르고 한 번 더 눌러야 표(d4) · Enter 는 바로 표(d2) · 이름 일치의 ↓ 는 바로 표(d3) — 고쳐지면 PASS 로 바뀐다.
-if [ "$(leaf dn-d1-1.txt)" = "dbo.${T}A" ]; then v1_pass "d1-down-picks-the-description-match"; else echo "KNOWN $V1_NAME d1-down-picks-the-description-match :: 기대 표 · 실제 '$(leaf dn-d1-1.txt | sed "s/$T/<T>/g; s/([0-9/]*)/(n)/")'(설명 일치에서 ↓ 가 폴더를 고름 · 알려진 차이)"; fi
+expect_eq "d1-down-picks-the-description-match" "$(leaf dn-d1-1.txt)" "dbo.${T}A"
 go d2 on enter enter
 expect_eq "d2-enter-picks-the-description-match" "$(leaf dn-d2-1.txt)/$(leaf dn-d2-2.txt)" "dbo.${T}A/dbo.${T}A"
 # d3 — 대조: 같은 서버 · 같은 표를 **이름**으로 찾았을 때의 ↓(설명 일치만의 문제인지 가른다) · d4 = 설명 일치에서 ↓ 를 두 번
 FW="${T}A" go d3 on down
 expect_eq "d3-name-match-down-picks-the-table" "$(objs dn-d3-rows.txt)|$(leaf dn-d3-1.txt)" "dbo.${T}A|dbo.${T}A"
 go d4 on down down
+expect_eq "d4-two-downs-stay-on-the-match" "$(leaf dn-d4-1.txt)/$(leaf dn-d4-2.txt)" "dbo.${T}A/dbo.${T}A"
 echo "INFO $V1_NAME d4 설명 일치 ↓ 둘 = $(leaf dn-d4-1.txt | sed "s/$T/<T>/g; s/([0-9/]*)/(n)/") → $(leaf dn-d4-2.txt | sed "s/$T/<T>/g; s/([0-9/]*)/(n)/") · 선택 경로 = $(head -1 "$V1_OUT/dn-d4-1.txt" 2>/dev/null | tr -d '\r' | sed "s/$T/<T>/g; s/$A/APPDB_A/g; s/([0-9/]*)/(n)/g; s/^[^/]*/<server> /" | cut -c1-120)"
 echo "INFO $V1_NAME d1 머리 = $(tr -d '\r' < "$V1_OUT/dn-d1-h.txt" 2>/dev/null | sed 's/^[^|]*|//' | tr '\n' ';' | cut -c1-120) · 행 = $(objs dn-d1-rows.txt | sed "s/$T/<T>/g") · ↓ 선택 끝 = $(leaf dn-d1-1.txt | sed "s/$T/<T>/g; s/([0-9/]*)/(n)/")"
 run "IF OBJECT_ID('dbo.${T}A') IS NOT NULL DROP TABLE dbo.${T}A;

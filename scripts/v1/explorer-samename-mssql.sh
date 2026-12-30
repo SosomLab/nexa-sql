@@ -69,7 +69,7 @@ expect_eq "s1-reopen-b-keeps-tab-count" "$(ntabs sn-s1-t4.txt)" "$((N0 + 2))"
 #   B 것 탭에서 서버 변경 확인 = B 의 소스와 견줌(세션의 현재 DB 는 A 그대로 — A 것과 견주면 본문이 달라 "changed" 가 된다).
 hdirs() { find "$V1_HOME/history" -type f -name '*.sql' 2>/dev/null | grep -F "$R" | sed 's#/[^/]*$##' | sort -u; }
 expect_eq "s1-history-two-folders-for-same-name" "$(hdirs | grep -c .)" "2"
-expect_eq "s1-history-other-db-stem-has-db(<프로필>_<DB>_<스키마>.<이름> 폴더 수)" "$(hdirs | grep -c -F "_${B}_dbo.$R")" "1"
+expect_eq "s1-history-other-db-stem-has-db(<프로필>_<DB>@<스키마>.<이름> 폴더 수)" "$(hdirs | grep -c -F "/${P}_${B}@dbo.$R")" "1"
 expect_eq "s1-history-profile-db-stem-unchanged(<프로필>_<스키마>.<이름> 폴더 수)" "$(hdirs | grep -c -F "/${P}_dbo.$R")" "1"
 expect "s1-history-check-on-b-tab-compares-with-b" "$V1_OUT/sn-s1-hc.txt" "server source unchanged since"
 expect "s1-history-check-tab-is-b" "$V1_OUT/sn-s1-hcbody.txt" "BODY_IN_B"
@@ -104,9 +104,10 @@ else
   v1_gui sn-h1 "$(PROCS "$A" 3000),$C:7000:explorer.select:$A/$HS.$R,$C:7200:explorer.selpath:$W/sn-h1-sel.txt,$C:7400:obj.source,$C:11000:editor.dump:$W/sn-h1-body.txt,$C:11200:edit.history_check,$C:14500:status.dump:$W/sn-h1-hc.txt,$(X 15000)" 45 "$P"
   expect_not h1-no-panic "$V1_OUT/sn-h1.stderr" "panicked"
   expect h1-source-of-the-schema-object-opened "$V1_OUT/sn-h1-body.txt" "BODY_IN_A2"
-  HF=$(hdirs | grep -F "_${B}_dbo.$R" | head -1)
-  echo "INFO $V1_NAME h1 폴더 수 $H0 → $(hdirs | grep -c .) · 겹친 폴더 안 본문 = B 것 $(grep -l BODY_IN_B "$HF"/*.sql 2>/dev/null | wc -l | tr -d ' ') 파일 · A 의 <B>_dbo 것 $(grep -l BODY_IN_A2 "$HF"/*.sql 2>/dev/null | wc -l | tr -d ' ') 파일 · 확인 뒤 상태줄 = $(head -1 "$V1_OUT/sn-h1-hc.txt" 2>/dev/null | tr -d '\r' | sed "s/$B/APPDB_B/g; s/$A/APPDB_A/g; s/$R/<R>/g" | cut -c1-100)"
-  #   12-31 실측 = 겹친다(폴더 수 그대로 · 한 폴더에 두 객체의 파일) — 고쳐지면 PASS 로 바뀐다.
+  HF=$(hdirs | grep -F "_${B}@dbo.$R" | head -1); HA=$(hdirs | grep -F "/${P}_${B}_dbo.$R" | head -1)
+  echo "INFO $V1_NAME h1 폴더 수 $H0 → $(hdirs | grep -c .) · 다른 DB 폴더(<프로필>_<B>@dbo.<R>) 안 = B 것 $(grep -l BODY_IN_B "$HF"/*.sql 2>/dev/null | wc -l | tr -d ' ') 파일 · A 의 <B>_dbo 것 $(grep -l BODY_IN_A2 "$HF"/*.sql 2>/dev/null | wc -l | tr -d ' ') 파일 ‖ 프로필 DB 폴더(<프로필>_<B>_dbo.<R>) 안 = A 의 <B>_dbo 것 $(grep -l BODY_IN_A2 "$HA"/*.sql 2>/dev/null | wc -l | tr -d ' ') 파일 · B 것 $(grep -l BODY_IN_B "$HA"/*.sql 2>/dev/null | wc -l | tr -d ' ') 파일 · 확인 뒤 상태줄 = $(head -1 "$V1_OUT/sn-h1-hc.txt" 2>/dev/null | tr -d '\r' | sed "s/$B/APPDB_B/g; s/$A/APPDB_A/g; s/$R/<R>/g" | cut -c1-100)"
+  #   12-31 아침 실측 = 겹쳤다(구분자 `_`) → 다른 DB 는 `<DB>@<스키마>` 로 바뀜(`@` 은 이름 정리 함수가 내지 않는 글자) = 폴더 따로 · 서로의 파일이 섞이지 않는다.
+  [ -n "$HF" ] && [ -n "$HA" ] && expect_eq "h1-folders-hold-only-their-own-object(B 폴더의 A2 파일/A 폴더의 B 파일)" "$(grep -l BODY_IN_A2 "$HF"/*.sql 2>/dev/null | wc -l | tr -d ' ')/$(grep -l BODY_IN_B "$HA"/*.sql 2>/dev/null | wc -l | tr -d ' ')" "0/0"
   if [ "$(hdirs | grep -c .)" = "$((H0 + 1))" ]; then v1_pass "h1-history-stem-does-not-collide"; else echo "KNOWN $V1_NAME h1-history-stem-collides — A 의 <B>_dbo.<R> 과 B 의 dbo.<R> 이 한 히스토리 폴더(폴더 수 $H0 → $(hdirs | grep -c .) · backups::object_stem 의 구분자)"; fi
 fi
 run "IF OBJECT_ID('[$HS].$R') IS NOT NULL DROP PROCEDURE [$HS].$R"
