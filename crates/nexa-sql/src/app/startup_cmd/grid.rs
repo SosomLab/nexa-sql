@@ -417,7 +417,9 @@ cells={n}
         // `grid.count` = 도구줄 Σ(건수 세기 · 같은 조건) — 자체 시험(T-601 재질의 차단 판정). 상태줄에 받았는지를 남긴다.
         if id == "grid.count" {
             let ok = self.grid.request_count();
-            self.sess.status = format!("grid.count {ok}");
+            if !ok {
+                self.sess.status = format!("grid.count {ok}");
+            }
             self.after_grid_event();
             self.redraw();
             return true;
@@ -511,7 +513,11 @@ cells={n}
         // 자체 시험(T-284): 값 목록 아래 안내 줄을 누른 것과 같은 길 = 서버에서 값 읽기(결과는 `grid.vpick.dump`의 `src=`).
         if id == "grid.vpick.server" {
             let ok = self.grid.value_pick_read_server();
-            self.sess.status = format!("grid.vpick.server {ok}");
+            // 받지 못했을 때만 상태줄에 남긴다 — 받았으면 뒤따르는 동작(차단 안내 · 오류)이 상태줄의 주인이다(T-601: 훅이 먼저
+            //   덮어쓰면 "같은 안내는 되풀이하지 않음"이 화면과 다르게 돈다).
+            if !ok {
+                self.sess.status = format!("grid.vpick.server {ok}");
+            }
             self.after_grid_event();
             self.redraw();
             return true;
