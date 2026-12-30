@@ -64,6 +64,7 @@
 | ui.status · notify | 로그 `nx_log`만 | `nx_ui_status`(호출당 1) |
 | settings.get · on_change | 전용 `settings` · `settings_read`/`settings_write` · `nx_setting_get/set`(overlay) · `on_settings` | 그대로 |
 | events.on_edit/caret/open | 없음 | `nx_ext_event`(구독 · 100 ms 디바운스 · `events`) |
+| 보이는 범위(큰 문서 · T-587 · 12-31) | 없음 | `nx_host_get` 종류 2 = `{"from":a,"to":b}`(SDK `Editor::view()`) + 사건 `view`(`events` 에 `view` 를 적은 확장에만 · 본문이 `extensions.view_chars` 글자 이상일 때만) |
 | storage | 없음(호출마다 새 인스턴스) | `stateful` + `nx_storage_get/set`(64 KB) · `nx_ext_init` |
 | fs(plugin dir) · 파일 동작 | `nx_file_op`(열기 · 드러내기 · 경로 복사 · 첫 사용 승인) | 그대로 |
 | results · net.fetch | 없음 | 보류 |

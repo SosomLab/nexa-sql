@@ -112,6 +112,7 @@
 | `nx_editor_op(op, flag)` | `Editor::goto_bracket` · `expand_to_brackets` · `goto_bracket_sibling` · `goto_bracket_parent` · `goto_bracket_child` | 편집기 이동(호출 뒤 호스트가 큐를 적용) |
 | `nx_log(ptr)` | `nexa_ext_sdk::log(msg)` | 앱 로그 한 줄(호출당 32줄 · 512자) |
 | **`nx_host_get(kind, ptr, cap)`**(09-30) | `Editor::doc_path()` | 활성 문서 경로 |
+| `nx_host_get` 종류 2(12-31 · T-587 · `query::VIEW`) | `Editor::view()` | 보이는 범위 `{"from","to"}`(본문이 `extensions.view_chars` 글자 이상일 때만 · 아니면 없음 = 전체) |
 | — | `Settings::get/flag/int` | `settings_prefix` 아래 설정값(`on_settings`) |
 | — | `Meta { commands, menus, formatter }` | 팔레트 명령 · 편집기 우클릭 서브메뉴 · (포맷터는 [95](95-sql-formatter.md)) |
 

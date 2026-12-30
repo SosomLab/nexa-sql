@@ -79,7 +79,7 @@ expect_not "i-no-skip-notice" "$V1_OUT/xd-i-status.txt" "Skipped in this documen
 expect_not "i-no-fuel-line" "$V1_OUT/xd-log6.txt" "fuel consumed"
 expect_not "i-no-time-limit" "$V1_OUT/xd-log6.txt" "time limit"
 expect_not "6-no-panic" "$V1_OUT/xd-6.stderr" "panicked"
-# ── j(T-587 첫 조각 · 12-31): 기본 설정(`extensions.view_chars` 100000)에서 같은 5,000줄 문서 = 확장이 **보이는 범위**만 훑는다.
+# ── j(T-587 첫 조각 · 12-31): 기본 설정(`extensions.view_chars` 30000 · 12-31 실측으로 100000 에서 내림)에서 같은 5,000줄 문서 = 확장이 **보이는 범위**만 훑는다.
 #   소진 안내 0 · 장식 범위 > 0 이고 전부 문서 앞쪽(보이는 범위 ± 여유 50줄) · 캐럿을 아래로 옮겨 스크롤하면 장식이 새 범위로(`view` 사건) ·
 #   편집 뒤 · 탭 왕복 뒤 · 명령 Refresh 뒤에도 그 근처 범위만 · 문서를 연 직후(그리기 전 빈 범위)에도 곧 채워진다.
 dn() { grep -a 'highlight-todo:todo|' "$V1_OUT/$1" 2>/dev/null | tr -d '\r' | cut -d'|' -f4 | tr ',' '\n' | grep -c -- '-'; }          # todo 층 범위 수
@@ -96,7 +96,7 @@ v1_gui xd-7 "@after:1500:open:$W/xd-big.sql,@after:1560:editor.deco.dump:$W/xd-j
 @after:7400:open:$W/xd-doc.sql,@after:8400:tab.prev,@after:9800:editor.deco.dump:$W/xd-j4.txt,\
 @after:10000:ext.highlight_todo.refresh,@after:10500:editor.deco.dump:$W/xd-j5.txt,@after:10600:status.dump:$W/xd-j-status2.txt,@after:10700:log.dump:$W/xd-log7.txt,\
 @after:11000:file.exit,@after:11500:toolbar.pick:project.exit_skip" 35
-expect_eq "j-document-over-threshold(글자 수 ≥ 100000)" "$([ "$BIG" -ge 100000 ] && echo yes)" "yes"
+expect_eq "j-document-over-threshold(글자 수 ≥ 30000)" "$([ "$BIG" -ge 30000 ] && echo yes)" "yes"
 near "j1-only-near-the-top(보이는 범위)" xd-j1.txt 0 40000
 expect_not "j-no-skip-notice" "$V1_OUT/xd-j-status.txt" "Skipped in this document"
 near "j2-follows-scroll(view 사건)" xd-j2.txt 150000 250000
@@ -109,20 +109,23 @@ expect_not "j-no-time-limit" "$V1_OUT/xd-log7.txt" "time limit"
 expect_not "j-breaker-not-tripped" "$V1_OUT/xd-log7.txt" "disabled after"
 expect_not "7-no-panic" "$V1_OUT/xd-7.stderr" "panicked"
 echo "INFO $V1_NAME j 문서 $BIG 글자 · 범위 수/처음/끝 = 연 직후 $(dn xd-j0.txt)/$(dmin xd-j0.txt)/$(dmax xd-j0.txt) · 2 s 뒤 $(dn xd-j1.txt)/$(dmin xd-j1.txt)/$(dmax xd-j1.txt) · 스크롤 뒤 $(dn xd-j2.txt)/$(dmin xd-j2.txt)/$(dmax xd-j2.txt) · 편집 뒤 $(dn xd-j3.txt)/$(dmin xd-j3.txt)/$(dmax xd-j3.txt) · 탭 왕복 뒤 $(dn xd-j4.txt)/$(dmin xd-j4.txt)/$(dmax xd-j4.txt) · Refresh 뒤 $(dn xd-j5.txt)/$(dmin xd-j5.txt)/$(dmax xd-j5.txt)"
-# ── k: 800줄(약 5만 글자 · 문턱 미만) = 종전대로 문서 전체(범위 800).
-awk 'BEGIN{for(i=0;i<800;i++) printf "select col_a, col_b from some_table where x = %d; -- TODO big\n", i}' > "$V1_OUT/xd-mid.sql"
+# ── k: 400줄(약 2.5만 글자 · 문턱 미만) = 종전대로 문서 전체(범위 400).
+awk 'BEGIN{for(i=0;i<400;i++) printf "select col_a, col_b from some_table where x = %d; -- TODO big\n", i}' > "$V1_OUT/xd-mid.sql"
 MID=$(wc -c < "$V1_OUT/xd-mid.sql" | tr -d ' ')
 home "extensions.event_debounce_ms=200"
 v1_gui xd-8 "@after:1500:open:$W/xd-mid.sql,@after:3500:editor.deco.dump:$W/xd-k.txt,@after:3700:log.dump:$W/xd-log8.txt,@after:4000:file.exit,@after:4500:toolbar.pick:project.exit_skip" 25
-expect_eq "k-below-threshold-whole-document(글자 수 < 100000 · 범위 수)" "$([ "$MID" -lt 100000 ] && echo yes)/$(dn xd-k.txt)" "yes/800"
+expect_eq "k-below-threshold-whole-document(글자 수 < 30000 · 범위 수)" "$([ "$MID" -lt 30000 ] && echo yes)/$(dn xd-k.txt)" "yes/400"
 expect_not "k-no-fuel-line" "$V1_OUT/xd-log8.txt" "fuel consumed"
 expect_not "8-no-panic" "$V1_OUT/xd-8.stderr" "panicked"
-# ── k2(12-31 실측): 1,000줄(약 6.3만 글자)은 문턱(10만 글자) 미만이라 전체를 훑는데 기본 연료로는 소진 = 장식 0 — 문턱과 소진 시작(5만~6.3만 글자) 사이의 틈.
-#   고쳐지면(문턱을 낮추거나 연료를 올리면) PASS 로 바뀐다.
-awk 'BEGIN{for(i=0;i<1000;i++) printf "select col_a, col_b from some_table where x = %d; -- TODO big\n", i}' > "$V1_OUT/xd-gap.sql"
-home "extensions.event_debounce_ms=200"
-v1_gui xd-9 "@after:1500:open:$W/xd-gap.sql,@after:3500:editor.deco.dump:$W/xd-k2.txt,@after:3800:file.exit,@after:4300:toolbar.pick:project.exit_skip" 25
-if [ "$(dn xd-k2.txt)" -ge 1 ] 2>/dev/null; then v1_pass "k2-gap-document-decorated"; else echo "KNOWN $V1_NAME k2-gap-document-decorated :: 1,000줄($(wc -c < "$V1_OUT/xd-gap.sql" | tr -d ' ') 글자) 문서의 범위 수 = $(dn xd-k2.txt)(알려진 차이 · 고쳐지면 PASS 로 바뀐다)"; fi
+# ── k2: 문턱과 연료 소진 사이의 틈(12-31 실측 = 같은 줄 모양에서 5만~6.3만 글자 사이에 전체 훑기가 소진)이 없다 —
+#   800줄(약 5만 글자) · 1,000줄(약 6.3만 글자) 둘 다 문턱 이상이라 보이는 범위만 · 소진 0.
+for n in 800 1000; do
+  awk -v n=$n 'BEGIN{for(i=0;i<n;i++) printf "select col_a, col_b from some_table where x = %d; -- TODO big\n", i}' > "$V1_OUT/xd-gap.sql"
+  home "extensions.event_debounce_ms=200"
+  v1_gui xd-9 "@after:1500:open:$W/xd-gap.sql,@after:3500:editor.deco.dump:$W/xd-k2.txt,@after:3600:log.dump:$W/xd-log9.txt,@after:3800:file.exit,@after:4300:toolbar.pick:project.exit_skip" 25
+  near "k2-$n-lines-visible-part-only" xd-k2.txt 0 40000
+  expect_not "k2-$n-no-fuel-line" "$V1_OUT/xd-log9.txt" "fuel consumed"
+done
 expect_not "9-no-panic" "$V1_OUT/xd-9.stderr" "panicked"
 rm -rf "$DEV"
 v1_done
