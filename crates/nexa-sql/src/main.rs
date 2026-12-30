@@ -882,6 +882,8 @@ struct App {
     mem_heap: Option<((u64, u64), Instant)>,
     /// settings.json 감시(경로 · 마지막 수정 시각 · 다음 확인 시각) — JSON 편집을 연 뒤부터 1초 폴링(사용자 09-15).
     json_watch: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    /// 편집 뷰의 기준 글 = 마지막으로 써 냈거나 읽은 settings.json — 저장을 들일 때 이 글과 달라진 키만 적용한다(12-31 "되돌림").
+    json_base: Option<String>,
     /// 접속 창이 열려 메인 창을 모달로 막고 있는가(사용자 09-15) — 열림/닫힘 전환 때 OS 활성 상태를 맞춘다.
     conn_modal: bool,
     json_next: Instant,
@@ -2427,6 +2429,7 @@ fn main() {
         status_seg_rects: Vec::new(),
         status_bar_rect: Rect::new(0, 0, 0, 0),
         json_watch: None,
+        json_base: None,
         conn_modal: false,
         json_next: Instant::now(),
         focus: Focus::Editor,

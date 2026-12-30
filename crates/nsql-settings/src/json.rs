@@ -180,12 +180,33 @@ fn flatten(prefix: &str, v: &Json, out: &mut Vec<(String, Json)>) {
 impl Settings {
     /// JSON 텍스트를 설정에 적용(메모리) — 있는 키만 · 바뀐 키 목록.
     pub fn import_json(&mut self, text: &str) -> Result<Import, String> {
+        self.import_json_since(text, None)
+    }
+
+    /// ★ 편집 뷰의 저장을 들인다(12-31 · "되돌림" 결함): `base` = 마지막으로 써 냈거나 읽은 글 — 그 글과 **값이 달라진 키만** 적용한다.
+    /// 종전에는 파일의 모든 키를 지금 설정과 견줘 덮어서, 파일을 열어 둔 사이 설정 창 · 다른 길로 바꾼 값이 저장 순간
+    /// 파일에 남아 있던 옛 값으로 되돌아갔다. `base` 가 없거나 JSON 이 아니면 전부 적용(가져오기 · CLI 와 같은 뜻).
+    pub fn import_json_since(&mut self, text: &str, base: Option<&str>) -> Result<Import, String> {
         let v = parse(text)?;
         let mut flat = Vec::new();
         flatten("", &v, &mut flat);
+        let old: Option<std::collections::HashMap<String, Option<String>>> =
+            base.and_then(|b| parse(b).ok()).map(|bv| {
+                let mut f = Vec::new();
+                flatten("", &bv, &mut f);
+                f.into_iter().map(|(k, j)| (k, j.scalar_text())).collect()
+            });
         let mut r = Import::default();
         for (k, jv) in flat {
             if k.starts_with('_') {
+                continue;
+            }
+            // 사용자가 이 줄을 건드리지 않았다 = 들이지 않는다(그동안 다른 길로 바뀐 값을 지킨다).
+            if old
+                .as_ref()
+                .and_then(|o| o.get(&k))
+                .is_some_and(|was| *was == jv.scalar_text())
+            {
                 continue;
             }
             let Some(e) = entry(&k) else {
@@ -245,6 +266,38 @@ mod tests {
 
     fn fresh() -> Settings {
         Settings::open(std::path::PathBuf::from("__json_test_nonexistent__.conf"))
+    }
+
+    /// 12-31 "되돌림": 편집 뷰를 연 뒤 다른 길로 바뀐 값은, 파일에서 그 줄을 건드리지 않았으면 저장해도 그대로다 ·
+    /// 건드린 줄만 들어온다 · 기준 글이 없으면 종전처럼 전부.
+    #[test]
+    fn import_since_keeps_values_changed_elsewhere() {
+        let (a, b) = ("editor.caret_blink", "editor.highlight_selection");
+        let mut s = fresh();
+        s.set(a, "on").unwrap();
+        s.set(b, "off").unwrap();
+        let base = to_json(&s);
+        // 파일을 열어 둔 사이 설정 창에서 a 를 끔.
+        s.set(a, "off").unwrap();
+        // 파일에서는 b 만 고쳐 저장(a 줄은 옛 값 on 그대로).
+        let edited = {
+            let mut t = Settings::open(std::path::PathBuf::from("__json_test_nonexistent__.conf"));
+            t.set(a, "on").unwrap();
+            t.set(b, "multiline").unwrap();
+            to_json(&t)
+        };
+        let r = s.import_json_since(&edited, Some(&base)).unwrap();
+        assert_eq!(r.changed, vec![b.to_string()]);
+        assert_eq!(s.get(a), Some("off"), "건드리지 않은 줄은 되돌리지 않는다");
+        assert_eq!(s.get(b), Some("multiline"));
+        // 기준 글 없이(가져오기) = 파일의 값 전부.
+        let r = s.import_json(&edited).unwrap();
+        assert_eq!(r.changed, vec![a.to_string()]);
+        assert_eq!(s.get(a), Some("on"));
+        // 기준 글이 깨졌으면 전부 적용(막지 않는다).
+        s.set(a, "off").unwrap();
+        let r = s.import_json_since(&edited, Some("{ not json")).unwrap();
+        assert_eq!(r.changed, vec![a.to_string()]);
     }
 
     /// T-593: 종류가 Bool → 선택형으로 바뀐 `editor.highlight_selection` — 옛 내보내기의 "on" 을 가져오면 multiline 이 된다

@@ -17,6 +17,7 @@ impl App {
         };
         let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
         self.json_watch = Some((path.clone(), mtime));
+        self.json_base = std::fs::read_to_string(&path).ok();
         self.json_next = Instant::now() + Duration::from_millis(1000);
         let builtin = self.settings.get("settings.json_editor") == Some("builtin");
         if builtin {
@@ -46,10 +47,18 @@ impl App {
             self.json_watch = Some((path.clone(), mtime));
             match std::fs::read_to_string(&path) {
                 Ok(text) => {
-                    if let Some((changed, note)) = self.apply_settings_json_text(&text) {
+                    // ★ 기준 글과 달라진 키만(12-31): 열어 둔 사이 설정 창에서 바꾼 값을 옛 파일 값으로 되돌리지 않는다.
+                    let base = self.json_base.take();
+                    if let Some((changed, note)) =
+                        self.apply_settings_json_since(&text, base.as_deref())
+                    {
                         self.sess.status = tf(Msg::StJsonReloaded, &[&changed.to_string(), &note]);
                         self.log_win
                             .push(LogEntry::new(LogKind::Info, self.sess.status.clone()));
+                        self.json_base = Some(text);
+                    } else {
+                        // JSON 이 틀렸다(편집 중 저장) — 기준은 그대로 두고 다음 저장을 기다린다.
+                        self.json_base = base;
                     }
                 }
                 Err(e) => self.sess.status = tf(Msg::StJsonError, &[&e.to_string()]),
@@ -63,7 +72,16 @@ impl App {
     ///   있는 키만 · 바뀐 키만 `apply_setting` · 저장 · 설정 창 갱신. 반환 = (바뀐 키 수, 꼬리말 = 모르는 키·틀린 값·재시작 필요) ·
     ///   JSON 자체가 틀리면 상태줄·로그에 적고 None.
     pub(crate) fn apply_settings_json_text(&mut self, text: &str) -> Option<(usize, String)> {
-        match self.settings.import_json(text) {
+        self.apply_settings_json_since(text, None)
+    }
+
+    /// 위와 같되 `base`(편집 뷰의 기준 글)가 있으면 그 글과 달라진 키만 들인다(`Settings::import_json_since`).
+    pub(crate) fn apply_settings_json_since(
+        &mut self,
+        text: &str,
+        base: Option<&str>,
+    ) -> Option<(usize, String)> {
+        match self.settings.import_json_since(text, base) {
             Ok(r) => {
                 self.persist_settings();
                 let mut restart = false;
