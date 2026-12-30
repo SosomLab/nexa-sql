@@ -8,11 +8,13 @@
 #     P2 = 본문 가운데 아래(800/420) : columns → fb(가운데 열) · rows → fc(셋째 행) · grid → fc(아랫줄 전체 폭)
 #     P3 = 본문 왼쪽 위(480/180)     : 셋 다 fa
 #   + 실행 중 `config.set` 으로 바꿔도 바로 반영 · 설정 창 카드 순서 = editor.split_max 바로 아래.
+#   좌표는 배율 1 기준으로 적고 `v1_xy` 로 실제 픽셀로 바꾼다(12-30: 150 % 화면에서 탭 Ctrl+클릭이 빗나가 15 FAIL — 코드가 아니라 좌표 탓).
 . "$(dirname "$0")/../lib/v1.sh"
 mkdir -p "$V1_OUT"; rm -f "$V1_OUT"/sl-*; W=$(v1_m "$V1_OUT")
+v1_scale; T2=$(v1_xy 452 80); T3=$(v1_xy 531 80); P1=$(v1_xy 1100 180); P2=$(v1_xy 800 420); P3=$(v1_xy 480 180)
 for n in a b c; do printf 'select %s from dual;\n-- file %s\n' $n $n > "$V1_OUT/sl-f$n.sql"; done
 mv "$V1_OUT/sl-fa.sql" "$V1_OUT/fa.sql"; mv "$V1_OUT/sl-fb.sql" "$V1_OUT/fb.sql"; mv "$V1_OUT/sl-fc.sql" "$V1_OUT/fc.sql"
-OPEN="open:$W/fa.sql,open:$W/fb.sql,open:$W/fc.sql,@after:2000:ui.cclick:452/80,@after:2400:ui.cclick:531/80"
+OPEN="open:$W/fa.sql,open:$W/fb.sql,open:$W/fc.sql,@after:2000:ui.cclick:$T2,@after:2400:ui.cclick:$T3"
 EX() { echo "@after:$1:file.exit,@after:$(($1 + 500)):toolbar.pick:project.exit_skip"; }
 # `tabs.dump` 의 `split=<배치> <탭>:x,y,w,h …` 줄(동시 편집 중일 때만 · 12-30)을 좌표로 가린다 → "ok" 또는 어긋난 까닭.
 #   columns = y · h 같고 x 가 겹침 없이 늘어남 · rows = x · w 같고 y 가 겹침 없이 늘어남 · grid = 윗줄 둘(y · h 같음) + 아랫줄 하나(윗줄 아래 · 윗줄 전체 폭) · 어느 둘도 겹침 0.
@@ -30,7 +32,7 @@ active() { grep '^\*' "$V1_OUT/$1" 2>/dev/null | head -1 | cut -d'|' -f1 | tr -d
 # <배치> <P1 기대> <P2 기대>
 one() { local L=$1 p1=$2 p2=$3
   v1_home en; [ "$L" = default ] || v1_set "editor.split_layout=$L"
-  v1_gui "sl-$L" "$OPEN,@after:3000:tabs.dump:$W/sl-$L-t0.txt${SL_CAPTURE:+,@after:3200:capture:$W/sl-$L.png},@after:3600:ui.click:1100/180,@after:3900:tabs.dump:$W/sl-$L-t1.txt,@after:4200:ui.click:800/420,@after:4500:tabs.dump:$W/sl-$L-t2.txt,@after:4800:ui.click:480/180,@after:5100:tabs.dump:$W/sl-$L-t3.txt,$(EX 5600)" 25
+  v1_gui "sl-$L" "$OPEN,@after:3000:tabs.dump:$W/sl-$L-t0.txt${SL_CAPTURE:+,@after:3200:capture:$W/sl-$L.png},@after:3600:ui.click:$P1,@after:3900:tabs.dump:$W/sl-$L-t1.txt,@after:4200:ui.click:$P2,@after:4500:tabs.dump:$W/sl-$L-t2.txt,@after:4800:ui.click:$P3,@after:5100:tabs.dump:$W/sl-$L-t3.txt,$(EX 5600)" 25
   expect_not "$L-no-panic" "$V1_OUT/sl-$L.stderr" "panicked"
   expect_eq "$L-tabs-4" "$(grep -c '|' "$V1_OUT/sl-$L-t0.txt" 2>/dev/null)" "4"
   local G=$L; [ "$L" = default ] && G=columns
@@ -45,7 +47,7 @@ one rows    fa.sql fc.sql
 one grid    fb.sql fc.sql
 # 실행 중 바꾸기 = 즉시 반영(columns → rows → grid)
 v1_home en
-v1_gui sl-live "$OPEN,@after:1700:tabs.dump:$W/sl-single.txt,@after:3000:ui.click:1100/180,@after:3300:tabs.dump:$W/sl-live-c.txt,@after:3600:config.set:editor.split_layout=rows,@after:4000:ui.click:1100/180,@after:4300:tabs.dump:$W/sl-live-r.txt,@after:4600:config.set:editor.split_layout=grid,@after:5000:ui.click:1100/180,@after:5300:tabs.dump:$W/sl-live-g.txt,$(EX 5800)" 25
+v1_gui sl-live "$OPEN,@after:1700:tabs.dump:$W/sl-single.txt,@after:3000:ui.click:$P1,@after:3300:tabs.dump:$W/sl-live-c.txt,@after:3600:config.set:editor.split_layout=rows,@after:4000:ui.click:$P1,@after:4300:tabs.dump:$W/sl-live-r.txt,@after:4600:config.set:editor.split_layout=grid,@after:5000:ui.click:$P1,@after:5300:tabs.dump:$W/sl-live-g.txt,$(EX 5800)" 25
 expect_not "live-no-panic" "$V1_OUT/sl-live.stderr" "panicked"
 expect_eq "live-columns" "$(active sl-live-c.txt)" "*fc.sql"
 expect_eq "live-to-rows" "$(active sl-live-r.txt)" "*fa.sql"

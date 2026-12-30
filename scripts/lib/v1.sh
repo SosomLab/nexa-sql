@@ -48,6 +48,19 @@ v1_gui() {
   NSQL_HEADLESS=1 NSQL_NO_ACTIVATE=1 NSQL_STARTUP_CMD="$cmd" timeout -s KILL "$lim" "$V1_EXE" "$@" > "$V1_OUT/$tag.stdout" 2> "$V1_OUT/$tag.stderr"
   echo $? > "$V1_OUT/$tag.exit"
 }
+# 창 배율 — `ui.click:x/y` 류의 좌표는 **실제 픽셀**이라 배율 1 기준 고정값은 100 % 가 아닌 화면(원격 접속 · 고배율 모니터)에서 과녁을 벗어난다
+#   (12-30: 새벽 100 % → 저녁 150 % 에서 탭 클릭이 전부 빗나감). `v1_scale` = 앱을 한 번 띄워 `ui.scale:<파일>` 로 배율을 받아 V1_SCALE 에 둔다
+#   (한 시나리오에 한 번 · 격리 홈이 없으면 만든다 · 못 읽으면 1). `v1_xy <x> <y>` = 배율 1 기준 좌표 → 실제 픽셀 `X/Y`. 덤프가 준 rect 는 이미 실제 픽셀이니 곱하지 않는다.
+v1_scale() {
+  [ -n "${V1_SCALE:-}" ] && return 0
+  [ -n "${V1_HOME:-}" ] || v1_home en
+  rm -f "$V1_OUT/.v1-scale.txt"
+  v1_gui .v1-scale "@after:800:ui.scale:$(v1_m "$V1_OUT")/.v1-scale.txt,@after:1000:file.exit,@after:1500:toolbar.pick:project.exit_skip" 20
+  V1_SCALE=$(tr -d '\r\n ' < "$V1_OUT/.v1-scale.txt" 2>/dev/null); case "$V1_SCALE" in ''|*[!0-9.]*) V1_SCALE=1;; esac
+  rm -f "$V1_OUT/.v1-scale.txt" "$V1_OUT"/.v1-scale.std* "$V1_OUT/.v1-scale.exit"
+  echo "INFO $V1_NAME 창 배율 $V1_SCALE"
+}
+v1_xy() { v1_scale; awk -v x="$1" -v y="$2" -v s="$V1_SCALE" 'BEGIN { printf "%d/%d", x * s + 0.5, y * s + 0.5 }'; }
 v1_cli() { "$V1_NSQL" "$@" </dev/null 2>&1; }
 
 # 대조 — <검사 이름> <파일> <기대 문자열(grep -F)>  /  없어야 하는 것은 expect_not.
