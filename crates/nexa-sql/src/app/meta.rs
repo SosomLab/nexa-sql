@@ -435,10 +435,10 @@ impl App {
                     }
                     // ★ 미리보기 요청이 더 새 객체로 바뀌었으면(↑/↓ 연타 · 10-16) 앞서 요청한 객체의 소스는 **버린다** — 뜻이 없어진 응답으로
                     //   미리보기 탭을 덮어쓰지 않게(최신 의도만 수행).
-                    let stale_preview = self.findobj_goto.as_ref().is_some_and(|(n, _, p)| {
-                        *p && origin
-                            .as_ref()
-                            .is_some_and(|o| !o.name.eq_ignore_ascii_case(n))
+                    let stale_preview = self.findobj_goto.as_ref().is_some_and(|(n, d, _, p)| {
+                        *p && origin.as_ref().is_some_and(|o| {
+                            !(o.name.eq_ignore_ascii_case(n) && o.db.eq_ignore_ascii_case(d))
+                        })
                     });
                     if stale_preview {
                         // 조용히 버리지 않는다(사용자 10-16 "검색 중 미리보기가 열리지 않음" 추적용) — 어느 길에서 빠졌는지 로그 1줄.
@@ -452,12 +452,12 @@ impl App {
                         continue;
                     }
                     // ★ 객체 찾기 창에서 연 소스(113 §5 · 10-16 "미리보기" 스위치): 깃발 = (이름 · 일치 줄 · 미리보기) · 이 객체 것만 소비.
-                    let fo = self.findobj_goto.take().filter(|(name, _, _)| {
-                        origin
-                            .as_ref()
-                            .is_some_and(|o| o.name.eq_ignore_ascii_case(name))
+                    let fo = self.findobj_goto.take().filter(|(name, db, _, _)| {
+                        origin.as_ref().is_some_and(|o| {
+                            o.name.eq_ignore_ascii_case(name) && o.db.eq_ignore_ascii_case(db)
+                        })
                     });
-                    let preview = fo.as_ref().is_some_and(|f| f.2);
+                    let preview = fo.as_ref().is_some_and(|f| f.3);
                     let reused = if preview {
                         // 미리보기 = 살아 있는 미리보기 탭을 재사용(없으면 새 탭을 미리보기로).
                         self.editors.reuse_preview_tab(&title)
@@ -508,7 +508,7 @@ impl App {
                     self.editors.mark_clean(cur);
                     // 캐럿 = 문서 처음(BOF · 사용자 09-26 "Open source 뒤 EOF가 아니라 BOF").
                     self.editors.cur_mut().goto_line(1);
-                    if let Some((_, line, _)) = fo {
+                    if let Some((_, _, line, _)) = fo {
                         if line > 0 {
                             self.editors.cur_mut().goto_line(line as usize);
                         }

@@ -338,7 +338,7 @@ struct App {
     open_findobj: Option<Option<String>>,
     /// 소스 탭이 열리면 이 줄로(객체 이름, 줄).
     /// 객체 찾기 창에서 연 소스 = (객체 이름 · 일치 줄 · 미리보기 탭인가) · 소스 도착 때 소비(113 §5 · 10-16).
-    findobj_goto: Option<(String, u32, bool)>,
+    findobj_goto: Option<(String, String, u32, bool)>,
     /// ★ 객체 찾기 미리보기 **반응 계측 사슬**(10-16 사용자 "클릭·키 반응 차이 · 컨트롤이 받는 사건만 재면 맹점"): ① OS 사건이 창 처리기에
     ///   닿은 순간(`findobj_window_event` · OS 큐 대기 ms 포함) → ② 의도 확정 → ③ 호스트 수거·처리 → ④ 본문 도착(같은 탭 = 동기 · 새 객체 =
     ///   `[source]` 뒤) → ⑤ 메인 창 첫 그리기. 세 칸 = 단계 사이에 들고 다니는 시작점.

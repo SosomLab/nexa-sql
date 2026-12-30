@@ -1490,6 +1490,8 @@ pub(crate) struct Explorer {
     source_name: String,
     /// 진행 중인 소스 요청의 서명(`extra` · PG 오버로드 구분 · 11-06 — 같은 이름의 다른 오버로드를 연달아 열면 뒤 요청이 버려졌다).
     source_extra: String,
+    /// 진행 중인 소스 요청의 DB(T-600 · 출처와 같은 규칙 — 두 DB 의 같은 이름을 연달아 열면 뒤 요청이 중복으로 버려지지 않게).
+    source_db: String,
     /// ★ 소스 요청이 진행 중일 때 들어온 **최신** 요청 하나(덮어쓰기 · 10-16 사용자 "밀린 요청은 버리고 최신만") — 진행 중인 것이 끝나면 발행.
     source_queued: Option<(ObjectInfo, ObjectKind, String)>,
     /// ★ 진행 중인 소스 요청의 표식(T-513 · 0 = 보통 열기) — 요청이 버려질 때(끊김 · 재결합) 호스트에 알리려고 기억한다.
@@ -3337,6 +3339,7 @@ impl Explorer {
             source_since: None,
             source_name: String::new(),
             source_extra: String::new(),
+            source_db: String::new(),
             source_queued: None,
             source_token: 0,
             row_px: 0,
@@ -8991,6 +8994,11 @@ impl Explorer {
         }
         self.last_used = Instant::now();
         self.suspended = false;
+        let want_db = if o.db.is_empty() {
+            self.current_db().unwrap_or_default().to_string()
+        } else {
+            o.db.clone()
+        };
         if self.source_pending {
             // 진행 중이면 **최신 요청만** 기억(앞서 쌓인 것은 버림 · 99 LatestIntent 사상) → 응답이 오면 `drain` 끝에서 발행.
             //   단 진행 중인 것과 **같은 객체**면 중복(같은 응답이 올 것) — 넣지 않는다(10-16 ↓ 연타 1행 결함).
@@ -9000,6 +9008,7 @@ impl Explorer {
             if self.source_token == 0
                 && self.source_name.eq_ignore_ascii_case(&o.name)
                 && self.source_extra == o.extra
+                && self.source_db.eq_ignore_ascii_case(&want_db)
             {
                 self.source_queued = None;
             } else {
@@ -9012,6 +9021,7 @@ impl Explorer {
         self.source_token = token;
         self.source_name = o.name.clone();
         self.source_extra = o.extra.clone();
+        self.source_db.clone_from(&want_db);
         let name = if o.kind == ObjectKind::Function || o.kind == ObjectKind::Procedure {
             // PG 오버로드 — 서명 포함 이름으로(`SETOF ` 접두 = 반환 집합 표시일 뿐 서명이 아니다 → 뗀다 · tree.rs와 같게 · 11-06
             //   — 종전엔 `f(SETOF a integer)::regprocedure`로 가 변환 오류).
@@ -9037,11 +9047,7 @@ impl Explorer {
                 schema: o.schema.clone(),
                 name: o.name.clone(),
                 kind,
-                db: if o.db.is_empty() {
-                    self.current_db().unwrap_or_default().to_string()
-                } else {
-                    o.db.clone()
-                },
+                db: want_db,
                 server: None,
             },
             qualify: self.source_qualify,
@@ -13215,7 +13221,7 @@ mod refresh_tests {
             })
             .count();
         assert_eq!(
-            n, 153,
+            n, 154,
             "Explorer 필드 수가 바뀌었다 — remap_refs 를 검토하고 수를 고친다"
         );
     }

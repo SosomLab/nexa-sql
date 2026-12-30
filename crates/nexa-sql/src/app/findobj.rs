@@ -307,7 +307,9 @@ impl App {
                     }
                     return;
                 }
-                self.findobj_goto = Some((obj.name.clone(), line, preview));
+                // 깃발 = (이름 · DB · 줄 · 미리보기) — DB 는 출처와 같은 규칙으로(T-600 · 두 DB 의 같은 이름을 가른다).
+                let db = self.origin_db(&obj.db, server.as_ref());
+                self.findobj_goto = Some((obj.name.clone(), db, line, preview));
                 if !self.explorer.open_source_for(server.as_ref(), &obj) {
                     self.sess.status = t(Msg::ExpNotConnected).to_string();
                     self.findobj_goto = None;
