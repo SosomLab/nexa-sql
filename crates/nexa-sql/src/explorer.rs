@@ -1342,6 +1342,9 @@ pub(crate) struct Explorer {
     /// ★ 탐색기 검색창(docs/28 §7 · 09-25): 걸러진 노드 집합(None = 필터 없음) · 직접 일치 수 · 강조용 질의 낱말(소문자).
     filter_keep: Option<std::collections::HashSet<usize>>,
     filter_hits: usize,
+    /// 필터에 **직접** 일치한 노드(T-209 · `refilter` 가 채운다) — 다음 일치로 가기가 거르기와 같은 판정을 쓰게
+    /// (종전 = 라벨에 낱말이 들어 있는지만 다시 봐서 정규식 · 구조 질의 · 자모 · 설명 일치에서는 일치 행을 못 찾았다).
+    filter_direct: HashSet<usize>,
     filter_tokens: Vec<String>,
     /// 보관한 판정기 — 자식이 생기거나 빠질 때마다 `refilter`(⑩ 09-25: 동기 생성 자식이 keep 집합에 없어 숨던 결함).
     filter: Option<crate::filterbar::Matcher>,
@@ -3356,6 +3359,7 @@ impl Explorer {
             tab_count: 0,
             filter_keep: None,
             filter_hits: 0,
+            filter_direct: HashSet::new(),
             filter_tokens: Vec::new(),
             filter: None,
             filter_expanded: std::collections::HashSet::new(),
@@ -8114,6 +8118,7 @@ impl Explorer {
             set(k, f);
         }
         set(&mut self.filter_expanded, f);
+        set(&mut self.filter_direct, f);
         set(&mut self.soft, f);
         set(&mut self.soft_again, f);
         set(&mut self.soft_redo, f);
@@ -10354,6 +10359,7 @@ impl Explorer {
                 self.clamp_scroll();
             }
             self.filter_hits = 0;
+            self.filter_direct.clear();
             self.filter_tokens.clear();
             return;
         };
@@ -10459,6 +10465,11 @@ impl Explorer {
             }
         }
         self.filter_hits = hit.iter().filter(|h| **h).count();
+        self.filter_direct = hit
+            .iter()
+            .enumerate()
+            .filter_map(|(i, h)| h.then_some(i))
+            .collect();
         self.filter_keep = Some((0..n).filter(|&i| keep[i]).collect());
         self.rows_cache = self.screen_rows();
         self.clamp_scroll();
@@ -10498,7 +10509,7 @@ impl Explorer {
                 !matches!(
                     self.nodes[i].kind,
                     Kind::Root | Kind::Folder { .. } | Kind::Sub(_) | Kind::Tomb
-                ) && self.label_hit(i).is_some()
+                ) && self.filter_direct.contains(&i)
             })
             .collect();
         if hits.is_empty() {
@@ -13221,7 +13232,7 @@ mod refresh_tests {
             })
             .count();
         assert_eq!(
-            n, 154,
+            n, 155,
             "Explorer 필드 수가 바뀌었다 — remap_refs 를 검토하고 수를 고친다"
         );
     }
