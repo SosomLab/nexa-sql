@@ -378,7 +378,7 @@ cells={n}
         false
     }
 
-    /// T-583 구간 `sc_grid_2`(원래 406~544줄) — 명령 접두: grid.addfilter: grid.rmfilter: grid.fetch_all grid.sort: grid.page: grid.funnel: grid.vpick: grid.vpick.toggle: grid.cond: grid.cond.run grid.cond.dump: grid.cond.pick: grid.vpick.all grid.vpick.add grid.vpick.apply grid.vpick.server grid.vpick.dump: grid.reveal:
+    /// T-583 구간 `sc_grid_2`(원래 406~544줄) — 명령 접두: grid.addfilter: grid.rmfilter: grid.fetch_all grid.count grid.sort: grid.page: grid.funnel: grid.vpick: grid.vpick.toggle: grid.cond: grid.cond.run grid.cond.dump: grid.cond.pick: grid.vpick.all grid.vpick.add grid.vpick.apply grid.vpick.server grid.vpick.dump: grid.reveal:
     pub(super) fn sc_grid_2(&mut self, id: &str) -> bool {
         // 자체 시험(T-181 필터 줄): `grid.addfilter:<열 번호>;<연산 코드>;<값>` = 키·마우스 없이 술어 추가 ·
         // `grid.rmfilter:<열 번호>` = 칩의 ×와 같은 길 · `grid.chips:<파일>` = 필터 줄 칩 글 덤프(줄이 없으면 빈 파일).
@@ -411,6 +411,14 @@ cells={n}
         // `grid.fetch_all` = 도구줄 ⇊(나머지 이어 받기) · `grid.sort:<열>` = 열 머리 클릭 정렬 토글 — 자체 시험(증분 표시 V1 · 10-09).
         if id == "grid.fetch_all" {
             self.grid.request_fetch_all();
+            self.redraw();
+            return true;
+        }
+        // `grid.count` = 도구줄 Σ(건수 세기 · 같은 조건) — 자체 시험(T-601 재질의 차단 판정). 상태줄에 받았는지를 남긴다.
+        if id == "grid.count" {
+            let ok = self.grid.request_count();
+            self.sess.status = format!("grid.count {ok}");
+            self.after_grid_event();
             self.redraw();
             return true;
         }

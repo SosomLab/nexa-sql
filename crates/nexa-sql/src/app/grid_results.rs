@@ -58,11 +58,10 @@ impl App {
         // ★ 값 목록의 서버 읽기(T-284): 그 탭의 세션으로 고유 값 질의 한 번 — 건수 세기와 같은 통제(문지기 · 곁가지 수 · 실행 카드).
         //   세션이 다른 작업 중이면 보내지 않고 팝업을 가져온 행 기준으로 되돌린다(상태줄 안내 = 문지기).
         if let Some((col, sql, max)) = self.grid.take_distinct_run() {
-            let pass = if self.requery_other_db("values") {
-                None
-            } else {
-                self.gate_pass()
-            };
+            // ★ 다른 DB 차단이면 "읽지 못했습니다" 오류로 돌리지 않는다 — 그 문구가 방금 쓴 차단 안내를 덮고(이유가 틀려 보임)
+            //   상태줄이 바뀌어 누를 때마다 토스트가 되풀이됐다. 팝업만 가져온 행 기준으로 되돌린다.
+            let other = self.requery_other_db("values");
+            let pass = if other { None } else { self.gate_pass() };
             match pass {
                 Some(pass) => {
                     self.wake_if_idle();
@@ -87,6 +86,7 @@ impl App {
                     self.sess.touch();
                     self.sync_gate();
                 }
+                None if other => self.grid.value_pick_mut().server_failed(),
                 None => self
                     .grid
                     .distinct_done(col, Err(t(Msg::StRunning).to_string())),

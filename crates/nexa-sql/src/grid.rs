@@ -1206,6 +1206,15 @@ impl Grid {
 
     /// 전체 조회 요청(도구줄 ⇊ · 09-17 "나머지 이어 받기"): 더 있을 때만 · 자동 페치가 나가 있으면 **큐에 두었다가** 그 세그먼트가
     /// 붙은 뒤 정확한 offset으로 보낸다([`Self::take_fetch_request`]) — 종전엔 교체라 늦은 세그먼트를 버렸다.
+    /// 건수 세기 요청(도구줄 Σ 와 같은 조건) — 받았으면 true(자체 시험 `grid.count`).
+    pub(crate) fn request_count(&mut self) -> bool {
+        let ok = self.can_count() && self.fetch_req.is_none();
+        if ok {
+            self.fetch_req = Some(FetchReq::Count);
+        }
+        ok
+    }
+
     pub(crate) fn request_fetch_all(&mut self) {
         if self.session_blocked {
             return;
