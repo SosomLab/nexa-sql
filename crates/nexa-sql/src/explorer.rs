@@ -2597,6 +2597,9 @@ fn meta_thread(
                 if gen != cur_gen {
                     continue;
                 }
+                // 구조 편집은 기준 DB(칸의 현재 DB)의 객체만 연다(다른 DB 는 호스트가 막는다) — 다른 DB 를 읽고 온 세션이면
+                // 되돌린 뒤 읽는다(종전 = 마지막 요청의 DB 에서 같은 이름 표를 읽을 수 있었다).
+                switch_db(&mut session, &mut meta_db, &base_db, None);
                 let r = with_session(&mut session, |s| {
                     match kind {
                         nsql_ddl::EditKind::Sequence => {

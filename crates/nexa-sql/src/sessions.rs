@@ -1410,6 +1410,17 @@ pub(crate) fn db_unit(
     }
 }
 
+/// ★ 객체가 **실행 세션의 현재 DB 가 아닌 DB** 의 것인가(SQL Server · 사용자 12-30 "막고 안내" · 순수).
+/// 이 프로그램이 만드는 삭제 · 구조 변경 문장은 `스키마.이름`만 쓰고 세션의 DB 를 맞추지 않는다 — 다른 DB 의 객체에 대해
+/// 보내면 **현재 DB 의 같은 이름 객체**에 닿는다(백업은 그 DB 에서 받고 DROP 은 현재 DB 로 나간다). 그래서 보내지 않는다.
+/// - `obj_db` = 객체가 속한 DB(빈 글 = 모름 → 막지 않는다 · DB 층이 없는 방언은 늘 빈 글).
+/// - `sess_db` = 실행할 세션의 현재 DB(`current_db` → 없으면 `default_unit`). **모르면 막는다**(안전 쪽).
+pub(crate) fn other_db(dialect: Dialect, obj_db: &str, sess_db: Option<&str>) -> bool {
+    dialect == Dialect::Mssql
+        && !obj_db.is_empty()
+        && !sess_db.is_some_and(|d| d.eq_ignore_ascii_case(obj_db))
+}
+
 /// ★ 탭 전환 때 세션에 맞출 작업 단위(10-01 ⑯ · 순수): 탭이 기억한 값 → 없으면 연결 기본값 → 지금 값과 같으면 `None`(할 일 없음).
 pub(crate) fn unit_to_apply(
     tab_unit: Option<&str>,
@@ -1768,6 +1779,22 @@ mod tests {
     }
 
     /// ★ 탭 전환 판정 MC/DC(10-01 ⑯): 탭 값 > 기본값 · 같으면 없음 · 둘 다 없으면 없음.
+    #[test]
+    fn other_db_blocks_only_a_known_mismatch_on_sql_server() {
+        use Dialect::*;
+        // 조건 셋(방언 · 객체 DB 있음 · 세션 DB 와 다름)을 하나씩 뒤집는다(MC/DC).
+        assert!(other_db(Mssql, "APPDB_B", Some("APPDB_A")), "다른 DB");
+        assert!(!other_db(Oracle, "APPDB_B", Some("APPDB_A")), "방언");
+        assert!(!other_db(Mssql, "", Some("APPDB_A")), "객체 DB 모름");
+        assert!(!other_db(Mssql, "APPDB_A", Some("APPDB_A")), "같은 DB");
+        assert!(
+            !other_db(Mssql, "appdb_a", Some("APPDB_A")),
+            "대소문자만 다름"
+        );
+        assert!(other_db(Mssql, "APPDB_A", None), "세션 DB 를 모르면 막는다");
+        assert!(!other_db(Mssql, "", None));
+    }
+
     #[test]
     fn unit_to_apply_rules() {
         use super::unit_to_apply as f;

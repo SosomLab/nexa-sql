@@ -23,12 +23,91 @@ pub(crate) struct DropReq {
 }
 
 impl App {
+    /// 그 서버로 쓰기 문장을 보낼 세션의 (방언 · 현재 DB) — [`App::drop_execute`]와 같은 고르기. 세션이 없으면 `None`.
+    pub(crate) fn exec_db(
+        &self,
+        server: Option<&ConnectSpec>,
+    ) -> Option<(nsql_core::Dialect, Option<String>)> {
+        let of = |s: &Sess| {
+            (
+                s.dialect,
+                s.current_db.clone().or_else(|| s.default_unit.clone()),
+            )
+        };
+        match server {
+            Some(spec) => self
+                .all_sess()
+                .filter(|s| !s.closing && s.connected)
+                .find(|s| {
+                    s.spec
+                        .as_ref()
+                        .is_some_and(|have| worker::same_server(have, spec))
+                })
+                .map(of),
+            None => Some(of(&self.sess)),
+        }
+    }
+
+    /// ★ 다른 DB 의 객체인가(`sessions::other_db`) — 그렇다면 안내 글을 돌려준다(SQL Server · 사용자 12-30 "막고 안내").
+    /// `obj_db` 가 빈 글이면 탐색기 칸의 현재 DB 로 본다(스키마 트리의 객체는 칸의 DB 것 — 같은 서버의 다른 세션이
+    /// 다른 DB 에 서 있으면 여기서 걸린다). 실행할 세션이 없으면 `None`(뒤 단계가 "세션 없음"으로 알린다).
+    pub(crate) fn other_db_msg(
+        &self,
+        label: &str,
+        obj_db: &str,
+        server: Option<&ConnectSpec>,
+    ) -> Option<String> {
+        let (dialect, sess_db) = self.exec_db(server)?;
+        let obj_db = if obj_db.is_empty() {
+            self.explorer.current_db(server).unwrap_or_default()
+        } else {
+            obj_db.to_string()
+        };
+        sessions::other_db(dialect, &obj_db, sess_db.as_deref()).then(|| {
+            tf(
+                nsql_i18n::area::ExplorerFilterMsg::StOtherDb.msg(),
+                &[label, &obj_db],
+            )
+        })
+    }
+
+    /// 위 판정 + 알림(상태줄 · 경고 토스트 · 로그 한 줄 `[otherdb] blocked …`) — true = 막았다(호출한 쪽은 아무것도 보내지 않는다).
+    pub(crate) fn other_db_blocked(
+        &mut self,
+        what: &str,
+        label: &str,
+        obj_db: &str,
+        server: Option<&ConnectSpec>,
+    ) -> bool {
+        let Some(msg) = self.other_db_msg(label, obj_db, server) else {
+            return false;
+        };
+        self.log_win.push(nsql_log::LogEntry::new(
+            nsql_log::LogKind::Error,
+            format!("[otherdb] blocked {what} {label} db={obj_db}"),
+        ));
+        self.toasts
+            .push(toast::ToastKind::Warn, label.to_string(), msg.clone());
+        self.sess.status = msg;
+        self.redraw();
+        true
+    }
+
     /// 탐색기 메뉴 "Delete…" → 요청을 만들고 창 열기를 예약(창은 `about_to_wait`에서).
     pub(crate) fn drop_request(
         &mut self,
         owner: nsql_catalog::ObjectInfo,
         server: Option<ConnectSpec>,
     ) {
+        // ★ 다른 DB 의 객체는 삭제하지 않는다 — 문장이 현재 DB 의 같은 이름 객체에 닿는다(창을 열기 전에 막는다).
+        if self.other_db_blocked(
+            "drop",
+            &format!("{}.{}", owner.schema, owner.name),
+            &owner.db,
+            server.as_ref(),
+        ) {
+            return;
+        }
         let dialect = server
             .as_ref()
             .and_then(|s| s.dialect)
@@ -317,6 +396,22 @@ impl App {
                 .set_phase(DropPhase::Blocked(t(Msg::DropNoSession).to_string()));
             return;
         };
+        // ★ 창이 떠 있는 동안 세션의 DB 가 바뀌었을 수 있다(다른 탭의 `USE`) — 보내기 직전에 한 번 더 본다.
+        if let Some(msg) = self.other_db_msg(
+            &format!("{}.{}", req.owner.schema, req.owner.name),
+            &req.owner.db,
+            req.server.as_ref(),
+        ) {
+            self.log_win.push(nsql_log::LogEntry::new(
+                nsql_log::LogKind::Error,
+                format!(
+                    "[otherdb] blocked drop-execute {}.{} db={}",
+                    req.owner.schema, req.owner.name, req.owner.db
+                ),
+            ));
+            self.drop_win.set_phase(DropPhase::Blocked(msg));
+            return;
+        }
         let sql = req.sql.clone();
         let (kind, name) = (
             req.owner.kind.code().to_ascii_uppercase(),

@@ -11,5 +11,10 @@ crate::area_msgs! {
         // 서버 헤더 덧말(T-209 구멍 4 · 5): 이름 인덱스를 읽지 못한 단위 수 · 일치가 상한에서 잘림.
         HdrIndexFailed => ["index failed {0}", "인덱스 실패 {0}"],
         HdrHitsCapped => ["matches capped", "일치 상한"],
+        // 다른 DB 객체의 삭제 · 구조 편집을 막는 안내(SQL Server · 사용자 12-30): {0} = 객체 · {1} = 그 객체의 DB.
+        StOtherDb => [
+            "{0} belongs to database {1}, not the session's current database - switch to {1} first (USE), then try again",
+            "{0}은(는) {1} 데이터베이스의 객체입니다(세션의 현재 DB 가 아님) - {1}(으)로 전환한 뒤 다시 하세요"
+        ],
     }
 }

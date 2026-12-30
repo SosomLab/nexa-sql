@@ -1994,7 +1994,13 @@ impl App {
                 if let Some(t) = self.objlink_reveal_target(k) {
                     self.objlink_hover_end();
                     let server = self.sess.spec.clone();
-                    self.tbledit_open_kind(t.kind, &t.schema, &t.name, server);
+                    self.tbledit_open_kind(
+                        t.kind,
+                        t.db.as_deref().unwrap_or(""),
+                        &t.schema,
+                        &t.name,
+                        server,
+                    );
                 }
             }
             Some("card.compare") => {

@@ -46,6 +46,9 @@ pub(crate) struct TbTab {
     /// 방금 적용한 계획이 이름을 바꿨을 때의 옛 이름 — 새 이름으로 다시 읽다가 실패하면(고친 스크립트가 이름 변경을 뺐다)
     /// 이 이름으로 한 번 더 읽는다. 읽기에 성공하면 비운다.
     renamed_from: Option<String>,
+    /// 탭을 열 때 실행 세션이 서 있던 DB(SQL Server · 모르면 `None`) — 적용 직전에 세션의 DB 가 이것과 다르면 보내지 않는다
+    /// (연 뒤의 `USE` = 읽은 표와 다른 DB 의 같은 이름 표에 변경이 나간다).
+    db: Option<String>,
 }
 
 /// 적용 중인 문장 열(한 번에 하나 · 세션 하나).
@@ -775,6 +778,15 @@ impl App {
             return None;
         }
         if !self.tbledits.contains_key(&key) {
+            let opened_db = self.exec_db(server.as_ref()).and_then(|(_, db)| db);
+            // 실행 세션 = 지금 세션인가(SQL Server · 탭 기억은 지금 세션의 것만 심는다).
+            let mine = self.sess.dialect == Dialect::Mssql
+                && server.as_ref().is_none_or(|s| {
+                    self.sess
+                        .spec
+                        .as_ref()
+                        .is_some_and(|have| crate::worker::same_server(have, s))
+                });
             let mut view = TableEditView::new(d, schema, name, is_new);
             view.set_kind(kind);
             let sess_prod = self
@@ -811,8 +823,15 @@ impl App {
                     checks: Vec::new(),
                     col_deps: Vec::new(),
                     renamed_from: None,
+                    db: opened_db.clone(),
                 },
             );
+            // ★ 이 탭은 연 때의 DB 를 기억한다(탭 작업 단위 ⑯ · `apply_tab_unit`) — 기억이 없으면 탭으로 돌아올 때 세션이
+            //   연결 기본 DB 로 되돌아가, `USE` 로 옮긴 DB 의 표를 연 경우 읽은 DB 와 적용할 DB 가 갈린다(적용이 막힌다).
+            if let Some(db) = opened_db.filter(|_| mine) {
+                self.tab_unit
+                    .insert((self.editors.active_id(), self.sess.id), db);
+            }
         }
         self.set_focus(crate::Focus::Editor);
         self.layout();
@@ -844,14 +863,20 @@ impl App {
     }
 
     /// 탐색기 객체 종류로 연다(진입 자리 공용 · 구조 편집 대상이 아닌 종류는 아무 일도 없다).
+    /// `db` = 객체가 속한 DB(빈 글 = 모름 · 탐색기 칸의 현재 DB 로 본다) — 실행 세션의 현재 DB 가 아니면 열지 않고 안내한다
+    /// (SQL Server · 사용자 12-30): 구조를 읽는 곳과 변경을 적용하는 곳이 달라진다.
     pub(crate) fn tbledit_open_kind(
         &mut self,
         kind: nsql_catalog::ObjectKind,
+        db: &str,
         schema: &str,
         name: &str,
         server: Option<ConnectSpec>,
     ) {
         if let Some(k) = edit_kind_of(kind).filter(|_| edit_entry(kind)) {
+            if self.other_db_blocked("tbledit", &format!("{schema}.{name}"), db, server.as_ref()) {
+                return;
+            }
             self.tbledit_open_as(k, schema, name, server);
         }
     }
@@ -1333,6 +1358,13 @@ impl App {
             self.redraw();
             return;
         };
+        // ★ 탭을 연 뒤 세션의 DB 가 바뀌었으면 적용하지 않는다(SQL Server · `TbTab::db`).
+        let (opened_db, server) = (tab.db.clone().unwrap_or_default(), tab.server.clone());
+        if !opened_db.is_empty()
+            && self.other_db_blocked("tbledit-apply", &key, &opened_db, server.as_ref())
+        {
+            return;
+        }
         if let Some(script) = rebuild {
             // 실행기에 통째로(문지기 증표 → `Sess::submit` · 막혔으면 아무것도 보내지 않는다).
             let total = stmts.len();
