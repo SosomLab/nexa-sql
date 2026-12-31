@@ -2620,7 +2620,9 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
                         let i = self.shown;
                         let f = self.focused;
                         self.panes[i].ex.set_focused(f);
-                        if self.panes[i].ex.select_next_hit(forward) {
+                        if self.panes[i].ex.select_next_hit(forward)
+                            || self.panes[i].ex.select_hit_holder()
+                        {
                             self.relayout();
                             self.reveal_selection();
                         }
@@ -2776,7 +2778,9 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
                 let i = self.shown;
                 let f = self.focused;
                 self.panes[i].ex.set_focused(f);
-                if !self.panes[i].ex.select_next_hit(true) {
+                // 보이는 일치가 없으면 일치를 품은 첫 행(접힌 스키마 · 폴더) — 그것도 없으면 첫 행(T-209).
+                if !self.panes[i].ex.select_next_hit(true) && !self.panes[i].ex.select_hit_holder()
+                {
                     self.panes[i].ex.select_visible(0);
                 }
                 self.relayout();

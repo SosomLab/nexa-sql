@@ -641,6 +641,22 @@ impl FilterBar {
             if let Some((h, r)) = &mut self.history {
                 // 편집 메뉴가 떠 있으면 키(↓ 등)는 메뉴(상자) 몫 — 이력이 먼저 받으면 메뉴 위로 드롭다운이 열렸다(사용자 10-13).
                 if !self.tb.popup_open() && (self.tb.is_focused() || r.is_open()) {
+                    // ★ T-209(사용자 12-31 결정): 상자에 글이 있고 이력 드롭다운이 닫혀 있으면 ↓ 는 **늘 목록으로** — 종전엔 그 글이
+                    //   이력에 있으면 첫 ↓ 가 드롭다운을 여는 데 쓰였다(이력에 없는 글은 한 번에 감 = 같은 키가 두 가지로 움직였다).
+                    //   이력은 빈 상자의 ↓ · ↑ · 상자 클릭으로 연다. Flat 보기는 종전대로(치던 글에서 ↓ = 목록).
+                    if matches!(
+                        ev,
+                        InputEvent::Key {
+                            key: nexa_ctl::Key::Down,
+                            shift: false,
+                            primary: false,
+                        }
+                    ) && !r.is_open()
+                        && h.borrow().view() == crate::search_history::HistoryView::Dropdown
+                        && !self.tb.text().trim().is_empty()
+                    {
+                        return FilterEvent::LeaveDown;
+                    }
                     match r.on_event(ev, &mut self.tb, h, inv) {
                         RecallEvent::Consumed => return FilterEvent::Consumed,
                         RecallEvent::Changed => {
@@ -1040,6 +1056,29 @@ mod search_anim_tests {
         f.on_event(&InputEvent::MouseUp { x, y }, &mut inv);
         assert!(f.is_focused());
         assert!(!f.is_on(BtnKind::Regex));
+    }
+
+    /// ★ T-209(사용자 12-31): 상자에 글이 있으면 ↓ 는 이력에 그 글이 있어도 목록으로 — 이력 드롭다운은 빈 상자의 ↓ 로 연다.
+    #[test]
+    fn down_with_text_leaves_to_the_list_even_when_in_history() {
+        let h = crate::search_history::SearchHistory::new(20).shared();
+        h.borrow_mut().push("filter.test", "alpha");
+        let mut f = FilterBar::new("f", &[]);
+        f.set_history(h, "filter.test");
+        f.set_bounds(Rect::new(0, 0, 300, 30), 1.0);
+        let mut inv = Invalidations::default();
+        let down = InputEvent::Key {
+            key: nexa_ctl::Key::Down,
+            shift: false,
+            primary: false,
+        };
+        f.set_focused(true);
+        f.set_text("alpha");
+        assert_eq!(f.on_event(&down, &mut inv), FilterEvent::LeaveDown);
+        assert!(!f.popup_open(), "이력 드롭다운은 열리지 않는다");
+        f.set_text("");
+        assert_eq!(f.on_event(&down, &mut inv), FilterEvent::Consumed);
+        assert!(f.popup_open(), "빈 상자의 ↓ = 이력 드롭다운");
     }
 
     /// ★ 팝업 선처리(사용자 10-07): 드롭다운이 열려 있으면 틀이 마우스를 먼저 받는다 — 항목 Down/Up = 글 넣기 · 바깥 Down = 닫고 통과.

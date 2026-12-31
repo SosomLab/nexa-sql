@@ -10531,6 +10531,37 @@ impl Explorer {
         true
     }
 
+    /// 보이는 일치 행이 없을 때(일치가 접힌 폴더 안 · 기본 `explorer.filter_expand=off`) **일치를 품은 첫 보이는 행**(스키마 ·
+    /// `Tables (2/40)` 같은 폴더)을 고른다 — 펼침 상태는 건드리지 않는다(사용자가 → 로 편다 · T-209 · 사용자 12-31 결정).
+    pub(crate) fn select_hit_holder(&mut self) -> bool {
+        if self.filter_direct.is_empty() {
+            return false;
+        }
+        let holds = |i: usize| -> bool {
+            let mut stack: Vec<usize> = self.nodes[i].children.clone();
+            while let Some(c) = stack.pop() {
+                if self.filter_direct.contains(&c) {
+                    return true;
+                }
+                if let Some(n) = self.nodes.get(c) {
+                    stack.extend(n.children.iter().copied());
+                }
+            }
+            false
+        };
+        let Some(i) = self
+            .visible_rows()
+            .into_iter()
+            .find(|&i| !matches!(self.nodes[i].kind, Kind::Root) && holds(i))
+        else {
+            return false;
+        };
+        self.selected = Some(i);
+        self.caret = Some(i);
+        self.ensure_visible(i);
+        true
+    }
+
     /// 라벨 안 첫 질의 낱말의 (바이트 시작, 바이트 끝) — 강조 그리기·일치 판정(대소문자 무시 · 한글 자모는 부품 판정과 달라 안 그린다).
     fn label_hit(&self, i: usize) -> Option<(usize, usize)> {
         let label = self.label(i).0;
@@ -13556,6 +13587,13 @@ mod refresh_tests {
             ex.filter_expanded.is_empty(),
             "필터가 펼친 노드 없음 = 해제 때 되돌릴 것도 없음"
         );
+        // ★ T-209(사용자 12-31): 보이는 일치가 없으면 다음 일치로 가기는 **일치를 품은 첫 행**을 고른다(펼치지 않는다).
+        assert!(!ex.select_next_hit(true), "보이는 일치 없음");
+        assert!(ex.select_hit_holder());
+        assert_eq!(ex.selected, Some(schema), "일치를 품은 첫 보이는 행");
+        assert!(!ex.nodes[tables].expanded, "펼침 상태는 그대로");
+        ex.apply_filter(Some(crate::filterbar::Matcher::plain("zzz")));
+        assert!(!ex.select_hit_holder(), "일치가 없으면 고르지 않는다");
     }
 
     /// 검색창 필터(docs/28 §7): 일치 노드 + 조상 + 안 읽은 폴더만 남고, 일치를 품은 읽어 둔 조상은 펼쳐진다 · 빈 글 = 해제 ·
