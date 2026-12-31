@@ -23,7 +23,7 @@ use nexa_ctl::draw::{DrawCtx, FontSlot};
 use nexa_ctl::geom::{Point, Rect};
 use nexa_ctl::theme::{IconImage, Theme};
 use nexa_ctl::{InputEvent, Invalidations, Key as CtlKey, ScrollBars, TextBox};
-use nsql_i18n::{t, tf, Msg};
+use nsql_i18n::{t, Msg};
 use nsql_script::outline::{Outline, SymKind};
 use nsql_settings::Settings;
 
@@ -1366,7 +1366,7 @@ impl OutlinePanel {
             } else if self.all.is_empty() {
                 t(Msg::OutlineEmpty).to_string()
             } else if !self.filter.is_empty() {
-                tf(Msg::ProjNoMatch, &[])
+                t(Msg::StFindNone).to_string()
             } else {
                 t(Msg::OutlineAllHidden).to_string()
             };

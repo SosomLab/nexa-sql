@@ -2616,6 +2616,8 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
                         return true;
                     }
                     Key::Enter if !self.filter.popup_open() => {
+                        // Enter 로만 찾고 끝내도 검색어가 이력에 남게(종전엔 ↓ · 포커스 잃음 때만 · T-209).
+                        self.filter.history_commit();
                         let forward = !*shift;
                         let i = self.shown;
                         let f = self.focused;

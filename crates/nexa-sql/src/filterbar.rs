@@ -299,7 +299,7 @@ impl FilterBar {
     }
 
     /// 지금 글을 이력에 올린다(Enter · 포커스 잃음 · 빈 글은 부품이 무시).
-    fn history_commit(&mut self) {
+    pub(crate) fn history_commit(&mut self) {
         if let Some((h, r)) = &mut self.history {
             r.commit(&self.tb, h);
         }
