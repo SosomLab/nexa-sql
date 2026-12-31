@@ -36,5 +36,26 @@ expect_not bookmarks-history-down-no-panic "$V1_OUT/phb2.stderr" "panicked"
 expect_eq bookmarks-history-last-item-down-leaves-to-the-rows "$(grep -ac . "$V1_OUT/ph-b2-rows1.txt" 2>/dev/null)/$(grep -ac . "$V1_OUT/ph-b2-rows2.txt" 2>/dev/null)|$(box filter.bookmarks)" "$(grep -ac . "$V1_OUT/ph-b2-rows1.txt" 2>/dev/null)/$(grep -ac . "$V1_OUT/ph-b2-rows1.txt" 2>/dev/null)|[\"ph\"]"
 echo "INFO $V1_NAME 북마크 이력 ↓ 뒤: rows1 = $(tr -d '\r' < "$V1_OUT/ph-b2-rows1.txt" 2>/dev/null | tr '\n' ';' | cut -c1-200) · $(head -1 "$V1_OUT/ph-b2-f.txt" 2>/dev/null | tr -d '\r')"
 echo "INFO $V1_NAME 북마크: 걸러진 행 $(grep -ac . "$V1_OUT/ph-b1-rows.txt" 2>/dev/null)줄 · Enter 뒤 $(head -1 "$V1_OUT/ph-b1-f.txt" 2>/dev/null | tr -d '\r') · 개요 Enter 뒤 $(head -1 "$V1_OUT/ph-o1-f.txt" 2>/dev/null | tr -d '\r')"
-[ "$_v1_fail" = 0 ] && [ -z "$V1_KEEP" ] && rm -f "$V1_OUT"/ph-*.txt "$V1_OUT"/ph-o.sql
+# ── 이력 목록이 열린 채 **지금 글과 같은 항목**의 Enter = 목록을 닫고 상자의 Enter 로 이어진다(cc8d9d3f · 종전 = 닫기만).
+#   개요: 앞 실행이 "gam" 을 이력에 심고(Enter = 이동 → 편집기) · 다음 실행에서 글 gam → ↑(목록 · 포커스는 개요) → Enter = 이동(focus=Editor).
+mk
+OG="open:$W/ph-o.sql,${C}@after:1500:view.outline,${C}@after:2500:ui.key:char:g,${C}@after:2650:ui.key:char:a,${C}@after:2800:ui.key:char:m"
+v1_gui pho2 "$OG,${C}@after:3400:ui.key:enter,${C}@after:3800:focus.dump:$W/ph-o2-f.txt,$(X 4200)" 40 lite
+v1_gui pho3 "$OG,${C}@after:3400:ui.key:up,${C}@after:3700:focus.dump:$W/ph-o3-f0.txt,${C}@after:3900:ui.key:enter,${C}@after:4300:focus.dump:$W/ph-o3-f1.txt,$(X 4700)" 40 lite
+fo() { head -1 "$V1_OUT/ph-$1.txt" 2>/dev/null | tr -d '\r'; }
+expect_not outline-history-enter-no-panic "$V1_OUT/pho3.stderr" "panicked"
+expect_eq outline-history-open-same-text-enter-jumps "$(box filter.outline)|$(fo o2-f)|$(fo o3-f0)|$(fo o3-f1)" '["gam"]|focus=Editor|focus=Outline|focus=Editor'
+#   북마크: 상자의 Enter 는 선택한 행이 없으면 열지 않는다(기존 동작) → 목록을 연 채의 Enter 도 맨 Enter 와 같은 결과여야 한다(포커스 그대로 · 죽지 않음).
+mk
+v1_gui phb3 "$(printf "$BM" b3),${C}@after:3800:ui.key:enter,${C}@after:4200:focus.dump:$W/ph-b3-fA.txt,${C}@after:4400:ui.key:up,${C}@after:4800:ui.key:enter,${C}@after:5200:focus.dump:$W/ph-b3-fB.txt,$(X 5600)" 40 lite
+expect_not bookmarks-history-enter-no-panic "$V1_OUT/phb3.stderr" "panicked"
+expect_eq bookmarks-history-open-same-text-enter-equals-plain-enter "$(fo b3-fA)|$(fo b3-fB)" "focus=Bookmarks|focus=Bookmarks"
+#   찾기 바(Recall 을 직접 쓰는 곳): abc → Enter = 다음 일치 → ↑(목록 · 캐럿 그대로) → Enter = **다음 일치**(종전 = 닫기만) → Enter = 그다음.
+printf "abc\nabc\nabc\nabc\n" > "$V1_OUT/ph-f.sql"
+ca() { head -1 "$V1_OUT/ph-$1.txt" 2>/dev/null | tr -d '\r\n' | grep -o 'caret=[0-9:]*'; }
+mk
+v1_gui phf "open:$W/ph-f.sql,${C}@after:1500:edit.find,${C}@after:2000:ui.key:char:a,${C}@after:2150:ui.key:char:b,${C}@after:2300:ui.key:char:c,${C}@after:2800:ui.key:enter,${C}@after:3200:editor.dump:$W/ph-f-1.txt,${C}@after:3400:ui.key:up,${C}@after:3700:editor.dump:$W/ph-f-2.txt,${C}@after:3800:ui.key:enter,${C}@after:4200:editor.dump:$W/ph-f-3.txt,${C}@after:4400:ui.key:enter,${C}@after:4800:editor.dump:$W/ph-f-4.txt,$(X 5200)" 40 lite
+expect_not findbar-history-enter-no-panic "$V1_OUT/phf.stderr" "panicked"
+expect_eq findbar-history-open-same-text-enter-finds-next "$(ca f-1)|$(ca f-2)|$(ca f-3)|$(ca f-4)|$(box find.query)" 'caret=2:4|caret=2:4|caret=3:4|caret=4:4|["abc"]'
+[ "$_v1_fail" = 0 ] && [ -z "$V1_KEEP" ] && rm -f "$V1_OUT"/ph-*.txt "$V1_OUT"/ph-o.sql "$V1_OUT"/ph-f.sql
 v1_done

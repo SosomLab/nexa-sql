@@ -59,9 +59,14 @@ v1_gui skeu "$BOX,${C}@after:3100:edit.find,${C}@after:3600:ui.key:up,${C}@after
 expect_not empty-box-up-no-panic "$V1_OUT/skeu.stderr" "panicked"
 expect_eq empty-box-up-opens-history-and-enter-applies-it "$(leaf eu-1)|$(objs eu-rows)" "|alpha_one beta_one"
 #   글 "e"(alpha_one · beta_one · alpha_view 일치)가 있는 상자의 ↑ = "e" 를 품은 이력("one") → Enter 로 적용 = alpha_view 가 빠진다.
-v1_gui sket "$BOX,${C}@after:3100:edit.find,${C}@after:3500:ui.key:char:e,${C}@after:5000:explorer.dump:$W/sk-et-rows0.txt,${C}@after:5200:ui.key:up,${C}@after:5600:ui.key:enter,${C}@after:7000:explorer.dump:$W/sk-et-rows.txt,$(EXIT 7400)" 40 lite1
+v1_gui sket "$BOX,${C}@after:3100:edit.find,${C}@after:3500:ui.key:char:e,${C}@after:5000:explorer.dump:$W/sk-et-rows0.txt,${C}@after:5200:ui.key:up,${C}@after:5600:ui.key:enter,${C}@after:6600:explorer.selpath:$W/sk-et-1.txt,${C}@after:7000:explorer.dump:$W/sk-et-rows.txt,$(EXIT 7400)" 40 lite1
 expect_not text-box-up-no-panic "$V1_OUT/sket.stderr" "panicked"
 expect_eq text-box-up-offers-matching-history-and-enter-applies-it "$(objs et-rows0)|$(objs et-rows)" "alpha_one beta_one alpha_view|alpha_one beta_one"
+expect_eq history-enter-with-another-text-only-changes-the-text "$(leaf et-1)" ""
+#   이력 목록이 열린 채 **지금 글과 같은 항목**의 Enter = 목록을 닫고 다음 일치로(cc8d9d3f · 종전 = 닫기만 해서 선택이 없었다) · Enter 한 번 더 = 그다음 일치.
+v1_gui skeh "$BOX,${C}@after:3100:edit.find,${C}@after:3500:explorer.filter:one,${C}@after:5300:ui.key:up,${C}@after:5600:explorer.selpath:$W/sk-eh-0.txt,${C}@after:5800:ui.key:enter,${C}@after:6200:explorer.selpath:$W/sk-eh-1.txt,${C}@after:6400:ui.key:enter,${C}@after:6800:explorer.selpath:$W/sk-eh-2.txt,$(EXIT 7200)" 40 lite1
+expect_not history-same-text-enter-no-panic "$V1_OUT/skeh.stderr" "panicked"
+expect_eq history-open-same-text-enter-goes-to-the-next-match "$(leaf eh-0)|$(leaf eh-1)|$(leaf eh-2)" "|alpha_one|beta_one"
 
 # ── ③-2 상자를 Enter · ↓ 없이 떠남(편집기를 누름 = 앱 안 포인터): 검색어가 이력에 오르고 상자 포커스가 풀린다(516b948d · 종전 = 탐색기가 포커스를 잃어도
 #   상자는 포커스를 쥔 채라 이력에 안 남았다). 돌아온 뒤(`view.explorer` 둘 = 탐색기 포커스)의 키는 상자가 아니라 트리로 간다(↓ = 행 선택 · 거르기는 그대로).
