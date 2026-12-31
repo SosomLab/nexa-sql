@@ -89,10 +89,10 @@ v1_cli conn add lite1 "sqlite:$(v1_m "$V1_HOME")/1.sqlite" -d sqlite --no-prompt
 printf 'CREATE TABLE alpha_one (a TEXT);\nCREATE TABLE alpha_two (a TEXT);\nCREATE TABLE beta_one (a TEXT);\nCREATE TABLE "가나다_표" (a TEXT);\nCREATE VIEW alpha_view AS SELECT 1 x;\n' | "$V1_NSQL" run -c lite1 --no-prompt - >/dev/null 2>&1
 v1_scale; RXBTN=$(v1_xy 229 86)   # 배율 안내 줄이 좌표에 섞이지 않게 먼저 잰다
 # nh <태그> <검색어> <키…> — 상자 포커스 → 검색어 → 키마다 선택 경로를 찍는다(ef-<태그>-<n>.txt) · 첫 키 직전 행 덤프(ef-<태그>-rows.txt).
-nh() { local tag=$1 q=$2 pre=${NH_PRE:-} t=5600 k="" i=1 key; shift 2
+nh() { local tag=$1 q=$2 pre=${NH_PRE:-} mid=${NH_MID:-} t=5600 k="" i=1 key; shift 2
   for key in "$@"; do k="$k,${C}@after:$t:ui.key:$key,${C}@after:$((t + 250)):explorer.selpath:$W/ef-$tag-$i.txt"; t=$((t + 500)); i=$((i + 1)); done
   rm -f "$V1_OUT"/ef-$tag-*.txt
-  v1_gui ef$tag "${C}@after:2500:view.explorer,${C}@after:2800:view.explorer$pre,${C}@after:3100:edit.find,${C}@after:3500:explorer.filter:$q,${C}@after:5300:explorer.header:$W/ef-$tag-h.txt,${C}@after:5400:explorer.dump:$W/ef-$tag-rows.txt$k,${C}@after:$t:file.exit,${C}@after:$((t + 500)):toolbar.pick:project.exit_skip" 40 lite1
+  v1_gui ef$tag "${C}@after:2500:view.explorer,${C}@after:2800:view.explorer$pre,${C}@after:3100:edit.find,${C}@after:3500:explorer.filter:$q$mid,${C}@after:5300:explorer.header:$W/ef-$tag-h.txt,${C}@after:5400:explorer.dump:$W/ef-$tag-rows.txt$k,${C}@after:$t:file.exit,${C}@after:$((t + 500)):toolbar.pick:project.exit_skip" 40 lite1
   expect_not next-hit-$tag-no-panic "$V1_OUT/ef$tag.stderr" "panicked"; }
 leaf() { head -1 "$V1_OUT/ef-$1.txt" 2>/dev/null | tr -d '\r\n' | sed 's#.* / ##'; }
 objs() { tr -d '\r' < "$V1_OUT/ef-$1-rows.txt" 2>/dev/null | awk -F'|' '$2 == "object" { printf "%s ", $3 }' | sed 's/ $//'; }
@@ -126,6 +126,20 @@ nh q "alpha !one" shift+enter shift+enter enter
 expect_eq next-hit-prev-structured "$(leaf q-1)/$(leaf q-2)/$(leaf q-3)" "alpha_view/alpha_two/alpha_view"
 NH_PRE=",${C}@after:2950:ui.click:$RXBTN" nh z "_(one|view)\$" shift+enter shift+enter shift+enter shift+enter
 expect_eq next-hit-prev-regex-cycles-backward "$(leaf z-1)/$(leaf z-2)/$(leaf z-3)/$(leaf z-4)" "alpha_view/beta_one/alpha_one/alpha_view"
+#   옵션 토글을 **글을 넣은 뒤** 눌러도 상자가 포커스를 지킨다(T-209 · 사용자 12-31 "정규식 단추를 눌러도 검색 입력은 계속"): 종전 = 단추가 포커스를
+#   가져가 이어 친 글자가 버려지고 ↓ 가 트리 첫 행으로 감. `NH_MID` = 검색어 뒤 · 덤프 앞에 끼우는 명령(단추 누름 → rows0 덤프 → 글자 둘).
+MID=",${C}@after:4000:ui.click:$RXBTN,${C}@after:4500:explorer.dump:$W/ef-%s-rows0.txt"
+#   검색어는 이 홈의 검색 이력에 없는 글로(`^beta_` · 이력에 있는 글이면 첫 ↓ 가 이력 목록에 쓰인다 = 뜻한 동작 · 12-31 가름).
+NH_MID="$(printf "$MID" f),${C}@after:4700:ui.key:char:a,${C}@after:4850:ui.key:char:_" nh f "^bet" down
+objs0() { tr -d '\r' < "$V1_OUT/ef-$1-rows0.txt" 2>/dev/null | awk -F'|' '$2 == "object" { printf "%s ", $3 }' | sed 's/ $//'; }
+expect_eq toggle-after-text-applies-regex "$(objs0 f)" "beta_one"
+expect_eq toggle-after-text-typing-goes-to-the-box "$(objs f)" "beta_one"
+expect_eq toggle-after-text-down-picks-the-match "$(leaf f-1)" "beta_one"
+NH_MID="$(printf "$MID" g)" nh g "^alpha" enter enter enter enter
+expect_eq toggle-after-text-enter-cycles "$(objs0 g)|$(leaf g-1)/$(leaf g-2)/$(leaf g-3)/$(leaf g-4)" "alpha_one alpha_two alpha_view|alpha_one/alpha_two/alpha_view/alpha_one"
+#   두 번 누르면 꺼진다(보통 낱말로 돌아옴 = `^alpha` 는 일치 없음) — 그래도 상자는 포커스: 글자를 지우고 다시 쳐 거르기가 바뀐다.
+NH_MID="$(printf "$MID" k),${C}@after:4550:ui.click:$RXBTN,${C}@after:4700:ui.key:home,${C}@after:4800:ui.key:delete,${C}@after:4900:ui.key:end,${C}@after:5000:ui.key:char:_,${C}@after:5100:ui.key:char:v" nh k "^alpha" down
+expect_eq toggle-twice-off-typing-still-in-the-box "$(objs0 k)|$(objs k)|$(leaf k-1)" "alpha_one alpha_two alpha_view|alpha_view|alpha_view"
 echo "INFO $V1_NAME ⑧ ↓ 셋의 선택 = $(sel ef-l0.txt) → $(sel ef-l1.txt) → $(sel ef-l2.txt) → $(sel ef-l3.txt)"
 echo "INFO $V1_NAME ⑨ 접힘 없음 ↓ = $(head -2 "$V1_OUT/ef-m1.txt" 2>/dev/null | tr -d '\r' | tr '\n' ' ') · 접힘 수 $(grep -c '|folded' "$V1_OUT/ef-m-h.txt" 2>/dev/null) ‖ 전부 접힘 ↓ = $(head -2 "$V1_OUT/ef-n1.txt" 2>/dev/null | tr -d '\r' | tr '\n' ' ') · 접힘 수 $(grep -c '|folded' "$V1_OUT/ef-n-h.txt" 2>/dev/null)"
 v1_done
