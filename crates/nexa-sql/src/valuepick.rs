@@ -1426,6 +1426,39 @@ mod tests {
         assert_eq!(v.visible.len(), 3);
     }
 
+    /// 실제 키보드의 Space = `Char ' '`(T-607): 가리킨 행이 있고 검색 글이 없으면 토글 · 검색 글이 있으면 공백 글자.
+    #[test]
+    fn space_char_toggles_the_hovered_row() {
+        let mut v = vp(&["a b", "ab", "c"], &[]);
+        let mut inv = Invalidations::default();
+        let space = InputEvent::Char { c: ' ', now_ms: 0 };
+        let key_down = InputEvent::Key {
+            key: Key::Down,
+            shift: false,
+            primary: false,
+        };
+        // 가리킨 행이 없으면 공백은 검색 상자로.
+        assert!(v.on_event(&space, &mut inv));
+        assert_eq!(v.bar.text(), " ");
+        v.set_search("");
+        assert!(v.on_event(&key_down, &mut inv));
+        assert!(v.on_event(&space, &mut inv));
+        assert_eq!(
+            v.bar.text(),
+            "",
+            "토글일 때는 상자에 공백이 들어가지 않는다"
+        );
+        assert_eq!(v.checked, vec![false, true, true]);
+        assert!(v.on_event(&space, &mut inv));
+        assert_eq!(v.checked, vec![true, true, true]);
+        // 검색 글이 있으면 공백은 글자(토글하지 않는다).
+        assert!(v.on_event(&InputEvent::Char { c: 'a', now_ms: 0 }, &mut inv));
+        assert!(v.on_event(&key_down, &mut inv));
+        assert!(v.on_event(&space, &mut inv));
+        assert_eq!(v.bar.text(), "a ");
+        assert_eq!(v.checked, vec![true, true, true]);
+    }
+
     /// 세로 스크롤 = 휠 3행 · 범위 안 · 가로 스크롤은 값 폭이 글 자리보다 넓을 때만.
     #[test]
     fn scrolling() {
