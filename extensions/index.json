@@ -62,10 +62,10 @@
     {
       "id": "highlight-todo",
       "name": "Highlight TODO",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "kind": "wasm",
       "summary": "Decoration demo (ABI v1.4): marks TODO, FIXME and XXX in the editor · recomputed after edits · does not change the text",
-      "sha256": "0004c56962468c1eada6331da42ad7ae068da015e06e2d292697c3b8471ac25c"
+      "sha256": "3e108f0c9759108f6f95185d342876d168a382f0cc5d4db2d2b56614b5426091"
     }
   ]
 }
