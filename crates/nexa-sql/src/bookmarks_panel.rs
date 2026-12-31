@@ -955,9 +955,14 @@ impl BookmarksPanel {
         if self.filter.popup_open()
             && matches!(ev, InputEvent::Key { .. } | InputEvent::Char { .. })
         {
-            if self.filter.on_event(ev, &mut inv) == FilterEvent::Changed {
-                self.filter_text = self.filter.text();
-                self.rebuild();
+            match self.filter.on_event(ev, &mut inv) {
+                FilterEvent::Changed => {
+                    self.filter_text = self.filter.text();
+                    self.rebuild();
+                }
+                // 이력 목록의 마지막 항목에서 ↓ · Tab = 목록을 닫고 북마크 행으로(종전엔 닫히기만 했다 · T-209).
+                FilterEvent::LeaveDown => self.leave_filter_down(),
+                _ => {}
             }
             return true;
         }

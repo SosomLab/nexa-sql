@@ -1117,6 +1117,10 @@ impl ExplorerSet {
 
     pub(crate) fn set_focused(&mut self, on: bool) {
         self.focused = on;
+        // 패널을 떠나면 검색 상자도 포커스를 놓는다(검색어는 이력으로 · 다른 패널과 같게 — 종전엔 탐색기만 빠져 있었다 · T-209).
+        if !on {
+            self.filter.set_focused(false);
+        }
         self.cur_mut().set_focused(on);
     }
 

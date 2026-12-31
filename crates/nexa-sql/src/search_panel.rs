@@ -585,11 +585,13 @@ impl SearchPanel {
 
     pub(crate) fn set_focused(&mut self, on: bool) {
         if on {
-            if !self.where_box.is_focused() {
+            // 바꾸기 상자에 포커스가 있으면 그대로 둔다(찾기 상자까지 켜면 둘 다 포커스).
+            if !self.where_box.is_focused() && !(self.replace_open && self.replace.is_focused()) {
                 self.query.set_focused(true);
             }
         } else {
             self.query.set_focused(false);
+            self.replace.set_focused(false);
             self.where_box.set_focused(false);
             for b in self.btns.iter_mut().chain(self.where_btns.iter_mut()) {
                 b.focused = false;

@@ -313,7 +313,8 @@ impl App {
     /// ★ 재질의 차단(T-601 · 12-31 실서버 재현 3/3 · D-613 ①): 결과를 만든 DB 와 세션의 지금 DB 가 다르면 이어 받기 · 건수 · 값 목록 ·
     /// 내보내기를 **보내지 않는다** — 같은 SQL 을 지금 DB 로 다시 돌리면 다른 DB 의 같은 이름 표의 행이 그리드 · 파일에 들어간다
     /// (안내 없이 통째로 바뀌었다). 문장이 DB 를 적었는지는 가리지 않는다(읽기 한 번을 덜 하는 쪽이 안전).
-    /// 알림은 같은 글이 이미 상태줄에 있으면 되풀이하지 않는다(스크롤이 이어 받기를 계속 청한다). true = 막았다.
+    /// 알림은 같은 글이 이미 상태줄에 있으면 되풀이하지 않는다(스크롤이 이어 받기를 계속 청한다) — 내보내기는 사용자가 직접 누른
+    /// 동작이라 늘 알린다(이어 받기가 먼저 막힌 뒤면 로그도 토스트도 없이 아무 일도 안 일어났다). true = 막았다.
     fn requery_other_db(&mut self, what: &str) -> bool {
         let Some(db) = self.grid.result_db().map(str::to_string) else {
             return false;
@@ -330,7 +331,7 @@ impl App {
             nsql_i18n::area::ExplorerFilterMsg::StOtherDbResult.msg(),
             &[&db],
         );
-        if self.sess.status != msg {
+        if self.sess.status != msg || what == "export" {
             self.log_win.push(LogEntry::new(
                 LogKind::Error,
                 format!("[otherdb] blocked requery-{what} db={db}"),
