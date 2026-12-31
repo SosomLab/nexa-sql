@@ -16,7 +16,10 @@ timeout 60 "$V1_NSQL" run -c "$P" --no-prompt "$W/sj-q.sql" > "$V1_OUT/sj-q.out"
 JOB=$(grep -ao '^JOB=[A-Za-z0-9_$#]\+' "$V1_OUT/sj-q.out" | head -1 | cut -d= -f2)
 num() { grep -ao "^$1=[0-9]\+" "$V1_OUT/sj-q.out" | head -1 | cut -d= -f2; }; NJOB=$(num NJOB); NSYS=$(num NSYS); MINE=$(num MINE)
 # 시스템 스키마의 작업뿐이면 대상 없음 — 12-31 관찰: 시스템 스키마 작업 이름으로 검색하면 0 matches(탐색기에 그 스키마가 보이는지 · 색인 대상인지는 가르지 않았다)
-if [ -z "$JOB" ] || [ "${NJOB:-0}" = "${NSYS:-x}" ]; then echo "SKIP $V1_NAME 대상 없음(보이는 스케줄러 작업 ${NJOB:-?}개 · 그 가운데 시스템 스키마 ${NSYS:-?}개 · 내 스키마 ${MINE:-?}개)"; rm -rf "$V1_HOME"; V1_HOME=""; rm -f "$_V1_MARK" "$V1_OUT"/sj-*; exit 0; fi
+#   01-01 가름: 기본(`explorer.show_system_schemas=off`)에서는 시스템 스키마가 탐색기에 없어 인덱스 대상이 아니다(0 matches = 설계대로) · 켜면 그 작업이 올라온다 →
+#   시스템 스키마 작업뿐인 서버에서는 그 설정을 켜고 같은 판정을 한다(작업이 하나도 안 보일 때만 SKIP).
+if [ -n "$JOB" ] && [ "${NJOB:-0}" = "${NSYS:-x}" ]; then v1_set explorer.show_system_schemas=on; echo "INFO $V1_NAME 보이는 작업이 전부 시스템 스키마 소유 → explorer.show_system_schemas=on 으로 판정"; fi
+if [ -z "$JOB" ]; then echo "SKIP $V1_NAME 대상 없음(보이는 스케줄러 작업 ${NJOB:-?}개 · 그 가운데 시스템 스키마 ${NSYS:-?}개 · 내 스키마 ${MINE:-?}개)"; rm -rf "$V1_HOME"; V1_HOME=""; rm -f "$_V1_MARK" "$V1_OUT"/sj-*; exit 0; fi
 echo "INFO $V1_NAME 보이는 스케줄러 작업 = ${NJOB:-?}개(시스템 스키마 ${NSYS:-?}개 · 내 스키마 ${MINE:-?}개) · 검색어 = 그 가운데 하나의 이름(${#JOB}자)"
 C="@connected:@after"
 v1_gui sj "$C:9000:explorer.stat:$W/sj-s0.txt,$C:9100:explorer.dump:$W/sj-d0.txt,$C:9300:explorer.filter:$JOB,$C:45000:explorer.dump:$W/sj-d1.txt,$C:45000:explorer.header:$W/sj-h1.txt,$C:45000:explorer.stat:$W/sj-s1.txt,$C:45500:explorer.filter:,$C:47000:explorer.dump:$W/sj-d2.txt,$C:47500:file.exit,$C:48000:toolbar.pick:project.exit_skip" 90 "$P"
