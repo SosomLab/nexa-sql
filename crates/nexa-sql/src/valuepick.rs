@@ -939,9 +939,14 @@ impl ValuePick {
                 }
                 true
             }
+            // 실제 키보드의 Space 는 글자(`Char ' '`)로 들어온다(app/input.rs) — 키 사건만 받으면 이 가지에 닿지 않고
+            //   검색 상자에 공백이 들어갔다(T-607). 검색 글이 있으면 공백은 글자로 둔다.
             InputEvent::Key {
                 key: Key::Space, ..
-            } if self.hover.is_some() && self.bar.is_empty() => {
+            }
+            | InputEvent::Char { c: ' ', .. }
+                if self.hover.is_some() && self.bar.is_empty() =>
+            {
                 if let Some(h) = self.hover {
                     self.toggle(h);
                 }
