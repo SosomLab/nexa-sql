@@ -28,6 +28,13 @@ mk
 v1_gui phb1 "$(printf "$BM" b1),${C}@after:3800:ui.key:enter,${C}@after:4200:focus.dump:$W/ph-b1-f.txt,$(X 4600)" 40 lite
 expect_not bookmarks-no-panic "$V1_OUT/phb1.stderr" "panicked"
 expect_eq bookmarks-enter-saves-history "$(box filter.bookmarks)" '["ph"]'
+#   이력 목록이 열린 채 마지막 항목에서 ↓ = 목록을 닫고 북마크 첫 행으로(516b948d · 종전 = 목록이 열린 채의 LeaveDown 을 패널이 받지 않았다).
+#   한 실행 안에서: 글 ph → Enter(이력에 남음 · 포커스는 상자) → Backspace 둘(빈 상자) → ↑(목록 열림 · 하나뿐인 항목) → ↓(떠남) → 글자 q 는 상자에 들어가지 않는다.
+mk
+v1_gui phb2 "$(printf "$BM" b2),${C}@after:3800:ui.key:enter,${C}@after:4100:ui.key:backspace,${C}@after:4250:ui.key:backspace,${C}@after:4700:ui.key:up,${C}@after:5100:ui.key:down,${C}@after:5500:bm.rows:$W/ph-b2-rows1.txt,${C}@after:5600:focus.dump:$W/ph-b2-f.txt,${C}@after:5800:ui.key:char:q,${C}@after:6400:bm.rows:$W/ph-b2-rows2.txt,$(X 6800)" 40 lite
+expect_not bookmarks-history-down-no-panic "$V1_OUT/phb2.stderr" "panicked"
+expect_eq bookmarks-history-last-item-down-leaves-to-the-rows "$(grep -ac . "$V1_OUT/ph-b2-rows1.txt" 2>/dev/null)/$(grep -ac . "$V1_OUT/ph-b2-rows2.txt" 2>/dev/null)|$(box filter.bookmarks)" "$(grep -ac . "$V1_OUT/ph-b2-rows1.txt" 2>/dev/null)/$(grep -ac . "$V1_OUT/ph-b2-rows1.txt" 2>/dev/null)|[\"ph\"]"
+echo "INFO $V1_NAME 북마크 이력 ↓ 뒤: rows1 = $(tr -d '\r' < "$V1_OUT/ph-b2-rows1.txt" 2>/dev/null | tr '\n' ';' | cut -c1-200) · $(head -1 "$V1_OUT/ph-b2-f.txt" 2>/dev/null | tr -d '\r')"
 echo "INFO $V1_NAME 북마크: 걸러진 행 $(grep -ac . "$V1_OUT/ph-b1-rows.txt" 2>/dev/null)줄 · Enter 뒤 $(head -1 "$V1_OUT/ph-b1-f.txt" 2>/dev/null | tr -d '\r') · 개요 Enter 뒤 $(head -1 "$V1_OUT/ph-o1-f.txt" 2>/dev/null | tr -d '\r')"
 [ "$_v1_fail" = 0 ] && [ -z "$V1_KEEP" ] && rm -f "$V1_OUT"/ph-*.txt "$V1_OUT"/ph-o.sql
 v1_done

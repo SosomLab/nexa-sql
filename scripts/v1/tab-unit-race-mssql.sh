@@ -63,8 +63,10 @@ expect_eq "b1-fetched-rows-not-from-other-db(그리드)" "$(gcnt tu-b1-g3.txt b)
 expect_eq "b1-grid-keeps-first-page-of-own-db(행 · a 수)" "$(rows tu-b1-g3.txt)/$(gcnt tu-b1-g3.txt a)" "$F1/200"
 expect_eq "b1-fetch-blocked-logged" "$([ "$(bk tu-b1-log.txt requery-fetch)" -ge 1 ] && echo yes)" "yes"
 expect_eq "b1-export-not-from-other-db(내보내기 = 그리드와 같은 DB)" "$(cnt tu-b1.csv b)" "0"
-# 내보내기도 막힌다 = 파일이 생기지 않는다. 로그 줄은 상태줄 문구가 이미 같은 안내일 때 다시 적지 않으므로(앞의 이어 받기 차단 직후) 줄 수는 보지 않는다.
+# 내보내기도 막힌다 = 파일이 생기지 않는다. 로그 줄 = 종전에는 상태줄 문구가 이미 같은 안내일 때(앞의 이어 받기 차단 직후) 다시 적지 않았다 →
+#   516b948d(01-01): 내보내기는 상태줄 글이 같아도 로그 줄(`[otherdb] blocked requery-export`)을 낸다.
 expect_eq "b1-export-blocked-no-file" "$([ -s "$V1_OUT/tu-b1.csv" ] && echo file || echo none)" "none"
+expect_eq "b1-export-blocked-logged" "$([ "$(bk tu-b1-log.txt requery-export)" -ge 1 ] && echo yes)" "yes"
 echo "INFO $V1_NAME b1 차단 로그 = fetch $(bk tu-b1-log.txt requery-fetch) · export $(bk tu-b1-log.txt requery-export)"
 echo "INFO $V1_NAME b1 USE 뒤 $(rows tu-b1-g2.txt) · 이어 받은 뒤 $(rows tu-b1-g3.txt) · 그리드 행 a=$(gcnt tu-b1-g3.txt a) b=$(gcnt tu-b1-g3.txt b) · 내보낸 행 a=$(cnt tu-b1.csv a) b=$(cnt tu-b1.csv b) · blocked=$(blocked tu-b1-log.txt) · 상태줄=$(head -1 "$V1_OUT/tu-b1-s3.txt" 2>/dev/null | anon)"
 # b2 — 다른 탭에서 USE B → 돌아오자마자 나머지 이어 받기

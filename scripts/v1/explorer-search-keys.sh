@@ -63,6 +63,22 @@ v1_gui sket "$BOX,${C}@after:3100:edit.find,${C}@after:3500:ui.key:char:e,${C}@a
 expect_not text-box-up-no-panic "$V1_OUT/sket.stderr" "panicked"
 expect_eq text-box-up-offers-matching-history-and-enter-applies-it "$(objs et-rows0)|$(objs et-rows)" "alpha_one beta_one alpha_view|alpha_one beta_one"
 
+# ── ③-2 상자를 Enter · ↓ 없이 떠남(편집기를 누름 = 앱 안 포인터): 검색어가 이력에 오르고 상자 포커스가 풀린다(516b948d · 종전 = 탐색기가 포커스를 잃어도
+#   상자는 포커스를 쥔 채라 이력에 안 남았다). 돌아온 뒤(`view.explorer` 둘 = 탐색기 포커스)의 키는 상자가 아니라 트리로 간다(↓ = 행 선택 · 거르기는 그대로).
+v1_home en
+v1_set "explorer.filter_expand=on"
+v1_cli conn add lite1 "sqlite:$(v1_m "$V1_HOME")/1.sqlite" -d sqlite --no-prompt >/dev/null
+printf 'CREATE TABLE alpha_one (a TEXT);\nCREATE TABLE beta_one (a TEXT);\n' | "$V1_NSQL" run -c lite1 --no-prompt - >/dev/null 2>&1
+v1_scale >/dev/null; EDPT=$(v1_xy 700 250)
+TYPE="${C}@after:3100:edit.find,${C}@after:3400:ui.key:char:b,${C}@after:3550:ui.key:char:e,${C}@after:3700:ui.key:char:t"
+hist() { tr -d '\r\n ' < "$V1_HOME/search-history.json" 2>/dev/null | grep -o '"filter.explorer":\[[^]]*\]' | sed 's/^[^:]*://'; }
+v1_gui skl0 "$BOX,$TYPE,${C}@after:5200:explorer.dump:$W/sk-l0-rows.txt,$(EXIT 5600)" 40 lite1
+expect_eq typed-text-without-leaving-saves-no-history "$(objs l0-rows)|$(hist)" "beta_one|"
+v1_gui skl1 "$BOX,$TYPE,${C}@after:5200:ui.click:$EDPT,${C}@after:5600:focus.dump:$W/sk-l1-f.txt,${C}@after:5800:view.explorer,${C}@after:6100:view.explorer,${C}@after:6400:ui.key:down,${C}@after:6700:explorer.selpath:$W/sk-l1-1.txt,${C}@after:6900:ui.key:char:z,${C}@after:7600:explorer.dump:$W/sk-l1-rows.txt,$(EXIT 8000)" 40 lite1
+expect_not leave-by-click-no-panic "$V1_OUT/skl1.stderr" "panicked"
+expect_eq leaving-by-click-saves-history "$(head -1 "$V1_OUT/sk-l1-f.txt" 2>/dev/null | tr -d '\r')|$(hist)" 'focus=Editor|["bet"]'
+expect_eq back-in-the-explorer-keys-go-to-the-tree "$([ -n "$(sel l1-1)" ] && echo row)|$(objs l1-rows)" "row|beta_one"
+echo "INFO $V1_NAME ③-2 돌아온 뒤 ↓ 의 선택 = $(sel l1-1)"
 # ── ④ 대소문자 · 낱말 토글(filter_expand=on)
 v1_home en
 v1_set "explorer.filter_expand=on"
