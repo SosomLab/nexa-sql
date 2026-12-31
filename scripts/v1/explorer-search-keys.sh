@@ -2,7 +2,7 @@
 # V1 explorer-search-keys — 탐색기 검색 상자의 남은 키 · 토글 동작(T-209 남은 확인 C~F · 01-01). SQLite 격리 접속 하나 · 실서버 없음.
 #   ① 스키마를 펼친 채(종류 폴더는 접힘 · 기본 `explorer.filter_expand=off`) ↓ · Enter = 일치를 품은 첫 행 = **스키마**(부모가 먼저라 폴더가 아니다 — 지금 동작의 기록).
 #   ② 접힌 상태의 Shift+Enter = 일치를 품은 첫 행(보이는 일치가 없으므로 `select_next_hit(false)` 실패 → `select_hit_holder`) · 펼치지 않음.
-#   ③ 이력: 빈 상자의 ↑ → Enter = 이력 글 적용 · 글이 있는 상자의 ↑ = 그 글을 품은 이력만 → Enter 적용 · 이력이 없는 홈의 빈 상자 ↓ = 트리로(첫 행).
+#   ③ 이력: Enter 만 써도 이력에 남는다 · 빈 상자의 ↑ → Enter = 이력 글 적용 · 글이 있는 상자의 ↑ = 그 글을 품은 이력만 → Enter 적용 · 이력이 없는 홈의 빈 상자 ↓ = 트리로(첫 행).
 #   ④ 대소문자(Aa) · 낱말(ab) 토글: 글을 넣은 뒤 눌러도 거르기가 바뀌고 · 이어 친 글자가 상자에 들어가고 · ↓ 가 그 일치로 간다(888d7a2e).
 #   `ui.key:` · `ui.click:` = 앱 안 사건(OS 입력 아님). 단추 좌표는 탐색기 폭 기본(260) · 창 1400×900 · 배율 1 기준(Aa 185/86 · ab 207/86 · (.*) 229/86).
 . "$(dirname "$0")/../lib/v1.sh"
@@ -43,9 +43,9 @@ printf 'CREATE TABLE alpha_one (a TEXT);\nCREATE TABLE alpha_two (a TEXT);\nCREA
 v1_gui ske0 "$BOX,${C}@after:3100:edit.find,${C}@after:3600:ui.key:down,${C}@after:4000:explorer.selpath:$W/sk-e0-1.txt,$(EXIT 4400)" 40 lite1
 expect_not empty-history-no-panic "$V1_OUT/ske0.stderr" "panicked"
 expect_eq empty-box-down-without-history-goes-to-the-tree "$([ -n "$(sel e0-1)" ] && echo tree)" "tree"
-#   Enter(다음 일치로)만으로는 이력에 남지 않는다(01-01 관측 · 홈에 search-history.json 이 안 생김) — 이력은 상자를 ↓ 로 떠날 때 남는다.
+#   Enter(다음 일치로)만 쓰고 끝내도 검색어가 이력에 남는다(214adc1f · 종전 = ↓ 로 떠날 때만 남아 홈에 search-history.json 이 안 생겼다).
 v1_gui sken "$BOX,${C}@after:3100:edit.find,${C}@after:3500:explorer.filter:one,${C}@after:5300:ui.key:enter,${C}@after:5600:explorer.selpath:$W/sk-en-1.txt,$(EXIT 6000)" 40 lite1
-expect_eq enter-picks-the-match-but-leaves-no-history "$(leaf en-1)|$([ -f "$V1_HOME/search-history.json" ] && echo file || echo none)" "alpha_one|none"
+expect_eq enter-picks-the-match-and-saves-history "$(leaf en-1)|$(grep -c '"one"' "$V1_HOME/search-history.json" 2>/dev/null)" "alpha_one|1"
 #   이력 심기: "one" 을 넣고 ↓(상자를 떠남 = 이력에 남는다).
 v1_gui skes "$BOX,${C}@after:3100:edit.find,${C}@after:3500:explorer.filter:one,${C}@after:5300:ui.key:down,${C}@after:5600:explorer.selpath:$W/sk-es-1.txt,$(EXIT 6000)" 40 lite1
 expect_eq history-seed-down-picks-the-match-and-saves "$(leaf es-1)|$(grep -c '"one"' "$V1_HOME/search-history.json" 2>/dev/null)" "alpha_one|1"
