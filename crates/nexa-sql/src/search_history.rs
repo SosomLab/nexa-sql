@@ -489,7 +489,14 @@ impl Recall {
                     return RecallEvent::Pass;
                 }
                 let _ = self.menu.on_event(ev);
-                self.apply_pick(tb, h, inv)
+                // 고른 글이 상자 글과 같으면 바뀐 것이 없다 — 닫고 상자의 Enter(찾기 · 다음 일치)로 넘긴다(T-209 · 종전엔 닫기만 했다).
+                let before = tb.text();
+                match self.apply_pick(tb, h, inv) {
+                    RecallEvent::Consumed if !self.menu.is_open() && tb.text() == before => {
+                        RecallEvent::Pass
+                    }
+                    r => r,
+                }
             }
             InputEvent::Key {
                 key: CtlKey::Escape,

@@ -336,7 +336,27 @@ impl FilterBar {
         self.tb.bounds()
     }
 
-    fn history_open(&self) -> bool {
+    /// 이력 드롭다운이 열린 채 받은 Enter 를 패널이 이어서 처리해야 하는가(T-209) — 목록이 닫혔고 글이 바뀌지 않았을 때
+    /// (가리킨 항목 없음 · 지금 글과 같은 항목). `was_open` = 사건을 주기 전의 [`Self::history_open`].
+    pub(crate) fn enter_falls_through(
+        &self,
+        was_open: bool,
+        ev: &InputEvent,
+        fe: FilterEvent,
+    ) -> bool {
+        was_open
+            && fe == FilterEvent::None
+            && !self.popup_open()
+            && matches!(
+                ev,
+                InputEvent::Key {
+                    key: nexa_ctl::Key::Enter,
+                    ..
+                }
+            )
+    }
+
+    pub(crate) fn history_open(&self) -> bool {
         self.history.as_ref().is_some_and(|(_, r)| r.is_open())
     }
 

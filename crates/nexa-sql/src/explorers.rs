@@ -2580,9 +2580,13 @@ shown={} scroll={} span={:?} bounds={:?} pinned={:?}",
         if self.filter.popup_open()
             && matches!(ev, InputEvent::Key { .. } | InputEvent::Char { .. })
         {
+            let was = self.filter.history_open();
             let fe = self.filter.on_event(ev, &mut inv);
             self.on_filter_event(fe);
-            return true;
+            // 이력 목록이 닫히기만 한 Enter 는 아래 Enter 가지(다음 일치)로 잇는다(T-209).
+            if !self.filter.enter_falls_through(was, ev, fe) {
+                return true;
+            }
         }
         match ev {
             InputEvent::MouseDown { x, y, .. } | InputEvent::RightDown { x, y } => {

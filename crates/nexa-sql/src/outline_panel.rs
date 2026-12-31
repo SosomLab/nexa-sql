@@ -1083,8 +1083,12 @@ impl OutlinePanel {
         if self.filter.popup_open()
             && matches!(ev, InputEvent::Key { .. } | InputEvent::Char { .. })
         {
-            let _ = self.filter_feed(ev);
-            return true;
+            let was = self.filter.history_open();
+            let fe = self.filter_feed(ev);
+            // 이력 목록이 닫히기만 한 Enter 는 아래 Enter 가지(이동)로 잇는다(T-209).
+            if !self.filter.enter_falls_through(was, ev, fe) {
+                return true;
+            }
         }
         if self.filter.popup_takes(ev) {
             let _ = self.filter_feed(ev);

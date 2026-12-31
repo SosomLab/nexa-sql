@@ -269,6 +269,10 @@ impl App {
             self.input_win.window(),
             self.sqlprev_win.window(),
             self.import_win.window(),
+            // 경로 변수 · 프로필 변수 창(T-606): 종전엔 빠져 있어 투명도 · 함께 올리기 · 보조 창 활성 판정에서 제외됐다.
+            //   다른 창(설정 · 접속)에 딸려 열리므로 맨 뒤(가장 위)에 둔다.
+            self.pathvars_win.window(),
+            self.profvars_win.window(),
         ]
         .into_iter()
         .flatten()
@@ -280,9 +284,6 @@ impl App {
     pub(crate) fn capture_windows(&self) -> Vec<&Window> {
         let mut v = self.all_windows();
         v.extend(self.tool_floats.iter().filter_map(|f| f.window()));
-        // 경로 변수 · 프로필 변수 창(12-29 · T-239): 헤드리스에서 한 번도 그려지지 않아 자리 배치가 없던 것 — 판정 대상에만 넣는다.
-        v.extend(self.pathvars_win.window());
-        v.extend(self.profvars_win.window());
         v
     }
 
