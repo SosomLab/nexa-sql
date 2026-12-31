@@ -12,7 +12,7 @@ v1_home en 1
 if v1_cli conn list | awk -v n="$P" '$1==n {print $3}' | grep -qi prd; then echo "SKIP $V1_NAME 운영 표식"; rm -rf "$V1_HOME"; V1_HOME=""; rm -f "$_V1_MARK"; exit 0; fi
 # 검색 이력을 끈다: 같은 검색어가 이력에 있으면 상자의 첫 ↓ 는 이력 목록을 여는 데 쓰이고(설계 · search_history) 한 번 더 눌러야 트리로 간다 —
 #   12-31 아침 첫 판에서 d1 의 ↓ 가 폴더에 머문 원인이 이것(앞 단계 d0 이 같은 낱말을 이력에 남김 · 설명 일치와 무관 · 이름 검색도 같음).
-v1_set "explorer.filter_expand=on" "search.history_max=0"
+v1_set "explorer.filter_expand=on"
 q() { printf '%s\n' "$1" > "$V1_OUT/dn-q.sql"; v1_cli run -c "$P" --no-prompt -f tsv "$W/dn-q.sql" 2>/dev/null </dev/null | grep -v '^\[driver\]' | awk 'f {print; exit} $1=="nm" {f=1}' | tr -d '\r'; }
 run() { printf '%s\n' "$1" > "$V1_OUT/dn-r.sql"; v1_cli run -c "$P" --no-prompt "$W/dn-r.sql" >/dev/null 2>&1 </dev/null; }
 A=$(q "SELECT DB_NAME() AS nm;"); T="NSQLT_DN$$"; WD="zqdesc$$"

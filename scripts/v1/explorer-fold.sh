@@ -64,21 +64,27 @@ v1_home en
 for k in 1 2; do v1_cli conn add lite$k "sqlite:$(v1_m "$V1_HOME")/$k.sqlite" -d sqlite --no-prompt >/dev/null; done
 printf 'CREATE TABLE alpha_one (a TEXT);\n' | "$V1_NSQL" run -c lite1 --no-prompt - >/dev/null 2>&1
 printf 'CREATE TABLE alpha_two (a TEXT);\n' | "$V1_NSQL" run -c lite2 --no-prompt - >/dev/null 2>&1
-v1_gui efl "${C}@after:1500:connect:lite2,${C}@after:4000:view.explorer,${C}@after:4300:view.explorer,${C}@after:4600:edit.find,${C}@after:4900:ui.key:char:o,${C}@after:5100:ui.key:char:n,${C}@after:5300:ui.key:char:e,${C}@after:7300:explorer.header:$W/ef-l-h.txt,${C}@after:7400:explorer.selpath:$W/ef-l0.txt,${C}@after:7600:ui.key:down,${C}@after:7900:explorer.selpath:$W/ef-l1.txt,${C}@after:8000:ui.key:down,${C}@after:8200:explorer.selpath:$W/ef-l2.txt,${C}@after:8300:ui.key:down,${C}@after:8500:explorer.selpath:$W/ef-l3.txt,${C}@after:8700:file.exit,${C}@after:9200:toolbar.pick:project.exit_skip" 40 lite1
+v1_gui efl "${C}@after:1500:connect:lite2,${C}@after:4000:view.explorer,${C}@after:4300:view.explorer,${C}@after:4600:edit.find,${C}@after:4900:ui.key:char:o,${C}@after:5100:ui.key:char:n,${C}@after:5300:ui.key:char:e,${C}@after:7300:explorer.header:$W/ef-l-h.txt,${C}@after:7400:explorer.selpath:$W/ef-l0.txt,${C}@after:7600:ui.key:down,${C}@after:7900:explorer.selpath:$W/ef-l1.txt,${C}@after:7950:explorer.dump:$W/ef-l-rows.txt,${C}@after:8000:ui.key:down,${C}@after:8200:explorer.selpath:$W/ef-l2.txt,${C}@after:8300:ui.key:down,${C}@after:8500:explorer.selpath:$W/ef-l3.txt,${C}@after:8700:file.exit,${C}@after:9200:toolbar.pick:project.exit_skip" 40 lite1
 expect_not leave-down-no-panic "$V1_OUT/efl.stderr" "panicked"
 expect_eq leave-down-typed-filter-folds-shown-pane "$(tr -d '\r' < "$V1_OUT/ef-l-h.txt" 2>/dev/null | grep -c '^2\.sqlite|.*|folded$')" "1"
 expect_eq leave-down-selection-visible "$(sed -n 2p "$V1_OUT/ef-l1.txt" 2>/dev/null | tr -d '\r')" "visible=true"
 sel() { head -1 "$V1_OUT/$1" 2>/dev/null | tr -d '\r\n'; }; shown() { sed -n 3p "$V1_OUT/$1" 2>/dev/null | tr -d '\r' | cut -d' ' -f1; }
-#   T-209(12-31): 접힌 칸에서 ↓ = 가장 가까운 펼쳐진 칸(아래 먼저 · 없으면 위)으로 옮긴 뒤 그 칸의 첫 행 · 다음 ↓ 는 그 칸 안에서 아래로(접힌 칸으로 돌아가지 않음).
-expect_eq leave-down-moves-to-open-pane "$(sel ef-l1.txt)|$(shown ef-l1.txt)" "1.sqlite|shown=0"
-expect_eq leave-down-next-down-stays-in-that-pane "$(sel ef-l2.txt)|$(shown ef-l2.txt)" "1.sqlite / main|shown=0"
+#   T-209(12-31): 접힌 칸에서 ↓ = 가장 가까운 펼쳐진 칸(아래 먼저 · 없으면 위)으로 옮긴 뒤 · 다음 ↓ 는 그 칸 안에서(접힌 칸으로 돌아가지 않음).
+#   사용자 12-31 결정 ①: 일치가 접힌 폴더 안(기본 `explorer.filter_expand=off`)이면 ↓ · Enter = **일치를 품은 첫 행**(스키마 `main` · 펼치지 않음 = 객체 행 0) —
+#   종전 = 칸의 첫 행(서버 루트). 일치가 0 이면 종전대로 첫 행(⑨ 의 zzz).
+expect_eq leave-down-moves-to-open-pane-and-picks-the-hit-holder "$(sel ef-l1.txt)|$(shown ef-l1.txt)" "1.sqlite / main|shown=0"
+expect_eq leave-down-hit-holder-stays-folded "$(tr -d '\r' < "$V1_OUT/ef-l-rows.txt" 2>/dev/null | awk -F'|' '$2 == "object"' | wc -l | tr -d ' ')/$(tr -d '\r' < "$V1_OUT/ef-l-rows.txt" 2>/dev/null | grep -c '|schema|main|')" "0/1"
+v1_gui efo "${C}@after:1500:connect:lite2,${C}@after:4000:view.explorer,${C}@after:4300:view.explorer,${C}@after:4600:edit.find,${C}@after:4900:ui.key:char:o,${C}@after:5100:ui.key:char:n,${C}@after:5300:ui.key:char:e,${C}@after:7600:ui.key:enter,${C}@after:7900:explorer.selpath:$W/ef-o1.txt,${C}@after:7950:explorer.dump:$W/ef-o-rows.txt,${C}@after:8200:file.exit,${C}@after:8700:toolbar.pick:project.exit_skip" 40 lite1
+expect_not enter-hit-holder-no-panic "$V1_OUT/efo.stderr" "panicked"
+expect_eq enter-picks-a-hit-holder-and-stays-folded "$(sel ef-o1.txt | sed 's#^[12]\.sqlite / ##')|$(tr -d '\r' < "$V1_OUT/ef-o-rows.txt" 2>/dev/null | awk -F'|' '$2 == "object"' | wc -l | tr -d ' ')" "main|0"
+expect_eq leave-down-next-down-stays-in-that-pane "$(sel ef-l2.txt)|$(shown ef-l2.txt)" "1.sqlite / main|shown=0"   # 스키마가 접힌 채라 그 아래 행이 없다
 expect_eq leave-down-third-down-still-in-that-pane "$(shown ef-l3.txt)/$(sed -n 2p "$V1_OUT/ef-l3.txt" 2>/dev/null | tr -d '\r')" "shown=0/visible=true"
 # ── ⑨ 대조: 접힌 칸이 없을 때("alpha" = 둘 다 일치) · 전부 접혔을 때("zzz" = 일치 0)의 ↓ — 선택만 찍고 화면 안인지 본다.
 K() { local t=$1 o="" c; shift; for c in "$@"; do o="$o,${C}@after:$t:ui.key:char:$c"; t=$((t + 200)); done; echo "${o#,}"; }
 v1_gui efm "${C}@after:1500:connect:lite2,${C}@after:4000:view.explorer,${C}@after:4300:view.explorer,${C}@after:4600:edit.find,$(K 4900 a l p h a),${C}@after:7900:explorer.header:$W/ef-m-h.txt,${C}@after:8100:ui.key:down,${C}@after:8400:explorer.selpath:$W/ef-m1.txt,${C}@after:8800:file.exit,${C}@after:9300:toolbar.pick:project.exit_skip" 40 lite1
 v1_gui efn "${C}@after:1500:connect:lite2,${C}@after:4000:view.explorer,${C}@after:4300:view.explorer,${C}@after:4600:edit.find,$(K 4900 z z z),${C}@after:7500:explorer.header:$W/ef-n-h.txt,${C}@after:7700:ui.key:down,${C}@after:8000:explorer.selpath:$W/ef-n1.txt,${C}@after:8400:file.exit,${C}@after:8900:toolbar.pick:project.exit_skip" 40 lite1
 expect_not leave-down-nofold-no-panic "$V1_OUT/efm.stderr" "panicked"; expect_not leave-down-allfold-no-panic "$V1_OUT/efn.stderr" "panicked"
-expect_eq leave-down-nofold-keeps-shown-pane "$(sel ef-m1.txt)|$(shown ef-m1.txt)|$(grep -c '|folded' "$V1_OUT/ef-m-h.txt" 2>/dev/null)" "2.sqlite|shown=1|0"
+expect_eq leave-down-nofold-keeps-shown-pane "$(sel ef-m1.txt)|$(shown ef-m1.txt)|$(grep -c '|folded' "$V1_OUT/ef-m-h.txt" 2>/dev/null)" "2.sqlite / main|shown=1|0"
 expect_eq leave-down-allfold-keeps-shown-pane "$(sel ef-n1.txt)|$(shown ef-n1.txt)|$(grep -c '|folded' "$V1_OUT/ef-n-h.txt" 2>/dev/null)|$(sed -n 2p "$V1_OUT/ef-n1.txt" 2>/dev/null | tr -d '\r')" "2.sqlite|shown=1|2|visible=true"
 # ── ⑩ 다음 일치로 가기(상자의 ↓ · Enter = `select_next_hit`)가 거르기와 같은 판정을 쓴다(T-209 · 12-31): `explorer.filter_expand=on`(일치 객체가 보이는 행).
 #   종전 = 라벨에 낱말이 들어 있는지만 다시 봄(낱말 여럿이면 OR) → 정규식 · 구조 질의 · 낱말 둘(AND) · 한글 자모에서는 일치 행이 보여도 첫 일치를 못 찾거나 다른 행으로 감.
@@ -101,6 +107,12 @@ expect_eq next-hit-word-rows "$(objs w)" "alpha_one beta_one"
 expect_eq next-hit-word-down-picks-first-match "$(leaf w-1)" "alpha_one"
 nh e "one" enter enter enter
 expect_eq next-hit-word-enter-cycles "$(leaf e-1)/$(leaf e-2)/$(leaf e-3)" "alpha_one/beta_one/alpha_one"
+#   사용자 12-31 결정 ②: 상자에 글이 있으면 ↓ = 트리로(검색 이력에 있는 글이어도 · 종전 = 첫 ↓ 가 이력 목록에 쓰임) · 이력 목록은 빈 상자의 ↓ 로.
+nh h "one" down
+expect_eq down-with-text-in-history-goes-straight-to-the-match "$(leaf h-1)" "alpha_one"
+v1_gui efz "${C}@after:2500:view.explorer,${C}@after:2800:view.explorer,${C}@after:3100:edit.find,${C}@after:3600:ui.key:down,${C}@after:4100:explorer.selpath:$W/ef-z-1.txt,${C}@after:4300:ui.key:enter,${C}@after:5600:explorer.dump:$W/ef-z-rows.txt,${C}@after:6000:file.exit,${C}@after:6500:toolbar.pick:project.exit_skip" 40 lite1
+expect_not empty-box-down-no-panic "$V1_OUT/efz.stderr" "panicked"
+expect_eq empty-box-down-opens-history-and-enter-applies-it "$(leaf z-1)|$(objs z)" "|alpha_one beta_one"
 nh a "alpha two" down
 expect_eq next-hit-two-words-and-rows "$(objs a)" "alpha_two"
 expect_eq next-hit-two-words-down-picks-the-and-match "$(leaf a-1)" "alpha_two"
@@ -129,7 +141,7 @@ expect_eq next-hit-prev-regex-cycles-backward "$(leaf z-1)/$(leaf z-2)/$(leaf z-
 #   옵션 토글을 **글을 넣은 뒤** 눌러도 상자가 포커스를 지킨다(T-209 · 사용자 12-31 "정규식 단추를 눌러도 검색 입력은 계속"): 종전 = 단추가 포커스를
 #   가져가 이어 친 글자가 버려지고 ↓ 가 트리 첫 행으로 감. `NH_MID` = 검색어 뒤 · 덤프 앞에 끼우는 명령(단추 누름 → rows0 덤프 → 글자 둘).
 MID=",${C}@after:4000:ui.click:$RXBTN,${C}@after:4500:explorer.dump:$W/ef-%s-rows0.txt"
-#   검색어는 이 홈의 검색 이력에 없는 글로(`^beta_` · 이력에 있는 글이면 첫 ↓ 가 이력 목록에 쓰인다 = 뜻한 동작 · 12-31 가름).
+#   (검색어 `^beta_` = 12-31 낮에는 이력에 없는 글로 골랐다 · 결정 ② 뒤로는 이력에 있어도 같다.)
 NH_MID="$(printf "$MID" f),${C}@after:4700:ui.key:char:a,${C}@after:4850:ui.key:char:_" nh f "^bet" down
 objs0() { tr -d '\r' < "$V1_OUT/ef-$1-rows0.txt" 2>/dev/null | awk -F'|' '$2 == "object" { printf "%s ", $3 }' | sed 's/ $//'; }
 expect_eq toggle-after-text-applies-regex "$(objs0 f)" "beta_one"
