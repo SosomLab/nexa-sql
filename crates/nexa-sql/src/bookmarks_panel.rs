@@ -1204,7 +1204,9 @@ impl BookmarksPanel {
                             }
                             _ => {}
                         },
-                        CtlKey::Enter | CtlKey::Delete if !self.rows.is_empty() => {}
+                        // Enter(열기)는 패널이 가로채 상자에 닿지 않는다 — 검색어를 여기서 이력에 올린다(T-209).
+                        CtlKey::Enter if !self.rows.is_empty() => self.filter.history_commit(),
+                        CtlKey::Delete if !self.rows.is_empty() => {}
                         CtlKey::Escape => {
                             if self.filter_text.is_empty() {
                                 return false;

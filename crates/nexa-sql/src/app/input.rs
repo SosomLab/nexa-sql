@@ -740,8 +740,13 @@ impl App {
         // ★ 영역 간 배타(사용자 10-08 · `ui.ctxmenu_exclusive`): 열린 우클릭 메뉴 **밖**의 좌/우 클릭 = 그 메뉴들을 먼저 닫는다 ·
         //   메뉴가 안 쓰는 키(글자 등) = 전부 닫는다. 닫은 뒤 그 클릭을 바로 진행할지(`ui.ctxmenu_passthrough` 켬 = 즉시 반응)
         //   닫기만 하고 다음 클릭부터 반응할지는 설정. 메뉴바(1)·완성 팝업(1024)은 제 규칙.
+        // ★ 값 목록 팝업은 제 검색 상자를 가진다 — 글자 · Tab 이 배타 규칙에 걸려 팝업이 닫히면 검색을 칠 수 없다(T-209 · 01-01
+        //   "영문 한 글자에 닫힘"). 키 사건에서는 그리드 입력 팝업 비트(16384)를 빼고, 바깥 클릭은 종전대로 닫는다.
+        let typing_in_vpick = self.grid.value_pick_open()
+            && matches!(ev, InputEvent::Key { .. } | InputEvent::Char { .. });
+        let keep = if typing_in_vpick { 16384 } else { 0 };
         let step = ctxmenu_exclusive_step(
-            before & !(1 | 1024),
+            before & !(1 | 1024 | keep),
             &ev,
             |p| self.menu_hit_bits(p),
             self.settings.flag("ui.ctxmenu_exclusive"),

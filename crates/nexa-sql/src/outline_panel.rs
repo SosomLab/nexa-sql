@@ -1267,6 +1267,10 @@ impl OutlinePanel {
                         true
                     }
                     CtlKey::Enter => {
+                        // Enter(이동)는 패널이 가로채 상자에 닿지 않는다 — 검색어를 여기서 이력에 올린다(T-209).
+                        if self.filter.is_focused() {
+                            self.filter.history_commit();
+                        }
                         if let Some(r) = self
                             .sel
                             .or((n > 0 && self.filter.is_focused()).then_some(0))
