@@ -3,7 +3,7 @@
 > 시간 역순. 상세는 [journal](journal/), 여기는 요약.
 >
 > ★ **12-31 저녁 · v0.16.0 공개 · 게시 · 다음 세션 시작점**([journal 12-29 §62](journal/2026-12-29.md)) = 공개 판 = **v0.16.0**(마이너 · lite · 2026-12-31T10:53:02Z · 태그 1b043c96 · 드라이버는 drivers-v0.1.22 그대로) · **미push 0에서 시작**(origin = 1b043c96 + 이 기록 커밋) · nexa-ui = c0c07a6.
-> - **게시** = APT · RPM 0.16.0 ✓ · homebrew 0.16.0 ✓(homebrew.yml 52951524386 · 탭 커밋 b4cc79a) · winget PR #523120 **OPEN**(병합 대기) · choco 0.16.0 **Submitted**(검수 대기) — 다음 세션 첫 일 = 이 둘의 병합 · 승인 확인.
+> - **게시** = APT · RPM 0.16.0 ✓ · homebrew 0.16.0 ✓(homebrew.yml 52951524386 · 탭 커밋 b4cc79a) · choco 0.16.0 **Approved**(12-31T12:19Z) · winget PR #523120 **OPEN** · 라벨 `Internal-Error`(저쪽 검증 서비스 오류 `WinGetSvcError` · 같은 시간대 다른 게시자 PR 30건 이상 같은 라벨 · 우리 쪽 조치 없음 · [§63](journal/2026-12-29.md)) — **다음 세션 첫 일** = #523120 라벨이 풀려 재검증됐는지 확인 · 며칠 그대로면 사용자에게 재검증 요청 댓글 여부를 묻는다.
 > - **게이트** = 단위 1,892/0/9 · V1 전체 2,219/0/19 · check-3os 전체 ✓ · 통합은 GitHub integration ✓로 갈음 · perf quick = 배율 150 % 환경 차로 판정 불가(사용자 결정 · 기준선 불변 · 배율 100 % 화면에서 다시 잴 것).
 > - **교훈** = 예제 확장 판을 올리면 `nsql ext pack … --index extensions`로 색인도 같은 커밋에 · perf는 배율 100 %에서만 기준선과 견준다([claude-release-rules](claude-release-rules.md) 12-31 줄).
 > - **남은 일** = T-209 머리 줄(스케줄러 작업 실서버 검색 · 이름 검색 행 관측) · 사용자 실기 확인 항목 · [TODO](TODO.md)의 🚧/P1 순.
