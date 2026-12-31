@@ -531,10 +531,15 @@ impl FilterBar {
             InputEvent::MouseDown { x, y, .. } => {
                 let p = Point { x, y };
                 let hit = self.btns.iter().position(|b| b.rect.contains(p));
+                // ★ T-209(사용자 12-31 "정규식 단추를 눌러도 검색 입력은 계속"): 틀 안 검색 옵션 토글(대소문자 · 낱말 · 정규식 · 경로)은
+                //   포커스를 가져가지 않는다 — 누른 뒤에도 상자가 글자를 받는다(포커스 링은 상자 하나 · 그 밖 단추는 종전대로).
+                let keep_tb = hit.is_some_and(|i| Self::inline_kind(self.btns[i].kind));
                 for (i, b) in self.btns.iter_mut().enumerate() {
-                    b.focused = Some(i) == hit;
+                    b.focused = Some(i) == hit && !keep_tb;
                 }
-                if hit.is_some() {
+                if keep_tb {
+                    self.tb.set_focused(true);
+                } else if hit.is_some() {
                     self.tb.set_focused(false);
                 } else if self.tb.bounds().contains(p) {
                     self.tb.set_focused(true);
@@ -991,6 +996,51 @@ mod tests {
 #[cfg(test)]
 mod search_anim_tests {
     use super::*;
+
+    /// ★ T-209(사용자 12-31): 틀 안 옵션 토글(정규식 등)을 눌러도 상자가 포커스를 지킨다 — 이어서 친 글자가 상자에 들어간다.
+    #[test]
+    fn inline_toggle_click_keeps_typing_in_the_box() {
+        let mut f = FilterBar::new("f", &[]);
+        f.set_bounds(Rect::new(0, 0, 300, 30), 1.0);
+        let mut inv = Invalidations::default();
+        f.set_focused(true);
+        f.set_text("ab");
+        let r = f
+            .btns
+            .iter()
+            .find(|b| b.kind == BtnKind::Regex)
+            .map(|b| b.rect)
+            .expect("정규식 단추");
+        let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+        f.on_event(
+            &InputEvent::MouseDown {
+                x,
+                y,
+                shift: false,
+                primary: false,
+            },
+            &mut inv,
+        );
+        let fe = f.on_event(&InputEvent::MouseUp { x, y }, &mut inv);
+        assert_eq!(fe, FilterEvent::Changed, "토글이 뒤집힌다");
+        assert!(f.is_on(BtnKind::Regex));
+        assert!(f.is_focused(), "상자가 포커스를 지킨다");
+        assert!(f.btns.iter().all(|b| !b.focused), "포커스 링은 상자 하나");
+        // 포커스가 없던 상자도 옵션을 누르면 입력을 받는다.
+        f.set_focused(false);
+        f.on_event(
+            &InputEvent::MouseDown {
+                x,
+                y,
+                shift: false,
+                primary: false,
+            },
+            &mut inv,
+        );
+        f.on_event(&InputEvent::MouseUp { x, y }, &mut inv);
+        assert!(f.is_focused());
+        assert!(!f.is_on(BtnKind::Regex));
+    }
 
     /// ★ 팝업 선처리(사용자 10-07): 드롭다운이 열려 있으면 틀이 마우스를 먼저 받는다 — 항목 Down/Up = 글 넣기 · 바깥 Down = 닫고 통과.
     #[test]
